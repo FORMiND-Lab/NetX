@@ -167,14 +167,18 @@ def lcf_fit(samples: list[tuple[dict[str, int], int]], names: list[str],
 def lcf_comparator(nl, po, names: list[str], widths: dict[str, int],
                    sample_fn, rng: random.Random,
                    signed_views: set[str] | None = None,
-                   n_ctx: int = 24) -> Expr | None:
+                   n_ctx: int = 24, batch_fn=None) -> Expr | None:
     """Fit Y = (X1 op f(rest)) by boundary binary search (Sec. IV-E).
 
-    sample_fn(env) -> PO value (0/1) for a raw env of word values.
-    Works on the *unsigned raw* domain of X1 and reports thresholds in the
-    signed view when X1 is marked signed (caller passes evaluation views).
+    sample_fn(env) -> PO value (0/1) for a raw env of word values;
+    batch_fn(envs) -> list of PO values (vectorized; falls back to sample_fn).
+    All per-context binary searches advance in lockstep so each step costs
+    one bit-parallel simulation batch instead of n_ctx sequential ones.
     """
     signed_views = signed_views or set()
+    if batch_fn is None:
+        def batch_fn(envs):
+            return [sample_fn(e) for e in envs]
 
     def view(nm: str, raw: int) -> int:
         w = widths[nm]
@@ -194,47 +198,55 @@ def lcf_comparator(nl, po, names: list[str], widths: dict[str, int],
                 return (half + i) % n_dom     # most negative first
             return i
 
-        # sample contexts; find boundary(X1) per context by binary search
-        ctxs = []
-        for _ in range(n_ctx):
-            ctxs.append({n: rng.getrandbits(widths[n]) for n in rest})
-        rows: list[tuple[dict[str, int], int]] = []
-        direction = None  # '>' style (1 for large x1) or '<' style
-        ok = True
-        for ctx in ctxs:
-            def f(rawv: int) -> int:
-                env = dict(ctx)
-                env[x1] = rawv
-                return sample_fn(env)
+        ctxs = [{n: rng.getrandbits(widths[n]) for n in rest}
+                for _ in range(n_ctx)]
 
-            y_lo, y_hi = f(dom_at(0)), f(dom_at(n_dom - 1))
-            if y_lo == y_hi:
-                # constant in this context; boundary outside range — usable
-                # only if truly constant; sample a midpoint to confirm
-                if f(dom_at(n_dom // 2)) != y_lo:
+        def probe(idxs: list[int]) -> list[int]:
+            envs = []
+            for ctx, i in zip(ctxs, idxs):
+                env = dict(ctx)
+                env[x1] = dom_at(i)
+                envs.append(env)
+            return batch_fn(envs)
+
+        y_lo = probe([0] * len(ctxs))
+        y_hi = probe([n_dom - 1] * len(ctxs))
+        y_mid = probe([n_dom // 2] * len(ctxs))
+        active, direction, ok = [], None, True
+        for j in range(len(ctxs)):
+            if y_lo[j] == y_hi[j]:
+                if y_mid[j] != y_lo[j]:
                     ok = False
                     break
                 continue
-            d = ">" if (y_lo, y_hi) == (0, 1) else "<"
+            d = ">" if (y_lo[j], y_hi[j]) == (0, 1) else "<"
             if direction is None:
                 direction = d
             elif direction != d:
                 ok = False
                 break
-            # binary search first index where value flips (monotone check light)
-            lo, hi = 0, n_dom - 1
-            while lo + 1 < hi:
-                mid = (lo + hi) // 2
-                if f(dom_at(mid)) == y_lo:
-                    lo = mid
-                else:
-                    hi = mid
-            flip_val = view(x1, dom_at(hi))   # first x1 value giving y_hi
-            env = {n: view(n, ctx[n]) for n in rest}
-            # for '>': Y=1 iff x1 >= flip_val  -> boundary f = flip_val - 1 with '>'
-            rows.append((env, flip_val))
-        if not ok or direction is None or len(rows) < min(4, len(ctxs)):
+            active.append(j)
+        if not ok or direction is None or \
+                len(active) < min(4, len(ctxs)):
             continue
+        # lockstep binary search: first index where the output flips
+        lo = {j: 0 for j in active}
+        hi = {j: n_dom - 1 for j in active}
+        while any(lo[j] + 1 < hi[j] for j in active):
+            mids = {j: (lo[j] + hi[j]) // 2 for j in active}
+            idxs = [mids.get(j, 0) for j in range(len(ctxs))]
+            ys = probe(idxs)
+            for j in active:
+                if lo[j] + 1 < hi[j]:
+                    if ys[j] == y_lo[j]:
+                        lo[j] = mids[j]
+                    else:
+                        hi[j] = mids[j]
+        rows = []
+        for j in active:
+            flip_val = view(x1, dom_at(hi[j]))
+            env = {n: view(n, ctxs[j][n]) for n in rest}
+            rows.append((env, flip_val))
         # fit f(rest) linearly: threshold value per context
         thr = lcf_fit(rows, rest, None)
         if thr is None:

@@ -35,7 +35,7 @@ MAX_CTRL_DEPTH = 4
 
 
 class NetxFlow:
-    def __init__(self, nl: Netlist, seed: int = 0, abc_timeout: float = 60.0,
+    def __init__(self, nl: Netlist, seed: int = 0, abc_timeout: float = 30.0,
                  rewrite_budget: int = 150_000, verbose: bool = False):
         self.nl = nl
         self.rng = random.Random(seed)
@@ -180,7 +180,7 @@ class NetxFlow:
         e = _search_predicate(prob, time.time() + 10.0)
         if e is not None:
             return e
-        # boundary binary search (exact thresholds)
+        # boundary binary search (exact thresholds, vectorized probes)
         ctx_fill = {nm: self.rng.getrandbits(self.widths[nm])
                     for nm in self.widths}
 
@@ -189,8 +189,17 @@ class NetxFlow:
             full.update(fixed)
             return self._sim_po(po, [full])[0]
 
+        def batch_fn(envs: list[dict[str, int]]) -> list[int]:
+            fulls = []
+            for e in envs:
+                full = {nm: e.get(nm, ctx_fill[nm]) for nm in self.widths}
+                full.update(fixed)
+                fulls.append(full)
+            return self._sim_po(po, fulls)
+
         return lcf_comparator(self.nl, po, names, self.widths, sample_fn,
-                              self.rng, signed_views=signed_views)
+                              self.rng, signed_views=signed_views,
+                              batch_fn=batch_fn)
 
     def _solved_pi_expr(self, name: str) -> Expr:
         return _substitute_po_vars(self.solved[name][0],
@@ -255,6 +264,8 @@ class NetxFlow:
                     res = self._check(po, cand, views & set(self.widths))
                     if res.ok:
                         ok = True
+                        self._final_status = "verified" \
+                            if res.status == "equiv" else "presumed"
                         break
                     if res.cex is None:
                         break
@@ -280,7 +291,8 @@ class NetxFlow:
             r.seconds = time.time() - t
             if e is not None:
                 e = simplify(e)
-                r.expr, r.method, r.status = e, "NetX", "verified"
+                r.expr, r.method = e, "NetX"
+                r.status = getattr(self, "_final_status", "verified")
                 r.signed = self._po_signed(po, e)
                 self._po_reports_signed[po.name] = r.signed
                 self.solved[po.name] = (e, po)

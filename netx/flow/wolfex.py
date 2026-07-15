@@ -80,13 +80,15 @@ def _substitute_po_vars(e: Expr, solved: dict[str, Expr]) -> Expr:
 
 class WolfexFlow:
     def __init__(self, nl: Netlist, seed: int = 0,
-                 sr_timeout: float = 20.0, abc_timeout: float = 60.0,
-                 rewrite_budget: int = 150_000, verbose: bool = False):
+                 sr_timeout: float = 20.0, abc_timeout: float = 30.0,
+                 rewrite_budget: int = 60_000, verbose: bool = False,
+                 po_timeout: float = 300.0):
         self.nl = nl
         self.rng = random.Random(seed)
         self.sr_timeout = sr_timeout
         self.abc_timeout = abc_timeout
         self.rewrite_budget = rewrite_budget
+        self.po_timeout = po_timeout
         self.verbose = verbose
         self.widths = {w.name: w.width for w in nl.in_words}
         self.solved: dict[str, tuple[Expr, Word, set[str]]] = {}
@@ -119,8 +121,12 @@ class WolfexFlow:
                 P = backward_rewrite(self.nl, po.bits[:k], mod_bits=k,
                                      max_terms=self.rewrite_budget)
                 E = poly_extract(P, words)
-            except (RewriteBlowup, ExtractFail) as ex:
-                self.log(f"PR k={k}: {type(ex).__name__}")
+            except RewriteBlowup as ex:
+                # a larger k only makes the blowup worse; bail out of PR
+                self.log(f"PR k={k}: RewriteBlowup ({ex})")
+                return None
+            except ExtractFail as ex:
+                self.log(f"PR k={k}: ExtractFail ({ex})")
                 continue
             E = simplify(E)
             signed_ins = {w.name for w in words if w.signed}
@@ -132,6 +138,8 @@ class WolfexFlow:
                 res = self._check(po, E, signed_ins)
             if res.status in ("equiv", "presumed"):
                 self.signed_words |= signed_ins
+                self._final_status = "verified" if res.status == "equiv" \
+                    else "presumed"
                 return E, "PR" + (f"(k={k})" if k != po.width else "")
             self.log(f"PR k={k}: cex, refining")
         return None
@@ -176,6 +184,8 @@ class WolfexFlow:
             self.rng, sr_timeout=self.sr_timeout)
         if e is not None:
             self.signed_words |= signed_views & set(variables(e))
+            self._final_status = "verified" if res.status == "equiv" \
+                else "presumed"
             return e, "SR"
         return None
 
@@ -210,6 +220,8 @@ class WolfexFlow:
                 res = self._check(po, e, signed_views & set(sup))
                 if res.ok:
                     self.signed_words |= signed_views & set(variables(e))
+                    self._final_status = "verified" if res.status == "equiv" \
+                        else "presumed"
                     return e, "LCF"
                 if res.cex is None:
                     return None
@@ -221,19 +233,25 @@ class WolfexFlow:
                                  for nm in sup}, t))
             return None
 
-        # 1-bit PO: comparator boundary search
+        # 1-bit PO: comparator boundary search (vectorized probes)
         def sample_fn(env: dict[str, int]) -> int:
             full = {nm: env.get(nm, 0) for nm in self.widths}
             return batch([full])[0]
 
+        def batch_fn(envs: list[dict[str, int]]) -> list[int]:
+            fulls = [{nm: e.get(nm, 0) for nm in self.widths} for e in envs]
+            return batch(fulls)
+
         e = lcf_comparator(self.nl, po, sup, self.widths, sample_fn, self.rng,
-                           signed_views=signed_views)
+                           signed_views=signed_views, batch_fn=batch_fn)
         if e is None:
             return None
         e = simplify(e)
         res = self._check(po, e, signed_views & set(sup))
         if res.ok:
             self.signed_words |= signed_views & set(variables(e))
+            self._final_status = "verified" if res.status == "equiv" \
+                else "presumed"
             return e, "LCF"
         return None
 
@@ -266,17 +284,22 @@ class WolfexFlow:
         for po in self._po_order():
             t = time.time()
             r = POResult(po.name)
+            deadline = t + self.po_timeout
             got = None
             if po.width > 1:
                 got = self._try_pr(po)
             views_list = self._views_list(po)
             if got is None:
                 for views in views_list:
+                    if time.time() > deadline:
+                        break
                     got = self._try_sr(po, views)
                     if got:
                         break
             if got is None:
                 for views in views_list:
+                    if time.time() > deadline:
+                        break
                     got = self._try_lcf(po, views)
                     if got:
                         break
@@ -285,7 +308,7 @@ class WolfexFlow:
                 e, method = got
                 e = simplify(e)
                 r.expr, r.method = e, method
-                r.status = "verified"
+                r.status = getattr(self, "_final_status", "verified")
                 # sign of the PO: negative reachable value => report signed
                 r.signed = self._po_signed(po, e)
                 deps = variables(e) & set(self.widths) | {

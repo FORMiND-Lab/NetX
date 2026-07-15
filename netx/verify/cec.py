@@ -65,10 +65,25 @@ def sim_refute(nl: Netlist, po: Word, expr: Expr, signed_out: bool,
     widths = {w.name: w.width for w in nl.in_words}
     pats: list[dict[str, int]] = list(extra or [])
     corner_pool = {nm: _corner_values(widths[nm]) for nm in names}
-    for _ in range(64):
-        pats.append({nm: rng.choice(corner_pool[nm]) for nm in names})
+    # full cartesian product of corner values for small input counts:
+    # catches truncation/sign boundary bugs that random sampling misses
+    n_cart = 1
+    for nm in names:
+        n_cart *= len(corner_pool[nm])
+        if n_cart > 8192:
+            break
+    if n_cart <= 8192:
+        import itertools
+        for combo in itertools.product(*(corner_pool[nm] for nm in names)):
+            pats.append(dict(zip(names, combo)))
+    else:
+        for _ in range(512):
+            pats.append({nm: rng.choice(corner_pool[nm]) for nm in names})
+    # random + small-magnitude random
     for _ in range(n_random):
         pats.append({nm: rng.getrandbits(widths[nm]) for nm in names})
+    for _ in range(n_random // 4):
+        pats.append({nm: rng.getrandbits(min(6, widths[nm])) for nm in names})
     in_vals = {nm: [p[nm] for p in pats] for nm in names}
     out = sim_words(nl, in_vals)[po.name]
     mask = (1 << po.width) - 1
@@ -166,7 +181,7 @@ def _parse_cex(text: str, in_words: list[Word]) -> dict[str, int] | None:
 def check_expr(nl: Netlist, po: Word, expr: Expr, signed_out: bool = False,
                signed_inputs: set[str] | None = None,
                rng: random.Random | None = None,
-               sim_patterns: int = 2048,
+               sim_patterns: int = 1 << 14,
                abc_timeout: float = 60.0,
                workdir: str | None = None) -> CecResult:
     rng = rng or random.Random(12345)
