@@ -5,3 +5,6 @@ benchmarks/gen/
 benchmarks/real/
 results/
 .pytest_cache/
+benchmarks/iccad22/
+Problem A_cases_0504.tar.gz
+Problem A_hiddenl_cases.tar
