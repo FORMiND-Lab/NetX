@@ -148,7 +148,9 @@ class WolfexFlow:
 
     def _try_sr(self, po: Word, signed_views: set[str]) -> tuple[Expr, str] | None:
         pool = self._sr_pool(po)
-        if len(pool) > 6:      # SR scales poorly with many words (paper Sec IV-D)
+        # SR scales poorly with many *multi-bit* words (paper Sec. IV-D);
+        # 1-bit controls are handled by Shannon splitting instead.
+        if sum(1 for w in pool.values() if w.width > 1) > 6 or len(pool) > 24:
             return None
 
         def value_of(name: str, raw_env: dict[str, int]) -> int:
@@ -234,6 +236,22 @@ class WolfexFlow:
         return None
 
     # ---- putting it together -----------------------------------------------
+    def _views_list(self, po: Word) -> list[set[str]]:
+        """Signed-view combinations to try (paper Sec. V-C explores per-word
+        signedness; we enumerate subsets when the support is small)."""
+        multi = [w.name for w in self._support_words(po) if w.width > 1]
+        if len(multi) <= 3:
+            import itertools as it
+            subs = []
+            for r_ in range(len(multi) + 1):
+                for c in it.combinations(multi, r_):
+                    subs.append(set(c))
+            # unsigned first, then all-signed, then mixes
+            subs.sort(key=lambda s: (0 if not s else (1 if len(s) == len(multi)
+                                                      else 2), len(s)))
+            return subs
+        return [set(), set(multi)]
+
     def _po_order(self) -> list[Word]:
         # solve words whose cones are subsets first (they may become variables)
         sized = [(len(self.nl.fanin_cone(w.bits)[0]), w)
@@ -249,13 +267,14 @@ class WolfexFlow:
             got = None
             if po.width > 1:
                 got = self._try_pr(po)
+            views_list = self._views_list(po)
             if got is None:
-                for views in (set(), set(self.widths)):
+                for views in views_list:
                     got = self._try_sr(po, views)
                     if got:
                         break
             if got is None:
-                for views in (set(), set(self.widths)):
+                for views in views_list:
                     got = self._try_lcf(po, views)
                     if got:
                         break

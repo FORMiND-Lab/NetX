@@ -172,7 +172,11 @@ class NetxFlow:
         samples = [(viewed(e), y) for e, y in zip(envs, ys)]
         cand_names = names + [n for n in derived
                               if derived[n][1].width > 1]
-        prob = SRProblem(cand_names, samples, None)
+        hints = tuple(sorted({self.widths[n] for n in names
+                              if self.widths[n] > 1} |
+                             {derived[n][1].width for n in derived
+                              if derived[n][1].width > 1}))
+        prob = SRProblem(cand_names, samples, None, hints)
         e = _search_predicate(prob, time.time() + 10.0)
         if e is not None:
             return e

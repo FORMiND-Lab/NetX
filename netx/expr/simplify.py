@@ -6,8 +6,8 @@ fixed point (constant folding, negation folding into Sub, identity removal).
 
 from __future__ import annotations
 
-from .ast import (Add, Cmp, Const, Eq, Expr, Ite, Mul, Ne, Neg, Pow, Shl, Sub,
-                  Var, cost)
+from .ast import (Add, Cmp, Const, Eq, Expr, Ite, Mod2k, Mul, Ne, Neg, Pow,
+                  Shl, Sub, Var, cost)
 
 
 def _factor_pair(a: Expr, b: Expr) -> Expr | None:
@@ -114,6 +114,11 @@ def _once(e: Expr) -> Expr:
         if t == f:
             return t
         return Ite(c, t, f)
+    if isinstance(e, Mod2k):
+        a = _once(e.a)
+        if isinstance(a, Const):
+            return Const(a.val & ((1 << e.k) - 1))
+        return Mod2k(a, e.k)
     raise TypeError(e)
 
 

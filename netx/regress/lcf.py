@@ -146,13 +146,14 @@ def lcf_comparator(nl, po, names: list[str], widths: dict[str, int],
     for x1 in names:
         rest = [n for n in names if n != x1]
         w1 = widths[x1]
-        lo_raw, hi_raw = 0, (1 << w1) - 1
-        # signed view ordering: iterate raw domain in value order
-        def ordered_domain():
+        n_dom = 1 << w1
+        half = 1 << (w1 - 1)
+
+        def dom_at(i: int) -> int:
+            """i-th raw value when the domain is ordered by (viewed) value."""
             if x1 in signed_views and w1 > 1:
-                half = 1 << (w1 - 1)
-                return list(range(half, 1 << w1)) + list(range(half))
-            return list(range(1 << w1))
+                return (half + i) % n_dom     # most negative first
+            return i
 
         # sample contexts; find boundary(X1) per context by binary search
         ctxs = []
@@ -167,12 +168,11 @@ def lcf_comparator(nl, po, names: list[str], widths: dict[str, int],
                 env[x1] = rawv
                 return sample_fn(env)
 
-            dom = ordered_domain()
-            y_lo, y_hi = f(dom[0]), f(dom[-1])
+            y_lo, y_hi = f(dom_at(0)), f(dom_at(n_dom - 1))
             if y_lo == y_hi:
                 # constant in this context; boundary outside range — usable
                 # only if truly constant; sample a midpoint to confirm
-                if f(dom[len(dom) // 2]) != y_lo:
+                if f(dom_at(n_dom // 2)) != y_lo:
                     ok = False
                     break
                 continue
@@ -183,14 +183,14 @@ def lcf_comparator(nl, po, names: list[str], widths: dict[str, int],
                 ok = False
                 break
             # binary search first index where value flips (monotone check light)
-            lo, hi = 0, len(dom) - 1
+            lo, hi = 0, n_dom - 1
             while lo + 1 < hi:
                 mid = (lo + hi) // 2
-                if f(dom[mid]) == y_lo:
+                if f(dom_at(mid)) == y_lo:
                     lo = mid
                 else:
                     hi = mid
-            flip_val = view(x1, dom[hi])   # first x1 value giving y_hi
+            flip_val = view(x1, dom_at(hi))   # first x1 value giving y_hi
             env = {n: view(n, ctx[n]) for n in rest}
             # for '>': Y=1 iff x1 >= flip_val  -> boundary f = flip_val - 1 with '>'
             rows.append((env, flip_val))

@@ -29,6 +29,7 @@ class SRProblem:
     var_names: list[str]                  # candidate word variables
     samples: list[tuple[dict[str, int], int]]
     mod: int | None                       # 2^width for multi-bit POs, None for 1-bit
+    mod_hints: tuple[int, ...] = ()       # word widths: modular-equality guesses
 
     def fits(self, e: Expr) -> bool:
         for env, t in self.samples:
@@ -152,6 +153,16 @@ def _search_predicate(prob: SRProblem, deadline: float) -> Expr | None:
         if lo0 == hi0:
             from ..expr.ast import Ne
             cands.append(Ne(base, Const(lo0)))
+        # modular equality: subtraction/addition wrapped at a word width
+        from ..expr.ast import Mod2k, Ne
+        for k in prob.mod_hints:
+            m = 1 << k
+            rs1 = {x % m for x in ones}
+            rs0 = {x % m for x in zeros}
+            if len(rs1) == 1 and not (rs1 & rs0):
+                cands.append(Eq(Mod2k(base, k), Const(rs1.pop())))
+            elif len(rs0) == 1 and not (rs0 & rs1):
+                cands.append(Ne(Mod2k(base, k), Const(rs0.pop())))
         for e in cands:
             if prob.fits(e):
                 return e
@@ -230,7 +241,7 @@ def symbolic_regression(prob: SRProblem, one_bit_vars: list[str] | None = None,
 
 
 def sr_refine(nl, po, var_words: dict[str, "object"], value_of,
-              check, rng: random.Random, n_samples: int = 64,
+              check, rng: random.Random, n_samples: int = 0,
               max_iters: int = 12, sr_timeout: float = 30.0,
               signed_views: set[str] | None = None):
     """CEGIS loop (Alg. 2).
@@ -247,6 +258,9 @@ def sr_refine(nl, po, var_words: dict[str, "object"], value_of,
     widths = {w.name: w.width for w in nl.in_words}
     names = list(var_words)
     one_bit = [n for n, w in var_words.items() if getattr(w, "width", 1) == 1]
+    if not n_samples:
+        # enough samples that Shannon splitting keeps populated leaves
+        n_samples = max(64, 32 * len(one_bit))
 
     def draw(n: int) -> list[dict[str, int]]:
         pats = []
@@ -272,7 +286,10 @@ def sr_refine(nl, po, var_words: dict[str, "object"], value_of,
             if mod is not None and t >= (mod >> 1):
                 pass  # keep unsigned residue; fits() works mod 2^w
             samples.append((env, t))
-        prob = SRProblem(names, samples, mod)
+        hints = tuple(sorted({getattr(w, "width", 1)
+                              for w in var_words.values()
+                              if getattr(w, "width", 1) > 1}))
+        prob = SRProblem(names, samples, mod, hints)
         e = symbolic_regression(prob, one_bit, timeout=sr_timeout)
         if e is None:
             return None, last

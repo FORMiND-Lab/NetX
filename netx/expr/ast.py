@@ -95,6 +95,14 @@ class Ite(Expr):
     f: Expr
 
 
+@dataclass(frozen=True)
+class Mod2k(Expr):
+    """Truncation to k bits: realized as a k-bit intermediate wire in
+    Verilog, so it costs no operator (declarations are free)."""
+    a: Expr
+    k: int
+
+
 def evaluate(e: Expr, env: dict[str, int]) -> int:
     if isinstance(e, Var):
         return env[e.name]
@@ -121,6 +129,8 @@ def evaluate(e: Expr, env: dict[str, int]) -> int:
         return int(evaluate(e.a, env) != evaluate(e.b, env))
     if isinstance(e, Ite):
         return evaluate(e.t, env) if evaluate(e.c, env) else evaluate(e.f, env)
+    if isinstance(e, Mod2k):
+        return evaluate(e.a, env) & ((1 << e.k) - 1)
     raise TypeError(e)
 
 
@@ -139,6 +149,8 @@ def cost(e: Expr) -> int:
         return 1 + cost(e.a) + cost(e.b)
     if isinstance(e, Ite):
         return 1 + cost(e.c) + cost(e.t) + cost(e.f)
+    if isinstance(e, Mod2k):
+        return cost(e.a)          # narrow intermediate wire: free
     raise TypeError(e)
 
 
@@ -180,6 +192,8 @@ def _fmt(e: Expr) -> str:
         return f"({_fmt(e.a)} != {_fmt(e.b)})"
     if isinstance(e, Ite):
         return f"({_fmt(e.c)} ? {_fmt(e.t)} : {_fmt(e.f)})"
+    if isinstance(e, Mod2k):
+        return f"({_fmt(e.a)} %% 2^{e.k})"
     raise TypeError(e)
 
 
@@ -239,6 +253,9 @@ def expr_to_verilog(module: str, in_words, out_exprs: dict[str, tuple[Expr, int,
             return f"$signed({{{{{W-1}{{1'b0}}}}, {fmt(e.a)} != {fmt(e.b)}}})"
         if isinstance(e, Ite):
             return f"(({fmt(e.c)} != {W}'sd0) ? {fmt(e.t)} : {fmt(e.f)})"
+        if isinstance(e, Mod2k):
+            mask = (1 << e.k) - 1
+            return f"({fmt(e.a)} & {W}'sd{mask})"
         raise TypeError(e)
 
     for name, (e, width, _s) in out_exprs.items():

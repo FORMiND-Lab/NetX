@@ -149,6 +149,45 @@ def poly_extract(P: Poly, words: list[WordVars], depth: int = 0,
                     return e_ite if _cost(e_ite) < _cost(e_mul) else e_mul
                 except ExtractFail:
                     return e_mul
+    # --- single-word affine-mod fallback: matches (a + b*X) mod 2^k ---------
+    # (arises from narrow intermediate wires in the original RTL, e.g.
+    #  `wire [2:0] t = 1 - in1;` used in a wider context)
+    for w in words:
+        xbits = set(w.bits)
+        if pvars and pvars <= xbits and len(w.bits) <= 10:
+            n = 1 << len(w.bits)
+            f = []
+            for v in range(n):
+                pv = P.assign({b: (v >> i) & 1 for i, b in enumerate(w.bits)})
+                if not pv.is_const():
+                    break
+                f.append(pv.const_val())
+            if len(f) == n:
+                lo = min(f)
+                span = max(f) - lo
+                k0 = 1
+                while (1 << k0) <= span:
+                    k0 += 1
+                for k, signed in ((k, s) for k in (k0, k0 + 1)
+                                  for s in (False, True)):
+                    m = 1 << k
+                    def vv(v: int) -> int:
+                        if signed and v >> (len(w.bits) - 1):
+                            return v - n
+                        return v
+                    a = f[0] - lo
+                    b = (f[1] - lo - a) if n > 1 else 0
+                    if all((a + b * vv(v)) % m == (f[v] - lo) % m
+                           for v in range(n)):
+                        from ..expr.ast import Mod2k
+                        inner: Expr = Const(a)
+                        if b == 1:
+                            inner = _add(Var(w.name), Const(a))
+                        elif b != 0:
+                            inner = _add(_mul(Const(b), Var(w.name)), Const(a))
+                        if signed:
+                            w.signed = True
+                        return _add(Mod2k(inner, k), Const(lo))
     # --- bit-level fallback: 1-bit words can appear as plain variables -------
     bit_words = {w.bits[0]: w.name for w in words if len(w.bits) == 1}
     if pvars <= set(bit_words):

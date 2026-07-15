@@ -27,8 +27,17 @@ def load_netlist(path: str):
     return parse_aiger(path, word_spec=spec)
 
 
-def discover_cases(cases_filter: list[str] | None):
+def discover_cases(cases_filter: list[str] | None, case_dir: str | None = None):
     paths = []
+    if case_dir:
+        for d in sorted(os.listdir(case_dir)):
+            v = os.path.join(case_dir, d, "top_primitive.v")
+            if os.path.isfile(v):
+                paths.append((d, v))
+        if cases_filter:
+            paths = [(n, p) for n, p in paths
+                     if any(c in n for c in cases_filter)]
+        return paths
     if os.path.isdir(GEN):
         for f in sorted(os.listdir(GEN)):
             if f.endswith(".aig"):
@@ -68,13 +77,15 @@ def main():
     ap.add_argument("--flow", default="wolfex")
     ap.add_argument("--cases", default=None,
                     help="comma-separated substrings to select cases")
+    ap.add_argument("--dir", default=None,
+                    help="directory of <case>/top_primitive.v subdirs")
     ap.add_argument("--out", default=None)
     ap.add_argument("-v", "--verbose", action="store_true")
     args = ap.parse_args()
 
     sel = args.cases.split(",") if args.cases else None
     rows = []
-    for name, path in discover_cases(sel):
+    for name, path in discover_cases(sel, args.dir):
         nl = load_netlist(path)
         nl.name = name
         t0 = time.time()
