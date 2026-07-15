@@ -21,6 +21,36 @@ def _factor_pair(a: Expr, b: Expr) -> Expr | None:
     return None
 
 
+def _factor_chain(e: Expr) -> Expr:
+    """Factor common Mul operands across a whole Add chain:
+    x*a + y + x*b + ... -> x*(a+b) + y + ...  (applied to a fixpoint)."""
+    def flatten(t: Expr) -> list[Expr]:
+        if isinstance(t, Add):
+            return flatten(t.a) + flatten(t.b)
+        return [t]
+
+    terms = flatten(e)
+    if len(terms) < 3:
+        return e
+    changed = True
+    while changed:
+        changed = False
+        for i in range(len(terms)):
+            for j in range(i + 1, len(terms)):
+                f = _factor_pair(terms[i], terms[j])
+                if f is not None:
+                    terms[i] = f
+                    del terms[j]
+                    changed = True
+                    break
+            if changed:
+                break
+    out = terms[0]
+    for t in terms[1:]:
+        out = Add(out, t)
+    return out
+
+
 def _once(e: Expr) -> Expr:
     if isinstance(e, (Var, Const)):
         return e
@@ -57,7 +87,7 @@ def _once(e: Expr) -> Expr:
             f = _factor_pair(a, b.b)
             if f is not None:
                 return Add(f, b.a)
-        return Add(a, b)
+        return _factor_chain(Add(a, b))
     if isinstance(e, Sub):
         a, b = _once(e.a), _once(e.b)
         if isinstance(a, Const) and isinstance(b, Const):
@@ -104,7 +134,15 @@ def _once(e: Expr) -> Expr:
     if isinstance(e, Shr):
         return Shr(_once(e.a), e.k)
     if isinstance(e, Cmp):
-        return Cmp(e.op, _once(e.a), _once(e.b))
+        a, b = _once(e.a), _once(e.b)
+        # (x - y) op 0  ->  x op y (exact over unbounded integers)
+        if isinstance(a, Sub) and isinstance(b, Const) and b.val == 0:
+            return Cmp(e.op, a.a, a.b)
+        if isinstance(a, Sub) and isinstance(b, Const):
+            # (x - y) op c -> x op (y + c): same cost, but Sub of two vars
+            # often turns into a var-vs-expr compare that shares better
+            return Cmp(e.op, a.a, _once(Add(a.b, b)))
+        return Cmp(e.op, a, b)
     if isinstance(e, Eq):
         return Eq(_once(e.a), _once(e.b))
     if isinstance(e, Ne):

@@ -164,6 +164,55 @@ def lcf_fit(samples: list[tuple[dict[str, int], int]], names: list[str],
     return None
 
 
+def lcf_ctrl_quadratic(samples: list[tuple[dict[str, int], int]],
+                       multi: list[str], ctrls: list[str],
+                       mod: int | None) -> Expr | None:
+    """Fit Y = quadratic(multi) + sum_c c * quadratic_c(multi).
+
+    Covers `sel ? a*b : 0`-style guarded datapath lanes (one 1-bit guard per
+    monomial). Solved with numpy least squares on wrap-free samples (values
+    must be small), rounded and exactly re-verified on every sample.
+    """
+    import numpy as np
+
+    base_terms = _mono_exprs(multi, 2)
+    terms: list[tuple[Expr, tuple, str | None]] = \
+        [(te, m, None) for te, m in base_terms]
+    for c in ctrls:
+        for te, m in base_terms:
+            guarded = Mul(Var(c), te) if m else Var(c)
+            terms.append((guarded, m, c))
+    if len(samples) < len(terms) + 8:
+        return None
+    A = np.array([[_mono_val(m, env) * (env[c] if c else 1)
+                   for _te, m, c in terms] for env, _ in samples],
+                 dtype=np.float64)
+    b = np.array([t for _, t in samples], dtype=np.float64)
+    try:
+        x, *_ = np.linalg.lstsq(A, b, rcond=None)
+    except np.linalg.LinAlgError:
+        return None
+    coeffs = [int(round(v)) for v in x]
+    e: Expr | None = None
+    for cf, (te, m, c) in zip(coeffs, terms):
+        if cf == 0:
+            continue
+        part: Expr = te if (m or c) else Const(cf)
+        if (m or c) and cf != 1:
+            part = Mul(Const(cf), part)
+        e = part if e is None else Add(e, part)
+    if e is None:
+        e = Const(0)
+    for env, t in samples:
+        v = evaluate(e, env)
+        if mod is not None:
+            if (v - t) % mod:
+                return None
+        elif v != t:
+            return None
+    return e
+
+
 def lcf_comparator(nl, po, names: list[str], widths: dict[str, int],
                    sample_fn, rng: random.Random,
                    signed_views: set[str] | None = None,

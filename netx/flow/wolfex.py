@@ -21,7 +21,7 @@ from ..expr.ast import Expr, cost, evaluate, to_string, variables
 from ..expr.simplify import simplify
 from ..poly.extract import ExtractFail, WordVars, poly_extract
 from ..poly.rewrite import RewriteBlowup, backward_rewrite
-from ..regress.lcf import lcf_comparator, lcf_fit
+from ..regress.lcf import lcf_comparator, lcf_ctrl_quadratic, lcf_fit
 from ..regress.sr import sr_refine
 from ..verify.cec import CecResult, check_expr, signed_env
 
@@ -56,6 +56,16 @@ class FlowResult:
 
     @property
     def total_cost(self) -> int | None:
+        """Contest cost with cross-PO subexpression sharing (wires are free)."""
+        if not self.solved:
+            return None
+        from ..expr.share import shared_cost
+        return shared_cost({p.po: p.expr for p in self.pos
+                            if p.expr is not None})
+
+    @property
+    def cost_sum(self) -> int | None:
+        """Per-PO cost sum without sharing (for reference)."""
         if not self.solved:
             return None
         return sum(p.cost for p in self.pos)
@@ -80,7 +90,7 @@ def _substitute_po_vars(e: Expr, solved: dict[str, Expr]) -> Expr:
 
 class WolfexFlow:
     def __init__(self, nl: Netlist, seed: int = 0,
-                 sr_timeout: float = 20.0, abc_timeout: float = 30.0,
+                 sr_timeout: float = 30.0, abc_timeout: float = 30.0,
                  rewrite_budget: int = 60_000, verbose: bool = False,
                  po_timeout: float = 300.0):
         self.nl = nl
@@ -158,7 +168,7 @@ class WolfexFlow:
         pool = self._sr_pool(po)
         # SR scales poorly with many *multi-bit* words (paper Sec. IV-D);
         # 1-bit controls are handled by Shannon splitting instead.
-        if sum(1 for w in pool.values() if w.width > 1) > 6 or len(pool) > 24:
+        if sum(1 for w in pool.values() if w.width > 1) > 10 or len(pool) > 26:
             return None
 
         def value_of(name: str, raw_env: dict[str, int]) -> int:
@@ -202,11 +212,18 @@ class WolfexFlow:
             return [v & mask for v in sim_words(self.nl, ins)[po.name]]
 
         if po.width > 1:
+            multi = [nm for nm in sup if self.widths[nm] > 1]
+            ctrls = [nm for nm in sup if self.widths[nm] == 1]
             n = 1 + len(sup) + len(sup) * (len(sup) + 1) // 2 + 8
+            n_cq = 0
+            if ctrls:
+                n_cq = (1 + len(multi) + len(multi) * (len(multi) + 1) // 2) \
+                    * (1 + len(ctrls)) + 24
             # small-magnitude samples keep truncated outputs wrap-free, so the
             # linear system is exact over Z (mirrors the paper's LCF sampling)
             pats = [{nm: self.rng.getrandbits(min(self.widths[nm], 6))
-                     for nm in self.widths} for _ in range(2 * n)]
+                     for nm in self.widths}
+                    for _ in range(max(2 * n, (3 * n_cq) // 2))]
             outs = batch(pats)
             samples = [({nm: (p[nm] - (1 << self.widths[nm])
                               if nm in signed_views and self.widths[nm] > 1
@@ -214,6 +231,10 @@ class WolfexFlow:
                          for nm in sup}, t) for p, t in zip(pats, outs)]
             for _ in range(4):     # light CEGIS on top of fitting
                 e = lcf_fit(samples, sup, mod)
+                if e is None and ctrls and len(samples) >= n_cq:
+                    # guarded-lane fit: quadratic datapath monomials, each
+                    # optionally gated by one 1-bit control (sel ? a*b : ...)
+                    e = lcf_ctrl_quadratic(samples, multi, ctrls, mod)
                 if e is None:
                     return None
                 e = simplify(e)
@@ -289,20 +310,30 @@ class WolfexFlow:
             if po.width > 1:
                 got = self._try_pr(po)
             views_list = self._views_list(po)
+            got_status = getattr(self, "_final_status", None) if got else None
             if got is None:
                 for views in views_list:
                     if time.time() > deadline:
                         break
                     got = self._try_sr(po, views)
                     if got:
+                        got_status = self._final_status
                         break
-            if got is None:
+            # for 1-bit POs a comparator form is often much cheaper than an
+            # SR mux tree: try LCF too and keep the cheaper candidate
+            want_lcf = got is None or (po.width == 1 and cost(got[0]) > 3)
+            if want_lcf:
                 for views in views_list:
                     if time.time() > deadline:
                         break
-                    got = self._try_lcf(po, views)
-                    if got:
+                    got2 = self._try_lcf(po, views)
+                    if got2:
+                        if got is None or cost(got2[0]) < cost(got[0]):
+                            got = got2
+                            got_status = self._final_status
                         break
+            if got is not None and got_status is not None:
+                self._final_status = got_status
             r.seconds = time.time() - t
             if got is not None:
                 e, method = got

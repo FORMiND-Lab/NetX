@@ -101,6 +101,7 @@ def main():
             "flow": args.flow,
             "solved": res.solved,
             "cost": res.total_cost,
+            "cost_sum": res.cost_sum,
             "true_cost": tc,
             "seconds": round(res.seconds, 2),
             "stats": res.stats,

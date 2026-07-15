@@ -51,9 +51,12 @@ def _residues(prob: SRProblem, e: Expr) -> list[int] | None:
 
 
 def _fit_affine(prob: SRProblem, base: Expr) -> Expr | None:
-    """Try target = a*base + c with integer a, c fitted from samples."""
-    xs = [evaluate(base, env) for env, _ in prob.samples]
-    ts = [t for _, t in prob.samples]
+    """Try target = a*base + c with integer a, c fitted from samples.
+
+    Screens on a small prefix of the samples before evaluating everything."""
+    screen = prob.samples[:24]
+    xs = [evaluate(base, env) for env, _ in screen]
+    ts = [t for _, t in screen]
     # pick two samples with distinct base values
     pairs = [(i, j) for i, j in itertools.combinations(range(len(xs)), 2)
              if xs[i] != xs[j]]
@@ -82,10 +85,79 @@ def _fit_affine(prob: SRProblem, base: Expr) -> Expr | None:
     return got
 
 
+def _fit_linear_mul(prob: SRProblem, deadline: float) -> Expr | None:
+    """Exact fit of  t = c0 + sum ci*vi (+ cm * va*vb)  over the samples.
+
+    Solves on wrap-free (small-magnitude) rows with exact rational
+    elimination, then verifies on all samples modulo 2^w. Covers branch
+    bodies like in9 + in11 + in1*in10 that skeleton search misses.
+    """
+    from .lcf import _solve_exact
+
+    names = prob.var_names
+    if not names or len(prob.samples) < len(names) + 4:
+        return None
+    small = [(env, t) for env, t in prob.samples
+             if all(abs(env[v]) <= 4096 for v in names)]
+    if len(small) < len(names) + 4:
+        return None
+    small = small[: 3 * (len(names) + 3)]
+
+    def attempt(mul_pair: tuple[str, str] | None) -> Expr | None:
+        A, b = [], []
+        for env, t in small:
+            row = [1] + [env[v] for v in names]
+            if mul_pair:
+                row.append(env[mul_pair[0]] * env[mul_pair[1]])
+            A.append(row)
+            b.append(_center(t, prob.mod))
+        x = _solve_exact(A, b)
+        if x is None or any(v.denominator != 1 for v in x):
+            return None
+        coeffs = [int(v) for v in x]
+        e: Expr | None = None
+        parts = list(zip(coeffs[1:1 + len(names)], [Var(n) for n in names]))
+        if mul_pair:
+            parts.append((coeffs[-1],
+                          Mul(Var(mul_pair[0]), Var(mul_pair[1]))))
+        for c, term in parts:
+            if c == 0:
+                continue
+            p: Expr = term if c == 1 else Mul(Const(c), term)
+            e = p if e is None else Add(e, p)
+        if coeffs[0]:
+            e = Const(coeffs[0]) if e is None else Add(e, Const(coeffs[0]))
+        if e is None:
+            e = Const(0)
+        return e if prob.fits(e) else None
+
+    e = attempt(None)
+    if e is not None:
+        return e
+    for i in range(len(names)):
+        for j in range(i, len(names)):
+            if time.time() > deadline:
+                return None
+            e = attempt((names[i], names[j]))
+            if e is not None:
+                return e
+    return None
+
+
+def _center(t: int, mod: int | None) -> int:
+    if mod is None:
+        return t
+    t %= mod
+    return t - mod if t >= mod // 2 else t
+
+
 def _fit_shift(prob: SRProblem, base: Expr, max_k: int = 48) -> Expr | None:
-    """Try target = base >> k (constant right shift)."""
-    xs = [evaluate(base, env) for env, _ in prob.samples]
-    ts = [t for _, t in prob.samples]
+    """Try target = base >> k (constant right shift).
+
+    Screens on a small prefix of the samples before verifying everything."""
+    screen = prob.samples[:24]
+    xs = [evaluate(base, env) for env, _ in screen]
+    ts = [t for _, t in screen]
     if any(x < 0 for x in xs):
         return None
     for k in range(1, max_k + 1):
@@ -102,7 +174,8 @@ def _fit_shift(prob: SRProblem, base: Expr, max_k: int = 48) -> Expr | None:
                 break
             nonzero = nonzero or v
         if ok and nonzero:
-            return Shr(base, k)
+            e = Shr(base, k)
+            return e if prob.fits(e) else None
         if all((x >> k) == 0 for x in xs):
             break
     return None
@@ -243,6 +316,16 @@ def symbolic_regression(prob: SRProblem, one_bit_vars: list[str] | None = None,
         e = quick(p, dl)
         if e is not None:
             return e
+        # predicates before any case splitting: a single comparator beats a
+        # spurious per-branch fit both in cost and in CEGIS convergence
+        if p.mod is None:
+            e = _search_predicate(p, dl)
+            if e is not None:
+                return e
+        else:
+            e = _fit_linear_mul(p, dl)
+            if e is not None:
+                return e
         # nested Shannon split on 1-bit control variables
         for c in obv:
             if time.time() > dl:
@@ -290,10 +373,6 @@ def symbolic_regression(prob: SRProblem, one_bit_vars: list[str] | None = None,
                     continue
                 e = Ite(Eq(Var(c), Const(j)), branches[j], e)
             return e
-        if p.mod is None:
-            e = _search_predicate(p, dl)
-            if e is not None:
-                return e
         for skel in _skeletons(p.var_names, 2):
             if time.time() > dl:
                 return None
@@ -329,8 +408,9 @@ def sr_refine(nl, po, var_words: dict[str, "object"], value_of,
     names = list(var_words)
     one_bit = [n for n, w in var_words.items() if getattr(w, "width", 1) == 1]
     if not n_samples:
-        # enough samples that Shannon splitting keeps populated leaves
-        n_samples = max(64, 32 * len(one_bit))
+        # enough samples that nested Shannon splitting keeps populated,
+        # well-determined leaves (halved per split level)
+        n_samples = max(64, 128 << min(len(one_bit), 3))
 
     def draw(n: int) -> list[dict[str, int]]:
         pats = []

@@ -149,32 +149,6 @@ def poly_extract(P: Poly, words: list[WordVars], depth: int = 0,
                     return e_ite if _cost(e_ite) < _cost(e_mul) else e_mul
                 except ExtractFail:
                     return e_mul
-    # --- small-word case split: nested (X==j) ? Ej : ... over X's domain -----
-    # (multiplexers selected by a small multi-bit word, e.g. test07)
-    if depth < max_depth - 8:
-        cands = [w for w in words
-                 if 2 <= len(w.bits) <= 3 and set(w.bits) & pvars]
-        if cands:
-            w = min(cands, key=lambda w: len(w.bits))
-            from ..expr.ast import Ite
-            n = 1 << len(w.bits)
-            branches = []
-            try:
-                for j in range(n):
-                    Pj = P.assign({b: (j >> i) & 1
-                                   for i, b in enumerate(w.bits)})
-                    branches.append(
-                        poly_extract(Pj, [x for x in words if x is not w],
-                                     depth + 8, exp_base, max_depth))
-            except ExtractFail:
-                branches = None
-            if branches is not None:
-                e = branches[-1]
-                for j in range(n - 2, -1, -1):
-                    if branches[j] == e:
-                        continue
-                    e = Ite(Eq(Var(w.name), Const(j)), branches[j], e)
-                return e
     # --- single-word affine-mod fallback: matches (a + b*X) mod 2^k ---------
     # (arises from narrow intermediate wires in the original RTL, e.g.
     #  `wire [2:0] t = 1 - in1;` used in a wider context)
@@ -225,6 +199,32 @@ def poly_extract(P: Poly, words: list[WordVars], depth: int = 0,
                         if signed:
                             w.signed = True
                         return _add(Mod2k(inner, k), Const(lo))
+    # --- small-word case split: nested (X==j) ? Ej : ... over X's domain -----
+    # (multiplexers selected by a small multi-bit word, e.g. test07)
+    if depth < max_depth - 8:
+        cands = [w for w in words
+                 if 2 <= len(w.bits) <= 3 and set(w.bits) & pvars]
+        if cands:
+            w = min(cands, key=lambda w: len(w.bits))
+            from ..expr.ast import Ite
+            n = 1 << len(w.bits)
+            branches = []
+            try:
+                for j in range(n):
+                    Pj = P.assign({b: (j >> i) & 1
+                                   for i, b in enumerate(w.bits)})
+                    branches.append(
+                        poly_extract(Pj, [x for x in words if x is not w],
+                                     depth + 8, exp_base, max_depth))
+            except ExtractFail:
+                branches = None
+            if branches is not None:
+                e = branches[-1]
+                for j in range(n - 2, -1, -1):
+                    if branches[j] == e:
+                        continue
+                    e = Ite(Eq(Var(w.name), Const(j)), branches[j], e)
+                return e
     # --- bit-level fallback: 1-bit words can appear as plain variables -------
     bit_words = {w.bits[0]: w.name for w in words if len(w.bits) == 1}
     if pvars <= set(bit_words):
