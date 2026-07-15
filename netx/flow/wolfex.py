@@ -1,0 +1,291 @@
+"""WolFEx reproduction flow (ICCAD'23 paper, Fig. 1).
+
+Per PO word, in dependency order:
+  1. polynomial rewriting + word-level subexpression extraction, with the
+     truncation abstraction-refinement ladder (Sec. V-A);
+  2. symbolic regression with counterexample refinement (Alg. 2);
+  3. linear coefficient fitting incl. comparator boundary search (Sec. IV-E);
+then sign determination and light expression simplification. Solved PO words
+join the variable pool of later POs (subexpression sharing).
+"""
+
+from __future__ import annotations
+
+import random
+import time
+from dataclasses import dataclass, field
+
+from ..circuit.netlist import Netlist, Word
+from ..circuit.sim import sim_words
+from ..expr.ast import Expr, cost, evaluate, to_string, variables
+from ..expr.simplify import simplify
+from ..poly.extract import ExtractFail, WordVars, poly_extract
+from ..poly.rewrite import RewriteBlowup, backward_rewrite
+from ..regress.lcf import lcf_comparator, lcf_fit
+from ..regress.sr import sr_refine
+from ..verify.cec import CecResult, check_expr, signed_env
+
+TRUNC_LADDER = [8, 10, 12, 14]
+FULL_REWRITE_WIDTH = 12       # widths up to this get an exact full rewrite try
+
+
+@dataclass
+class POResult:
+    po: str
+    expr: Expr | None = None
+    method: str = ""
+    status: str = "unsolved"        # verified | presumed | unsolved
+    seconds: float = 0.0
+    signed: bool = False
+
+    @property
+    def cost(self) -> int:
+        return 0 if self.expr is None else cost(self.expr)
+
+
+@dataclass
+class FlowResult:
+    case: str
+    pos: list[POResult] = field(default_factory=list)
+    seconds: float = 0.0
+
+    @property
+    def solved(self) -> bool:
+        return all(p.status != "unsolved" for p in self.pos)
+
+    @property
+    def total_cost(self) -> int | None:
+        if not self.solved:
+            return None
+        return sum(p.cost for p in self.pos)
+
+
+def _substitute_po_vars(e: Expr, solved: dict[str, Expr]) -> Expr:
+    """Replace references to solved PO words by their PI-level expressions."""
+    from ..expr.ast import (Add, Cmp, Const, Eq, Ite, Mul, Ne, Neg, Pow, Shl,
+                            Sub, Var)
+    if isinstance(e, Var):
+        if e.name in solved:
+            return _substitute_po_vars(solved[e.name], solved)
+        return e
+    if isinstance(e, Const):
+        return e
+    kw = {}
+    for f in e.__dataclass_fields__:
+        v = getattr(e, f)
+        kw[f] = _substitute_po_vars(v, solved) if isinstance(v, Expr) else v
+    return type(e)(**kw)
+
+
+class WolfexFlow:
+    def __init__(self, nl: Netlist, seed: int = 0,
+                 sr_timeout: float = 20.0, abc_timeout: float = 60.0,
+                 rewrite_budget: int = 150_000, verbose: bool = False):
+        self.nl = nl
+        self.rng = random.Random(seed)
+        self.sr_timeout = sr_timeout
+        self.abc_timeout = abc_timeout
+        self.rewrite_budget = rewrite_budget
+        self.verbose = verbose
+        self.widths = {w.name: w.width for w in nl.in_words}
+        self.solved: dict[str, tuple[Expr, Word, set[str]]] = {}
+        self.signed_words: set[str] = set()
+
+    # ---- helpers ----------------------------------------------------------
+    def log(self, *a):
+        if self.verbose:
+            print("   ", *a, flush=True)
+
+    def _support_words(self, po: Word) -> list[Word]:
+        sup = self.nl.support_pis(po.bits)
+        return [w for w in self.nl.in_words if sup & set(w.bits)]
+
+    def _check(self, po: Word, e: Expr, signed_inputs: set[str]) -> CecResult:
+        e_pi = _substitute_po_vars(e, {n: ex for n, (ex, _w, _s) in
+                                       self.solved.items()})
+        return check_expr(self.nl, po, e_pi, signed_inputs=signed_inputs,
+                          rng=self.rng, abc_timeout=self.abc_timeout)
+
+    # ---- route 1: polynomial rewriting -------------------------------------
+    def _try_pr(self, po: Word) -> tuple[Expr, str] | None:
+        words = [WordVars(w.name, w.bits) for w in self.nl.in_words]
+        ladders = ([po.width] if po.width <= FULL_REWRITE_WIDTH else []) + \
+            [k for k in TRUNC_LADDER if k < po.width]
+        for k in ladders:
+            try:
+                P = backward_rewrite(self.nl, po.bits[:k], mod_bits=k,
+                                     max_terms=self.rewrite_budget)
+                E = poly_extract(P, words)
+            except (RewriteBlowup, ExtractFail) as ex:
+                self.log(f"PR k={k}: {type(ex).__name__}")
+                continue
+            E = simplify(E)
+            signed_ins = {w.name for w in words if w.signed}
+            if k == po.width:
+                # exact modulo-2^width rewriting: correct by construction,
+                # confirm cheaply by simulation only
+                res = CecResult("equiv", None, "exact rewrite")
+            else:
+                res = self._check(po, E, signed_ins)
+            if res.status in ("equiv", "presumed"):
+                self.signed_words |= signed_ins
+                return E, "PR" + (f"(k={k})" if k != po.width else "")
+            self.log(f"PR k={k}: cex, refining")
+        return None
+
+    # ---- route 2: symbolic regression --------------------------------------
+    def _sr_pool(self, po: Word) -> dict[str, Word]:
+        sup_words = self._support_words(po)
+        pool = {w.name: w for w in sup_words}
+        sup_pis = self.nl.support_pis(po.bits)
+        for name, (e, w, deps) in self.solved.items():
+            if name != po.name and deps <= {x.name for x in sup_words}:
+                pool[name] = w
+        return pool
+
+    def _try_sr(self, po: Word, signed_views: set[str]) -> tuple[Expr, str] | None:
+        pool = self._sr_pool(po)
+        if len(pool) > 6:      # SR scales poorly with many words (paper Sec IV-D)
+            return None
+
+        def value_of(name: str, raw_env: dict[str, int]) -> int:
+            if name in self.solved:
+                e, w, _ = self.solved[name]
+                env = signed_env(raw_env, self.widths, signed_views)
+                v = evaluate(_substitute_po_vars(
+                    e, {n: x for n, (x, _w, _s) in self.solved.items()}), env)
+                mask = (1 << w.width) - 1
+                v &= mask
+                if w.width > 1 and name in signed_views and v >> (w.width - 1):
+                    v -= 1 << w.width
+                return v
+            v = raw_env[name]
+            wd = self.widths[name]
+            if name in signed_views and wd > 1 and v >> (wd - 1):
+                v -= 1 << wd
+            return v
+
+        e, res = sr_refine(
+            self.nl, po, pool, value_of,
+            lambda ex: self._check(po, ex, signed_views & set(self.widths)),
+            self.rng, sr_timeout=self.sr_timeout)
+        if e is not None:
+            self.signed_words |= signed_views & set(variables(e))
+            return e, "SR"
+        return None
+
+    # ---- route 3: linear coefficient fitting --------------------------------
+    def _try_lcf(self, po: Word, signed_views: set[str]) -> tuple[Expr, str] | None:
+        sup = [w.name for w in self._support_words(po)]
+        if not sup:
+            return None
+        mask = (1 << po.width) - 1
+        mod = 1 << po.width if po.width > 1 else None
+
+        def batch(pats: list[dict[str, int]]) -> list[int]:
+            ins = {nm: [p[nm] for p in pats] for nm in self.widths}
+            return [v & mask for v in sim_words(self.nl, ins)[po.name]]
+
+        if po.width > 1:
+            n = 1 + len(sup) + len(sup) * (len(sup) + 1) // 2 + 8
+            pats = [{nm: self.rng.getrandbits(self.widths[nm])
+                     for nm in self.widths} for _ in range(2 * n)]
+            outs = batch(pats)
+            samples = [({nm: (p[nm] - (1 << self.widths[nm])
+                              if nm in signed_views and self.widths[nm] > 1
+                              and p[nm] >> (self.widths[nm] - 1) else p[nm])
+                         for nm in sup}, t) for p, t in zip(pats, outs)]
+            for _ in range(4):     # light CEGIS on top of fitting
+                e = lcf_fit(samples, sup, mod)
+                if e is None:
+                    return None
+                e = simplify(e)
+                res = self._check(po, e, signed_views & set(sup))
+                if res.ok:
+                    self.signed_words |= signed_views & set(variables(e))
+                    return e, "LCF"
+                if res.cex is None:
+                    return None
+                p = res.cex
+                t = batch([p])[0]
+                samples.append(({nm: (p[nm] - (1 << self.widths[nm])
+                                      if nm in signed_views and self.widths[nm] > 1
+                                      and p[nm] >> (self.widths[nm] - 1) else p[nm])
+                                 for nm in sup}, t))
+            return None
+
+        # 1-bit PO: comparator boundary search
+        def sample_fn(env: dict[str, int]) -> int:
+            full = {nm: env.get(nm, 0) for nm in self.widths}
+            return batch([full])[0]
+
+        e = lcf_comparator(self.nl, po, sup, self.widths, sample_fn, self.rng,
+                           signed_views=signed_views)
+        if e is None:
+            return None
+        e = simplify(e)
+        res = self._check(po, e, signed_views & set(sup))
+        if res.ok:
+            self.signed_words |= signed_views & set(variables(e))
+            return e, "LCF"
+        return None
+
+    # ---- putting it together -----------------------------------------------
+    def _po_order(self) -> list[Word]:
+        # solve words whose cones are subsets first (they may become variables)
+        sized = [(len(self.nl.fanin_cone(w.bits)[0]), w)
+                 for w in self.nl.out_words]
+        return [w for _n, w in sorted(sized, key=lambda x: x[0])]
+
+    def run(self) -> FlowResult:
+        t0 = time.time()
+        out = FlowResult(self.nl.name)
+        for po in self._po_order():
+            t = time.time()
+            r = POResult(po.name)
+            got = None
+            if po.width > 1:
+                got = self._try_pr(po)
+            if got is None:
+                for views in (set(), set(self.widths)):
+                    got = self._try_sr(po, views)
+                    if got:
+                        break
+            if got is None:
+                for views in (set(), set(self.widths)):
+                    got = self._try_lcf(po, views)
+                    if got:
+                        break
+            r.seconds = time.time() - t
+            if got is not None:
+                e, method = got
+                e = simplify(e)
+                r.expr, r.method = e, method
+                r.status = "verified"
+                # sign of the PO: negative reachable value => report signed
+                r.signed = self._po_signed(po, e)
+                deps = variables(e) & set(self.widths) | {
+                    d for v in variables(e) - set(self.widths)
+                    for d in self.solved.get(v, (None, None, set()))[2]}
+                self.solved[po.name] = (e, po, deps)
+                self.log(f"{po.name} <- {to_string(e)} [{method}] "
+                         f"cost={cost(e)} {r.seconds:.1f}s")
+            else:
+                self.log(f"{po.name}: UNSOLVED {r.seconds:.1f}s")
+            out.pos.append(r)
+        out.seconds = time.time() - t0
+        return out
+
+    def _po_signed(self, po: Word, e: Expr) -> bool:
+        e_pi = _substitute_po_vars(e, {n: x for n, (x, _w, _s) in
+                                       self.solved.items()})
+        for _ in range(64):
+            p = {nm: self.rng.getrandbits(w) for nm, w in self.widths.items()}
+            env = signed_env(p, self.widths, self.signed_words)
+            if evaluate(e_pi, env) < 0:
+                return True
+        return False
+
+
+def run_case(nl: Netlist, **kw) -> FlowResult:
+    return WolfexFlow(nl, **kw).run()

@@ -1,0 +1,108 @@
+"""Light peephole simplification standing in for WolFEx's egg+ILP stage.
+
+Not equality saturation: just local, cost-monotone rewrites applied to a
+fixed point (constant folding, negation folding into Sub, identity removal).
+"""
+
+from __future__ import annotations
+
+from .ast import (Add, Cmp, Const, Eq, Expr, Ite, Mul, Ne, Neg, Pow, Shl, Sub,
+                  Var, cost)
+
+
+def _once(e: Expr) -> Expr:
+    if isinstance(e, (Var, Const)):
+        return e
+    if isinstance(e, Add):
+        a, b = _once(e.a), _once(e.b)
+        if isinstance(a, Const) and isinstance(b, Const):
+            return Const(a.val + b.val)
+        if isinstance(a, Const) and a.val == 0:
+            return b
+        if isinstance(b, Const) and b.val == 0:
+            return a
+        if isinstance(b, Const) and b.val < 0:
+            return Sub(a, Const(-b.val))
+        if isinstance(a, Const) and a.val < 0:
+            return Sub(b, Const(-a.val))
+        if isinstance(b, Mul) and isinstance(b.a, Const) and b.a.val < 0:
+            inner = b.b if b.a.val == -1 else Mul(Const(-b.a.val), b.b)
+            return Sub(a, inner)
+        if isinstance(a, Mul) and isinstance(a.a, Const) and a.a.val < 0:
+            inner = a.b if a.a.val == -1 else Mul(Const(-a.a.val), a.b)
+            return Sub(b, inner)
+        if isinstance(a, Neg):
+            return Sub(b, a.a)
+        if isinstance(b, Neg):
+            return Sub(a, b.a)
+        return Add(a, b)
+    if isinstance(e, Sub):
+        a, b = _once(e.a), _once(e.b)
+        if isinstance(a, Const) and isinstance(b, Const):
+            return Const(a.val - b.val)
+        if isinstance(b, Const) and b.val == 0:
+            return a
+        if isinstance(b, Const) and b.val < 0:
+            return Add(a, Const(-b.val))
+        if isinstance(a, Const) and a.val == 0:
+            return Neg(b) if not isinstance(b, Const) else Const(-b.val)
+        return Sub(a, b)
+    if isinstance(e, Mul):
+        a, b = _once(e.a), _once(e.b)
+        if isinstance(a, Const) and isinstance(b, Const):
+            return Const(a.val * b.val)
+        for x, y in ((a, b), (b, a)):
+            if isinstance(x, Const):
+                if x.val == 1:
+                    return y
+                if x.val == 0:
+                    return Const(0)
+        # (1 << x) * y  ->  y << x
+        for x, y in ((a, b), (b, a)):
+            if isinstance(x, Shl) and isinstance(x.a, Const) and x.a.val == 1:
+                return Shl(y, x.b)
+        # canonical: constant on the left
+        if isinstance(b, Const):
+            a, b = b, a
+        return Mul(a, b)
+    if isinstance(e, Neg):
+        a = _once(e.a)
+        if isinstance(a, Const):
+            return Const(-a.val)
+        if isinstance(a, Neg):
+            return a.a
+        return Neg(a)
+    if isinstance(e, Pow):
+        a = _once(e.a)
+        if e.k == 1:
+            return a
+        return Pow(a, e.k)
+    if isinstance(e, Shl):
+        return Shl(_once(e.a), _once(e.b))
+    if isinstance(e, Cmp):
+        return Cmp(e.op, _once(e.a), _once(e.b))
+    if isinstance(e, Eq):
+        return Eq(_once(e.a), _once(e.b))
+    if isinstance(e, Ne):
+        return Ne(_once(e.a), _once(e.b))
+    if isinstance(e, Ite):
+        c, t, f = _once(e.c), _once(e.t), _once(e.f)
+        if isinstance(c, Const):
+            return t if c.val else f
+        if t == f:
+            return t
+        return Ite(c, t, f)
+    raise TypeError(e)
+
+
+def simplify(e: Expr, rounds: int = 8) -> Expr:
+    best = e
+    for _ in range(rounds):
+        nxt = _once(best)
+        if nxt == best:
+            break
+        if cost(nxt) <= cost(best):
+            best = nxt
+        else:
+            break
+    return best

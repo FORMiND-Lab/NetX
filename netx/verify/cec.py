@@ -43,10 +43,24 @@ def _corner_values(width: int) -> list[int]:
     return [v & m for v in vs]
 
 
+def signed_env(p: dict[str, int], widths: dict[str, int],
+               signed_inputs: set[str]) -> dict[str, int]:
+    """Reinterpret raw (unsigned) word values as signed where marked."""
+    env = dict(p)
+    for nm in signed_inputs:
+        w = widths.get(nm, 1)
+        if w > 1 and (env[nm] >> (w - 1)) & 1:
+            env[nm] -= 1 << w
+    return env
+
+
 def sim_refute(nl: Netlist, po: Word, expr: Expr, signed_out: bool,
                rng: random.Random, n_random: int = 2048,
+               signed_inputs: set[str] | None = None,
                extra: list[dict[str, int]] | None = None) -> dict[str, int] | None:
-    """Random+corner word-level simulation; returns a cex input dict or None."""
+    """Random+corner word-level simulation; returns a cex input dict (raw
+    unsigned values) or None."""
+    signed_inputs = signed_inputs or set()
     names = [w.name for w in nl.in_words]
     widths = {w.name: w.width for w in nl.in_words}
     pats: list[dict[str, int]] = list(extra or [])
@@ -60,7 +74,7 @@ def sim_refute(nl: Netlist, po: Word, expr: Expr, signed_out: bool,
     mask = (1 << po.width) - 1
     for i, p in enumerate(pats):
         want = out[i]
-        got = evaluate(expr, p) & mask
+        got = evaluate(expr, signed_env(p, widths, signed_inputs)) & mask
         if got != want:
             return p
     return None
@@ -156,7 +170,8 @@ def check_expr(nl: Netlist, po: Word, expr: Expr, signed_out: bool = False,
                abc_timeout: float = 60.0,
                workdir: str | None = None) -> CecResult:
     rng = rng or random.Random(12345)
-    cex = sim_refute(nl, po, expr, signed_out, rng, n_random=sim_patterns)
+    cex = sim_refute(nl, po, expr, signed_out, rng, n_random=sim_patterns,
+                     signed_inputs=signed_inputs)
     if cex is not None:
         return CecResult("cex", cex, "simulation")
     tmp = workdir or tempfile.mkdtemp(prefix="netxcec_")
@@ -180,6 +195,7 @@ def check_expr(nl: Netlist, po: Word, expr: Expr, signed_out: bool = False,
         cex = _parse_cex(out, nl.in_words)
         if cex is None:
             # cex parse failed; hunt harder in simulation space
-            cex = sim_refute(nl, po, expr, signed_out, rng, n_random=1 << 15)
+            cex = sim_refute(nl, po, expr, signed_out, rng, n_random=1 << 15,
+                             signed_inputs=signed_inputs)
         return CecResult("cex", cex, "abc")
     return CecResult(status, None, out[-200:] if status == "error" else "abc")
