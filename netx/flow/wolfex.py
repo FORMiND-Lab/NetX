@@ -193,7 +193,9 @@ class WolfexFlow:
 
         if po.width > 1:
             n = 1 + len(sup) + len(sup) * (len(sup) + 1) // 2 + 8
-            pats = [{nm: self.rng.getrandbits(self.widths[nm])
+            # small-magnitude samples keep truncated outputs wrap-free, so the
+            # linear system is exact over Z (mirrors the paper's LCF sampling)
+            pats = [{nm: self.rng.getrandbits(min(self.widths[nm], 6))
                      for nm in self.widths} for _ in range(2 * n)]
             outs = batch(pats)
             samples = [({nm: (p[nm] - (1 << self.widths[nm])

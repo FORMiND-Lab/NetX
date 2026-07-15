@@ -189,6 +189,17 @@ def poly_extract(P: Poly, words: list[WordVars], depth: int = 0,
                     break
                 f.append(pv.const_val())
             if len(f) == n:
+                # bit-select: f(v) == (v >> j) & 1 (or complement), cost 1
+                from ..expr.ast import Mod2k, Shr
+                for j in range(len(w.bits)):
+                    sel = [(v >> j) & 1 for v in range(n)]
+                    if f == sel:
+                        return Mod2k(Shr(Var(w.name), j), 1) if j else \
+                            Mod2k(Var(w.name), 1)
+                    if f == [1 - s for s in sel]:
+                        inner = Mod2k(Shr(Var(w.name), j), 1) if j else \
+                            Mod2k(Var(w.name), 1)
+                        return _add(Const(1), _mul(Const(-1), inner))
                 lo = min(f)
                 span = max(f) - lo
                 k0 = 1

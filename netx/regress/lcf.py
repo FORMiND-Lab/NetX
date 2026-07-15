@@ -89,17 +89,56 @@ def _linear_combine(coeffs: list[int], terms: list[tuple[Expr, tuple]]) -> Expr:
     return e
 
 
+_P = (1 << 61) - 1  # Mersenne prime for the fast modular solve
+
+
+def _solve_modp(A: list[list[int]], b: list[int]) -> list[int] | None:
+    """Gaussian elimination mod _P; returns centered integer solution."""
+    m, n = len(A), len(A[0])
+    M = [[v % _P for v in row] + [t % _P] for row, t in zip(A, b)]
+    row = 0
+    piv = []
+    for col in range(n):
+        p = next((r for r in range(row, m) if M[r][col]), None)
+        if p is None:
+            continue
+        M[row], M[p] = M[p], M[row]
+        inv = pow(M[row][col], _P - 2, _P)
+        M[row] = [(v * inv) % _P for v in M[row]]
+        for r in range(m):
+            if r != row and M[r][col]:
+                f = M[r][col]
+                M[r] = [(a - f * bb) % _P for a, bb in zip(M[r], M[row])]
+        piv.append(col)
+        row += 1
+        if row == m:
+            break
+    for r in range(row, m):
+        if M[r][n]:
+            return None
+    x = [0] * n
+    for r, c in enumerate(piv):
+        v = M[r][n]
+        x[c] = v - _P if v > _P // 2 else v
+    return x
+
+
 def fit_family(samples: list[tuple[dict[str, int], int]], names: list[str],
                degree: int, mod: int | None) -> Expr | None:
     terms = _mono_exprs(names, degree)
     A = [[_mono_val(m, env) for _e, m in terms] for env, _ in samples]
     b = [t for _, t in samples]
-    x = _solve_exact(A, b)
-    if x is None:
-        return None
-    if any(v.denominator != 1 for v in x):
-        return None
-    coeffs = [int(v) for v in x]
+    if len(terms) > 60:
+        coeffs = _solve_modp(A, b)
+        if coeffs is None:
+            return None
+    else:
+        x = _solve_exact(A, b)
+        if x is None:
+            return None
+        if any(v.denominator != 1 for v in x):
+            return None
+        coeffs = [int(v) for v in x]
     e = _linear_combine(coeffs, terms)
     for env, t in samples:
         v = evaluate(e, env)
