@@ -1,0 +1,100 @@
+"""Bit-parallel netlist simulation.
+
+Patterns are packed 64 per numpy uint64 lane. `simulate` evaluates all nets;
+word helpers convert between integer word values and packed bit patterns.
+"""
+
+from __future__ import annotations
+
+import numpy as np
+
+from .netlist import Netlist, Word
+
+_ALL1 = np.uint64(0xFFFFFFFFFFFFFFFF)
+
+
+def simulate(nl: Netlist, pi_vals: dict[int, np.ndarray], n_lanes: int) -> dict[int, np.ndarray]:
+    """pi_vals maps PI net -> uint64 array of shape (n_lanes,)."""
+    vals: dict[int, np.ndarray] = dict(pi_vals)
+    zero = np.zeros(n_lanes, dtype=np.uint64)
+    if nl.const0 is not None:
+        vals[nl.const0] = zero
+    if nl.const1 is not None:
+        vals[nl.const1] = zero ^ _ALL1
+    for g in nl.topo_gates():
+        ins = [vals[i] for i in g.ins]
+        k = g.kind
+        if k == "not":
+            v = ins[0] ^ _ALL1
+        elif k == "buf":
+            v = ins[0].copy()
+        elif k in ("and", "nand"):
+            v = ins[0]
+            for x in ins[1:]:
+                v = v & x
+            if k == "nand":
+                v = v ^ _ALL1
+        elif k in ("or", "nor"):
+            v = ins[0]
+            for x in ins[1:]:
+                v = v | x
+            if k == "nor":
+                v = v ^ _ALL1
+        elif k in ("xor", "xnor"):
+            v = ins[0]
+            for x in ins[1:]:
+                v = v ^ x
+            if k == "xnor":
+                v = v ^ _ALL1
+        else:
+            raise ValueError(k)
+        vals[g.out] = v
+    return vals
+
+
+def pack_word_values(word: Word, values: list[int], n_lanes: int) -> dict[int, np.ndarray]:
+    """Pack per-pattern integer values of `word` into bit lanes.
+
+    values has up to n_lanes*64 entries; pattern p goes to lane p//64 bit p%64.
+    """
+    out = {b: np.zeros(n_lanes, dtype=np.uint64) for b in word.bits}
+    for p, v in enumerate(values):
+        lane, bit = divmod(p, 64)
+        mask = np.uint64(1 << bit)
+        for i, b in enumerate(word.bits):
+            if (v >> i) & 1:
+                out[b][lane] |= mask
+    return out
+
+
+def unpack_word_values(word: Word, vals: dict[int, np.ndarray], n_patterns: int) -> list[int]:
+    out = []
+    for p in range(n_patterns):
+        lane, bit = divmod(p, 64)
+        v = 0
+        for i, b in enumerate(word.bits):
+            v |= ((int(vals[b][lane]) >> bit) & 1) << i
+        out.append(v)
+    return out
+
+
+def sim_words(nl: Netlist, in_values: dict[str, list[int]]) -> dict[str, list[int]]:
+    """Simulate with per-word integer inputs; returns per-word integer outputs.
+
+    All input words must be given with equal-length value lists.
+    """
+    n_pat = len(next(iter(in_values.values())))
+    n_lanes = (n_pat + 63) // 64
+    pi_vals: dict[int, np.ndarray] = {}
+    for w in nl.in_words:
+        pi_vals.update(pack_word_values(w, in_values[w.name], n_lanes))
+    vals = simulate(nl, pi_vals, n_lanes)
+    return {w.name: unpack_word_values(w, vals, n_pat) for w in nl.out_words}
+
+
+def to_signed(v: int, width: int) -> int:
+    return v - (1 << width) if v >> (width - 1) else v
+
+
+def to_unsigned(v: int, width: int) -> int:
+    return v & ((1 << width) - 1)

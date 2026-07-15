@@ -1,0 +1,146 @@
+"""Gate-level netlist DAG with word (bus) annotations.
+
+Nets are integer ids. Gate types: NOT, BUF, AND, NAND, OR, NOR, XOR, XNOR
+(n-ary where meaningful), plus CONST0/CONST1 pseudo-sources.
+"""
+
+from __future__ import annotations
+
+from dataclasses import dataclass, field
+
+
+GATE_TYPES = {"not", "buf", "and", "nand", "or", "nor", "xor", "xnor"}
+
+
+@dataclass
+class Gate:
+    kind: str          # one of GATE_TYPES
+    out: int           # net id
+    ins: tuple[int, ...]
+
+
+@dataclass
+class Word:
+    """A named multi-bit port. bits[i] is the net id of bit i (LSB first)."""
+
+    name: str
+    bits: list[int]
+    is_input: bool
+
+    @property
+    def width(self) -> int:
+        return len(self.bits)
+
+
+@dataclass
+class Netlist:
+    name: str = "top"
+    n_nets: int = 0
+    net_names: dict[int, str] = field(default_factory=dict)
+    gates: list[Gate] = field(default_factory=list)
+    pis: list[int] = field(default_factory=list)     # primary input nets, flat
+    pos: list[int] = field(default_factory=list)     # primary output nets, flat
+    in_words: list[Word] = field(default_factory=list)
+    out_words: list[Word] = field(default_factory=list)
+    const0: int | None = None
+    const1: int | None = None
+
+    # ---- construction helpers -------------------------------------------
+    def new_net(self, name: str | None = None) -> int:
+        nid = self.n_nets
+        self.n_nets += 1
+        if name is not None:
+            self.net_names[nid] = name
+        return nid
+
+    def add_gate(self, kind: str, out: int, ins: tuple[int, ...]) -> None:
+        assert kind in GATE_TYPES, kind
+        self.gates.append(Gate(kind, out, ins))
+
+    def get_const(self, val: int) -> int:
+        """Net that is constant 0/1 (modeled as x AND NOT x style is avoided:
+        we keep dedicated nets and the simulator/rewriter special-cases them)."""
+        if val:
+            if self.const1 is None:
+                self.const1 = self.new_net("$const1")
+            return self.const1
+        if self.const0 is None:
+            self.const0 = self.new_net("$const0")
+        return self.const0
+
+    # ---- topology --------------------------------------------------------
+    def driver_map(self) -> dict[int, Gate]:
+        return {g.out: g for g in self.gates}
+
+    def topo_gates(self) -> list[Gate]:
+        """Gates in topological order (inputs before users)."""
+        driver = self.driver_map()
+        order: list[Gate] = []
+        state: dict[int, int] = {}  # 0 unvisited, 1 on stack, 2 done
+        for root in self.pos:
+            if root not in driver:
+                continue
+            stack = [root]
+            while stack:
+                net = stack[-1]
+                st = state.get(net, 0)
+                if st == 2 or net not in driver:
+                    stack.pop()
+                    if st == 1:
+                        state[net] = 2
+                        order.append(driver[net])
+                    continue
+                if st == 0:
+                    state[net] = 1
+                    g = driver[net]
+                    for i in g.ins:
+                        if state.get(i, 0) == 0 and i in driver:
+                            stack.append(i)
+                else:  # st == 1, children done
+                    stack.pop()
+                    state[net] = 2
+                    order.append(driver[net])
+        return order
+
+    def fanin_cone(self, roots: list[int]) -> tuple[set[int], list[Gate]]:
+        """Nets and gates in the transitive fanin of `roots` (gates topo-ordered)."""
+        driver = self.driver_map()
+        seen: set[int] = set()
+        order: list[Gate] = []
+        state: dict[int, int] = {}
+        for root in roots:
+            stack = [root]
+            while stack:
+                net = stack[-1]
+                seen.add(net)
+                st = state.get(net, 0)
+                if st == 2 or net not in driver:
+                    stack.pop()
+                    state[net] = 2
+                    continue
+                if st == 0:
+                    state[net] = 1
+                    for i in driver[net].ins:
+                        if state.get(i, 0) != 2:
+                            stack.append(i)
+                else:
+                    stack.pop()
+                    state[net] = 2
+                    order.append(driver[net])
+        return seen, order
+
+    def support_pis(self, roots: list[int]) -> set[int]:
+        nets, _ = self.fanin_cone(roots)
+        return nets & set(self.pis)
+
+    def word_of_net(self) -> dict[int, Word]:
+        m: dict[int, Word] = {}
+        for w in self.in_words + self.out_words:
+            for b in w.bits:
+                m[b] = w
+        return m
+
+    def stats(self) -> str:
+        return (f"{self.name}: {len(self.gates)} gates, "
+                f"{len(self.pis)} PI bits / {len(self.in_words)} words, "
+                f"{len(self.pos)} PO bits / {len(self.out_words)} words")

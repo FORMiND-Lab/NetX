@@ -1,0 +1,185 @@
+"""Combinational equivalence checking of a candidate word expression against
+one PO word of a gate-level netlist.
+
+Pipeline (WolFEx-style bounded CEC):
+  1. word-level random + corner simulation  -> fast counterexamples
+  2. yosys+abc `cec` on two AIGs            -> proof / cex (bounded by timeout)
+If abc times out without a counterexample, the result is reported as
+`presumed` equivalent (the contest/WolFEx policy).
+"""
+
+from __future__ import annotations
+
+import os
+import random
+import re
+import subprocess
+import tempfile
+from dataclasses import dataclass, field
+
+from ..circuit.netlist import Netlist, Word
+from ..circuit.sim import sim_words
+from ..expr.ast import Expr, evaluate, expr_to_verilog, variables
+
+YOSYS = os.environ.get("NETX_YOSYS", "yosys")
+ABC = os.environ.get("NETX_ABC", "yosys-abc")
+
+
+@dataclass
+class CecResult:
+    status: str                      # 'equiv' | 'cex' | 'presumed' | 'error'
+    cex: dict[str, int] | None = None
+    detail: str = ""
+
+    @property
+    def ok(self) -> bool:
+        return self.status in ("equiv", "presumed")
+
+
+def _corner_values(width: int) -> list[int]:
+    m = (1 << width) - 1
+    vs = {0, 1, 2, m, m - 1, 1 << (width - 1), (1 << (width - 1)) - 1,
+          (1 << (width - 1)) + 1 if width > 1 else 1}
+    return [v & m for v in vs]
+
+
+def sim_refute(nl: Netlist, po: Word, expr: Expr, signed_out: bool,
+               rng: random.Random, n_random: int = 2048,
+               extra: list[dict[str, int]] | None = None) -> dict[str, int] | None:
+    """Random+corner word-level simulation; returns a cex input dict or None."""
+    names = [w.name for w in nl.in_words]
+    widths = {w.name: w.width for w in nl.in_words}
+    pats: list[dict[str, int]] = list(extra or [])
+    corner_pool = {nm: _corner_values(widths[nm]) for nm in names}
+    for _ in range(64):
+        pats.append({nm: rng.choice(corner_pool[nm]) for nm in names})
+    for _ in range(n_random):
+        pats.append({nm: rng.getrandbits(widths[nm]) for nm in names})
+    in_vals = {nm: [p[nm] for p in pats] for nm in names}
+    out = sim_words(nl, in_vals)[po.name]
+    mask = (1 << po.width) - 1
+    for i, p in enumerate(pats):
+        want = out[i]
+        got = evaluate(expr, p) & mask
+        if got != want:
+            return p
+    return None
+
+
+def netlist_to_verilog(nl: Netlist, po_words: list[Word], module: str = "orig") -> str:
+    """Emit the cone of `po_words` as structural Verilog."""
+    roots = [b for w in po_words for b in w.bits]
+    nets, cone = nl.fanin_cone(roots)
+
+    def ref(net: int) -> str:
+        return f"n{net}"
+
+    lines = [f"module {module}("]
+    ports = [w.name for w in nl.in_words] + [w.name for w in po_words]
+    lines.append("  " + ", ".join(ports) + ");")
+    for w in nl.in_words:
+        rng_s = f"[{w.width - 1}:0] " if w.width > 1 else ""
+        lines.append(f"  input {rng_s}{w.name};")
+    for w in po_words:
+        rng_s = f"[{w.width - 1}:0] " if w.width > 1 else ""
+        lines.append(f"  output {rng_s}{w.name};")
+    if nl.const0 in nets and nl.const0 is not None:
+        lines.append(f"  wire {ref(nl.const0)} = 1'b0;")
+    if nl.const1 in nets and nl.const1 is not None:
+        lines.append(f"  wire {ref(nl.const1)} = 1'b1;")
+    for w in nl.in_words:
+        for i, b in enumerate(w.bits):
+            if b in nets:
+                sel = f"[{i}]" if w.width > 1 else ""
+                lines.append(f"  wire {ref(b)} = {w.name}{sel};")
+    for g in cone:
+        lines.append(f"  wire {ref(g.out)};")
+    for g in cone:
+        ins = ", ".join(ref(i) for i in g.ins)
+        lines.append(f"  {g.kind} g{g.out}({ref(g.out)}, {ins});")
+    driven = {g.out for g in cone}
+    for w in po_words:
+        for i, b in enumerate(w.bits):
+            sel = f"[{i}]" if w.width > 1 else ""
+            src = ref(b) if (b in driven or b in nets) else "1'b0"
+            lines.append(f"  assign {w.name}{sel} = {src};")
+    lines.append("endmodule")
+    return "\n".join(lines)
+
+
+def _to_aig(vpath: str, apath: str, module: str, timeout: float) -> None:
+    cmd = [YOSYS, "-q", "-p",
+           f"read_verilog {vpath}; hierarchy -top {module}; proc; flatten; "
+           f"opt_expr; opt_clean; techmap; opt; aigmap; "
+           f"write_aiger -symbols {apath}"]
+    subprocess.run(cmd, check=True, capture_output=True, timeout=timeout)
+
+
+def _abc_cec(a1: str, a2: str, timeout: float) -> tuple[str, str]:
+    """Returns (status in equiv|cex|presumed|error, abc stdout)."""
+    cmd = [ABC, "-c", f"cec {a1} {a2}"]
+    try:
+        r = subprocess.run(cmd, capture_output=True, text=True, timeout=timeout)
+    except subprocess.TimeoutExpired:
+        return "presumed", "abc timeout"
+    out = r.stdout + r.stderr
+    if "Networks are equivalent" in out:
+        return "equiv", out
+    if "Networks are NOT EQUIVALENT" in out:
+        return "cex", out
+    return "error", out
+
+
+_CEX_BIT = re.compile(r"([A-Za-z_$][\w$.]*(?:\[\d+\])?)\s*=\s*([01])")
+
+
+def _parse_cex(text: str, in_words: list[Word]) -> dict[str, int] | None:
+    m = re.search(r"Input pattern:([^\n]*)", text)
+    if not m:
+        return None
+    vals: dict[str, dict[int, int]] = {w.name: {} for w in in_words}
+    for name, bit in _CEX_BIT.findall(m.group(1)):
+        m = re.match(r"^(.*)\[(\d+)\]$", name)
+        base, idx = (m.group(1), int(m.group(2))) if m else (name, 0)
+        if base in vals:
+            vals[base][idx] = int(bit)
+    if not any(vals.values()):
+        return None
+    return {w.name: sum(b << i for i, b in vals[w.name].items())
+            for w in in_words}
+
+
+def check_expr(nl: Netlist, po: Word, expr: Expr, signed_out: bool = False,
+               signed_inputs: set[str] | None = None,
+               rng: random.Random | None = None,
+               sim_patterns: int = 2048,
+               abc_timeout: float = 60.0,
+               workdir: str | None = None) -> CecResult:
+    rng = rng or random.Random(12345)
+    cex = sim_refute(nl, po, expr, signed_out, rng, n_random=sim_patterns)
+    if cex is not None:
+        return CecResult("cex", cex, "simulation")
+    tmp = workdir or tempfile.mkdtemp(prefix="netxcec_")
+    v1 = os.path.join(tmp, "orig.v")
+    v2 = os.path.join(tmp, "cand.v")
+    a1 = os.path.join(tmp, "orig.aig")
+    a2 = os.path.join(tmp, "cand.aig")
+    with open(v1, "w") as f:
+        f.write(netlist_to_verilog(nl, [po], "top"))
+    with open(v2, "w") as f:
+        f.write(expr_to_verilog("top", nl.in_words,
+                                {po.name: (expr, po.width, signed_out)},
+                                signed_inputs))
+    try:
+        _to_aig(v1, a1, "top", abc_timeout)
+        _to_aig(v2, a2, "top", abc_timeout)
+    except subprocess.SubprocessError as e:
+        return CecResult("error", None, f"yosys: {e}")
+    status, out = _abc_cec(a1, a2, abc_timeout)
+    if status == "cex":
+        cex = _parse_cex(out, nl.in_words)
+        if cex is None:
+            # cex parse failed; hunt harder in simulation space
+            cex = sim_refute(nl, po, expr, signed_out, rng, n_random=1 << 15)
+        return CecResult("cex", cex, "abc")
+    return CecResult(status, None, out[-200:] if status == "error" else "abc")

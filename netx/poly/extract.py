@@ -1,0 +1,154 @@
+"""Word-level subexpression extraction from a PI polynomial (WolFEx Alg. 1).
+
+Given multilinear P over PI bit variables and the PI word table, recursively
+find P = PQ * PD + PR where PD is the polynomial of a single-word
+subexpression X^k, k^X, or (X==k), and PQ, PR are free of X's bits.
+"""
+
+from __future__ import annotations
+
+from dataclasses import dataclass
+
+from ..expr.ast import (Add, Const, Eq, Expr, Mul, Pow, Shl, Var)
+from .poly import EMPTY, Poly
+
+
+@dataclass
+class WordVars:
+    name: str
+    bits: list[int]          # poly var ids, LSB first
+    signed: bool = False     # interpretation used when matching X^k
+
+
+class ExtractFail(Exception):
+    pass
+
+
+def _mul(a: Expr, b: Expr) -> Expr:
+    if isinstance(a, Const) and a.val == 1:
+        return b
+    if isinstance(b, Const) and b.val == 1:
+        return a
+    return Mul(a, b)
+
+
+def _add(a: Expr, b: Expr) -> Expr:
+    if isinstance(a, Const) and a.val == 0:
+        return b
+    if isinstance(b, Const) and b.val == 0:
+        return a
+    return Add(a, b)
+
+
+def _word_pow_poly(w: WordVars, k: int, signed: bool, mod_bits) -> Poly:
+    return Poly.word(w.bits, signed=signed, mod_bits=mod_bits).pow(k)
+
+
+def _exp2_poly(w: WordVars, mod_bits) -> Poly | None:
+    """Polynomial of 2**X = prod_i (1 + (2^(2^i) - 1) x_i); None if too wide."""
+    if len(w.bits) > 16:
+        return None
+    p = Poly.const(1, mod_bits)
+    for i, b in enumerate(w.bits):
+        f = Poly.const(1, mod_bits)
+        f.add_inplace(Poly.var(b, mod_bits), (1 << (1 << i)) - 1)
+        p = p * f
+        if len(p) > 200_000:
+            return None
+    return p
+
+
+def _try_divisor(P: Poly, w: WordVars, PD: Poly, lead_coeff: int,
+                 xbits: set[int]) -> tuple[Poly, Poly] | None:
+    """Try P = PQ*PD + PR with PQ, PR free of w's bits.
+
+    lead_coeff is the coefficient of the pure {x0} monomial in PD, so
+    PQ = (P/x0 restricted to X-free monomials) / lead_coeff.
+    """
+    x0 = w.bits[0]
+    PQ = P.quotient(x0).remainder_wrt(xbits - {x0})
+    if not PQ.t:
+        return None
+    if lead_coeff != 1:
+        if any(c % lead_coeff for c in PQ.t.values()):
+            return None
+        PQ = Poly({k: c // lead_coeff for k, c in PQ.t.items()}, P.mod_bits)
+    PR = P - PQ * PD
+    if PR.variables() & xbits:
+        return None
+    return PQ, PR
+
+
+def poly_extract(P: Poly, words: list[WordVars], depth: int = 0,
+                 exp_base: int = 2, max_depth: int = 40) -> Expr:
+    """Algorithm 1 (POLY-EXTRACT). Raises ExtractFail when stuck."""
+    if P.is_const():
+        return Const(P.const_val())
+    if depth > max_depth:
+        raise ExtractFail("depth")
+    pvars = P.variables()
+    mod_bits = P.mod_bits
+
+    for w in words:
+        xbits = set(w.bits)
+        if w.bits[0] not in pvars:
+            # Alg.1 keys on the LSB; if only upper bits appear we skip (they
+            # can still be handled by the caller's bit-level fallback).
+            continue
+        # --- X^k, largest k first (Sec. IV-B) --------------------------------
+        kmax = max((len(k & xbits) for k in P.t), default=0)
+        for k in range(kmax, 0, -1):
+            for signed in ((False,) if len(w.bits) == 1 else (False, True)):
+                PD = _word_pow_poly(w, k, signed, mod_bits)
+                got = _try_divisor(P, w, PD, 1, xbits)
+                if got is None:
+                    continue
+                PQ, PR = got
+                EQ = poly_extract(PQ, words, depth + 1, exp_base, max_depth)
+                ER = poly_extract(PR, words, depth + 1, exp_base, max_depth)
+                base: Expr = Var(w.name)
+                ED: Expr = base if k == 1 else Pow(base, k)
+                if signed:
+                    w.signed = True
+                return _add(_mul(EQ, ED), ER)
+        # --- k^X (k=2: shift) -------------------------------------------------
+        PD = _exp2_poly(w, mod_bits)
+        if PD is not None:
+            got = _try_divisor(P, w, PD, (1 << 1) - 1, xbits)
+            if got is not None:
+                PQ, PR = got
+                EQ = poly_extract(PQ, words, depth + 1, exp_base, max_depth)
+                ER = poly_extract(PR, words, depth + 1, exp_base, max_depth)
+                # EQ * 2**X == EQ << X
+                return _add(Shl(EQ, Var(w.name)), ER)
+        # --- (X == k) ----------------------------------------------------------
+        if len(w.bits) <= 10:
+            n = 1 << len(w.bits)
+            evals = [P.assign({b: (j >> i) & 1 for i, b in enumerate(w.bits)})
+                     for j in range(n)]
+            base_p = None
+            special = None
+            for j in range(n):
+                # try j as the special value: all others must agree
+                others = [evals[i] for i in range(n) if i != j]
+                if all(o == others[0] for o in others) and evals[j] != others[0]:
+                    special, base_p = j, others[0]
+                    break
+            if special is not None and base_p is not None:
+                PQ = evals[special] - base_p
+                EQ = poly_extract(PQ, words, depth + 1, exp_base, max_depth)
+                ER = poly_extract(base_p, words, depth + 1, exp_base, max_depth)
+                return _add(_mul(EQ, Eq(Var(w.name), Const(special))), ER)
+    # --- bit-level fallback: 1-bit words can appear as plain variables -------
+    bit_words = {w.bits[0]: w.name for w in words if len(w.bits) == 1}
+    if pvars <= set(bit_words):
+        e: Expr = Const(P.const_val())
+        for mono, c in P.t.items():
+            if mono == EMPTY:
+                continue
+            m: Expr = Const(c)
+            for v in sorted(mono):
+                m = _mul(m, Var(bit_words[v]))
+            e = _add(e, m)
+        return e
+    raise ExtractFail(f"no divisor found ({len(P)} terms)")
