@@ -70,6 +70,12 @@ class Shl(Expr):
 
 
 @dataclass(frozen=True)
+class Shr(Expr):
+    a: Expr
+    k: int   # a >> k (constant shift, floor semantics on non-negative values)
+
+
+@dataclass(frozen=True)
 class Cmp(Expr):
     op: str  # '<', '<=', '>', '>='
     a: Expr
@@ -120,6 +126,8 @@ def evaluate(e: Expr, env: dict[str, int]) -> int:
         return evaluate(e.a, env) ** e.k
     if isinstance(e, Shl):
         return evaluate(e.a, env) << evaluate(e.b, env)
+    if isinstance(e, Shr):
+        return evaluate(e.a, env) >> e.k
     if isinstance(e, Cmp):
         a, b = evaluate(e.a, env), evaluate(e.b, env)
         return int({"<": a < b, "<=": a <= b, ">": a > b, ">=": a >= b}[e.op])
@@ -142,6 +150,8 @@ def cost(e: Expr) -> int:
         return 0 if isinstance(e.a, Const) else 1 + cost(e.a)
     if isinstance(e, (Add, Sub, Mul, Shl)):
         return 1 + cost(e.a) + cost(e.b)
+    if isinstance(e, Shr):
+        return 1 + cost(e.a)
     if isinstance(e, Pow):
         # x**k has no Verilog operator; emitted as repeated *
         return (e.k - 1) + cost(e.a)
@@ -184,6 +194,8 @@ def _fmt(e: Expr) -> str:
         return "(" + " * ".join([_fmt(e.a)] * e.k) + ")"
     if isinstance(e, Shl):
         return f"({_fmt(e.a)} << {_fmt(e.b)})"
+    if isinstance(e, Shr):
+        return f"({_fmt(e.a)} >> {e.k})"
     if isinstance(e, Cmp):
         return f"({_fmt(e.a)} {e.op} {_fmt(e.b)})"
     if isinstance(e, Eq):
@@ -243,6 +255,10 @@ def expr_to_verilog(module: str, in_words, out_exprs: dict[str, tuple[Expr, int,
             return "(" + " * ".join([fmt(e.a)] * e.k) + ")"
         if isinstance(e, Shl):
             return f"({fmt(e.a)} << {fmt(e.b)})"
+        if isinstance(e, Shr):
+            # >>> on a signed vector: arithmetic shift = floor, matching
+            # Python's >> semantics on negatives
+            return f"({fmt(e.a)} >>> {e.k})"
         if isinstance(e, Cmp):
             # both sides are W-bit signed → Verilog compares signed. 1-bit
             # result is zero-extended back to W bits by the $signed cast.

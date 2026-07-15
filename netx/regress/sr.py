@@ -20,8 +20,8 @@ import random
 import time
 from dataclasses import dataclass
 
-from ..expr.ast import (Add, Cmp, Const, Eq, Expr, Ite, Mul, Sub, Var, cost,
-                        evaluate)
+from ..expr.ast import (Add, Cmp, Const, Eq, Expr, Ite, Mul, Shr, Sub, Var,
+                        cost, evaluate)
 
 
 @dataclass
@@ -82,6 +82,32 @@ def _fit_affine(prob: SRProblem, base: Expr) -> Expr | None:
     return got
 
 
+def _fit_shift(prob: SRProblem, base: Expr, max_k: int = 48) -> Expr | None:
+    """Try target = base >> k (constant right shift)."""
+    xs = [evaluate(base, env) for env, _ in prob.samples]
+    ts = [t for _, t in prob.samples]
+    if any(x < 0 for x in xs):
+        return None
+    for k in range(1, max_k + 1):
+        ok = True
+        nonzero = False
+        for x, t in zip(xs, ts):
+            v = x >> k
+            if prob.mod is not None:
+                if (v - t) % prob.mod:
+                    ok = False
+                    break
+            elif v != t:
+                ok = False
+                break
+            nonzero = nonzero or v
+        if ok and nonzero:
+            return Shr(base, k)
+        if all((x >> k) == 0 for x in xs):
+            break
+    return None
+
+
 def _skeletons(vars_: list[str], level: int):
     """Yield expression skeletons of increasing structural size."""
     V = [Var(n) for n in vars_]
@@ -98,8 +124,11 @@ def _skeletons(vars_: list[str], level: int):
     if level == 2:
         for a, b, c in itertools.combinations_with_replacement(V, 3):
             yield Add(Add(a, b), c)
-            yield Add(Mul(a, b), c)
             yield Mul(Mul(a, b), c)
+            # all pairings of {a,b,c} into Mul(x,y)+z
+            yield Add(Mul(a, b), c)
+            yield Add(Mul(a, c), b)
+            yield Add(Mul(b, c), a)
         for (a, b) in itertools.permutations(V, 2):
             for c in V:
                 yield Sub(Mul(a, b), c)
@@ -178,14 +207,18 @@ def _search_predicate(prob: SRProblem, deadline: float) -> Expr | None:
 
 
 def symbolic_regression(prob: SRProblem, one_bit_vars: list[str] | None = None,
-                        timeout: float = 30.0) -> Expr | None:
+                        timeout: float = 30.0,
+                        small_vars: list[tuple[str, int]] | None = None
+                        ) -> Expr | None:
     """Loss-0 expression search (the 'PySR' role). Returns None on failure.
 
     Order: cheap arithmetic levels -> nested mux splits on 1-bit variables
-    (control enumeration, Sec. V-D) -> predicates -> deep arithmetic.
+    (control enumeration, Sec. V-D) -> value splits on 2-3 bit select words
+    -> predicates -> deep arithmetic.
     """
     deadline = time.time() + timeout
     one_bit_vars = one_bit_vars or []
+    small_vars = small_vars or []
 
     def quick(p: SRProblem, dl: float) -> Expr | None:
         ts = {t for _, t in p.samples}
@@ -200,9 +233,13 @@ def symbolic_regression(prob: SRProblem, one_bit_vars: list[str] | None = None,
                 got = _fit_affine(p, skel)
                 if got is not None:
                     return got
+                got = _fit_shift(p, skel)
+                if got is not None:
+                    return got
         return None
 
-    def full(p: SRProblem, obv: list[str], dl: float) -> Expr | None:
+    def full(p: SRProblem, obv: list[str], sv: list[tuple[str, int]],
+             dl: float) -> Expr | None:
         e = quick(p, dl)
         if e is not None:
             return e
@@ -216,13 +253,43 @@ def symbolic_regression(prob: SRProblem, one_bit_vars: list[str] | None = None,
                 continue
             rest = [v for v in p.var_names if v != c]
             obv_rest = [v for v in obv if v != c]
-            e1 = full(SRProblem(rest, s1, p.mod), obv_rest, dl)
+            e1 = full(SRProblem(rest, s1, p.mod, p.mod_hints), obv_rest, sv, dl)
             if e1 is None:
                 continue
-            e0 = full(SRProblem(rest, s0, p.mod), obv_rest, dl)
+            e0 = full(SRProblem(rest, s0, p.mod, p.mod_hints), obv_rest, sv, dl)
             if e0 is None:
                 continue
             return e1 if e1 == e0 else Ite(Var(c), e1, e0)
+        # value split on small (2-3 bit) select words
+        for c, wdt in sv:
+            if time.time() > dl:
+                return None
+            groups = [[(env, t) for env, t in p.samples if env[c] == j]
+                      for j in range(1 << wdt)]
+            if sum(1 for g in groups if g) < 2:
+                continue
+            rest = [v for v in p.var_names if v != c]
+            sv_rest = [x for x in sv if x[0] != c]
+            branches = []
+            fail = False
+            for g in groups:
+                if not g:
+                    branches.append(None)
+                    continue
+                eb = full(SRProblem(rest, g, p.mod, p.mod_hints), obv, sv_rest, dl)
+                if eb is None:
+                    fail = True
+                    break
+                branches.append(eb)
+            if fail:
+                continue
+            present = [b for b in branches if b is not None]
+            e = present[-1]
+            for j in range(len(branches) - 1, -1, -1):
+                if branches[j] is None or branches[j] == e:
+                    continue
+                e = Ite(Eq(Var(c), Const(j)), branches[j], e)
+            return e
         if p.mod is None:
             e = _search_predicate(p, dl)
             if e is not None:
@@ -235,9 +302,12 @@ def symbolic_regression(prob: SRProblem, one_bit_vars: list[str] | None = None,
             got = _fit_affine(p, skel)
             if got is not None:
                 return got
+            got = _fit_shift(p, skel)
+            if got is not None:
+                return got
         return None
 
-    return full(prob, one_bit_vars, deadline)
+    return full(prob, one_bit_vars, small_vars, deadline)
 
 
 def sr_refine(nl, po, var_words: dict[str, "object"], value_of,
@@ -290,7 +360,10 @@ def sr_refine(nl, po, var_words: dict[str, "object"], value_of,
                               for w in var_words.values()
                               if getattr(w, "width", 1) > 1}))
         prob = SRProblem(names, samples, mod, hints)
-        e = symbolic_regression(prob, one_bit, timeout=sr_timeout)
+        small = [(n, w.width) for n, w in var_words.items()
+                 if 2 <= getattr(w, "width", 1) <= 3]
+        e = symbolic_regression(prob, one_bit, timeout=sr_timeout,
+                                small_vars=small)
         if e is None:
             return None, last
         res = check(e)

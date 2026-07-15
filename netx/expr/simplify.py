@@ -7,7 +7,7 @@ fixed point (constant folding, negation folding into Sub, identity removal).
 from __future__ import annotations
 
 from .ast import (Add, Cmp, Const, Eq, Expr, Ite, Mod2k, Mul, Ne, Neg, Pow,
-                  Shl, Sub, Var, cost)
+                  Shl, Shr, Sub, Var, cost)
 
 
 def _factor_pair(a: Expr, b: Expr) -> Expr | None:
@@ -101,6 +101,8 @@ def _once(e: Expr) -> Expr:
         return Pow(a, e.k)
     if isinstance(e, Shl):
         return Shl(_once(e.a), _once(e.b))
+    if isinstance(e, Shr):
+        return Shr(_once(e.a), e.k)
     if isinstance(e, Cmp):
         return Cmp(e.op, _once(e.a), _once(e.b))
     if isinstance(e, Eq):
