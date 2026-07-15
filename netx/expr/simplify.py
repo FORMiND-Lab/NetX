@@ -10,6 +10,17 @@ from .ast import (Add, Cmp, Const, Eq, Expr, Ite, Mul, Ne, Neg, Pow, Shl, Sub,
                   Var, cost)
 
 
+def _factor_pair(a: Expr, b: Expr) -> Expr | None:
+    """p*x + q*x -> (p+q)*x for two-factor products sharing a factor."""
+    if not (isinstance(a, Mul) and isinstance(b, Mul)):
+        return None
+    for x, p in ((a.a, a.b), (a.b, a.a)):
+        for y, q in ((b.a, b.b), (b.b, b.a)):
+            if x == y and not isinstance(x, Const):
+                return Mul(_once(Add(p, q)), x)
+    return None
+
+
 def _once(e: Expr) -> Expr:
     if isinstance(e, (Var, Const)):
         return e
@@ -35,6 +46,17 @@ def _once(e: Expr) -> Expr:
             return Sub(b, a.a)
         if isinstance(b, Neg):
             return Sub(a, b.a)
+        f = _factor_pair(a, b)
+        if f is not None:
+            return f
+        # a*x + (b*x + rest) -> (a+b)*x + rest
+        if isinstance(b, Add):
+            f = _factor_pair(a, b.a)
+            if f is not None:
+                return Add(f, b.b)
+            f = _factor_pair(a, b.b)
+            if f is not None:
+                return Add(f, b.a)
         return Add(a, b)
     if isinstance(e, Sub):
         a, b = _once(e.a), _once(e.b)

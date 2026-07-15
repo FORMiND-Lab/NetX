@@ -48,6 +48,7 @@ class FlowResult:
     case: str
     pos: list[POResult] = field(default_factory=list)
     seconds: float = 0.0
+    stats: dict | None = None
 
     @property
     def solved(self) -> bool:
@@ -90,6 +91,7 @@ class WolfexFlow:
         self.widths = {w.name: w.width for w in nl.in_words}
         self.solved: dict[str, tuple[Expr, Word, set[str]]] = {}
         self.signed_words: set[str] = set()
+        self.stats = {"abc_cec": 0}
 
     # ---- helpers ----------------------------------------------------------
     def log(self, *a):
@@ -101,6 +103,7 @@ class WolfexFlow:
         return [w for w in self.nl.in_words if sup & set(w.bits)]
 
     def _check(self, po: Word, e: Expr, signed_inputs: set[str]) -> CecResult:
+        self.stats["abc_cec"] += 1
         e_pi = _substitute_po_vars(e, {n: ex for n, (ex, _w, _s) in
                                        self.solved.items()})
         return check_expr(self.nl, po, e_pi, signed_inputs=signed_inputs,
@@ -274,6 +277,7 @@ class WolfexFlow:
                 self.log(f"{po.name}: UNSOLVED {r.seconds:.1f}s")
             out.pos.append(r)
         out.seconds = time.time() - t0
+        out.stats = dict(self.stats)
         return out
 
     def _po_signed(self, po: Word, e: Expr) -> bool:

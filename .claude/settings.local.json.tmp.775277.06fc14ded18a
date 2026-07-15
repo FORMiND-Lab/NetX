@@ -20,7 +20,8 @@
       "Bash(git commit -q -m 'Core infrastructure: netlist parsers, bit-parallel sim, polynomial engine, CEC, benchmark generator *)",
       "Bash(git config *)",
       "Bash(git checkout *)",
-      "Bash(git commit -q -m 'WolFEx reproduction flow: PR + SR-CEGIS + LCF with bounded CEC *)"
+      "Bash(git commit -q -m 'WolFEx reproduction flow: PR + SR-CEGIS + LCF with bounded CEC *)",
+      "Bash(git commit -q -m 'NetX PoC flow: decomposition-first extraction with exact word interpolation *)"
     ]
   }
 }

@@ -92,6 +92,7 @@ def main():
             "cost": res.total_cost,
             "true_cost": tc,
             "seconds": round(res.seconds, 2),
+            "stats": res.stats,
             "pos": [{
                 "po": p.po, "method": p.method, "status": p.status,
                 "cost": p.cost, "signed": p.signed, "seconds": round(p.seconds, 2),

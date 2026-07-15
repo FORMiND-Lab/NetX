@@ -135,10 +135,20 @@ def poly_extract(P: Poly, words: list[WordVars], depth: int = 0,
                     special, base_p = j, others[0]
                     break
             if special is not None and base_p is not None:
+                from ..expr.ast import Ite, cost as _cost
                 PQ = evals[special] - base_p
                 EQ = poly_extract(PQ, words, depth + 1, exp_base, max_depth)
                 ER = poly_extract(base_p, words, depth + 1, exp_base, max_depth)
-                return _add(_mul(EQ, Eq(Var(w.name), Const(special))), ER)
+                guard = Eq(Var(w.name), Const(special))
+                e_mul = _add(_mul(EQ, guard), ER)
+                try:
+                    # alternative: if-then-else on the branch polynomials
+                    ET = poly_extract(evals[special], words, depth + 1,
+                                      exp_base, max_depth)
+                    e_ite = Ite(guard, ET, ER)
+                    return e_ite if _cost(e_ite) < _cost(e_mul) else e_mul
+                except ExtractFail:
+                    return e_mul
     # --- bit-level fallback: 1-bit words can appear as plain variables -------
     bit_words = {w.bits[0]: w.name for w in words if len(w.bits) == 1}
     if pvars <= set(bit_words):
