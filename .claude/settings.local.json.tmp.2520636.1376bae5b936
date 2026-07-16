@@ -1,0 +1,43 @@
+{
+  "permissions": {
+    "allow": [
+      "Bash(git -C /home/admin/prj/NetX log --oneline -5)",
+      "Bash(yosys --version)",
+      "Bash(abc -q \"version\")",
+      "Bash(python3 -c \"import numpy, sympy; print\\('numpy', numpy.__version__, 'sympy', sympy.__version__\\)\")",
+      "Bash(python3 -c \"import z3; print\\('z3', z3.get_version_string\\(\\)\\)\")",
+      "Bash(python3 -c \"import pysat; print\\('pysat ok'\\)\")",
+      "Bash(python3 -c \"import networkx; print\\('networkx', networkx.__version__\\)\")",
+      "Bash(find /tmp/claude-1000/-home-admin-prj-NetX/3dcaae65-904c-4049-a2fd-caf84c950658/scratchpad/arisca -type f -not -path */.git/*)",
+      "WebSearch",
+      "WebFetch(domain:wwfug.github.io)",
+      "Bash(python3 *)",
+      "Bash(yosys-abc -c \"cec dbg_orig.aig dbg_cand.aig; write_cex -h\")",
+      "Bash(PYTHONPATH=/home/admin/prj/NetX python3 -u -c ' *)",
+      "Bash(yosys-abc -c \"cec dbg_orig.aig dbg_cand.aig; write_cex dbg.cex\")",
+      "Bash(yosys-abc -c \"write_cex -h\")",
+      "Bash(git add *)",
+      "Bash(git commit -q -m 'Core infrastructure: netlist parsers, bit-parallel sim, polynomial engine, CEC, benchmark generator *)",
+      "Bash(git config *)",
+      "Bash(git checkout *)",
+      "Bash(git commit -q -m 'WolFEx reproduction flow: PR + SR-CEGIS + LCF with bounded CEC *)",
+      "Bash(git commit -q -m 'NetX PoC flow: decomposition-first extraction with exact word interpolation *)",
+      "Bash(git commit -q -m 'Phase 1 head-to-head results: NetX PoC beats WolFEx repro on all axes *)",
+      "Bash(gh auth *)",
+      "Bash(git push *)",
+      "Bash(tar xzf *)",
+      "Bash(tar xf *)",
+      "Bash(git commit -q -m 'Shift extraction and small-select-word case splits \\(test07/test09\\) *)",
+      "Bash(curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs)",
+      "Bash(sh -s -- -y --profile minimal)",
+      "Bash(pip list *)",
+      "Bash(pip show *)",
+      "Read(//home/admin/.local/lib/python3.13/site-packages/egg/**)",
+      "Read(//home/admin/.cargo/**)",
+      "Read(//home/admin/**)",
+      "Bash(timeout 120 pip install egglog)",
+      "Bash(timeout 60 pip download egg)",
+      "Bash(git commit -q -m 'Full ICCAD'\\\\''22 benchmark regression results: 25/30 solved, 16 exact W-d matches *)"
+    ]
+  }
+}
