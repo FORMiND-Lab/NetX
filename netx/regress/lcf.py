@@ -123,11 +123,20 @@ def _solve_modp(A: list[list[int]], b: list[int]) -> list[int] | None:
     return x
 
 
+def _center_val(t: int, mod: int | None) -> int:
+    if mod is None:
+        return t
+    t %= mod
+    return t - mod if t >= mod // 2 else t
+
+
 def fit_family(samples: list[tuple[dict[str, int], int]], names: list[str],
                degree: int, mod: int | None) -> Expr | None:
     terms = _mono_exprs(names, degree)
     A = [[_mono_val(m, env) for _e, m in terms] for env, _ in samples]
-    b = [t for _, t in samples]
+    # centered lift: wrap-free small-magnitude samples of possibly-negative
+    # functions land on their true integer values
+    b = [_center_val(t, mod) for _, t in samples]
     if len(terms) > 60:
         coeffs = _solve_modp(A, b)
         if coeffs is None:
@@ -166,28 +175,49 @@ def lcf_fit(samples: list[tuple[dict[str, int], int]], names: list[str],
 
 def lcf_ctrl_quadratic(samples: list[tuple[dict[str, int], int]],
                        multi: list[str], ctrls: list[str],
-                       mod: int | None) -> Expr | None:
-    """Fit Y = quadratic(multi) + sum_c c * quadratic_c(multi).
+                       mod: int | None, ctrl_deg: int = 1) -> Expr | None:
+    """Fit Y = sum over datapath monomials (deg<=2 in multi) optionally
+    gated by a product of up to `ctrl_deg` 1-bit controls.
 
-    Covers `sel ? a*b : 0`-style guarded datapath lanes (one 1-bit guard per
-    monomial). Solved with numpy least squares on wrap-free samples (values
-    must be small), rounded and exactly re-verified on every sample.
+    Covers `sel ? a*b : 0` lanes (ctrl_deg=1) and one level of nested muxes
+    (ctrl_deg=2). Solved with numpy least squares on wrap-free samples,
+    rounded and exactly re-verified on every sample.
     """
+    import itertools
     import numpy as np
 
     base_terms = _mono_exprs(multi, 2)
-    terms: list[tuple[Expr, tuple, str | None]] = \
-        [(te, m, None) for te, m in base_terms]
-    for c in ctrls:
+    guards: list[tuple[str, ...]] = [()]
+    guards += [(c,) for c in ctrls]
+    if ctrl_deg >= 2:
+        guards += [tuple(p) for p in itertools.combinations(ctrls, 2)]
+    terms: list[tuple[Expr, tuple, tuple[str, ...]]] = []
+    for g in guards:
         for te, m in base_terms:
-            guarded = Mul(Var(c), te) if m else Var(c)
-            terms.append((guarded, m, c))
+            if not m and not g:
+                e: Expr = te                     # the constant-1 monomial
+            elif not m:
+                e = Var(g[0])
+                for c in g[1:]:
+                    e = Mul(e, Var(c))
+            else:
+                e = te
+                for c in g:
+                    e = Mul(Var(c), e)
+            terms.append((e, m, g))
     if len(samples) < len(terms) + 8:
         return None
-    A = np.array([[_mono_val(m, env) * (env[c] if c else 1)
-                   for _te, m, c in terms] for env, _ in samples],
+
+    def gval(g, env):
+        v = 1
+        for c in g:
+            v *= env[c]
+        return v
+
+    A = np.array([[_mono_val(m, env) * gval(g, env)
+                   for _te, m, g in terms] for env, _ in samples],
                  dtype=np.float64)
-    b = np.array([t for _, t in samples], dtype=np.float64)
+    b = np.array([_center_val(t, mod) for _, t in samples], dtype=np.float64)
     try:
         x, *_ = np.linalg.lstsq(A, b, rcond=None)
     except np.linalg.LinAlgError:

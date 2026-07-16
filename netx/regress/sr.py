@@ -326,13 +326,26 @@ def symbolic_regression(prob: SRProblem, one_bit_vars: list[str] | None = None,
             e = _fit_linear_mul(p, dl)
             if e is not None:
                 return e
-        # nested Shannon split on 1-bit control variables
-        for c in obv:
+        # nested Shannon split on 1-bit control variables, most influential
+        # first (redundant controls sort last and usually collapse via e1==e0)
+        def influence(c: str) -> float:
+            s1 = [t for env, t in p.samples if env[c] == 1]
+            s0 = [t for env, t in p.samples if env[c] == 0]
+            if not s1 or not s0:
+                return -1.0
+            m1 = sum(s1) / len(s1)
+            m0 = sum(s0) / len(s0)
+            # symmetric mux effects cancel in the mean; compare spreads too
+            v1 = sum((t - m1) ** 2 for t in s1) / len(s1)
+            v0 = sum((t - m0) ** 2 for t in s0) / len(s0)
+            return abs(m1 - m0) + abs(v1 ** 0.5 - v0 ** 0.5)
+
+        for c in sorted(obv, key=influence, reverse=True):
             if time.time() > dl:
                 return None
             s1 = [(env, t) for env, t in p.samples if env[c] == 1]
             s0 = [(env, t) for env, t in p.samples if env[c] == 0]
-            if not s1 or not s0:
+            if len(s1) < 12 or len(s0) < 12:
                 continue
             rest = [v for v in p.var_names if v != c]
             obv_rest = [v for v in obv if v != c]
@@ -410,7 +423,7 @@ def sr_refine(nl, po, var_words: dict[str, "object"], value_of,
     if not n_samples:
         # enough samples that nested Shannon splitting keeps populated,
         # well-determined leaves (halved per split level)
-        n_samples = max(64, 128 << min(len(one_bit), 3))
+        n_samples = max(64, 128 << min(len(one_bit), 4))
 
     def draw(n: int) -> list[dict[str, int]]:
         pats = []

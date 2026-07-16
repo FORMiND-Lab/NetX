@@ -200,9 +200,10 @@ def check_expr(nl: Netlist, po: Word, expr: Expr, signed_out: bool = False,
         f.write(expr_to_verilog("top", nl.in_words,
                                 {po.name: (expr, po.width, signed_out)},
                                 signed_inputs))
+    yosys_timeout = max(180.0, abc_timeout)
     try:
-        _to_aig(v1, a1, "top", abc_timeout)
-        _to_aig(v2, a2, "top", abc_timeout)
+        _to_aig(v1, a1, "top", yosys_timeout)
+        _to_aig(v2, a2, "top", yosys_timeout)
     except subprocess.SubprocessError as e:
         return CecResult("error", None, f"yosys: {e}")
     status, out = _abc_cec(a1, a2, abc_timeout)

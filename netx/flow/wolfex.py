@@ -12,8 +12,12 @@ join the variable pool of later POs (subexpression sharing).
 from __future__ import annotations
 
 import random
+import sys
 import time
 from dataclasses import dataclass, field
+
+# guarded-lane fits can produce very long Add chains; AST recursion needs room
+sys.setrecursionlimit(max(sys.getrecursionlimit(), 100_000))
 
 from ..circuit.netlist import Netlist, Word
 from ..circuit.sim import sim_words
@@ -119,8 +123,11 @@ class WolfexFlow:
         self.stats["abc_cec"] += 1
         e_pi = _substitute_po_vars(e, {n: ex for n, (ex, _w, _s) in
                                        self.solved.items()})
+        # keep the simulation budget proportional to netlist size
+        n_pat = 1 << 14 if len(self.nl.gates) < 20_000 else 1 << 11
         return check_expr(self.nl, po, e_pi, signed_inputs=signed_inputs,
-                          rng=self.rng, abc_timeout=self.abc_timeout)
+                          rng=self.rng, abc_timeout=self.abc_timeout,
+                          sim_patterns=n_pat)
 
     # ---- route 1: polynomial rewriting -------------------------------------
     def _try_pr(self, po: Word) -> tuple[Expr, str] | None:
@@ -216,29 +223,52 @@ class WolfexFlow:
             multi = [nm for nm in sup if self.widths[nm] > 1]
             ctrls = [nm for nm in sup if self.widths[nm] == 1]
             n = 1 + len(sup) + len(sup) * (len(sup) + 1) // 2 + 8
-            n_cq = 0
+            n_cq = n_cq2 = 0
             if ctrls:
-                n_cq = (1 + len(multi) + len(multi) * (len(multi) + 1) // 2) \
-                    * (1 + len(ctrls)) + 24
+                base = 1 + len(multi) + len(multi) * (len(multi) + 1) // 2
+                n_cq = base * (1 + len(ctrls)) + 24
+                n_guard2 = base * (1 + len(ctrls)
+                                   + len(ctrls) * (len(ctrls) - 1) // 2)
+                if n_guard2 <= 3000:
+                    n_cq2 = n_guard2 + 24
             # small-magnitude samples keep truncated outputs wrap-free, so the
-            # linear system is exact over Z (mirrors the paper's LCF sampling)
-            pats = [{nm: self.rng.getrandbits(min(self.widths[nm], 6))
-                     for nm in self.widths}
-                    for _ in range(max(2 * n, (3 * n_cq) // 2))]
+            # linear system is exact over Z (mirrors the paper's LCF sampling);
+            # signed views need small *negative* raw values too
+            def small_raw(nm: str) -> int:
+                w = self.widths[nm]
+                v = self.rng.getrandbits(min(w, 6))
+                if nm in signed_views and w > 1 and self.rng.random() < 0.5:
+                    return (-v) % (1 << w)
+                return v
+
+            pats = [{nm: small_raw(nm) for nm in self.widths}
+                    for _ in range(max(2 * n, (3 * n_cq) // 2,
+                                       (3 * n_cq2) // 2))]
             outs = batch(pats)
             samples = [({nm: (p[nm] - (1 << self.widths[nm])
                               if nm in signed_views and self.widths[nm] > 1
                               and p[nm] >> (self.widths[nm] - 1) else p[nm])
                          for nm in sup}, t) for p, t in zip(pats, outs)]
+            first_e = None
             for _ in range(4):     # light CEGIS on top of fitting
                 e = lcf_fit(samples, sup, mod)
                 if e is None and ctrls and len(samples) >= n_cq:
                     # guarded-lane fit: quadratic datapath monomials, each
                     # optionally gated by one 1-bit control (sel ? a*b : ...)
                     e = lcf_ctrl_quadratic(samples, multi, ctrls, mod)
+                if e is None and n_cq2 and len(samples) >= n_cq2:
+                    # nested muxes: allow products of two controls per lane
+                    e = lcf_ctrl_quadratic(samples, multi, ctrls, mod,
+                                           ctrl_deg=2)
                 if e is None:
+                    # refits after a sign-region cex usually fail because the
+                    # words have mixed signedness: infer signs per word instead
+                    if first_e is not None and not signed_views:
+                        return self._sign_refine(po, first_e)
                     return None
                 e = simplify(e)
+                if first_e is None:
+                    first_e = e
                 res = self._check(po, e, signed_views & set(sup))
                 if res.ok:
                     self.signed_words |= signed_views & set(variables(e))
@@ -275,6 +305,50 @@ class WolfexFlow:
             self._final_status = "verified" if res.status == "equiv" \
                 else "presumed"
             return e, "LCF"
+        return None
+
+    def _sign_refine(self, po: Word, e: Expr) -> tuple[Expr, str] | None:
+        """Per-word sign determination (paper Sec. V-C).
+
+        `e` fits the circuit on small non-negative inputs; decide each
+        support word's signedness by forcing its sign bit and comparing the
+        circuit against both interpretations, then verify the final view."""
+        mask = (1 << po.width) - 1
+        words = sorted((variables(e) & set(self.widths)),
+                       key=lambda n: n)
+        words = [w for w in words if self.widths[w] > 1]
+        views: set[str] = set()
+        for wname in words:
+            wd = self.widths[wname]
+            envs = []
+            for _ in range(24):
+                p = {nm: self.rng.getrandbits(min(self.widths[nm], 6))
+                     for nm in self.widths}
+                p[wname] |= 1 << (wd - 1)      # exercise the sign bit
+                envs.append(p)
+            ins = {nm: [p[nm] for p in envs] for nm in self.widths}
+            outs = [v & mask for v in sim_words(self.nl, ins)[po.name]]
+            decided = None
+            for cand in (views | {wname}, views):
+                ok = True
+                for p, o in zip(envs, outs):
+                    env = signed_env(p, self.widths, cand)
+                    if (evaluate(e, env) - o) & mask:
+                        ok = False
+                        break
+                if ok:
+                    decided = cand
+                    break
+            if decided is None:
+                return None
+            views = decided
+        res = self._check(po, e, views)
+        if res.ok:
+            self.signed_words |= views
+            self._final_status = "verified" if res.status == "equiv" \
+                else "presumed"
+            self.log(f"sign-refine: signed={sorted(views)}")
+            return e, "LCF+sign"
         return None
 
     # ---- putting it together -----------------------------------------------

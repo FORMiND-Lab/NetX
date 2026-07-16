@@ -186,19 +186,24 @@ def saturate(exprs: dict[str, Expr], bool_vars: set[str],
     return classes, roots
 
 
-def _extract_ilp(classes, roots, time_limit: float = 25.0):
+def _extract_ilp(classes, roots, time_limit: float = 25.0,
+                 max_enodes: int = 8000):
     """Min shared-operator-count DAG extraction (ILP with level acyclicity)."""
     import numpy as np
     from scipy.optimize import Bounds, LinearConstraint, milp
-    from scipy.sparse import lil_matrix
+    from scipy.sparse import coo_matrix
 
     cids = sorted(classes)
     cix = {c: i for i, c in enumerate(cids)}
     enodes = []       # (cid, op, child_cids, payload)
+    members: dict[str, list[int]] = {}
     for c in cids:
         for op, ch, payload in classes[c]:
+            members.setdefault(c, []).append(len(enodes))
             enodes.append((c, op, ch, payload))
     E, C = len(enodes), len(cids)
+    if E > max_enodes:
+        return None
     M = C + 1
 
     n_int = E + C     # x vars then L vars
@@ -206,47 +211,41 @@ def _extract_ilp(classes, roots, time_limit: float = 25.0):
     for i, (_c, op, _ch, payload) in enumerate(enodes):
         costv[i] = _node_opcost(op, payload)
 
-    rows, lbs, ubs = [], [], []
-    A = lil_matrix((0, n_int))
+    rr, cc_, vv, lbs, ubs = [], [], [], [], []
+    nrow = 0
 
-    def add_row(coefs: dict[int, float], lb: float, ub: float):
-        nonlocal A
-        r = A.shape[0]
-        A.resize((r + 1, n_int))
-        for j, v in coefs.items():
-            A[r, j] = v
+    def add_row(coefs, lb, ub):
+        nonlocal nrow
+        for j, v in coefs:
+            rr.append(nrow)
+            cc_.append(j)
+            vv.append(v)
         lbs.append(lb)
         ubs.append(ub)
+        nrow += 1
 
-    # roots covered
     for _nm, rc in roots.items():
-        coefs = {i: 1.0 for i, (c, *_r) in enumerate(enodes) if c == rc}
-        if coefs:
-            add_row(coefs, 1.0, np.inf)
-    # child cover + acyclicity
+        add_row([(i, 1.0) for i in members.get(rc, [])], 1.0, np.inf)
     banned = []
     for i, (c, _op, ch, _p) in enumerate(enodes):
-        for cc in set(ch):
-            if cc == c:
-                banned.append(i)
-                break
-        else:
-            for cc in set(ch):
-                coefs = {j: 1.0 for j, (c2, *_r) in enumerate(enodes)
-                         if c2 == cc}
-                coefs[i] = coefs.get(i, 0.0) - 1.0
-                add_row(coefs, 0.0, np.inf)
-                # L_parent - L_child - M*x_i >= 1 - M
-                add_row({E + cix[c]: 1.0, E + cix[cc]: -1.0, i: -float(M)},
-                        1.0 - M, np.inf)
+        if c in set(ch):
+            banned.append(i)
+            continue
+        for ccid in set(ch):
+            add_row([(j, 1.0) for j in members[ccid]] + [(i, -1.0)],
+                    0.0, np.inf)
+            # L_parent - L_child - M*x_i >= 1 - M
+            add_row([(E + cix[c], 1.0), (E + cix[ccid], -1.0),
+                     (i, -float(M))], 1.0 - M, np.inf)
 
+    A = coo_matrix((vv, (rr, cc_)), shape=(nrow, n_int)).tocsr()
     lb = np.zeros(n_int)
     ub = np.ones(n_int)
     ub[E:] = M
     for i in banned:
         ub[i] = 0.0
     integrality = np.concatenate([np.ones(E), np.zeros(C)])
-    cons = LinearConstraint(A.tocsr(), np.array(lbs), np.array(ubs))
+    cons = LinearConstraint(A, np.array(lbs), np.array(ubs))
     res = milp(c=costv, constraints=[cons],
                bounds=Bounds(lb, ub), integrality=integrality,
                options={"time_limit": time_limit, "presolve": True})
@@ -338,7 +337,7 @@ def _equiv_by_eval(a: Expr, b: Expr, widths: dict[str, int],
 
 def egg_minimize(exprs: dict[str, Expr], bool_vars: set[str],
                  widths: dict[str, int],
-                 node_cap: int = 30_000, ilp_time: float = 25.0,
+                 node_cap: int = 15_000, ilp_time: float = 25.0,
                  verbose: bool = False) -> dict[str, Expr]:
     """Jointly minimize the shared cost of the PO expressions.
 

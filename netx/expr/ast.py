@@ -221,7 +221,34 @@ def expr_to_verilog(module: str, in_words, out_exprs: dict[str, tuple[Expr, int,
     Comparison/ite results are 1-bit; arithmetic is done at large width by
     letting Verilog self-determine (we cast via $signed on signed inputs).
     """
-    W = 128  # all arithmetic is done in W-bit signed vectors (exact for our sizes)
+    # Pure modular expressions (+,-,*,<<,mod,const,var) are equivalent under
+    # truncation, so the PO width suffices; comparisons/ite/>> need exact
+    # values and get wide vectors. Narrow vectors keep yosys synthesis of
+    # multiplier-heavy candidates tractable during CEC.
+    def _pure_mod(e: Expr) -> bool:
+        if isinstance(e, (Var, Const)):
+            return True
+        if isinstance(e, (Add, Sub, Mul, Neg, Shl, Mod2k)):
+            return all(_pure_mod(getattr(e, f)) for f in e.__dataclass_fields__
+                       if isinstance(getattr(e, f), Expr))
+        if isinstance(e, Pow):
+            return _pure_mod(e.a)
+        return False
+
+    def _max_modk(e: Expr) -> int:
+        k = e.k if isinstance(e, Mod2k) else 0
+        for f in getattr(e, "__dataclass_fields__", ()):
+            v = getattr(e, f)
+            if isinstance(v, Expr):
+                k = max(k, _max_modk(v))
+        return k
+
+    max_w = max(w for _e, w, _s in out_exprs.values())
+    if all(_pure_mod(e) for e, _w, _s in out_exprs.values()):
+        W = max(max_w, max((w.width for w in in_words), default=1),
+                max(_max_modk(e) for e, _w, _s in out_exprs.values())) + 1
+    else:
+        W = 128
     signed_inputs = signed_inputs or set()
     lines = [f"module {module}("]
     ports = [w.name for w in in_words] + list(out_exprs)
