@@ -98,6 +98,7 @@ class WolfexFlow:
                  rewrite_budget: int = 60_000, verbose: bool = False,
                  po_timeout: float = 300.0, use_egraph: bool = True):
         self.nl = nl
+        self.seed = seed
         self.rng = random.Random(seed)
         self.sr_timeout = sr_timeout
         self.abc_timeout = abc_timeout
@@ -398,6 +399,9 @@ class WolfexFlow:
         out = FlowResult(self.nl.name)
         for po in self._po_order():
             t = time.time()
+            # per-PO deterministic rng: a PO's search path must not depend on
+            # how much randomness earlier POs consumed (reproducibility)
+            self.rng = random.Random(f"{self.seed}:{self.nl.name}:{po.name}")
             r = POResult(po.name)
             deadline = t + self.po_timeout
             got = None
@@ -406,12 +410,19 @@ class WolfexFlow:
             views_list = self._views_list(po)
             got_status = getattr(self, "_final_status", None) if got else None
             if got is None:
-                for views in views_list:
-                    if time.time() > deadline:
-                        break
-                    got = self._try_sr(po, views)
-                    if got:
-                        got_status = self._final_status
+                # random restarts: an unlucky sample draw can hide a deep mux
+                # structure; reseeding is cheap relative to the PO budget
+                for attempt in range(4):
+                    self.rng = random.Random(
+                        f"{self.seed}:{self.nl.name}:{po.name}:{attempt}")
+                    for views in views_list:
+                        if time.time() > deadline:
+                            break
+                        got = self._try_sr(po, views)
+                        if got:
+                            got_status = self._final_status
+                            break
+                    if got or time.time() > deadline:
                         break
             # for 1-bit POs a comparator form is often much cheaper than an
             # SR mux tree: try LCF too and keep the cheaper candidate
