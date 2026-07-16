@@ -1,0 +1,126 @@
+"""Unit tests for the agentic API: parser, registry, session ops."""
+
+import os
+
+import pytest
+
+from netx.api.exprparse import ParseError, parse_expr
+from netx.api.ops import op_schemas, run_op
+from netx.api.session import OpError, Session
+from netx.expr.ast import cost, evaluate, to_string
+
+ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), ".."))
+TEST01 = os.path.join(ROOT, "benchmarks", "iccad22", "testcase", "test01",
+                      "top_primitive.v")
+
+needs_bench = pytest.mark.skipif(not os.path.exists(TEST01),
+                                 reason="iccad22 benchmarks not present")
+
+
+# ---------------------------------------------------------------- parser
+@pytest.mark.parametrize("src, env, want", [
+    ("in1 + in2 * 3", {"in1": 5, "in2": 2}, 11),
+    ("(a > 7) ? a - 1 : -a", {"a": 9}, 8),
+    ("(a > 7) ? a - 1 : -a", {"a": 3}, -3),
+    ("a << 2", {"a": 3}, 12),
+    ("a >> 1", {"a": 7}, 3),
+    ("mod2k(a + 3, 4)", {"a": 14}, 1),
+    ("a == b", {"a": 4, "b": 4}, 1),
+    ("a != b", {"a": 4, "b": 4}, 0),
+    ("1 - -2", {}, 3),
+])
+def test_parse_eval(src, env, want):
+    assert evaluate(parse_expr(src), env) == want
+
+
+def test_parse_roundtrip():
+    for src in ["((in1 + in2) + in3)", "((a > 7) ? (b - 2) : (b * c))",
+                "((x %% 2^8) - (y >> 3))", "(-(a) + 5)"]:
+        e = parse_expr(src)
+        assert parse_expr(to_string(e)) == e
+
+
+def test_parse_errors():
+    for bad in ["a +", "a ? b", "(a", "a $$ b", "a >> b"]:
+        with pytest.raises(ParseError):
+            parse_expr(bad)
+
+
+def test_precedence():
+    # ?: binds loosest, comparisons above shifts/adds
+    e = parse_expr("a + 1 > b ? 1 : 0")
+    assert evaluate(e, {"a": 5, "b": 5}) == 1
+    assert evaluate(e, {"a": 4, "b": 5}) == 0
+
+
+# -------------------------------------------------------------- registry
+def test_schemas_complete():
+    specs = op_schemas()
+    names = {s["name"] for s in specs}
+    assert {"overview", "rewrite", "extract", "interpolate", "fit_linear",
+            "search_predicate", "search", "try_expr", "check", "commit",
+            "egraph", "status"} <= names
+    for s in specs:
+        assert s["description"], s["name"]
+        assert set(s["input_schema"]["required"]) <= \
+            set(s["input_schema"]["properties"])
+
+
+# ------------------------------------------------------------ session ops
+@needs_bench
+def test_session_end_to_end():
+    s = Session(TEST01, seed=1)
+    ov = run_op(s, "overview", {})
+    assert [w["name"] for w in ov["out_words"]] == ["out1"]
+
+    r = run_op(s, "rewrite", {"po": "out1", "k": 4})
+    assert r["ok"] and r["exact"]
+    x = run_op(s, "extract", {"po": "out1", "k": 4})
+    assert x["ok"] and x["cost"] == 2
+
+    t = run_op(s, "try_expr", {"po": "out1", "expr": x["expr"]})
+    assert t["mismatches"] == 0
+    bad = run_op(s, "try_expr", {"po": "out1", "expr": "in1 + in2"})
+    assert bad["mismatches"] > 0 and "first_cex" in bad
+
+    # commit with a carried verdict skips the CEC re-run (fast test path)
+    c = run_op(s, "commit", {"po": "out1", "expr": x["expr"],
+                             "status": "verified"})
+    assert c["ok"] and c["shared_cost"] == 2
+    st = run_op(s, "status", {})
+    assert st["all_solved"]
+
+
+@needs_bench
+def test_session_fits_and_errors():
+    s = Session(TEST01, seed=1)
+    # 4-bit words wrap during wrap-free sampling: interpolate declines with
+    # a hint, and fit_linear (modular solve) picks it up — the playbook route
+    i = run_op(s, "interpolate", {"po": "out1"})
+    assert i["ok"] or "fit_linear" in i["hint"]
+    f = run_op(s, "fit_linear", {"po": "out1"})
+    assert f["ok"] and f["cost"] == 2
+    sig1 = run_op(s, "sim_signature", {"po": "out1", "fixed": {"in1": 1}})
+    sig2 = run_op(s, "sim_signature", {"po": "out1", "fixed": {"in1": 1}})
+    assert sig1["signature"] == sig2["signature"]
+
+    with pytest.raises(OpError):
+        run_op(s, "rewrite", {"po": "nope"})
+    with pytest.raises(OpError):
+        run_op(s, "try_expr", {"po": "out1", "expr": "unknown_var + 1"})
+    with pytest.raises(OpError):
+        run_op(s, "try_expr", {"po": "out1", "expr": "out1 + 1"})
+    with pytest.raises(OpError):
+        run_op(s, "nosuchop", {})
+    with pytest.raises(OpError):
+        run_op(s, "rewrite", {"po": "out1", "bogus": 1})
+
+
+@needs_bench
+def test_simplify_and_egraph_passthrough():
+    s = Session(TEST01, seed=1)
+    r = run_op(s, "simplify_expr", {"expr": "(in1 + 0) * 1"})
+    assert r["expr"] == "in1" and r["cost"] == 0
+    g = run_op(s, "egraph",
+               {"exprs": {"a": "(in1 + in2) * (in1 + in2)"}})
+    assert g["after"] <= g["before"]
