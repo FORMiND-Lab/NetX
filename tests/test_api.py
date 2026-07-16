@@ -83,10 +83,16 @@ def test_session_end_to_end():
     bad = run_op(s, "try_expr", {"po": "out1", "expr": "in1 + in2"})
     assert bad["mismatches"] > 0 and "first_cex" in bad
 
-    # commit with a carried verdict skips the CEC re-run (fast test path)
+    # a carried verdict is honored only if this session's check recorded it
+    chk = run_op(s, "check", {"po": "out1", "expr": x["expr"]})
+    assert chk["status"] in ("equiv", "presumed")
     c = run_op(s, "commit", {"po": "out1", "expr": x["expr"],
-                             "status": "verified"})
+                             "status": chk["status"]})
     assert c["ok"] and c["shared_cost"] == 2
+    # an unbacked claim must NOT skip verification: wrong expr gets caught
+    bad_claim = run_op(s, "commit", {"po": "out1", "expr": "in1 + in2",
+                                     "status": "verified"})
+    assert not bad_claim["ok"]
     st = run_op(s, "status", {})
     assert st["all_solved"]
 

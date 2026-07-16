@@ -488,6 +488,12 @@ class Session:
         res = check_expr(self.nl, w, self._pi_expr(e),
                          signed_inputs=signed_v, rng=self.rng,
                          abc_timeout=float(abc_timeout))
+        if res.status in ("equiv", "presumed"):
+            verdicts = getattr(self, "_verdicts", None)
+            if verdicts is None:
+                verdicts = self._verdicts = {}
+            verdicts[(po, to_string(e))] = \
+                "verified" if res.status == "equiv" else "presumed"
         out = {"po": po, "status": res.status, "cost": cost(e)}
         if res.cex is not None:
             out["cex"] = res.cex
@@ -508,10 +514,18 @@ class Session:
         exact expression) and register the PO as solved.  Committed POs
         become variables for later fits/searches and share cost."""
         w = self._po(po)
-        e = simplify(self._parse(expr))
+        e_raw = self._parse(expr)
+        e = simplify(e_raw)
         self._check_vars(e, po)
         signed_v = set(signed or []) & set(self.widths)
-        if status not in ("verified", "presumed"):
+        # `status` is only a shortcut: it is honored iff this session's own
+        # check() recorded a passing verdict for this exact (po, expr)
+        verdicts = getattr(self, "_verdicts", {})
+        recorded = verdicts.get((po, to_string(e_raw))) or \
+            verdicts.get((po, to_string(e)))
+        if status in ("verified", "presumed", "equiv") and recorded:
+            status = recorded
+        else:
             res = self.check(po, to_string(e), sorted(signed_v),
                              abc_timeout)
             if res["status"] not in ("equiv", "presumed"):
