@@ -36,7 +36,9 @@ MAX_CTRL_DEPTH = 4
 
 class NetxFlow:
     def __init__(self, nl: Netlist, seed: int = 0, abc_timeout: float = 30.0,
-                 rewrite_budget: int = 150_000, verbose: bool = False):
+                 rewrite_budget: int = 150_000, verbose: bool = False,
+                 use_egraph: bool = True):
+        self.use_egraph = use_egraph
         self.nl = nl
         self.rng = random.Random(seed)
         self.abc_timeout = abc_timeout
@@ -319,6 +321,8 @@ class NetxFlow:
                 self.log(f"{r.po} improved: {to_string(e2)} cost={cost(e2)}")
                 r.expr = e2
                 self.solved[r.po] = (e2, po)
+        from .wolfex import WolfexFlow
+        WolfexFlow._egraph_minimize(self, out)
         out.seconds = time.time() - t0
         out.stats = dict(self.stats)
         return out

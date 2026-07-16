@@ -92,13 +92,14 @@ class WolfexFlow:
     def __init__(self, nl: Netlist, seed: int = 0,
                  sr_timeout: float = 30.0, abc_timeout: float = 30.0,
                  rewrite_budget: int = 60_000, verbose: bool = False,
-                 po_timeout: float = 300.0):
+                 po_timeout: float = 300.0, use_egraph: bool = True):
         self.nl = nl
         self.rng = random.Random(seed)
         self.sr_timeout = sr_timeout
         self.abc_timeout = abc_timeout
         self.rewrite_budget = rewrite_budget
         self.po_timeout = po_timeout
+        self.use_egraph = use_egraph
         self.verbose = verbose
         self.widths = {w.name: w.width for w in nl.in_words}
         self.solved: dict[str, tuple[Expr, Word, set[str]]] = {}
@@ -351,9 +352,36 @@ class WolfexFlow:
             else:
                 self.log(f"{po.name}: UNSOLVED {r.seconds:.1f}s")
             out.pos.append(r)
+        self._egraph_minimize(out)
         out.seconds = time.time() - t0
         out.stats = dict(self.stats)
         return out
+
+    def _egraph_minimize(self, out: FlowResult) -> None:
+        """Final egg-style equality saturation + shared-cost ILP extraction."""
+        if not self.use_egraph:
+            return
+        solved = {r.po: r.expr for r in out.pos if r.expr is not None}
+        if not solved:
+            return
+        po_widths = {w.name: w.width for w in self.nl.out_words}
+        widths_all = dict(self.widths) | po_widths
+        bools = {n for n, wd in widths_all.items() if wd == 1}
+        try:
+            from ..expr.eggopt import egg_minimize
+        except ImportError:
+            return
+        before = None
+        if self.verbose:
+            from ..expr.share import shared_cost
+            before = shared_cost(solved)
+        new = egg_minimize(solved, bools, widths_all, verbose=self.verbose)
+        for r in out.pos:
+            if r.expr is not None and r.po in new:
+                r.expr = new[r.po]
+        if self.verbose and before is not None:
+            from ..expr.share import shared_cost
+            self.log(f"egraph: shared cost {before} -> {shared_cost(new)}")
 
     def _po_signed(self, po: Word, e: Expr) -> bool:
         e_pi = _substitute_po_vars(e, {n: x for n, (x, _w, _s) in
