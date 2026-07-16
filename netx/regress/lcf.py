@@ -16,7 +16,7 @@ import itertools
 import random
 from fractions import Fraction
 
-from ..expr.ast import Add, Cmp, Const, Expr, Mul, Sub, Var, evaluate
+from ..expr.ast import Add, Cmp, Const, Expr, Ite, Mul, Sub, Var, evaluate
 
 
 def _solve_exact(A: list[list[int]], b: list[int]) -> list[Fraction] | None:
@@ -49,6 +49,13 @@ def _solve_exact(A: list[list[int]], b: list[int]) -> list[Fraction] | None:
     for r, c in enumerate(piv_cols):
         x[c] = M[r][n]
     return x
+
+
+def _mono_from(m: tuple) -> Expr:
+    e: Expr | None = None
+    for n in m:
+        e = Var(n) if e is None else Mul(e, Var(n))
+    return e if e is not None else Const(1)
 
 
 def _mono_exprs(names: list[str], degree: int) -> list[tuple[Expr, tuple]]:
@@ -223,13 +230,30 @@ def lcf_ctrl_quadratic(samples: list[tuple[dict[str, int], int]],
     except np.linalg.LinAlgError:
         return None
     coeffs = [int(round(v)) for v in x]
-    e: Expr | None = None
-    for cf, (te, m, c) in zip(coeffs, terms):
-        if cf == 0:
+    by_key = {(m, g): cf for cf, (_te, m, g) in zip(coeffs, terms)}
+    # pre-scan `p - c*p` pairs: emit as (c ? 0 : p), skip both raw terms
+    paired: set = set()
+    parts: list[Expr] = []
+    for cf, (_te, m, g) in zip(coeffs, terms):
+        if cf == 0 or not m or len(g) != 1:
             continue
-        part: Expr = te if (m or c) else Const(cf)
-        if (m or c) and cf != 1:
+        base_cf = by_key.get((m, ()), 0)
+        if base_cf == -cf and (m, ()) not in paired:
+            base: Expr = _mono_from(m)
+            if base_cf != 1:
+                base = Mul(Const(base_cf), base)
+            parts.append(Ite(Var(g[0]), Const(0), base))
+            paired.add((m, g))
+            paired.add((m, ()))
+    for cf, (te, m, g) in zip(coeffs, terms):
+        if cf == 0 or (m, g) in paired:
+            continue
+        part: Expr = te if (m or g) else Const(cf)
+        if (m or g) and cf != 1:
             part = Mul(Const(cf), part)
+        parts.append(part)
+    e: Expr | None = None
+    for part in parts:
         e = part if e is None else Add(e, part)
     if e is None:
         e = Const(0)

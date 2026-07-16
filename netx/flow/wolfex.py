@@ -163,17 +163,33 @@ class WolfexFlow:
         return None
 
     # ---- route 2: symbolic regression --------------------------------------
-    def _sr_pool(self, po: Word) -> dict[str, Word]:
+    def _sr_pool(self, po: Word,
+                 exclude: set[str] | None = None) -> dict[str, Word]:
         sup_words = self._support_words(po)
         pool = {w.name: w for w in sup_words}
-        sup_pis = self.nl.support_pis(po.bits)
+        exclude = (exclude or set()) | {po.name}
         for name, (e, w, deps) in self.solved.items():
-            if name != po.name and deps <= {x.name for x in sup_words}:
+            if name not in exclude and deps <= {x.name for x in sup_words}:
                 pool[name] = w
         return pool
 
-    def _try_sr(self, po: Word, signed_views: set[str]) -> tuple[Expr, str] | None:
-        pool = self._sr_pool(po)
+    def _po_ref_deps(self, name: str) -> set[str]:
+        """PO names transitively referenced by the solved expr of `name`."""
+        seen: set[str] = set()
+        stack = [name]
+        while stack:
+            n = stack.pop()
+            if n not in self.solved:
+                continue
+            for v in variables(self.solved[n][0]) - set(self.widths):
+                if v not in seen:
+                    seen.add(v)
+                    stack.append(v)
+        return seen
+
+    def _try_sr(self, po: Word, signed_views: set[str],
+                exclude: set[str] | None = None) -> tuple[Expr, str] | None:
+        pool = self._sr_pool(po, exclude)
         # SR scales poorly with many *multi-bit* words (paper Sec. IV-D);
         # 1-bit controls are handled by Shannon splitting instead.
         if sum(1 for w in pool.values() if w.width > 1) > 10 or len(pool) > 26:
@@ -426,6 +442,32 @@ class WolfexFlow:
             else:
                 self.log(f"{po.name}: UNSOLVED {r.seconds:.1f}s")
             out.pos.append(r)
+        # second pass: with the full solved pool, 1-bit POs often re-express
+        # over earlier PO words (out2 = out1 > 7), which is much cheaper
+        for r in out.pos:
+            if r.expr is None or r.cost <= 1:
+                continue
+            po = next(w for w in self.nl.out_words if w.name == r.po)
+            if po.width != 1:
+                continue
+            excl = {r.po} | {n for n in self.solved
+                             if r.po in self._po_ref_deps(n)}
+            # signed PO words must be viewed signed for monotone thresholds
+            po_signed = {r2.po for r2 in out.pos if r2.signed and r2.expr}
+            got2 = self._try_sr(po, po_signed, exclude=excl)
+            if got2 is None:
+                got2 = self._try_sr(po, po_signed | set(self.signed_words),
+                                    exclude=excl)
+            if got2 is not None:
+                e2 = simplify(got2[0])
+                if cost(e2) < r.cost:
+                    self.log(f"{r.po} reuse: {to_string(e2)} cost={cost(e2)}")
+                    r.expr = e2
+                    r.method += "+reuse"
+                    deps = variables(e2) & set(self.widths) | {
+                        d for v in variables(e2) - set(self.widths)
+                        for d in self.solved.get(v, (None, None, set()))[2]}
+                    self.solved[r.po] = (e2, po, deps)
         self._egraph_minimize(out)
         out.seconds = time.time() - t0
         out.stats = dict(self.stats)
