@@ -212,10 +212,13 @@ class WolfexFlow:
                 v -= 1 << wd
             return v
 
+        # deep control nests need a bigger search budget
+        n_ctrl = sum(1 for w in pool.values() if w.width == 1)
+        sr_t = self.sr_timeout * (4 if n_ctrl >= 5 else 1)
         e, res = sr_refine(
             self.nl, po, pool, value_of,
             lambda ex: self._check(po, ex, signed_views & set(self.widths)),
-            self.rng, sr_timeout=self.sr_timeout)
+            self.rng, sr_timeout=sr_t)
         if e is not None:
             self.signed_words |= signed_views & set(variables(e))
             self._final_status = "verified" if res.status == "equiv" \

@@ -326,53 +326,134 @@ def symbolic_regression(prob: SRProblem, one_bit_vars: list[str] | None = None,
             e = _fit_linear_mul(p, dl)
             if e is not None:
                 return e
-        # nested Shannon split on 1-bit control variables, most influential
-        # first (redundant controls sort last and usually collapse via e1==e0)
-        def influence(c: str) -> float:
-            s1 = [t for env, t in p.samples if env[c] == 1]
-            s0 = [t for env, t in p.samples if env[c] == 0]
-            if not s1 or not s0:
+        # unified case-split scheduling: 1-bit Shannon splits and small-word
+        # value splits compete in one influence-ordered list; only the top
+        # few are tried, which keeps deep nests (test29-style) tractable
+        def group_influence(groups: list[list[int]]) -> float:
+            means = []
+            spreads = []
+            for g in groups:
+                if not g:
+                    continue
+                m = sum(g) / len(g)
+                means.append(m)
+                spreads.append((sum((t - m) ** 2 for t in g) / len(g)) ** 0.5)
+            if len(means) < 2:
                 return -1.0
-            m1 = sum(s1) / len(s1)
-            m0 = sum(s0) / len(s0)
-            # symmetric mux effects cancel in the mean; compare spreads too
-            v1 = sum((t - m1) ** 2 for t in s1) / len(s1)
-            v0 = sum((t - m0) ** 2 for t in s0) / len(s0)
-            return abs(m1 - m0) + abs(v1 ** 0.5 - v0 ** 0.5)
+            return (max(means) - min(means)) + (max(spreads) - min(spreads))
 
-        for c in sorted(obv, key=influence, reverse=True):
-            if time.time() > dl:
-                return None
-            s1 = [(env, t) for env, t in p.samples if env[c] == 1]
-            s0 = [(env, t) for env, t in p.samples if env[c] == 0]
-            if len(s1) < 12 or len(s0) < 12:
-                continue
+        # score each split candidate by how much it reduces the summed
+        # squared residual of per-branch linear fits: a true select line
+        # resolves the dominant data terms and wins by orders of magnitude
+        import os
+
+        import numpy as np
+        dbg = os.environ.get("NETX_SR_DEBUG")
+
+        vs = p.var_names
+        # feature matrix: variables plus products of small words with all
+        # others, so per-branch fits absorb select-chosen product terms and
+        # control splits get credited with the gain they actually deliver
+        small_feat = [v for v in vs
+                      if any(v == n for n, _w in sv)] + \
+            [v for v in vs if v in obv]
+        prods = []
+        for i, a in enumerate(small_feat):
+            for bb in vs:
+                if bb != a and (a, bb) not in prods and (bb, a) not in prods:
+                    prods.append((a, bb))
+                if len(prods) >= 100:
+                    break
+            if len(prods) >= 100:
+                break
+        A = np.array([[float(env[v]) for v in vs]
+                      + [float(env[a]) * float(env[bb]) for a, bb in prods]
+                      + [1.0]
+                      for env, _ in p.samples])
+        half = (p.mod // 2) if p.mod else None
+        tv = []
+        for _, t in p.samples:
+            if half is not None and t >= half:
+                t -= p.mod
+            tv.append(float(t))
+        b = np.array(tv)
+
+        def ssr(idx: np.ndarray) -> float:
+            if len(idx) < len(vs) + 2:
+                return 0.0
+            try:
+                x, res, *_ = np.linalg.lstsq(A[idx], b[idx], rcond=None)
+                r = b[idx] - A[idx] @ x
+                return float(r @ r)
+            except Exception:  # noqa: BLE001
+                return 0.0
+
+        all_idx = np.arange(len(p.samples))
+        parent_ssr = ssr(all_idx)
+
+        def split_gain(col_vals: list[int], n_groups: int) -> float:
+            cv = np.array(col_vals)
+            child = 0.0
+            seen = 0
+            for j in range(n_groups):
+                idx = all_idx[cv == j]
+                if len(idx) >= 8:
+                    seen += 1
+                child += ssr(idx)
+            if seen < 2:
+                return -1.0
+            return parent_ssr - child
+
+        cands: list[tuple[float, str, str, int]] = []
+        for c in obv:
+            cands.append((split_gain([env[c] for env, _ in p.samples], 2),
+                          "b", c, 1))
+        for c, wdt in sv:
+            cands.append((split_gain([env[c] for env, _ in p.samples],
+                                     1 << wdt), "v", c, wdt))
+        # binary control splits preserve samples; try every promising one
+        # before any 8-way value split fragments the branch
+        cands.sort(key=lambda x: (x[1] == "b", x[0]), reverse=True)
+        if dbg:
+            print(f"      [sr] n={len(p.samples)} vars={len(p.var_names)} "
+                  f"top: {[(k, c, round(s_, 1)) for s_, k, c, _ in cands[:4]]}",
+                  flush=True)
+        for score, kind, c, wdt in cands[:4]:
+            if score < 0 or time.time() > dl:
+                break
             rest = [v for v in p.var_names if v != c]
             obv_rest = [v for v in obv if v != c]
-            e1 = full(SRProblem(rest, s1, p.mod, p.mod_hints), obv_rest, sv, dl)
-            if e1 is None:
-                continue
-            e0 = full(SRProblem(rest, s0, p.mod, p.mod_hints), obv_rest, sv, dl)
-            if e0 is None:
-                continue
-            return e1 if e1 == e0 else Ite(Var(c), e1, e0)
-        # value split on small (2-3 bit) select words
-        for c, wdt in sv:
-            if time.time() > dl:
-                return None
+            sv_rest = [x for x in sv if x[0] != c]
+            if kind == "b":
+                s1 = [(env, t) for env, t in p.samples if env[c] == 1]
+                s0 = [(env, t) for env, t in p.samples if env[c] == 0]
+                if len(s1) < 12 or len(s0) < 12:
+                    continue
+                e1 = full(SRProblem(rest, s1, p.mod, p.mod_hints),
+                          obv_rest, sv_rest, dl)
+                if e1 is None:
+                    if dbg:
+                        print(f"      [sr] split {c}=1 branch failed", flush=True)
+                    continue
+                e0 = full(SRProblem(rest, s0, p.mod, p.mod_hints),
+                          obv_rest, sv_rest, dl)
+                if e0 is None:
+                    if dbg:
+                        print(f"      [sr] split {c}=0 branch failed", flush=True)
+                    continue
+                return e1 if e1 == e0 else Ite(Var(c), e1, e0)
             groups = [[(env, t) for env, t in p.samples if env[c] == j]
                       for j in range(1 << wdt)]
-            if sum(1 for g in groups if g) < 2:
+            if sum(1 for g in groups if len(g) >= 8) < 2:
                 continue
-            rest = [v for v in p.var_names if v != c]
-            sv_rest = [x for x in sv if x[0] != c]
             branches = []
             fail = False
             for g in groups:
                 if not g:
                     branches.append(None)
                     continue
-                eb = full(SRProblem(rest, g, p.mod, p.mod_hints), obv, sv_rest, dl)
+                eb = full(SRProblem(rest, g, p.mod, p.mod_hints),
+                          obv_rest, sv_rest, dl)
                 if eb is None:
                     fail = True
                     break
@@ -423,14 +504,14 @@ def sr_refine(nl, po, var_words: dict[str, "object"], value_of,
     if not n_samples:
         # enough samples that nested Shannon splitting keeps populated,
         # well-determined leaves (halved per split level)
-        n_samples = max(64, 128 << min(len(one_bit), 4))
+        n_samples = max(64, 256 << min(len(one_bit), 4))
 
     def draw(n: int) -> list[dict[str, int]]:
         pats = []
         for _ in range(n):
             pats.append({nm: rng.getrandbits(widths[nm]) for nm in widths})
         # small-magnitude patterns help constant fitting
-        for _ in range(n // 4):
+        for _ in range(n // 2):
             pats.append({nm: rng.getrandbits(min(4, widths[nm])) for nm in widths})
         return pats
 
