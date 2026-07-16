@@ -130,6 +130,45 @@ def _solve_modp(A: list[list[int]], b: list[int]) -> list[int] | None:
     return x
 
 
+def _solve_mod2k(A: list[list[int]], b: list[int], k: int) -> list[int] | None:
+    """One solution of A x = b (mod 2^k) by bitwise Hensel lifting: solve
+    mod 2 with GF(2) elimination, subtract, halve, repeat.  Free variables
+    take 0.  Needed because narrow-word samples are only correct mod 2^k;
+    an exact-over-Z solve has nothing to work with there."""
+    m, n = len(A), len(A[0])
+    x = [0] * n
+    Ai = [row[:] for row in A]
+    bi = [t % (1 << k) for t in b]
+    for bit in range(k):
+        M = [[Ai[r][c] & 1 for c in range(n)] + [bi[r] & 1]
+             for r in range(m)]
+        row, piv = 0, []
+        for col in range(n):
+            p = next((r for r in range(row, m) if M[r][col]), None)
+            if p is None:
+                continue
+            M[row], M[p] = M[p], M[row]
+            for r in range(m):
+                if r != row and M[r][col]:
+                    M[r] = [a ^ bb for a, bb in zip(M[r], M[row])]
+            piv.append(col)
+            row += 1
+            if row == m:
+                break
+        if any(M[r][n] for r in range(row, m)):
+            return None
+        y = [0] * n
+        for r, c in enumerate(piv):
+            y[c] = M[r][n]
+        for c in range(n):
+            if y[c]:
+                x[c] |= 1 << bit
+        bi = [(bi[r] - sum(Ai[r][c] * y[c] for c in range(n))) >> 1
+              for r in range(m)]
+    mod = 1 << k
+    return [v - mod if (v % mod) >= mod // 2 else v % mod for v in x]
+
+
 def _center_val(t: int, mod: int | None) -> int:
     if mod is None:
         return t
@@ -144,17 +183,20 @@ def fit_family(samples: list[tuple[dict[str, int], int]], names: list[str],
     # centered lift: wrap-free small-magnitude samples of possibly-negative
     # functions land on their true integer values
     b = [_center_val(t, mod) for _, t in samples]
+    coeffs = None
     if len(terms) > 60:
         coeffs = _solve_modp(A, b)
-        if coeffs is None:
-            return None
     else:
         x = _solve_exact(A, b)
-        if x is None:
-            return None
-        if any(v.denominator != 1 for v in x):
-            return None
-        coeffs = [int(v) for v in x]
+        if x is not None and all(v.denominator == 1 for v in x):
+            coeffs = [int(v) for v in x]
+    if coeffs is None and mod is not None and mod & (mod - 1) == 0:
+        # exact-over-Z failed (samples wrapped: narrow words); the system
+        # is still perfectly determined modulo 2^k
+        coeffs = _solve_mod2k(A, [t for _, t in samples],
+                              mod.bit_length() - 1)
+    if coeffs is None:
+        return None
     e = _linear_combine(coeffs, terms)
     for env, t in samples:
         v = evaluate(e, env)
