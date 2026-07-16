@@ -1,0 +1,8 @@
+{
+  "mcpServers": {
+    "netx": {
+      "command": "python",
+      "args": ["-m", "netx.mcp_server"]
+    }
+  }
+}
