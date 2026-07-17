@@ -102,11 +102,19 @@ A DSP block, in other words: FIR accumulate at full precision, then a
 truncating 12-bit downshift with a rounding bit.  Neither PO is reachable
 by any fixed-pipeline route.
 
-## test26 — half cracked (campaign continues)
+## test26 — third unsolved-by-everyone case cracked
 
-out1 (cone 1 185) committed by the sub-agent: `in4 + ((in3*(in1-in2)) >> 7)`
-(signed, cost 4) — a fixed-point MAC.  out2 = out1 + F(five gated lanes)
-with enable `in5`; F's joint-trigger structure mapped but not yet closed.
+16 098 gates, 33 mixed-width words.  Solved at shared cost **64** (230 ops
+across two sub-agent rounds; the second round resumed the same session).
+
+- **out1** = `in4 + ((in3*(in1-in2)) >> 7)` (signed, cost 4) — a
+  fixed-point MAC.
+- **out2** = `out1 + in5 · Σ_lanes (inA · wrap16(inB + ((inC−inD)·in9 >> 7))) >> 8`
+  over the five (9,13,5,5)-bit lanes — a five-channel gated MAC array with
+  16-bit intermediate wraps (`x − 65536·(x>>16)`), reusing out1 and the
+  shared `in9` scale.  Zero mismatches on 3 750-sample screens; bounded
+  CEC `presumed`.  The sub-agent even uncommitted its first working form
+  to swap in a cheaper factoring (113 → 83 expression cost, 64 shared).
 
 ## Mechanisms exercised
 
