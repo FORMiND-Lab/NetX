@@ -1,9 +1,14 @@
 # Agentic PoC results
 
-Claude sub-agents (no access to netlist sources or the fixed pipelines)
-drove the atomic-op CLI (`netx.api.cli`) end-to-end.  Trajectories are the
+Claude agents (no access to netlist sources or the fixed pipelines) drove
+the atomic-op CLI (`netx.api.cli`) end-to-end.  Trajectories are the
 `log.jsonl` files the CLI writes; every `commit` ran a full CEC inside the
-op, so agent claims are machine-checked, not self-reported.
+op (or required a verdict this session's own `check` recorded), so agent
+claims are machine-checked, not self-reported.
+
+**Headline: the agent loop solved test28 — unsolved by the WolFEx paper
+(both W-d and W-t) and by both fixed pipelines in this repo — and matched
+the pipeline's best cost on test17 (7, vs paper W-d 10).**
 
 ## test17 — parity check against the fixed pipeline
 
@@ -38,7 +43,40 @@ apply (1-bit POs), the linear comparator boundary search and the
 enumerative predicate search both fail — the underlying triple function is
 nonlinear.
 
-Agent-loop result: *pending.*
+Agent-loop result: **solved — all six POs, shared cost 29** (40 op calls
+total).  Neither the paper nor the pipelines solve this case.
+
+The discovery, entirely through ops: hypothesis screening with `try_expr`
+(linear sums, `a*b+c`, products — all rejected) led to sum-of-squares,
+which fit 600, then 5 000 samples with zero mismatches:
+
+| PO | expression | note |
+|----|------------|------|
+| out1 | `in2² + in3² + in4²  <  in5² + in6² + in7²` | found by hypothesis screening |
+| out2 | `in1² + in2² + in3²  <  in6² + in7² + in8²` | instantiated by triple mapping |
+| out3 | `in6² + in7² + in8²  >  in9² + in10² + in11²` | reversed direction (screen showed ~100% mismatch on `<`) |
+| out4 | `in2² + in3² + in4²  <  in10² + in11² + in12²` | |
+| out5 | `in5² + in6² + in7²  >  in10² + in11² + in12²` | reversed |
+| out6 | `in1² + in2² + in3²  <  in9² + in10² + in11²` | |
+
+Each PO compares squared Euclidean norms of two 3-vectors of 11-bit
+words — a structure categorically outside the pipelines' search space
+(nonlinear in every word; no truncated-rewrite route for 1-bit POs; the
+comparator boundary search assumes linear forms).  Strictness of each
+inequality was pinned with Pythagorean-triple boundary probes
+(`{3,4,0}` vs `{5,0,0}` and `{6,8,0}` vs `{10,0,1}` — an agent move no
+enumerative search would make).  Verification: every PO passed ~21 000
+simulation patterns (random + corner) with zero mismatches inside
+`check`; abc times out proving multiplier equivalence, so all six are
+`presumed` — the same bounded-CEC policy WolFEx and the contest use.
+
+Division of labor: a Claude sub-agent did the hard discovery (form,
+directions, strictness, 20 ops) and stalled before committing; the outer
+agent resumed from the session's recorded state (`log.jsonl` +
+recorded check verdicts) and finished mechanically — direction mapping,
+boundary confirmation, five check+commit rounds, egraph.  The pickled
+session made the handoff free: *the workspace, not the agent, holds the
+knowledge.*
 
 ## Mechanisms exercised
 
