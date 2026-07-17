@@ -6,8 +6,9 @@ the atomic-op CLI (`netx.api.cli`) end-to-end.  Trajectories are the
 op (or required a verdict this session's own `check` recorded), so agent
 claims are machine-checked, not self-reported.
 
-**Headline: the agent loop solved test28 — unsolved by the WolFEx paper
-(both W-d and W-t) and by both fixed pipelines in this repo — and matched
+**Headline: the agent loop solved ALL FOUR cases (test24, test26,
+test27, test28) that neither the WolFEx paper (W-d and W-t) nor our fixed
+pipelines solve — total coverage 30/30 vs the paper's 26/30 — and matched
 the pipeline's best cost on test17 (7, vs paper W-d 10).**
 
 ## test17 — parity check against the fixed pipeline
@@ -115,6 +116,30 @@ across two sub-agent rounds; the second round resumed the same session).
   shared `in9` scale.  Zero mismatches on 3 750-sample screens; bounded
   CEC `presumed`.  The sub-agent even uncommitted its first working form
   to swap in a cheaper factoring (113 → 83 expression cost, 64 shared).
+
+## test27 — fourth and final unsolved case cracked (30/30)
+
+3 160 gates, 42 words, ~24 one-bit controls driving a deep mux nest over a
+13-bit datapath — the exact structure that defeats enumerative search.
+Solved at shared cost **560** after egraph (849 before; 2 247 ops).
+
+Method — *probe-table decompilation*, a new tactic invented mid-campaign:
+1. control-relevance scan (signature diffs) split 12 relevant controls for
+   out2 / 14 for out1 from don't-cares;
+2. per-control-assignment directed probes (offset + one-hot + top-bit sign
+   probes + carry stress probes + joint-carry probes), 57 k vectors for
+   out2 and staged sweeps for out1, read every cofactor's exact linear
+   form, per-word signedness, and 9-bit-pair carry corrections;
+3. a recursive builder compressed the assignment→form table into a nested
+   `?:` tree (36 leaf forms for out2, 75+ for out1), splitting on the
+   control that minimizes child diversity;
+4. a lazy leaf-patch CEGIS loop re-probed any leaf a counterexample fell
+   into (catching a modifier×carry interaction and — memorably — a
+   double-negative bug in the emitter caught by dissecting one cex).
+out2 = base sum `in1+in39+in13+in24` with per-control term swaps (a
+priority chain in5>in6>in7>in8>in10>in11), arithmetic modifiers
+(in9 override `in39-2`, in37/in38 doubling), and 9-bit carry wraps.
+Screens: 0/5120 both POs; bounded CEC `presumed`.
 
 ## Mechanisms exercised
 
