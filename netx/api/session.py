@@ -170,14 +170,28 @@ class Session:
     # ------------------------------------------------------------ simulate
     def simulate(self, po: str, n: int = 8, fixed: dict | None = None,
                  small_bits: int | None = None, seed: int | None = None,
-                 signed: list[str] | None = None) -> dict:
+                 signed: list[str] | None = None,
+                 vectors: list[dict] | None = None) -> dict:
         """Sample the PO on random inputs (optionally with some input words
         fixed, or drawn small).  Returns support-word inputs and the raw and
-        signed readings of the output."""
+        signed readings of the output.  `vectors` instead evaluates exactly
+        the given input assignments (unlisted words default to 0, then
+        `fixed` applies on top) — the directed-probe mode."""
         w = self._po(po)
         fixed = self._fixed_norm(fixed)
-        n = max(1, min(int(n), 256))
-        envs = self._full_envs(fixed, n, small_bits, seed)
+        if vectors is not None:
+            if not vectors or len(vectors) > 256:
+                raise OpError("vectors: give 1..256 assignments")
+            envs = []
+            for v in vectors:
+                v = self._fixed_norm(v)
+                e = {nm: 0 for nm in self.widths}
+                e.update(v)
+                e.update(fixed)
+                envs.append(e)
+        else:
+            n = max(1, min(int(n), 256))
+            envs = self._full_envs(fixed, n, small_bits, seed)
         outs = self._sim_po(w, envs)
         sup = [x.name for x in self._support(w)]
         signed = set(signed or [])

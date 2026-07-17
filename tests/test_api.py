@@ -130,3 +130,14 @@ def test_simplify_and_egraph_passthrough():
     g = run_op(s, "egraph",
                {"exprs": {"a": "(in1 + in2) * (in1 + in2)"}})
     assert g["after"] <= g["before"]
+
+
+@needs_bench
+def test_simulate_vectors():
+    s = Session(TEST01, seed=1)
+    r = run_op(s, "simulate", {"po": "out1",
+                               "vectors": [{}, {"in1": 1}, {"in1": 2, "in2": 3}]})
+    outs = [x["out"] for x in r["samples"]]
+    assert outs == [0, 1, 5]      # in1+in2+in3 mod 16 with zero fill
+    with pytest.raises(OpError):
+        run_op(s, "simulate", {"po": "out1", "vectors": []})
