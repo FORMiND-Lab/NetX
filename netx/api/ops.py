@@ -14,7 +14,8 @@ from .session import OpError, Session
 _S = {"str": {"type": "string"}, "int": {"type": "integer"},
       "num": {"type": "number"}, "bool": {"type": "boolean"},
       "dict": {"type": "object"},
-      "strs": {"type": "array", "items": {"type": "string"}}}
+      "strs": {"type": "array", "items": {"type": "string"}},
+      "dicts": {"type": "array", "items": {"type": "object"}}}
 
 # op name -> (method name, {arg: schema-key}, required args)
 _DEFS: dict[str, tuple[str, dict[str, str], list[str]]] = {
@@ -22,7 +23,7 @@ _DEFS: dict[str, tuple[str, dict[str, str], list[str]]] = {
     "status": ("status", {}, []),
     "simulate": ("simulate", {"po": "str", "n": "int", "fixed": "dict",
                               "small_bits": "int", "seed": "int",
-                              "signed": "strs"}, ["po"]),
+                              "signed": "strs", "vectors": "dicts"}, ["po"]),
     "sim_signature": ("sim_signature", {"po": "str", "fixed": "dict",
                                         "n": "int"}, ["po"]),
     "rewrite": ("rewrite", {"po": "str", "k": "int", "budget": "int"},
