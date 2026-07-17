@@ -78,6 +78,36 @@ boundary confirmation, five check+commit rounds, egraph.  The pickled
 session made the handoff free: *the workspace, not the agent, holds the
 knowledge.*
 
+## test24 — second unsolved-by-everyone case cracked
+
+15 245 gates, 61×16-bit inputs + 1-bit `in62`; out1 29-bit, out2 17-bit.
+Unsolved by the paper (timeout) and by the pipelines (SR refuses >10
+multi-bit words; quadratic LCF would need a ~2000² exact solve; PR blows
+up).  Solved at shared cost **90** (209 ops):
+
+- **out1** = a 61-tap symmetric FIR filter: the sub-agent read all 61
+  coefficients with directed one-hot probes (`vectors` mode), noticed the
+  symmetric pairing, and committed
+  `6(in1+in2) + 9(in3+in4) + … + 373(in53+in54) + 378·in55 − 16(in56+in57)
+  + 16(in58+in59) + 16(in60+in61)` (signed views on all 61 words).
+- **out2** = `(mod2k(out1, 29) >> 12) + in62` (cost 2 via PO reuse): the
+  outer agent resumed after the sub-agent hit a session limit, and pinned
+  the relation empirically — shared input vectors fed to both POs showed
+  out2 ≡ (out1's 29-bit circuit value >> 12) + in62 on 64/64 probes, after
+  scale probes had revealed the >>12 (378·256≫12 = 23) and wrap diagnosis
+  ruled out every accumulator-width model.  5 120-sample screen: zero
+  mismatches; bounded CEC `presumed`.
+
+A DSP block, in other words: FIR accumulate at full precision, then a
+truncating 12-bit downshift with a rounding bit.  Neither PO is reachable
+by any fixed-pipeline route.
+
+## test26 — half cracked (campaign continues)
+
+out1 (cone 1 185) committed by the sub-agent: `in4 + ((in3*(in1-in2)) >> 7)`
+(signed, cost 4) — a fixed-point MAC.  out2 = out1 + F(five gated lanes)
+with enable `in5`; F's joint-trigger structure mapped but not yet closed.
+
 ## Mechanisms exercised
 
 - cex-ambient CEGIS: `check` feeds counterexamples into the shared sample
