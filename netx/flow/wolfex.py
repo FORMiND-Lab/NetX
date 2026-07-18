@@ -526,3 +526,32 @@ class WolfexFlow:
 
 def run_case(nl: Netlist, **kw) -> FlowResult:
     return WolfexFlow(nl, **kw).run()
+
+
+def run_ensemble(nl: Netlist, seeds: tuple[int, ...] = (0, 1, 2),
+                 **kw) -> FlowResult:
+    """Deterministic best-of-N: run the flow on a *fixed* set of seeds and
+    keep the cheapest fully-solved result (ties broken by the smallest seed,
+    then by whether every PO is 'verified' rather than 'presumed').  This
+    removes the seed-value dependence of single-run quality — the search
+    still uses randomness, but the reported result is a stable function of
+    the netlist alone.  Runtime scales with len(seeds); the ensemble is only
+    worth spending on cases whose single-run cost is unstable."""
+    kw.pop("seed", None)
+    best: FlowResult | None = None
+    for sd in seeds:
+        flow = WolfexFlow(nl, seed=sd, **kw)
+        r = flow.run()
+        r.signed_words = set(flow.signed_words)   # carry for verilog emit
+        if not r.solved:
+            best = best or r
+            continue
+        if best is None or not best.solved or \
+                (r.total_cost, _n_presumed(r)) < (best.total_cost,
+                                                  _n_presumed(best)):
+            best = r
+    return best
+
+
+def _n_presumed(r: FlowResult) -> int:
+    return sum(1 for p in r.pos if p.status == "presumed")

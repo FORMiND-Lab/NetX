@@ -82,6 +82,10 @@ def main():
     ap.add_argument("--out", default=None)
     ap.add_argument("--emit-verilog", default=None,
                     help="directory for per-case solved top.v modules")
+    ap.add_argument("--seeds", type=int, default=1,
+                    help="wolfex flow: run a deterministic best-of-N seed "
+                         "ensemble (seeds 0..N-1) and keep the cheapest "
+                         "result — removes single-run seed-value variance")
     ap.add_argument("-v", "--verbose", action="store_true")
     args = ap.parse_args()
 
@@ -92,8 +96,14 @@ def main():
         nl.name = name
         t0 = time.time()
         try:
-            flow = make_flow(args.flow, nl, args.verbose)
-            res = flow.run()
+            if args.seeds > 1 and args.flow == "wolfex":
+                from .wolfex import run_ensemble
+                res = run_ensemble(nl, seeds=tuple(range(args.seeds)),
+                                   verbose=args.verbose)
+                flow = None
+            else:
+                flow = make_flow(args.flow, nl, args.verbose)
+                res = flow.run()
         except Exception as e:  # noqa: BLE001 - keep the batch going
             print(f"{name}: FLOW ERROR {type(e).__name__}: {e}", flush=True)
             rows.append({"case": name, "error": str(e)})
@@ -130,7 +140,9 @@ def main():
             hdr += [f"// {p.po} [{p.status}] cost={p.cost}" for p in res.pos]
             with open(os.path.join(args.emit_verilog, f"{name}.v"), "w") as f:
                 f.write("\n".join(hdr) + "\n" + expr_to_verilog(
-                    "top", nl.in_words, out_exprs, flow.signed_words) + "\n")
+                    "top", nl.in_words, out_exprs,
+                    flow.signed_words if flow is not None
+                    else getattr(res, "signed_words", set())) + "\n")
         n_solved = sum(1 for p in res.pos if p.status != "unsolved")
         print(f"{name}: {'SOLVED' if res.solved else f'{n_solved}/{len(res.pos)} POs'}"
               f" cost={res.total_cost} true={tc} {res.seconds:.1f}s", flush=True)
