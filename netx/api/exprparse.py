@@ -15,11 +15,11 @@ from __future__ import annotations
 import re
 
 from ..expr.ast import (Add, Cmp, Const, Eq, Expr, Ite, Mod2k, Mul, Ne, Neg,
-                        Shl, Shr, Sub, Var)
+                        Pow, Shl, Shr, Sub, Var)
 
 _TOKEN = re.compile(
     r"\s*(?:(?P<num>\d+)|(?P<id>[A-Za-z_$][\w$.]*)"
-    r"|(?P<op><<|>>|<=|>=|==|!=|%%|[-+*<>()?:,^]))")
+    r"|(?P<op>\*\*|<<|>>|<=|>=|==|!=|%%|[-+*<>()?:,^]))")
 
 
 class ParseError(ValueError):
@@ -100,17 +100,27 @@ class _P:
         return a
 
     def mul(self) -> Expr:
-        a = self.unary()
+        a = self.power()
         while self.peek() in ("*", "%%"):
             op = self.take()
             if op == "*":
-                a = Mul(a, self.unary())
+                a = Mul(a, self.power())
             else:
                 # to_string emits Mod2k as `e %% 2^k`
                 self.take("2")
                 self.take("^")
                 k = int(self.take())
                 a = Mod2k(a, k)
+        return a
+
+    def power(self) -> Expr:
+        a = self.unary()
+        if self.peek() == "**":              # binds tighter than *
+            self.take()
+            k = self.unary()
+            if not isinstance(k, Const):
+                raise ParseError("** needs a constant exponent")
+            return Pow(a, k.val)
         return a
 
     def unary(self) -> Expr:

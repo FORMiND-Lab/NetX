@@ -130,7 +130,7 @@ def _op_cost(e: Expr) -> int:
     if isinstance(e, Neg):
         return 0 if isinstance(e.a, Const) else 1
     if isinstance(e, Pow):
-        return e.k - 1
+        return 1                         # single `**` operator
     if isinstance(e, (Add, Sub, Mul, Shl, Shr, Cmp, Eq, Ne, Ite)):
         return 1
     raise TypeError(e)

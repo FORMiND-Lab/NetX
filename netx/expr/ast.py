@@ -153,8 +153,9 @@ def cost(e: Expr) -> int:
     if isinstance(e, Shr):
         return 1 + cost(e.a)
     if isinstance(e, Pow):
-        # x**k has no Verilog operator; emitted as repeated *
-        return (e.k - 1) + cost(e.a)
+        # x**k is a single Verilog `**` operator (the contest counts it once,
+        # e.g. paper test11 in1**3 = cost 1, not two multiplications)
+        return 1 + cost(e.a)
     if isinstance(e, (Cmp, Eq, Ne)):
         return 1 + cost(e.a) + cost(e.b)
     if isinstance(e, Ite):
@@ -191,7 +192,7 @@ def _fmt(e: Expr) -> str:
     if isinstance(e, Mul):
         return f"({_fmt(e.a)} * {_fmt(e.b)})"
     if isinstance(e, Pow):
-        return "(" + " * ".join([_fmt(e.a)] * e.k) + ")"
+        return f"({_fmt(e.a)} ** {e.k})"
     if isinstance(e, Shl):
         return f"({_fmt(e.a)} << {_fmt(e.b)})"
     if isinstance(e, Shr):

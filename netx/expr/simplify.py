@@ -113,6 +113,14 @@ def _once(e: Expr) -> Expr:
         for x, y in ((a, b), (b, a)):
             if isinstance(x, Shl) and isinstance(x.a, Const) and x.a.val == 1:
                 return Shl(y, x.b)
+        # fold repeated multiplication into a power (one `**` operator):
+        # x*x -> x^2, x^k*x -> x^(k+1), x^j*x^k -> x^(j+k)
+        def _pow_of(z):
+            return (z.a, z.k) if isinstance(z, Pow) else (z, 1)
+        ba, ka = _pow_of(a)
+        bb, kb = _pow_of(b)
+        if not isinstance(ba, Const) and ba == bb:
+            return Pow(ba, ka + kb)
         # canonical: constant on the left
         if isinstance(b, Const):
             a, b = b, a
