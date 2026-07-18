@@ -63,4 +63,31 @@ the signed view for reporting.
 - sim_signature under different fixed assignments locates the controls.
 - A cex-rich bank changes fit results: after any check cex, re-run fits.
 - uncommit(po) + retry if a later reuse would be cheaper.
+
+## Derived ops (composed tactics — one call replaces hundreds of probes)
+These read structure in bulk and hand it back as evidence; they add no new
+semantics over the kernel, so trust but verify (check()) their output.
+
+- **probe_affine(po, fixed=...)**: reads the exact affine form a PO computes
+  under one control assignment — offset, per-word integer coefficient,
+  per-word signedness, and `d*((a+b)>>k)` carry corrections — and reports
+  `residual_fraction` (0 ⇒ genuinely affine here). Use it to read one
+  cofactor, or to read a datapath directly (fixed={} on a mux-free PO).
+- **relevant_controls(po)**: which 1-bit words actually steer the PO vs
+  inert ones (clean-baseline signature scan). Run before decompile.
+- **decompile(po, ctrls=..., max_ctrls=13)**: THE tactic for a mux nest over
+  an affine datapath (deep `?:` trees the enumerative search can't touch).
+  Enumerates the relevant controls, reads every cofactor's affine form by
+  batched directed probes, and compresses the table into a nested `?:` of
+  affine leaves. Returns a candidate + `screen_mismatches`. If a PO looks
+  like "many 1-bit controls selecting/among arithmetic lanes", reach for
+  decompile FIRST — it is what solved test27. If it reports too many
+  controls, pass a `ctrls` subset (freeze the rest via `fixed` on repeated
+  calls) or if `nonaffine_forms>0` some leaf is nonlinear (split further or
+  hypothesis-screen that cofactor). Always check()/commit() the result.
+- **residual(po, expr)**: when a candidate is close but not exact, this
+  reports the centred diff distribution and which input-word thresholds each
+  recurring nonzero diff correlates with — it *names* the missing carry or
+  branch instead of leaving you to eyeball samples. Feed its hint back into
+  a corrected expression or a decompile split.
 """

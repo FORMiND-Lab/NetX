@@ -141,3 +141,43 @@ def test_simulate_vectors():
     assert outs == [0, 1, 5]      # in1+in2+in3 mod 16 with zero fill
     with pytest.raises(OpError):
         run_op(s, "simulate", {"po": "out1", "vectors": []})
+
+
+# ---------------------------------------------------------- derived macros
+@needs_bench
+def test_probe_affine_reads_adder():
+    s = Session(TEST01, seed=1)
+    r = run_op(s, "probe_affine", {"po": "out1"})
+    assert r["affine"] and r["residual_fraction"] == 0.0
+    assert r["coeffs"] == {"in1": 1, "in2": 1, "in3": 1}
+    assert r["offset"] == 0
+
+
+@needs_bench
+def test_decompile_recovers_affine_leaf():
+    # a pure adder is a one-leaf "mux nest" — decompile must return it exactly
+    s = Session(TEST01, seed=1)
+    r = run_op(s, "decompile", {"po": "out1"})
+    assert r["ok"] and r["screen_mismatches"] == 0
+    assert r["distinct_forms"] == 1
+    # equivalent to the ground-truth adder
+    t = run_op(s, "try_expr", {"po": "out1", "expr": r["expr"], "n": 512})
+    assert t["mismatches"] == 0
+
+
+@needs_bench
+def test_residual_diagnoses_wrong_candidate():
+    s = Session(TEST01, seed=1)
+    r = run_op(s, "residual", {"po": "out1", "expr": "in1 + in2"})
+    assert r["mismatches"] > 0
+    assert r["diff_distribution"]      # non-empty structured diff report
+
+
+def test_op_taxonomy():
+    specs = op_schemas()
+    kinds = {s["name"]: s["kind"] for s in specs}
+    assert kinds["simulate"] == "kernel" and kinds["decompile"] == "derived"
+    # every derived op documents itself and lists a compose role
+    for s in specs:
+        assert s.get("role")
+        assert s["description"]
