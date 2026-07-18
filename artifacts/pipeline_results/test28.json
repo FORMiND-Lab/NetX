@@ -1,0 +1,70 @@
+[
+ {
+  "case": "test28",
+  "flow": "wolfex",
+  "solved": false,
+  "cost": null,
+  "cost_sum": null,
+  "true_cost": null,
+  "seconds": 18.29,
+  "stats": {
+   "abc_cec": 0
+  },
+  "pos": [
+   {
+    "po": "out1",
+    "method": "",
+    "status": "unsolved",
+    "cost": 0,
+    "signed": false,
+    "seconds": 2.92,
+    "expr": null
+   },
+   {
+    "po": "out2",
+    "method": "",
+    "status": "unsolved",
+    "cost": 0,
+    "signed": false,
+    "seconds": 2.98,
+    "expr": null
+   },
+   {
+    "po": "out4",
+    "method": "",
+    "status": "unsolved",
+    "cost": 0,
+    "signed": false,
+    "seconds": 3.09,
+    "expr": null
+   },
+   {
+    "po": "out6",
+    "method": "",
+    "status": "unsolved",
+    "cost": 0,
+    "signed": false,
+    "seconds": 3.09,
+    "expr": null
+   },
+   {
+    "po": "out3",
+    "method": "",
+    "status": "unsolved",
+    "cost": 0,
+    "signed": false,
+    "seconds": 3.12,
+    "expr": null
+   },
+   {
+    "po": "out5",
+    "method": "",
+    "status": "unsolved",
+    "cost": 0,
+    "signed": false,
+    "seconds": 3.08,
+    "expr": null
+   }
+  ]
+ }
+]

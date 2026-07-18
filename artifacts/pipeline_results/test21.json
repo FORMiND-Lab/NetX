@@ -1,0 +1,25 @@
+[
+ {
+  "case": "test21",
+  "flow": "wolfex",
+  "solved": true,
+  "cost": 41,
+  "cost_sum": 41,
+  "true_cost": null,
+  "seconds": 114.83,
+  "stats": {
+   "abc_cec": 1
+  },
+  "pos": [
+   {
+    "po": "out1",
+    "method": "LCF",
+    "status": "presumed",
+    "cost": 41,
+    "signed": false,
+    "seconds": 113.84,
+    "expr": "(((((((((32 + in5) + in6) + (2 * (((in7 + in8) + (in9 + in10)) + ((in11 + in12) + (in13 + in14))))) + (2 * ((in15 + in16) + (in17 + in18)))) + in21) + in22) + (4 * (((in23 + in24) + in25) + ((in26 + in27) + in28)))) + ((((in1 + in2) * in3) + (4 * ((in29 + in30) + in31))) - (in3 * (in5 + in6)))) + (((in19 + in20) * in3) - (in3 * (in21 + in22))))"
+   }
+  ]
+ }
+]

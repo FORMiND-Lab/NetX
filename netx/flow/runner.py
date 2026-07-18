@@ -80,6 +80,8 @@ def main():
     ap.add_argument("--dir", default=None,
                     help="directory of <case>/top_primitive.v subdirs")
     ap.add_argument("--out", default=None)
+    ap.add_argument("--emit-verilog", default=None,
+                    help="directory for per-case solved top.v modules")
     ap.add_argument("-v", "--verbose", action="store_true")
     args = ap.parse_args()
 
@@ -90,7 +92,8 @@ def main():
         nl.name = name
         t0 = time.time()
         try:
-            res = make_flow(args.flow, nl, args.verbose).run()
+            flow = make_flow(args.flow, nl, args.verbose)
+            res = flow.run()
         except Exception as e:  # noqa: BLE001 - keep the batch going
             print(f"{name}: FLOW ERROR {type(e).__name__}: {e}", flush=True)
             rows.append({"case": name, "error": str(e)})
@@ -112,6 +115,22 @@ def main():
             } for p in res.pos],
         }
         rows.append(row)
+        if args.emit_verilog and res.solved:
+            from ..expr.ast import expr_to_verilog
+            from .wolfex import _substitute_po_vars
+            os.makedirs(args.emit_verilog, exist_ok=True)
+            solved_map = {p.po: p.expr for p in res.pos}
+            out_exprs = {}
+            for p in res.pos:
+                w = next(x for x in nl.out_words if x.name == p.po)
+                out_exprs[p.po] = (_substitute_po_vars(p.expr, solved_map),
+                                   w.width, p.signed)
+            hdr = [f"// case: {name}  flow: {args.flow}",
+                   f"// shared_cost: {res.total_cost}"]
+            hdr += [f"// {p.po} [{p.status}] cost={p.cost}" for p in res.pos]
+            with open(os.path.join(args.emit_verilog, f"{name}.v"), "w") as f:
+                f.write("\n".join(hdr) + "\n" + expr_to_verilog(
+                    "top", nl.in_words, out_exprs, flow.signed_words) + "\n")
         n_solved = sum(1 for p in res.pos if p.status != "unsolved")
         print(f"{name}: {'SOLVED' if res.solved else f'{n_solved}/{len(res.pos)} POs'}"
               f" cost={res.total_cost} true={tc} {res.seconds:.1f}s", flush=True)

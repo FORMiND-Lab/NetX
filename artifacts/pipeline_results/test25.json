@@ -1,0 +1,205 @@
+[
+ {
+  "case": "test25",
+  "flow": "wolfex",
+  "solved": true,
+  "cost": 19,
+  "cost_sum": 19,
+  "true_cost": null,
+  "seconds": 41.6,
+  "stats": {
+   "abc_cec": 30
+  },
+  "pos": [
+   {
+    "po": "out2",
+    "method": "SR",
+    "status": "verified",
+    "cost": 0,
+    "signed": false,
+    "seconds": 0.42,
+    "expr": "1"
+   },
+   {
+    "po": "out21",
+    "method": "SR",
+    "status": "verified",
+    "cost": 0,
+    "signed": false,
+    "seconds": 0.33,
+    "expr": "1"
+   },
+   {
+    "po": "out18",
+    "method": "SR+reuse",
+    "status": "verified",
+    "cost": 1,
+    "signed": false,
+    "seconds": 0.55,
+    "expr": "(out1 > 47)"
+   },
+   {
+    "po": "out17",
+    "method": "SR",
+    "status": "verified",
+    "cost": 1,
+    "signed": false,
+    "seconds": 0.65,
+    "expr": "(out2 - out18)"
+   },
+   {
+    "po": "out13",
+    "method": "SR+reuse",
+    "status": "verified",
+    "cost": 1,
+    "signed": false,
+    "seconds": 0.76,
+    "expr": "(out1 < 24)"
+   },
+   {
+    "po": "out14",
+    "method": "SR",
+    "status": "verified",
+    "cost": 1,
+    "signed": false,
+    "seconds": 1.54,
+    "expr": "(1 - out13)"
+   },
+   {
+    "po": "out1",
+    "method": "PR",
+    "status": "verified",
+    "cost": 1,
+    "signed": true,
+    "seconds": 0.0,
+    "expr": "(in1 - in2)"
+   },
+   {
+    "po": "out16",
+    "method": "SR+reuse",
+    "status": "verified",
+    "cost": 1,
+    "signed": false,
+    "seconds": 0.9,
+    "expr": "(out1 > 35)"
+   },
+   {
+    "po": "out15",
+    "method": "SR",
+    "status": "verified",
+    "cost": 1,
+    "signed": false,
+    "seconds": 1.04,
+    "expr": "(1 - out16)"
+   },
+   {
+    "po": "out12",
+    "method": "SR+reuse",
+    "status": "verified",
+    "cost": 1,
+    "signed": false,
+    "seconds": 1.08,
+    "expr": "(out1 > 11)"
+   },
+   {
+    "po": "out19",
+    "method": "SR+reuse",
+    "status": "verified",
+    "cost": 1,
+    "signed": false,
+    "seconds": 1.12,
+    "expr": "(out1 < 60)"
+   },
+   {
+    "po": "out4",
+    "method": "SR+reuse",
+    "status": "verified",
+    "cost": 1,
+    "signed": false,
+    "seconds": 1.14,
+    "expr": "(out1 > -60)"
+   },
+   {
+    "po": "out6",
+    "method": "SR+reuse",
+    "status": "verified",
+    "cost": 1,
+    "signed": false,
+    "seconds": 1.26,
+    "expr": "(out1 > -48)"
+   },
+   {
+    "po": "out10",
+    "method": "SR+reuse",
+    "status": "verified",
+    "cost": 1,
+    "signed": false,
+    "seconds": 1.3,
+    "expr": "(out1 > -24)"
+   },
+   {
+    "po": "out20",
+    "method": "SR",
+    "status": "verified",
+    "cost": 1,
+    "signed": false,
+    "seconds": 1.33,
+    "expr": "(out2 - out19)"
+   },
+   {
+    "po": "out9",
+    "method": "SR",
+    "status": "verified",
+    "cost": 1,
+    "signed": false,
+    "seconds": 1.49,
+    "expr": "(1 - out10)"
+   },
+   {
+    "po": "out3",
+    "method": "SR",
+    "status": "verified",
+    "cost": 1,
+    "signed": false,
+    "seconds": 1.51,
+    "expr": "(out2 - out4)"
+   },
+   {
+    "po": "out5",
+    "method": "SR",
+    "status": "verified",
+    "cost": 1,
+    "signed": false,
+    "seconds": 1.6,
+    "expr": "(1 - out6)"
+   },
+   {
+    "po": "out11",
+    "method": "SR+reuse",
+    "status": "verified",
+    "cost": 1,
+    "signed": false,
+    "seconds": 2.15,
+    "expr": "(out1 < -11)"
+   },
+   {
+    "po": "out7",
+    "method": "SR+reuse",
+    "status": "verified",
+    "cost": 1,
+    "signed": false,
+    "seconds": 1.07,
+    "expr": "(out1 < -35)"
+   },
+   {
+    "po": "out8",
+    "method": "SR",
+    "status": "verified",
+    "cost": 1,
+    "signed": false,
+    "seconds": 1.75,
+    "expr": "(1 - out7)"
+   }
+  ]
+ }
+]

@@ -1,0 +1,34 @@
+[
+ {
+  "case": "test10",
+  "flow": "wolfex",
+  "solved": true,
+  "cost": 4,
+  "cost_sum": 4,
+  "true_cost": null,
+  "seconds": 68.91,
+  "stats": {
+   "abc_cec": 2
+  },
+  "pos": [
+   {
+    "po": "out1",
+    "method": "SR",
+    "status": "presumed",
+    "cost": 3,
+    "signed": false,
+    "seconds": 34.71,
+    "expr": "((in3 + (in1 * in2)) + 1)"
+   },
+   {
+    "po": "out2",
+    "method": "SR",
+    "status": "presumed",
+    "cost": 1,
+    "signed": false,
+    "seconds": 33.85,
+    "expr": "(out1 - 2)"
+   }
+  ]
+ }
+]

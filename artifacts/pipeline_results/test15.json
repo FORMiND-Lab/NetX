@@ -1,0 +1,43 @@
+[
+ {
+  "case": "test15",
+  "flow": "wolfex",
+  "solved": true,
+  "cost": 11,
+  "cost_sum": 14,
+  "true_cost": null,
+  "seconds": 104.34,
+  "stats": {
+   "abc_cec": 3
+  },
+  "pos": [
+   {
+    "po": "out1",
+    "method": "PR(k=8)",
+    "status": "presumed",
+    "cost": 2,
+    "signed": false,
+    "seconds": 31.44,
+    "expr": "((in2 * in1) + in3)"
+   },
+   {
+    "po": "out2",
+    "method": "PR(k=8)",
+    "status": "presumed",
+    "cost": 3,
+    "signed": false,
+    "seconds": 31.45,
+    "expr": "(64 + ((in2 * in1) + in3))"
+   },
+   {
+    "po": "out3",
+    "method": "SR",
+    "status": "presumed",
+    "cost": 9,
+    "signed": false,
+    "seconds": 40.66,
+    "expr": "(in11 + (in5 ? (in4 ? (out1 + 64) : out1) : (in4 ? (out1 + 64) : (in6 ? (in9 + (in10 * in1)) : in7))))"
+   }
+  ]
+ }
+]

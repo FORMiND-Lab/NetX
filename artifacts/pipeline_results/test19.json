@@ -1,0 +1,403 @@
+[
+ {
+  "case": "test19",
+  "flow": "wolfex",
+  "solved": true,
+  "cost": 51,
+  "cost_sum": 344,
+  "true_cost": null,
+  "seconds": 1.78,
+  "stats": {
+   "abc_cec": 0
+  },
+  "pos": [
+   {
+    "po": "out7",
+    "method": "PR",
+    "status": "verified",
+    "cost": 8,
+    "signed": false,
+    "seconds": 0.01,
+    "expr": "(in19 ? (in5 + ((24 * in8) + (in2 + in1))) : ((24 * in8) + (in2 + in1)))"
+   },
+   {
+    "po": "out1",
+    "method": "PR",
+    "status": "verified",
+    "cost": 8,
+    "signed": false,
+    "seconds": 0.0,
+    "expr": "(in6 ? (in5 + ((24 * in8) + (in2 + in1))) : ((24 * in8) + (in2 + in1)))"
+   },
+   {
+    "po": "out4",
+    "method": "PR",
+    "status": "verified",
+    "cost": 8,
+    "signed": false,
+    "seconds": 0.01,
+    "expr": "(in13 ? (in5 + ((24 * in8) + (in2 + in1))) : ((24 * in8) + (in2 + in1)))"
+   },
+   {
+    "po": "out6",
+    "method": "PR",
+    "status": "verified",
+    "cost": 8,
+    "signed": false,
+    "seconds": 0.0,
+    "expr": "(in17 ? (in5 + ((24 * in8) + (in2 + in1))) : ((24 * in8) + (in2 + in1)))"
+   },
+   {
+    "po": "out9",
+    "method": "PR",
+    "status": "verified",
+    "cost": 8,
+    "signed": false,
+    "seconds": 0.0,
+    "expr": "(in23 ? (in5 + ((24 * in8) + (in2 + in1))) : ((24 * in8) + (in2 + in1)))"
+   },
+   {
+    "po": "out15",
+    "method": "PR",
+    "status": "verified",
+    "cost": 8,
+    "signed": false,
+    "seconds": 0.0,
+    "expr": "(in35 ? (in5 + ((24 * in8) + (in2 + in1))) : ((24 * in8) + (in2 + in1)))"
+   },
+   {
+    "po": "out18",
+    "method": "PR",
+    "status": "verified",
+    "cost": 8,
+    "signed": false,
+    "seconds": 0.0,
+    "expr": "(in41 ? (in5 + ((24 * in8) + (in2 + in1))) : ((24 * in8) + (in2 + in1)))"
+   },
+   {
+    "po": "out20",
+    "method": "PR",
+    "status": "verified",
+    "cost": 8,
+    "signed": false,
+    "seconds": 0.0,
+    "expr": "(in45 ? (in5 + ((24 * in8) + (in2 + in1))) : ((24 * in8) + (in2 + in1)))"
+   },
+   {
+    "po": "out43",
+    "method": "PR",
+    "status": "verified",
+    "cost": 8,
+    "signed": false,
+    "seconds": 0.0,
+    "expr": "(in89 ? (((12 * in8) + (in2 + in1)) + in5) : ((12 * in8) + (in2 + in1)))"
+   },
+   {
+    "po": "out3",
+    "method": "PR",
+    "status": "verified",
+    "cost": 8,
+    "signed": false,
+    "seconds": 0.0,
+    "expr": "(in11 ? (in5 + ((24 * in8) + (in2 + in1))) : ((24 * in8) + (in2 + in1)))"
+   },
+   {
+    "po": "out12",
+    "method": "PR",
+    "status": "verified",
+    "cost": 8,
+    "signed": false,
+    "seconds": 0.0,
+    "expr": "(in29 ? (in5 + ((24 * in8) + (in2 + in1))) : ((24 * in8) + (in2 + in1)))"
+   },
+   {
+    "po": "out13",
+    "method": "PR",
+    "status": "verified",
+    "cost": 8,
+    "signed": false,
+    "seconds": 0.0,
+    "expr": "(in31 ? (in5 + ((24 * in8) + (in2 + in1))) : ((24 * in8) + (in2 + in1)))"
+   },
+   {
+    "po": "out14",
+    "method": "PR",
+    "status": "verified",
+    "cost": 8,
+    "signed": false,
+    "seconds": 0.0,
+    "expr": "(in33 ? (in5 + ((24 * in8) + (in2 + in1))) : ((24 * in8) + (in2 + in1)))"
+   },
+   {
+    "po": "out25",
+    "method": "PR",
+    "status": "verified",
+    "cost": 8,
+    "signed": false,
+    "seconds": 0.0,
+    "expr": "(in55 ? (in5 + ((24 * in8) + (in2 + in1))) : ((24 * in8) + (in2 + in1)))"
+   },
+   {
+    "po": "out27",
+    "method": "PR",
+    "status": "verified",
+    "cost": 8,
+    "signed": false,
+    "seconds": 0.0,
+    "expr": "(in59 ? (in5 + ((24 * in8) + (in2 + in1))) : ((24 * in8) + (in2 + in1)))"
+   },
+   {
+    "po": "out29",
+    "method": "PR",
+    "status": "verified",
+    "cost": 8,
+    "signed": false,
+    "seconds": 0.0,
+    "expr": "(in3 ? (((12 * in8) + (in2 + in1)) + in5) : ((12 * in8) + (in2 + in1)))"
+   },
+   {
+    "po": "out31",
+    "method": "PR",
+    "status": "verified",
+    "cost": 8,
+    "signed": false,
+    "seconds": 0.01,
+    "expr": "(in65 ? (((12 * in8) + (in2 + in1)) + in5) : ((12 * in8) + (in2 + in1)))"
+   },
+   {
+    "po": "out35",
+    "method": "PR",
+    "status": "verified",
+    "cost": 8,
+    "signed": false,
+    "seconds": 0.0,
+    "expr": "(in73 ? (((12 * in8) + (in2 + in1)) + in5) : ((12 * in8) + (in2 + in1)))"
+   },
+   {
+    "po": "out2",
+    "method": "PR",
+    "status": "verified",
+    "cost": 8,
+    "signed": false,
+    "seconds": 0.0,
+    "expr": "(in9 ? (in5 + ((24 * in8) + (in2 + in1))) : ((24 * in8) + (in2 + in1)))"
+   },
+   {
+    "po": "out11",
+    "method": "PR",
+    "status": "verified",
+    "cost": 8,
+    "signed": false,
+    "seconds": 0.0,
+    "expr": "(in27 ? (in5 + ((24 * in8) + (in2 + in1))) : ((24 * in8) + (in2 + in1)))"
+   },
+   {
+    "po": "out21",
+    "method": "PR",
+    "status": "verified",
+    "cost": 8,
+    "signed": false,
+    "seconds": 0.0,
+    "expr": "(in47 ? (in5 + ((24 * in8) + (in2 + in1))) : ((24 * in8) + (in2 + in1)))"
+   },
+   {
+    "po": "out22",
+    "method": "PR",
+    "status": "verified",
+    "cost": 8,
+    "signed": false,
+    "seconds": 0.0,
+    "expr": "(in49 ? (in5 + ((24 * in8) + (in2 + in1))) : ((24 * in8) + (in2 + in1)))"
+   },
+   {
+    "po": "out23",
+    "method": "PR",
+    "status": "verified",
+    "cost": 8,
+    "signed": false,
+    "seconds": 0.0,
+    "expr": "(in51 ? (in5 + ((24 * in8) + (in2 + in1))) : ((24 * in8) + (in2 + in1)))"
+   },
+   {
+    "po": "out33",
+    "method": "PR",
+    "status": "verified",
+    "cost": 8,
+    "signed": false,
+    "seconds": 0.0,
+    "expr": "(in69 ? (((12 * in8) + (in2 + in1)) + in5) : ((12 * in8) + (in2 + in1)))"
+   },
+   {
+    "po": "out34",
+    "method": "PR",
+    "status": "verified",
+    "cost": 8,
+    "signed": false,
+    "seconds": 0.0,
+    "expr": "(in71 ? (((12 * in8) + (in2 + in1)) + in5) : ((12 * in8) + (in2 + in1)))"
+   },
+   {
+    "po": "out36",
+    "method": "PR",
+    "status": "verified",
+    "cost": 8,
+    "signed": false,
+    "seconds": 0.0,
+    "expr": "(in75 ? (((12 * in8) + (in2 + in1)) + in5) : ((12 * in8) + (in2 + in1)))"
+   },
+   {
+    "po": "out37",
+    "method": "PR",
+    "status": "verified",
+    "cost": 8,
+    "signed": false,
+    "seconds": 0.0,
+    "expr": "(in77 ? (((12 * in8) + (in2 + in1)) + in5) : ((12 * in8) + (in2 + in1)))"
+   },
+   {
+    "po": "out41",
+    "method": "PR",
+    "status": "verified",
+    "cost": 8,
+    "signed": false,
+    "seconds": 0.0,
+    "expr": "(in85 ? (((12 * in8) + (in2 + in1)) + in5) : ((12 * in8) + (in2 + in1)))"
+   },
+   {
+    "po": "out42",
+    "method": "PR",
+    "status": "verified",
+    "cost": 8,
+    "signed": false,
+    "seconds": 0.0,
+    "expr": "(in87 ? (((12 * in8) + (in2 + in1)) + in5) : ((12 * in8) + (in2 + in1)))"
+   },
+   {
+    "po": "out10",
+    "method": "PR",
+    "status": "verified",
+    "cost": 8,
+    "signed": false,
+    "seconds": 0.07,
+    "expr": "(in25 ? (in5 + ((24 * in8) + (in2 + in1))) : ((24 * in8) + (in2 + in1)))"
+   },
+   {
+    "po": "out16",
+    "method": "PR",
+    "status": "verified",
+    "cost": 8,
+    "signed": false,
+    "seconds": 0.08,
+    "expr": "(in37 ? (in5 + ((24 * in8) + (in2 + in1))) : ((24 * in8) + (in2 + in1)))"
+   },
+   {
+    "po": "out19",
+    "method": "PR",
+    "status": "verified",
+    "cost": 8,
+    "signed": false,
+    "seconds": 0.07,
+    "expr": "(in43 ? (in5 + ((24 * in8) + (in2 + in1))) : ((24 * in8) + (in2 + in1)))"
+   },
+   {
+    "po": "out24",
+    "method": "PR",
+    "status": "verified",
+    "cost": 8,
+    "signed": false,
+    "seconds": 0.07,
+    "expr": "(in53 ? (in5 + ((24 * in8) + (in2 + in1))) : ((24 * in8) + (in2 + in1)))"
+   },
+   {
+    "po": "out26",
+    "method": "PR",
+    "status": "verified",
+    "cost": 8,
+    "signed": false,
+    "seconds": 0.07,
+    "expr": "(in57 ? (in5 + ((24 * in8) + (in2 + in1))) : ((24 * in8) + (in2 + in1)))"
+   },
+   {
+    "po": "out28",
+    "method": "PR",
+    "status": "verified",
+    "cost": 8,
+    "signed": false,
+    "seconds": 0.0,
+    "expr": "(in61 ? (((12 * in8) + (in2 + in1)) + in5) : ((12 * in8) + (in2 + in1)))"
+   },
+   {
+    "po": "out30",
+    "method": "PR",
+    "status": "verified",
+    "cost": 8,
+    "signed": false,
+    "seconds": 0.0,
+    "expr": "(in63 ? (((12 * in8) + (in2 + in1)) + in5) : ((12 * in8) + (in2 + in1)))"
+   },
+   {
+    "po": "out32",
+    "method": "PR",
+    "status": "verified",
+    "cost": 8,
+    "signed": false,
+    "seconds": 0.0,
+    "expr": "(in67 ? (((12 * in8) + (in2 + in1)) + in5) : ((12 * in8) + (in2 + in1)))"
+   },
+   {
+    "po": "out38",
+    "method": "PR",
+    "status": "verified",
+    "cost": 8,
+    "signed": false,
+    "seconds": 0.0,
+    "expr": "(in79 ? (((12 * in8) + (in2 + in1)) + in5) : ((12 * in8) + (in2 + in1)))"
+   },
+   {
+    "po": "out39",
+    "method": "PR",
+    "status": "verified",
+    "cost": 8,
+    "signed": false,
+    "seconds": 0.0,
+    "expr": "(in81 ? (((12 * in8) + (in2 + in1)) + in5) : ((12 * in8) + (in2 + in1)))"
+   },
+   {
+    "po": "out40",
+    "method": "PR",
+    "status": "verified",
+    "cost": 8,
+    "signed": false,
+    "seconds": 0.0,
+    "expr": "(in83 ? (((12 * in8) + (in2 + in1)) + in5) : ((12 * in8) + (in2 + in1)))"
+   },
+   {
+    "po": "out5",
+    "method": "PR",
+    "status": "verified",
+    "cost": 8,
+    "signed": false,
+    "seconds": 0.0,
+    "expr": "(in15 ? (in5 + ((24 * in8) + (in2 + in1))) : ((24 * in8) + (in2 + in1)))"
+   },
+   {
+    "po": "out8",
+    "method": "PR",
+    "status": "verified",
+    "cost": 8,
+    "signed": false,
+    "seconds": 0.0,
+    "expr": "(in21 ? (in5 + ((24 * in8) + (in2 + in1))) : ((24 * in8) + (in2 + in1)))"
+   },
+   {
+    "po": "out17",
+    "method": "PR",
+    "status": "verified",
+    "cost": 8,
+    "signed": false,
+    "seconds": 0.0,
+    "expr": "(in39 ? (in5 + ((24 * in8) + (in2 + in1))) : ((24 * in8) + (in2 + in1)))"
+   }
+  ]
+ }
+]

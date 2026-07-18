@@ -1,0 +1,34 @@
+[
+ {
+  "case": "test26",
+  "flow": "wolfex",
+  "solved": false,
+  "cost": null,
+  "cost_sum": null,
+  "true_cost": null,
+  "seconds": 412.1,
+  "stats": {
+   "abc_cec": 0
+  },
+  "pos": [
+   {
+    "po": "out1",
+    "method": "",
+    "status": "unsolved",
+    "cost": 0,
+    "signed": false,
+    "seconds": 4.12,
+    "expr": null
+   },
+   {
+    "po": "out2",
+    "method": "",
+    "status": "unsolved",
+    "cost": 0,
+    "signed": false,
+    "seconds": 407.95,
+    "expr": null
+   }
+  ]
+ }
+]

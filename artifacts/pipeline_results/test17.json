@@ -1,0 +1,70 @@
+[
+ {
+  "case": "test17",
+  "flow": "wolfex",
+  "solved": true,
+  "cost": 7,
+  "cost_sum": 8,
+  "true_cost": null,
+  "seconds": 11.6,
+  "stats": {
+   "abc_cec": 10
+  },
+  "pos": [
+   {
+    "po": "out1",
+    "method": "PR(k=8)",
+    "status": "verified",
+    "cost": 2,
+    "signed": true,
+    "seconds": 1.46,
+    "expr": "(in2 - (2 + in1))"
+   },
+   {
+    "po": "out4",
+    "method": "PR(k=8)",
+    "status": "verified",
+    "cost": 2,
+    "signed": true,
+    "seconds": 1.45,
+    "expr": "(in3 - (2 + in1))"
+   },
+   {
+    "po": "out2",
+    "method": "SR+reuse",
+    "status": "verified",
+    "cost": 1,
+    "signed": false,
+    "seconds": 0.74,
+    "expr": "(out1 > 7)"
+   },
+   {
+    "po": "out5",
+    "method": "SR+reuse",
+    "status": "verified",
+    "cost": 1,
+    "signed": false,
+    "seconds": 1.44,
+    "expr": "(out4 > 7)"
+   },
+   {
+    "po": "out3",
+    "method": "SR+reuse",
+    "status": "verified",
+    "cost": 1,
+    "signed": false,
+    "seconds": 0.88,
+    "expr": "(out1 < -4)"
+   },
+   {
+    "po": "out6",
+    "method": "SR+reuse",
+    "status": "verified",
+    "cost": 1,
+    "signed": false,
+    "seconds": 0.74,
+    "expr": "(out4 < -4)"
+   }
+  ]
+ }
+]

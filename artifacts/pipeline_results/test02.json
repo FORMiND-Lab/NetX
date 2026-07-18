@@ -1,0 +1,25 @@
+[
+ {
+  "case": "test02",
+  "flow": "wolfex",
+  "solved": true,
+  "cost": 2,
+  "cost_sum": 2,
+  "true_cost": null,
+  "seconds": 0.43,
+  "stats": {
+   "abc_cec": 0
+  },
+  "pos": [
+   {
+    "po": "out1",
+    "method": "PR",
+    "status": "verified",
+    "cost": 2,
+    "signed": false,
+    "seconds": 0.0,
+    "expr": "((in2 * in1) + in3)"
+   }
+  ]
+ }
+]
