@@ -54,11 +54,50 @@ def normalize(e: Expr, freq: dict | None = None) -> Expr:
         if const != identity:
             out = cls(out, Const(const)) if cls is Add else cls(Const(const), out)
         return out
+    if isinstance(e, Ite):
+        c = normalize(e.c, freq)
+        t = normalize(e.t, freq)
+        f = normalize(e.f, freq)
+        # mux common-base sharing: if one branch's Add-terms contain the
+        # other's, rebuild the larger as `smaller + extra` so `smaller` is a
+        # literal shared subtree (base once, base+extra once, ite once).
+        t, f = _align_ite_branches(t, f, freq)
+        return Ite(c, t, f)
     kw = {}
     for f in e.__dataclass_fields__:
         v = getattr(e, f)
         kw[f] = normalize(v, freq) if isinstance(v, Expr) else v
     return type(e)(**kw)
+
+
+def _fold_add(terms: list[Expr]) -> Expr:
+    out = terms[0]
+    for t in terms[1:]:
+        out = Add(out, t)
+    return out
+
+
+def _align_ite_branches(t: Expr, f: Expr, freq):
+    """If the Add-terms of one branch are a sub-multiset of the other's,
+    rewrite the larger branch as `smaller + extra` so the smaller (the shared
+    mux base) is a literal subtree of both branches — the union DAG then
+    counts the base once."""
+    tt = _flatten(t, Add)
+    ff = _flatten(f, Add)
+    if len(tt) <= 1 and len(ff) <= 1:
+        return t, f
+    big, small, swap = (tt, ff, False) if len(tt) >= len(ff) else (ff, tt, True)
+    rem = list(big)
+    for m in small:
+        if m in rem:
+            rem.remove(m)
+        else:
+            return t, f                      # not a sub-multiset: leave as is
+    if not rem:
+        return t, f                          # identical branches
+    base = f if not swap else t              # the smaller branch, as normalized
+    larger = Add(base, _fold_add(rem))
+    return (larger, f) if not swap else (t, larger)
 
 
 def _term_freq(exprs: list[Expr]) -> dict:
