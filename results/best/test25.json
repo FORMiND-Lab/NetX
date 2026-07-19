@@ -1,0 +1,163 @@
+{
+ "case": "test25",
+ "netlist": "benchmarks/iccad22/testcase/test25/top_primitive.v",
+ "shared_cost": 19,
+ "target": {
+  "orig": 21,
+  "ct_best": 90,
+  "w_d": 20,
+  "min": 20,
+  "ops": "S:1,GE:10,LE:10"
+ },
+ "pos": [
+  {
+   "po": "out2",
+   "expr": "1",
+   "signed": [],
+   "status": "verified",
+   "cost": 0
+  },
+  {
+   "po": "out21",
+   "expr": "1",
+   "signed": [],
+   "status": "verified",
+   "cost": 0
+  },
+  {
+   "po": "out18",
+   "expr": "(out1 > 47)",
+   "signed": [],
+   "status": "verified",
+   "cost": 1
+  },
+  {
+   "po": "out17",
+   "expr": "(out2 - out18)",
+   "signed": [],
+   "status": "verified",
+   "cost": 1
+  },
+  {
+   "po": "out13",
+   "expr": "(out1 < 24)",
+   "signed": [],
+   "status": "verified",
+   "cost": 1
+  },
+  {
+   "po": "out14",
+   "expr": "(1 - out13)",
+   "signed": [],
+   "status": "verified",
+   "cost": 1
+  },
+  {
+   "po": "out1",
+   "expr": "(in1 - in2)",
+   "signed": [],
+   "status": "verified",
+   "cost": 1
+  },
+  {
+   "po": "out16",
+   "expr": "(out1 > 35)",
+   "signed": [],
+   "status": "verified",
+   "cost": 1
+  },
+  {
+   "po": "out15",
+   "expr": "(1 - out16)",
+   "signed": [],
+   "status": "verified",
+   "cost": 1
+  },
+  {
+   "po": "out12",
+   "expr": "(out1 > 11)",
+   "signed": [],
+   "status": "verified",
+   "cost": 1
+  },
+  {
+   "po": "out19",
+   "expr": "(out1 < 60)",
+   "signed": [],
+   "status": "verified",
+   "cost": 1
+  },
+  {
+   "po": "out4",
+   "expr": "(out1 > -60)",
+   "signed": [],
+   "status": "verified",
+   "cost": 1
+  },
+  {
+   "po": "out6",
+   "expr": "(out1 > -48)",
+   "signed": [],
+   "status": "verified",
+   "cost": 1
+  },
+  {
+   "po": "out10",
+   "expr": "(out1 > -24)",
+   "signed": [],
+   "status": "verified",
+   "cost": 1
+  },
+  {
+   "po": "out20",
+   "expr": "(out2 - out19)",
+   "signed": [],
+   "status": "verified",
+   "cost": 1
+  },
+  {
+   "po": "out9",
+   "expr": "(1 - out10)",
+   "signed": [],
+   "status": "verified",
+   "cost": 1
+  },
+  {
+   "po": "out3",
+   "expr": "(out2 - out4)",
+   "signed": [],
+   "status": "verified",
+   "cost": 1
+  },
+  {
+   "po": "out5",
+   "expr": "(1 - out6)",
+   "signed": [],
+   "status": "verified",
+   "cost": 1
+  },
+  {
+   "po": "out11",
+   "expr": "(out1 < -11)",
+   "signed": [],
+   "status": "verified",
+   "cost": 1
+  },
+  {
+   "po": "out7",
+   "expr": "(out1 < -35)",
+   "signed": [],
+   "status": "verified",
+   "cost": 1
+  },
+  {
+   "po": "out8",
+   "expr": "(1 - out7)",
+   "signed": [],
+   "status": "verified",
+   "cost": 1
+  }
+ ],
+ "source": "pipeline seeds=1",
+ "verified_at": "2026-07-19"
+}

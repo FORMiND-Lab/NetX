@@ -1,0 +1,71 @@
+{
+ "case": "test13",
+ "netlist": "benchmarks/iccad22/testcase/test13/top_primitive.v",
+ "shared_cost": 17,
+ "target": {
+  "orig": 15,
+  "ct_best": 18,
+  "w_d": 17,
+  "min": 15,
+  "ops": "S:4,C:6,LT:5"
+ },
+ "pos": [
+  {
+   "po": "out4",
+   "expr": "(in2 < in7)",
+   "signed": [
+    "in1",
+    "in2",
+    "in7"
+   ],
+   "status": "verified",
+   "cost": 1
+  },
+  {
+   "po": "out5",
+   "expr": "(in1 < in2)",
+   "signed": [
+    "in1",
+    "in2",
+    "in7"
+   ],
+   "status": "verified",
+   "cost": 1
+  },
+  {
+   "po": "out1",
+   "expr": "(in3 ? (in5 ? ((in1 - in2) > (in2 - in7)) : (in1 > in7)) : (in5 ? (in1 < in7) : ((in1 - in2) < (in2 - in7))))",
+   "signed": [
+    "in1",
+    "in2",
+    "in7"
+   ],
+   "status": "verified",
+   "cost": 11
+  },
+  {
+   "po": "out2",
+   "expr": "(in8 ? (in10 ? ((in1 - in2) > (in2 - in7)) : (in1 < in7)) : (in10 ? (in1 > in7) : ((in1 - in2) < (in2 - in7))))",
+   "signed": [
+    "in1",
+    "in2",
+    "in7"
+   ],
+   "status": "verified",
+   "cost": 11
+  },
+  {
+   "po": "out3",
+   "expr": "(in14 ? (in12 ? ((in1 - in2) > (in2 - in7)) : (in1 > in7)) : (in12 ? (in1 < in7) : ((in1 - in2) < (in2 - in7))))",
+   "signed": [
+    "in1",
+    "in2",
+    "in7"
+   ],
+   "status": "verified",
+   "cost": 11
+  }
+ ],
+ "source": "pipeline seeds=8",
+ "verified_at": "2026-07-19"
+}

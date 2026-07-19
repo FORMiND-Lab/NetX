@@ -1,0 +1,317 @@
+{
+ "case": "test19",
+ "netlist": "benchmarks/iccad22/testcase/test19/top_primitive.v",
+ "shared_cost": 50,
+ "target": {
+  "orig": 91,
+  "ct_best": 91,
+  "w_d": 50,
+  "min": 50,
+  "ops": "A:45,M:2,BS:1,C:43"
+ },
+ "pos": [
+  {
+   "po": "out7",
+   "expr": "(in19 ? (in5 + ((24 * in8) + (in2 + in1))) : ((24 * in8) + (in2 + in1)))",
+   "signed": [],
+   "status": "verified",
+   "cost": 8
+  },
+  {
+   "po": "out1",
+   "expr": "(in6 ? (in5 + ((24 * in8) + (in2 + in1))) : ((24 * in8) + (in2 + in1)))",
+   "signed": [],
+   "status": "verified",
+   "cost": 8
+  },
+  {
+   "po": "out4",
+   "expr": "(in13 ? (in5 + ((24 * in8) + (in2 + in1))) : ((24 * in8) + (in2 + in1)))",
+   "signed": [],
+   "status": "verified",
+   "cost": 8
+  },
+  {
+   "po": "out6",
+   "expr": "(in17 ? (in5 + ((24 * in8) + (in2 + in1))) : ((24 * in8) + (in2 + in1)))",
+   "signed": [],
+   "status": "verified",
+   "cost": 8
+  },
+  {
+   "po": "out9",
+   "expr": "(in23 ? (in5 + ((24 * in8) + (in2 + in1))) : ((24 * in8) + (in2 + in1)))",
+   "signed": [],
+   "status": "verified",
+   "cost": 8
+  },
+  {
+   "po": "out15",
+   "expr": "(in35 ? (in5 + ((24 * in8) + (in2 + in1))) : ((24 * in8) + (in2 + in1)))",
+   "signed": [],
+   "status": "verified",
+   "cost": 8
+  },
+  {
+   "po": "out18",
+   "expr": "(in41 ? (in5 + ((24 * in8) + (in2 + in1))) : ((24 * in8) + (in2 + in1)))",
+   "signed": [],
+   "status": "verified",
+   "cost": 8
+  },
+  {
+   "po": "out20",
+   "expr": "(in45 ? (in5 + ((24 * in8) + (in2 + in1))) : ((24 * in8) + (in2 + in1)))",
+   "signed": [],
+   "status": "verified",
+   "cost": 8
+  },
+  {
+   "po": "out43",
+   "expr": "(in89 ? (((in8 * 12) + (in2 + in1)) + in5) : ((in8 * 12) + (in2 + in1)))",
+   "signed": [],
+   "status": "verified",
+   "cost": 8
+  },
+  {
+   "po": "out3",
+   "expr": "(in11 ? (in5 + ((24 * in8) + (in2 + in1))) : ((24 * in8) + (in2 + in1)))",
+   "signed": [],
+   "status": "verified",
+   "cost": 8
+  },
+  {
+   "po": "out12",
+   "expr": "(in29 ? (in5 + ((24 * in8) + (in2 + in1))) : ((24 * in8) + (in2 + in1)))",
+   "signed": [],
+   "status": "verified",
+   "cost": 8
+  },
+  {
+   "po": "out13",
+   "expr": "(in31 ? (in5 + ((24 * in8) + (in2 + in1))) : ((24 * in8) + (in2 + in1)))",
+   "signed": [],
+   "status": "verified",
+   "cost": 8
+  },
+  {
+   "po": "out14",
+   "expr": "(in33 ? (in5 + ((24 * in8) + (in2 + in1))) : ((24 * in8) + (in2 + in1)))",
+   "signed": [],
+   "status": "verified",
+   "cost": 8
+  },
+  {
+   "po": "out25",
+   "expr": "(in55 ? (in5 + ((24 * in8) + (in2 + in1))) : ((24 * in8) + (in2 + in1)))",
+   "signed": [],
+   "status": "verified",
+   "cost": 8
+  },
+  {
+   "po": "out27",
+   "expr": "(in59 ? (in5 + ((24 * in8) + (in2 + in1))) : ((24 * in8) + (in2 + in1)))",
+   "signed": [],
+   "status": "verified",
+   "cost": 8
+  },
+  {
+   "po": "out29",
+   "expr": "(in3 ? (((in8 * 12) + (in2 + in1)) + in5) : ((in8 * 12) + (in2 + in1)))",
+   "signed": [],
+   "status": "verified",
+   "cost": 8
+  },
+  {
+   "po": "out31",
+   "expr": "(in65 ? (((in8 * 12) + (in2 + in1)) + in5) : ((in8 * 12) + (in2 + in1)))",
+   "signed": [],
+   "status": "verified",
+   "cost": 8
+  },
+  {
+   "po": "out35",
+   "expr": "(in73 ? (((in8 * 12) + (in2 + in1)) + in5) : ((in8 * 12) + (in2 + in1)))",
+   "signed": [],
+   "status": "verified",
+   "cost": 8
+  },
+  {
+   "po": "out2",
+   "expr": "(in9 ? (in5 + ((24 * in8) + (in2 + in1))) : ((24 * in8) + (in2 + in1)))",
+   "signed": [],
+   "status": "verified",
+   "cost": 8
+  },
+  {
+   "po": "out11",
+   "expr": "(in27 ? (in5 + ((24 * in8) + (in2 + in1))) : ((24 * in8) + (in2 + in1)))",
+   "signed": [],
+   "status": "verified",
+   "cost": 8
+  },
+  {
+   "po": "out21",
+   "expr": "(in47 ? (in5 + ((24 * in8) + (in2 + in1))) : ((24 * in8) + (in2 + in1)))",
+   "signed": [],
+   "status": "verified",
+   "cost": 8
+  },
+  {
+   "po": "out22",
+   "expr": "(in49 ? (in5 + ((24 * in8) + (in2 + in1))) : ((24 * in8) + (in2 + in1)))",
+   "signed": [],
+   "status": "verified",
+   "cost": 8
+  },
+  {
+   "po": "out23",
+   "expr": "(in51 ? (in5 + ((24 * in8) + (in2 + in1))) : ((24 * in8) + (in2 + in1)))",
+   "signed": [],
+   "status": "verified",
+   "cost": 8
+  },
+  {
+   "po": "out33",
+   "expr": "(in69 ? (((in8 * 12) + (in2 + in1)) + in5) : ((in8 * 12) + (in2 + in1)))",
+   "signed": [],
+   "status": "verified",
+   "cost": 8
+  },
+  {
+   "po": "out34",
+   "expr": "(in71 ? (((in8 * 12) + (in2 + in1)) + in5) : ((in8 * 12) + (in2 + in1)))",
+   "signed": [],
+   "status": "verified",
+   "cost": 8
+  },
+  {
+   "po": "out36",
+   "expr": "(in75 ? (((in8 * 12) + (in2 + in1)) + in5) : ((in8 * 12) + (in2 + in1)))",
+   "signed": [],
+   "status": "verified",
+   "cost": 8
+  },
+  {
+   "po": "out37",
+   "expr": "(in77 ? (((in8 * 12) + (in2 + in1)) + in5) : ((in8 * 12) + (in2 + in1)))",
+   "signed": [],
+   "status": "verified",
+   "cost": 8
+  },
+  {
+   "po": "out41",
+   "expr": "(in85 ? (((in8 * 12) + (in2 + in1)) + in5) : ((in8 * 12) + (in2 + in1)))",
+   "signed": [],
+   "status": "verified",
+   "cost": 8
+  },
+  {
+   "po": "out42",
+   "expr": "(in87 ? (((in8 * 12) + (in2 + in1)) + in5) : ((in8 * 12) + (in2 + in1)))",
+   "signed": [],
+   "status": "verified",
+   "cost": 8
+  },
+  {
+   "po": "out10",
+   "expr": "(in25 ? (in5 + ((24 * in8) + (in2 + in1))) : ((24 * in8) + (in2 + in1)))",
+   "signed": [],
+   "status": "verified",
+   "cost": 8
+  },
+  {
+   "po": "out16",
+   "expr": "(in37 ? (in5 + ((24 * in8) + (in2 + in1))) : ((24 * in8) + (in2 + in1)))",
+   "signed": [],
+   "status": "verified",
+   "cost": 8
+  },
+  {
+   "po": "out19",
+   "expr": "(in43 ? (in5 + ((24 * in8) + (in2 + in1))) : ((24 * in8) + (in2 + in1)))",
+   "signed": [],
+   "status": "verified",
+   "cost": 8
+  },
+  {
+   "po": "out24",
+   "expr": "(in53 ? (in5 + ((24 * in8) + (in2 + in1))) : ((24 * in8) + (in2 + in1)))",
+   "signed": [],
+   "status": "verified",
+   "cost": 8
+  },
+  {
+   "po": "out26",
+   "expr": "(in57 ? (in5 + ((24 * in8) + (in2 + in1))) : ((24 * in8) + (in2 + in1)))",
+   "signed": [],
+   "status": "verified",
+   "cost": 8
+  },
+  {
+   "po": "out28",
+   "expr": "(in61 ? (((in8 * 12) + (in2 + in1)) + in5) : ((in8 * 12) + (in2 + in1)))",
+   "signed": [],
+   "status": "verified",
+   "cost": 8
+  },
+  {
+   "po": "out30",
+   "expr": "(in63 ? (((in8 * 12) + (in2 + in1)) + in5) : ((in8 * 12) + (in2 + in1)))",
+   "signed": [],
+   "status": "verified",
+   "cost": 8
+  },
+  {
+   "po": "out32",
+   "expr": "(in67 ? (((in8 * 12) + (in2 + in1)) + in5) : ((in8 * 12) + (in2 + in1)))",
+   "signed": [],
+   "status": "verified",
+   "cost": 8
+  },
+  {
+   "po": "out38",
+   "expr": "(in79 ? (((in8 * 12) + (in2 + in1)) + in5) : ((in8 * 12) + (in2 + in1)))",
+   "signed": [],
+   "status": "verified",
+   "cost": 8
+  },
+  {
+   "po": "out39",
+   "expr": "(in81 ? (((in8 * 12) + (in2 + in1)) + in5) : ((in8 * 12) + (in2 + in1)))",
+   "signed": [],
+   "status": "verified",
+   "cost": 8
+  },
+  {
+   "po": "out40",
+   "expr": "(in83 ? (((in8 * 12) + (in2 + in1)) + in5) : ((in8 * 12) + (in2 + in1)))",
+   "signed": [],
+   "status": "verified",
+   "cost": 8
+  },
+  {
+   "po": "out5",
+   "expr": "(in15 ? (in5 + ((24 * in8) + (in2 + in1))) : ((24 * in8) + (in2 + in1)))",
+   "signed": [],
+   "status": "verified",
+   "cost": 8
+  },
+  {
+   "po": "out8",
+   "expr": "(in21 ? (in5 + ((24 * in8) + (in2 + in1))) : ((24 * in8) + (in2 + in1)))",
+   "signed": [],
+   "status": "verified",
+   "cost": 8
+  },
+  {
+   "po": "out17",
+   "expr": "(in39 ? (in5 + ((24 * in8) + (in2 + in1))) : ((24 * in8) + (in2 + in1)))",
+   "signed": [],
+   "status": "verified",
+   "cost": 8
+  }
+ ],
+ "source": "pipeline seeds=1",
+ "verified_at": "2026-07-19"
+}

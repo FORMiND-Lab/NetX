@@ -1,0 +1,23 @@
+{
+ "case": "test08",
+ "netlist": "benchmarks/iccad22/testcase/test08/top_primitive.v",
+ "shared_cost": 4,
+ "target": {
+  "orig": null,
+  "ct_best": null,
+  "w_d": 4,
+  "min": 4,
+  "ops": null
+ },
+ "pos": [
+  {
+   "po": "out1",
+   "expr": "(((in1 << in4) + (in2 << in5)) + in3)",
+   "signed": [],
+   "status": "verified",
+   "cost": 4
+  }
+ ],
+ "source": "pipeline seeds=1",
+ "verified_at": "2026-07-19"
+}

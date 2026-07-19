@@ -1,0 +1,58 @@
+{
+ "case": "test28",
+ "netlist": "benchmarks/iccad22/testcase/test28/top_primitive.v",
+ "shared_cost": 27,
+ "target": {
+  "orig": 27,
+  "ct_best": null,
+  "w_d": null,
+  "min": 27,
+  "ops": "A:9,M:12,LT:6"
+ },
+ "pos": [
+  {
+   "po": "out1",
+   "expr": "((((in2 ** 2) + (in3 ** 2)) + (in4 ** 2)) < (((in5 ** 2) + (in6 ** 2)) + (in7 ** 2)))",
+   "signed": [],
+   "status": "presumed",
+   "cost": 11
+  },
+  {
+   "po": "out2",
+   "expr": "((((in1 ** 2) + (in2 ** 2)) + (in3 ** 2)) < (((in6 ** 2) + (in7 ** 2)) + (in8 ** 2)))",
+   "signed": [],
+   "status": "presumed",
+   "cost": 11
+  },
+  {
+   "po": "out3",
+   "expr": "((((in6 ** 2) + (in7 ** 2)) + (in8 ** 2)) > (((in9 ** 2) + (in10 ** 2)) + (in11 ** 2)))",
+   "signed": [],
+   "status": "presumed",
+   "cost": 11
+  },
+  {
+   "po": "out4",
+   "expr": "((((in2 ** 2) + (in3 ** 2)) + (in4 ** 2)) < (((in10 ** 2) + (in11 ** 2)) + (in12 ** 2)))",
+   "signed": [],
+   "status": "presumed",
+   "cost": 11
+  },
+  {
+   "po": "out5",
+   "expr": "((((in5 ** 2) + (in6 ** 2)) + (in7 ** 2)) > (((in10 ** 2) + (in11 ** 2)) + (in12 ** 2)))",
+   "signed": [],
+   "status": "presumed",
+   "cost": 11
+  },
+  {
+   "po": "out6",
+   "expr": "((((in1 ** 2) + (in2 ** 2)) + (in3 ** 2)) < (((in9 ** 2) + (in10 ** 2)) + (in11 ** 2)))",
+   "signed": [],
+   "status": "presumed",
+   "cost": 11
+  }
+ ],
+ "source": "shared squared-norm triples (op-hint A:9,M:12,LT:6)",
+ "verified_at": "2026-07-19"
+}
