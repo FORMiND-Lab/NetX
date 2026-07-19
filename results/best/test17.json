@@ -1,0 +1,58 @@
+{
+ "case": "test17",
+ "netlist": "benchmarks/iccad22/testcase/test17/top_primitive.v",
+ "shared_cost": 7,
+ "target": {
+  "orig": 7,
+  "ct_best": 7,
+  "w_d": 7,
+  "min": 7,
+  "ops": "A:1,S:2,LT:4"
+ },
+ "pos": [
+  {
+   "po": "out1",
+   "expr": "(in2 - (2 + in1))",
+   "signed": [],
+   "status": "verified",
+   "cost": 2
+  },
+  {
+   "po": "out4",
+   "expr": "(in3 - (2 + in1))",
+   "signed": [],
+   "status": "verified",
+   "cost": 2
+  },
+  {
+   "po": "out2",
+   "expr": "(out1 > 7)",
+   "signed": [],
+   "status": "verified",
+   "cost": 1
+  },
+  {
+   "po": "out5",
+   "expr": "(out4 > 7)",
+   "signed": [],
+   "status": "verified",
+   "cost": 1
+  },
+  {
+   "po": "out3",
+   "expr": "(out1 < -4)",
+   "signed": [],
+   "status": "verified",
+   "cost": 1
+  },
+  {
+   "po": "out6",
+   "expr": "(out4 < -4)",
+   "signed": [],
+   "status": "verified",
+   "cost": 1
+  }
+ ],
+ "source": "agent loop",
+ "verified_at": "2026-07-18"
+}

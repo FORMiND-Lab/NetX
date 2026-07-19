@@ -3,6 +3,7 @@ __pycache__/
 *.egg-info/
 benchmarks/gen/
 benchmarks/real/
-results/
+results/*
+!results/best/
 .pytest_cache/
 benchmarks/iccad22/release/

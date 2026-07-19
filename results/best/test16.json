@@ -1,0 +1,48 @@
+{
+ "case": "test16",
+ "netlist": "benchmarks/iccad22/testcase/test16/top_primitive.v",
+ "shared_cost": 5,
+ "target": {
+  "orig": 5,
+  "ct_best": 5,
+  "w_d": 5,
+  "min": 5,
+  "ops": "S:1,LT:1,LE:1,EQ:2"
+ },
+ "pos": [
+  {
+   "po": "out1",
+   "expr": "(in2 <= (in1 - 1))",
+   "signed": [
+    "in2"
+   ],
+   "status": "verified",
+   "cost": 2
+  },
+  {
+   "po": "out2",
+   "expr": "(in3 == ((in1 - 1) %% 2^35))",
+   "signed": [],
+   "status": "verified",
+   "cost": 2
+  },
+  {
+   "po": "out3",
+   "expr": "(in4 == ((in1 - 1) %% 2^35))",
+   "signed": [],
+   "status": "verified",
+   "cost": 2
+  },
+  {
+   "po": "out4",
+   "expr": "(in4 < (in1 - 1))",
+   "signed": [
+    "in4"
+   ],
+   "status": "verified",
+   "cost": 2
+  }
+ ],
+ "source": "agent: shared in1-1 factoring (op-hint S:1)",
+ "verified_at": "2026-07-18"
+}
