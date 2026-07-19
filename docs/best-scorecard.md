@@ -41,6 +41,6 @@ expression, Ct Best = contest teams' best, W-d = WolFEx default.
 **30/30 recorded; 29/30 at-or-below the contest minimum; 4 beat the contest's own original expression** (test13/21/24/25/29). Only test27 remains above min (75 vs 48, down from a brute-force 560 — 7.5x; final structural hoisting pending more agent time).
 
 Agent-on-infra minimizations this round (operation-budget hints from Table II):
-test16 6->5, test28 29->27, test26 64->46, test29 43->15, test13 17->15, test27 560->75.
+test16 6->5, test28 29->27, test26 64->46, test29 43->15, test13 17->15, test27 560->70.
 
 Reproduce: `python3 scripts/best.py verify` (PASS/FAIL + cost per case).
