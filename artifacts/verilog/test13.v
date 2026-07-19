@@ -1,10 +1,10 @@
-// case: test13  flow: wolfex
-// shared_cost: 29
-// out4 [verified] cost=1
-// out5 [verified] cost=1
-// out1 [verified] cost=11
-// out2 [verified] cost=27
-// out3 [verified] cost=19
+// case: benchmarks/iccad22/testcase/test13/top_primitive.v
+// shared_cost: 15
+// out4 [verified] = (in2 < in7)
+// out5 [verified] = (in1 < in2)
+// out1 [verified] = ((in3 ? (in2 - in1) : (in1 - in2)) < (in5 ? (in7 - in2) : (in2 - in7)))
+// out2 [verified] = ((in10 ? (in2 - in1) : (in1 - in2)) < (in8 ? (in7 - in2) : (in2 - in7)))
+// out3 [verified] = ((in14 ? (in2 - in1) : (in1 - in2)) < (in12 ? (in7 - in2) : (in2 - in7)))
 module top(
   in1, in2, in7, in3, in4, in5, in6, in8, in9, in10, in11, in12, in13, in14, in15, out4, out5, out1, out2, out3);
   input [11:0] in1;
@@ -46,10 +46,10 @@ module top(
   assign out4 = out4$full[0:0];
   wire signed [127:0] out5$full = $signed({{127{1'b0}}, in1$x < in2$x});
   assign out5 = out5$full[0:0];
-  wire signed [127:0] out1$full = ((in5$x != 128'sd0) ? ((in3$x != 128'sd0) ? $signed({{127{1'b0}}, (in1$x - in2$x) > (in2$x - in7$x)}) : $signed({{127{1'b0}}, in1$x < in7$x})) : ((in3$x != 128'sd0) ? $signed({{127{1'b0}}, in1$x > in7$x}) : $signed({{127{1'b0}}, (in1$x - in2$x) < (in2$x - in7$x)})));
+  wire signed [127:0] out1$full = $signed({{127{1'b0}}, ((in3$x != 128'sd0) ? (in2$x - in1$x) : (in1$x - in2$x)) < ((in5$x != 128'sd0) ? (in7$x - in2$x) : (in2$x - in7$x))});
   assign out1 = out1$full[0:0];
-  wire signed [127:0] out2$full = (($signed({{127{1'b0}}, in2$x < in7$x}) != 128'sd0) ? (($signed({{127{1'b0}}, in1$x < in2$x}) != 128'sd0) ? ((in10$x != 128'sd0) ? ((in8$x != 128'sd0) ? $signed({{127{1'b0}}, (in1$x - in2$x) > (in2$x - in7$x)}) : 128'sd0) : ((in8$x != 128'sd0) ? 128'sd1 : $signed({{127{1'b0}}, (in1$x - in2$x) < (in2$x - in7$x)}))) : ((in8$x != 128'sd0) ? ((in10$x != 128'sd0) ? 128'sd1 : $signed({{127{1'b0}}, in1$x < in7$x})) : ((in10$x != 128'sd0) ? $signed({{127{1'b0}}, in1$x > in7$x}) : 128'sd0))) : ((in8$x != 128'sd0) ? ((in10$x != 128'sd0) ? $signed({{127{1'b0}}, (in1$x - in2$x) > (in2$x - in7$x)}) : $signed({{127{1'b0}}, in1$x < in7$x})) : ((in10$x != 128'sd0) ? $signed({{127{1'b0}}, in1$x > in7$x}) : $signed({{127{1'b0}}, (in1$x - in2$x) < (in2$x - in7$x)}))));
+  wire signed [127:0] out2$full = $signed({{127{1'b0}}, ((in10$x != 128'sd0) ? (in2$x - in1$x) : (in1$x - in2$x)) < ((in8$x != 128'sd0) ? (in7$x - in2$x) : (in2$x - in7$x))});
   assign out2 = out2$full[0:0];
-  wire signed [127:0] out3$full = ((in12$x != 128'sd0) ? (($signed({{127{1'b0}}, in1$x < in2$x}) != 128'sd0) ? (($signed({{127{1'b0}}, in2$x < in7$x}) != 128'sd0) ? ((in14$x != 128'sd0) ? $signed({{127{1'b0}}, (in1$x - in2$x) > (in2$x - in7$x)}) : 128'sd1) : ((in14$x != 128'sd0) ? 128'sd0 : $signed({{127{1'b0}}, in1$x < in7$x}))) : ((in14$x != 128'sd0) ? $signed({{127{1'b0}}, (in1$x - in2$x) > (in2$x - in7$x)}) : $signed({{127{1'b0}}, in1$x < in7$x}))) : ((in14$x != 128'sd0) ? $signed({{127{1'b0}}, in1$x > in7$x}) : $signed({{127{1'b0}}, (in1$x - in2$x) < (in2$x - in7$x)})));
+  wire signed [127:0] out3$full = $signed({{127{1'b0}}, ((in14$x != 128'sd0) ? (in2$x - in1$x) : (in1$x - in2$x)) < ((in12$x != 128'sd0) ? (in7$x - in2$x) : (in2$x - in7$x))});
   assign out3 = out3$full[0:0];
 endmodule
