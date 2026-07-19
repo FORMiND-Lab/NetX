@@ -1,7 +1,7 @@
 // case: benchmarks/iccad22/testcase/test26/top_primitive.v
-// shared_cost: 64
+// shared_cost: 46
 // out1 [presumed] = (in4 + ((in3 * (in1 - in2)) >> 7))
-// out2 [presumed] = ((out1 + (in5 * ((((((in7 * ((in8 + (((in10 - in11) * in9) >> 7)) - (65536 * ((in8 + (((in10 - in11) * in9) >> 7)) >> 16)))) >> 8) + ((in12 * ((in13 + (((in14 - in15) * in9) >> 7)) - (65536 * ((in13 +
+// out2 [presumed] = ((out1 + (in5 * ((((((in7 * ((in8 + (((in10 - in11) * in9) >> 7)) %% 2^16)) >> 8) + ((in12 * ((in13 + (((in14 - in15) * in9) >> 7)) %% 2^16)) >> 8)) + ((in16 * ((in17 + (((in18 - in19) * in9) >> 7)) %
 module top(
   in1, in2, in3, in9, in31, in4, in5, in6, in28, in29, in7, in12, in16, in20, in24, in8, in13, in17, in21, in25, in10, in11, in14, in15, in18, in19, in22, in23, in26, in27, in30, in32, in33, out1, out2);
   input [6:0] in1;
@@ -74,6 +74,6 @@ module top(
   output [15:0] out2;
   wire signed [127:0] out1$full = (in4$x + ((in3$x * (in1$x - in2$x)) >>> 7));
   assign out1 = out1$full[15:0];
-  wire signed [127:0] out2$full = (((in4$x + ((in3$x * (in1$x - in2$x)) >>> 7)) + (in5$x * ((((((in7$x * ((in8$x + (((in10$x - in11$x) * in9$x) >>> 7)) - (128'sd65536 * ((in8$x + (((in10$x - in11$x) * in9$x) >>> 7)) >>> 16)))) >>> 8) + ((in12$x * ((in13$x + (((in14$x - in15$x) * in9$x) >>> 7)) - (128'sd65536 * ((in13$x + (((in14$x - in15$x) * in9$x) >>> 7)) >>> 16)))) >>> 8)) + ((in16$x * ((in17$x + (((in18$x - in19$x) * in9$x) >>> 7)) - (128'sd65536 * ((in17$x + (((in18$x - in19$x) * in9$x) >>> 7)) >>> 16)))) >>> 8)) + ((in20$x * ((in21$x + (((in22$x - in23$x) * in9$x) >>> 7)) - (128'sd65536 * ((in21$x + (((in22$x - in23$x) * in9$x) >>> 7)) >>> 16)))) >>> 8)) + ((in24$x * ((in25$x + (((in26$x - in27$x) * in9$x) >>> 7)) - (128'sd65536 * ((in25$x + (((in26$x - in27$x) * in9$x) >>> 7)) >>> 16)))) >>> 8)))) + (in28$x * ((in30$x + ((in31$x * (in32$x - in33$x)) >>> 7)) - (128'sd32768 * (((in31$x * (in32$x - in33$x)) >>> 7) >>> 15)))));
+  wire signed [127:0] out2$full = (((in4$x + ((in3$x * (in1$x - in2$x)) >>> 7)) + (in5$x * ((((((in7$x * ((in8$x + (((in10$x - in11$x) * in9$x) >>> 7)) & 128'sd65535)) >>> 8) + ((in12$x * ((in13$x + (((in14$x - in15$x) * in9$x) >>> 7)) & 128'sd65535)) >>> 8)) + ((in16$x * ((in17$x + (((in18$x - in19$x) * in9$x) >>> 7)) & 128'sd65535)) >>> 8)) + ((in20$x * ((in21$x + (((in22$x - in23$x) * in9$x) >>> 7)) & 128'sd65535)) >>> 8)) + ((in24$x * ((in25$x + (((in26$x - in27$x) * in9$x) >>> 7)) & 128'sd65535)) >>> 8)))) + (in28$x * (in30$x + (((in31$x * (in32$x - in33$x)) >>> 7) & 128'sd32767))));
   assign out2 = out2$full[15:0];
 endmodule
