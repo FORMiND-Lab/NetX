@@ -1,7 +1,7 @@
 {
  "case": "test27",
  "netlist": "benchmarks/iccad22/testcase/test27/top_primitive.v",
- "shared_cost": 70,
+ "shared_cost": 63,
  "target": {
   "orig": 48,
   "ct_best": null,
@@ -11,20 +11,20 @@
  },
  "pos": [
   {
-   "po": "out1",
-   "expr": "((in32 ? (((in3 ? (-in2) : in2) + in4) + in1) : (in33 ? (((in27 ? (-in26) : in26) + in25) + in1) : (in34 ? (in13 + (in30 ? (in29 - (512 * (in29 >> 8))) : ((((in27 ? (-in26) : in26) + in25) + in1) + in28))) : in35))) + (in31 ? (-(in1 + (in14 ? ((in3 ? (-in2) : in2) + in13) : (in15 ? ((in22 ? (-in21) : in21) + in13) : (in16 ? ((in22 ? (-in21) : in21) + in41) : (in17 ? (2 - in1) : (in18 ? ((((in22 ? (-in21) : in21) + in13) + in23) + in24) : (in19 ? ((in13 + in24) - (1024 * ((in13 + in24) >> 9))) : ((in28 + in42) - in1))))))))) : (in1 + (in14 ? ((in3 ? (-in2) : in2) + in13) : (in15 ? ((in22 ? (-in21) : in21) + in13) : (in16 ? ((in22 ? (-in21) : in21) + in41) : (in17 ? (2 - in1) : (in18 ? ((((in22 ? (-in21) : in21) + in13) + in23) + in24) : (in19 ? ((in13 + in24) - (1024 * ((in13 + in24) >> 9))) : ((in28 + in42) - in1))))))))))",
+   "po": "out2",
+   "expr": "(in9 ? ((in37 ? ((in13 + in24) - (((in13 + in24) >> 9) << 10)) : (in38 ? (((((in13 + in24) - (((in13 + in24) >> 9) << 10)) + in1) + (in27 ? (-in26) : in26)) + in25) : in39)) - (in5 ? ((in1 + (in3 ? (-in2) : in2)) + in13) : (in6 ? ((in1 + (in22 ? (-in21) : in21)) + in13) : (in7 ? ((in1 + (in3 ? (-in2) : in2)) + in4) : (in8 ? ((in1 + (in22 ? (-in21) : in21)) + in41) : 2))))) : ((in37 ? ((in13 + in24) - (((in13 + in24) >> 9) << 10)) : (in38 ? (((in13 + in24) - (((in13 + in24) >> 9) << 10)) + 2) : in39)) + (in5 ? ((in1 + (in3 ? (-in2) : in2)) + in13) : (in6 ? ((in1 + (in22 ? (-in21) : in21)) + in13) : (in7 ? ((in1 + (in3 ? (-in2) : in2)) + in4) : (in8 ? ((in1 + (in22 ? (-in21) : in21)) + in41) : (in10 ? ((in1 + (in27 ? (-in26) : in26)) + in25) : (in11 ? ((((in1 + (in22 ? (-in21) : in21)) + in23) + in13) + in24) : (in1 + ((in13 + in24) - (((in13 + in24) >> 9) << 10)))))))))))",
    "signed": [],
    "status": "verified",
-   "cost": 82
+   "cost": 91
   },
   {
-   "po": "out2",
-   "expr": "(in9 ? (in37 ? ((in37 ? ((in13 + in24) - (1024 * ((in13 + in24) >> 9))) : (in38 ? (((in13 + in24) - (1024 * ((in13 + in24) >> 9))) + 2) : in39)) - ((in5 ? 1 : (in6 ? 1 : (in7 ? 1 : (in8 ? 1 : 0)))) ? ((in5 ? ((in3 ? (-in2) : in2) + in13) : (in6 ? ((in22 ? (-in21) : in21) + in13) : (in7 ? ((in3 ? (-in2) : in2) + in4) : (in8 ? ((in22 ? (-in21) : in21) + in41) : (in10 ? ((in27 ? (-in26) : in26) + in25) : (in11 ? ((((in22 ? (-in21) : in21) + in13) + in23) + in24) : ((in13 + in24) - (1024 * ((in13 + in24) >> 9))))))))) + in1) : 2)) : (in38 ? (((((in13 + in24) - (1024 * ((in13 + in24) >> 9))) + (in27 ? (-in26) : in26)) + in25) + ((in5 ? 1 : (in6 ? 1 : (in7 ? 1 : (in8 ? 1 : 0)))) ? (-(in5 ? ((in3 ? (-in2) : in2) + in13) : (in6 ? ((in22 ? (-in21) : in21) + in13) : (in7 ? ((in3 ? (-in2) : in2) + in4) : (in8 ? ((in22 ? (-in21) : in21) + in41) : (in10 ? ((in27 ? (-in26) : in26) + in25) : (in11 ? ((((in22 ? (-in21) : in21) + in13) + in23) + in24) : ((in13 + in24) - (1024 * ((in13 + in24) >> 9)))))))))) : (in1 - 2))) : ((in37 ? ((in13 + in24) - (1024 * ((in13 + in24) >> 9))) : (in38 ? (((in13 + in24) - (1024 * ((in13 + in24) >> 9))) + 2) : in39)) - ((in5 ? 1 : (in6 ? 1 : (in7 ? 1 : (in8 ? 1 : 0)))) ? ((in5 ? ((in3 ? (-in2) : in2) + in13) : (in6 ? ((in22 ? (-in21) : in21) + in13) : (in7 ? ((in3 ? (-in2) : in2) + in4) : (in8 ? ((in22 ? (-in21) : in21) + in41) : (in10 ? ((in27 ? (-in26) : in26) + in25) : (in11 ? ((((in22 ? (-in21) : in21) + in13) + in23) + in24) : ((in13 + in24) - (1024 * ((in13 + in24) >> 9))))))))) + in1) : 2)))) : (((in37 ? ((in13 + in24) - (1024 * ((in13 + in24) >> 9))) : (in38 ? (((in13 + in24) - (1024 * ((in13 + in24) >> 9))) + 2) : in39)) + (in5 ? ((in3 ? (-in2) : in2) + in13) : (in6 ? ((in22 ? (-in21) : in21) + in13) : (in7 ? ((in3 ? (-in2) : in2) + in4) : (in8 ? ((in22 ? (-in21) : in21) + in41) : (in10 ? ((in27 ? (-in26) : in26) + in25) : (in11 ? ((((in22 ? (-in21) : in21) + in13) + in23) + in24) : ((in13 + in24) - (1024 * ((in13 + in24) >> 9)))))))))) + in1))",
+   "po": "out1",
+   "expr": "((in32 ? ((in1 + (in3 ? (-in2) : in2)) + in4) : (in33 ? ((in1 + (in27 ? (-in26) : in26)) + in25) : (in34 ? (in30 ? (in13 + (in29 - ((in29 >> 8) << 9))) : ((((in1 + (in27 ? (-in26) : in26)) + in25) + in13) + in28)) : in35))) + (in31 ? (-(in14 ? ((in1 + (in3 ? (-in2) : in2)) + in13) : (in15 ? ((in1 + (in22 ? (-in21) : in21)) + in13) : (in16 ? ((in1 + (in22 ? (-in21) : in21)) + in41) : (in17 ? 2 : (in18 ? ((((in1 + (in22 ? (-in21) : in21)) + in23) + in13) + in24) : (in19 ? (in1 + ((in13 + in24) - (((in13 + in24) >> 9) << 10))) : (in42 + in28)))))))) : (in14 ? ((in1 + (in3 ? (-in2) : in2)) + in13) : (in15 ? ((in1 + (in22 ? (-in21) : in21)) + in13) : (in16 ? ((in1 + (in22 ? (-in21) : in21)) + in41) : (in17 ? 2 : (in18 ? ((((in1 + (in22 ? (-in21) : in21)) + in23) + in13) + in24) : (in19 ? (in1 + ((in13 + in24) - (((in13 + in24) >> 9) << 10))) : (in42 + in28)))))))))",
    "signed": [],
    "status": "verified",
-   "cost": 199
+   "cost": 87
   }
  ],
- "source": "agent: cross-PO leaf hoisting, full CEC verified (75->70)",
- "verified_at": "2026-07-19"
+ "source": "agent: cross-PO shared spine re-derivation (70->63)",
+ "verified_at": "2026-07-20"
 }
