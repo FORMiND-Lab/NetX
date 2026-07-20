@@ -89,3 +89,18 @@ def test_iccad21_single_wire():
     assert r["status"] == "patched"
     assert r["aig_nodes"] is not None
     assert "top_eco" in r["patch_v"]
+
+
+def test_iccad21_multi_target():
+    """Multi-output rectification: a case needing several rectified bits, with
+    the combined patch abc-CEC equivalent to R2."""
+    from netx.eco.iccad21 import Case2021, multi_solve_case
+    d = os.path.join(os.path.dirname(__file__), "..", "benchmarks", "iccad21",
+                     "test08")
+    if not os.path.exists(os.path.join(d, "g1.v")):
+        import pytest
+        pytest.skip("iccad21 bench missing")
+    r = multi_solve_case(Case2021(d), budget_s=60)
+    assert r["status"] == "patched"
+    assert r["n_targets"] >= 2
+    assert r["cec"] == "equiv"

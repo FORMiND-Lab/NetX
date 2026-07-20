@@ -62,18 +62,22 @@ def _set_cover(cands, weights, pair_covers, time_limit=10.0):
 
 
 def optimal_support(session, target, budget_s=600.0, pool_cap=None,
-                    timeout_ms=20000, verbose=False):
+                    timeout_ms=20000, verbose=False, forbid=None):
     """Return (support, cost, optimal_bool) — minimum-weight valid support.
 
     optimal_bool is True when the MILP+SAT loop converged (proved optimal over
-    the candidate pool); False if it stopped on the time budget (best-so-far)."""
+    the candidate pool); False if it stopped on the time budget (best-so-far).
+    `forbid` (a set of signal names) is excluded from the candidate pool — used
+    for multi-target rectification, where signals that are themselves rectified
+    (or depend on a rectified net) must not be reused as support."""
     session._cur_target = target
     rf = _Rectify(session, target)
     feas, _ = rf.feasible(timeout_ms)
     if feas is False:
         return None, None, False           # needs a multi-net patch
 
-    pool = list(session.candidate_nets(target))
+    forbid = forbid or set()
+    pool = [c for c in session.candidate_nets(target) if c not in forbid]
     pool.sort(key=session.w)
     if pool_cap:
         pool = pool[:pool_cap]

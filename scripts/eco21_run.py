@@ -12,7 +12,7 @@ import os
 import sys
 import time
 
-from netx.eco.iccad21 import Case2021, solve_case
+from netx.eco.iccad21 import Case2021, multi_solve_case
 
 ROOT = os.path.join("benchmarks", "iccad21")
 
@@ -21,18 +21,15 @@ def main(argv):
     dirs = argv or sorted(
         os.path.join(ROOT, d) for d in os.listdir(ROOT)
         if d.startswith("test") and os.path.isdir(os.path.join(ROOT, d)))
-    print(f"{'case':8} {'status':22} {'#diffPO':>7} {'target':>10} "
-          f"{'aig':>5} {'sec':>5}")
+    print(f"{'case':8} {'status':18} {'#targets':>8} {'patchAIG':>8} "
+          f"{'CEC':>7} {'sec':>5}")
     for d in dirs:
         c = Case2021(d)
         t0 = time.time()
-        r = solve_case(c, max_targets=60, budget_s=60)
+        r = multi_solve_case(c, budget_s=150)
         dt = time.time() - t0
-        tgt = str(r.get("target") or "-")
-        aig = r.get("aig_nodes")
-        print(f"{c.name:8} {r['status']:22} "
-              f"{len(r.get('differing_pos', [])):>7} {tgt:>10} "
-              f"{str(aig):>5} {dt:>5.0f}")
+        print(f"{c.name:8} {r['status']:18} {str(r.get('n_targets','-')):>8} "
+              f"{str(r.get('aig_nodes')):>8} {str(r.get('cec','-')):>7} {dt:>5.0f}")
         if r["status"] == "patched" and r.get("patch_v"):
             open(os.path.join(d, "patch.v"), "w").write(r["patch_v"])
     return 0

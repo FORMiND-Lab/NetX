@@ -1,0 +1,14 @@
+{
+ "unit": "unit7",
+ "target": "t_0",
+ "support": [
+  "n2386",
+  "n551",
+  "n555"
+ ],
+ "cost": 284,
+ "cec": "equiv",
+ "gates": 10,
+ "source": "milp-optimal",
+ "n_pi": 207
+}
