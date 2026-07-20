@@ -73,3 +73,19 @@ def test_patch_size_alignment():
     ps = patch_size(s, s.targets[0], sup)
     assert ps.get("aig_nodes") is not None and ps["aig_nodes"] >= 0
     assert ps["resource_cost"] == 32
+
+
+def test_iccad21_single_wire():
+    """ICCAD-2021 Problem A adapter: solve a single-wire case end to end."""
+    from netx.eco.iccad21 import Case2021, solve_case
+    d = os.path.join(os.path.dirname(__file__), "..", "benchmarks", "iccad21",
+                     "test01")
+    if not os.path.exists(os.path.join(d, "g1.v")):
+        import pytest
+        pytest.skip("iccad21 bench missing")
+    c = Case2021(d)
+    assert c.differing_pos() == ["o"]
+    r = solve_case(c, max_targets=10, budget_s=30)
+    assert r["status"] == "patched"
+    assert r["aig_nodes"] is not None
+    assert "top_eco" in r["patch_v"]

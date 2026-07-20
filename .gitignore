@@ -8,3 +8,4 @@ results/*
 !results/eco_best/
 .pytest_cache/
 benchmarks/iccad22/release/
+benchmarks/iccad21/*/patch.v
