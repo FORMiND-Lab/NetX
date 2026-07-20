@@ -54,3 +54,22 @@ def test_incremental_matches_z3(case):
     if opt:
         assert z.validate(sup)[0] is True
         assert inc.validate(sup)[0] is True
+
+
+def test_patch_size_alignment():
+    """Generate + optimize a real patch and measure its size (paper's axis)."""
+    from netx.eco.session import EcoSession
+    from netx.eco.patchgen import patch_size
+    d = os.path.join(os.path.dirname(__file__), "..",
+                     "benchmarks", "eco", "iccad2017", "unit4")
+    if not os.path.exists(os.path.join(d, "F.v")):
+        import pytest
+        pytest.skip("bench missing")
+    s = EcoSession(os.path.join(d, "F.v"), os.path.join(d, "G.v"))
+    import json
+    rec = os.path.join(os.path.dirname(__file__), "..",
+                       "results", "eco_best", "unit4.json")
+    sup = json.load(open(rec))["support"]
+    ps = patch_size(s, s.targets[0], sup)
+    assert ps.get("aig_nodes") is not None and ps["aig_nodes"] >= 0
+    assert ps["resource_cost"] == 32

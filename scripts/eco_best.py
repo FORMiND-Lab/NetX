@@ -146,6 +146,23 @@ def optimal(bench, units, budget_s=600.0):
         record(bench, u, sup, source=("milp-optimal" if opt else "milp-partial"))
 
 
+def sizes(bench, units):
+    """Measure each record's patch in the paper's axis (optimized AIG size) and
+    annotate the record, so board shows both the 2017 weight and the patch size."""
+    from netx.eco.patchgen import patch_size
+    for u in units:
+        rec = _load(u)
+        if not rec:
+            continue
+        s = _session(bench, u)
+        ps = patch_size(s, rec["target"], rec["support"])
+        rec["aig_nodes"] = ps.get("aig_nodes")
+        rec["patch_gates_raw"] = ps.get("patch_gates_raw")
+        json.dump(rec, open(_path(u), "w"), indent=1)
+        print(f"{u}: weight {rec['cost']}  aig_nodes {ps.get('aig_nodes')}  "
+              f"raw {ps.get('patch_gates_raw')}")
+
+
 def verify(bench, units):
     for u in units:
         rec = _load(u)
@@ -181,6 +198,8 @@ def main(argv):
         record(bench, rest[0], rest[1].split(","))
     elif cmd == "verify":
         verify(bench, _units(bench, rest))
+    elif cmd == "sizes":
+        sizes(bench, _units(bench, rest))
     elif cmd == "board":
         board(bench)
     else:

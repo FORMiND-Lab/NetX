@@ -15,5 +15,7 @@
  "cec": "equiv",
  "gates": 265,
  "source": "agent",
- "n_pi": 25
+ "n_pi": 25,
+ "aig_nodes": 91,
+ "patch_gates_raw": 265
 }

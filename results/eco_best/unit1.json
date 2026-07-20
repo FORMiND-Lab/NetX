@@ -9,5 +9,7 @@
  "cec": "equiv",
  "gates": 6,
  "source": "greedy-baseline",
- "n_pi": 3
+ "n_pi": 3,
+ "aig_nodes": 1,
+ "patch_gates_raw": 6
 }

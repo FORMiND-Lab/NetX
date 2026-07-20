@@ -13,5 +13,7 @@
  "cec": "equiv",
  "gates": 38,
  "source": "milp-optimal",
- "n_pi": 157
+ "n_pi": 157,
+ "aig_nodes": 10,
+ "patch_gates_raw": 38
 }
