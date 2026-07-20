@@ -26,21 +26,21 @@ def test_localize_and_rectify():
     assert "w2" in s.candidate_nets("f")     # internal signal reusable
 
 
-@pytest.mark.parametrize("case, max_cost, kind", [
-    ("wire_reuse", 0, "wire"),        # reuse an existing signal, 0 gates
-    ("stuck_const", 0, "const"),      # tie output to a constant
-    ("mux_and", 1, "gate"),           # one gate over existing signals
-    ("sop_add", 2, "sop"),            # small SOP
+@pytest.mark.parametrize("case, max_support", [
+    ("wire_reuse", 1),        # reuse one existing signal
+    ("stuck_const", 0),       # tie output to a constant
+    ("mux_and", 2),           # gate over two existing signals
+    ("sop_add", 4),           # SOP over a small support
 ])
-def test_patch_synthesis(case, max_cost, kind):
+def test_patch_synthesis(case, max_support):
     s = _case(case)
     po = s.diff_outputs()[0]
     patch = s.synthesize(po)
     assert patch.feasible
-    assert patch.cost <= max_cost
-    assert patch.kind == kind
-    # patch must make the implementation match golden on the full stimulus
-    res = s.verify(patch)
+    # resource cost = weight sum of the base signals (unit weights here)
+    assert len(patch.support) <= max_support
+    assert patch.resource_cost == len(patch.support)
+    res = s.verify(patch)                     # must match golden on the stimulus
     assert res["sim_equiv"], res
 
 

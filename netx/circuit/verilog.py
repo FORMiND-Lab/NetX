@@ -14,7 +14,9 @@ from .netlist import GATE_TYPES, Netlist, Word
 
 _COMMENT = re.compile(r"//[^\n]*|/\*.*?\*/", re.S)
 _DECL = re.compile(r"^(input|output|wire)\s+(?:\[(\d+)\s*:\s*(\d+)\]\s*)?(.+)$", re.S)
-_INST = re.compile(r"^([a-zA-Z_]\w*)\s+([\\\S]+?)\s*\((.*)\)$", re.S)
+# gate: `kind [instname] ( ports )` — instance name optional (ICCAD-2017
+# benchmarks write `and ( g1 , a , b )` with no instance name)
+_INST = re.compile(r"^([a-zA-Z_]\w*)\s*(?:([\\\w$]+)\s*)?\((.*)\)$", re.S)
 _ASSIGN = re.compile(r"^assign\s+(\S+)\s*=\s*(\S+)$")
 _LIT = re.compile(r"^(\d+)'([bBdDhH])([0-9a-fA-Fxz_]+)$")
 

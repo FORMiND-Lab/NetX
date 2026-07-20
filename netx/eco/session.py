@@ -45,18 +45,31 @@ class Patch:
     ops: list = field(default_factory=list)   # [(gatekind, [in_names], out_name)]
     const: int | None = None
     feasible: bool = True
+    support: tuple = ()             # base (existing) signals the patch reads
+    resource_cost: int = 0          # ICCAD-2017 metric: weight sum of support
 
     @property
-    def cost(self) -> int:
+    def cost(self) -> int:          # added gate count (secondary metric)
         return len(self.ops)
 
 
 class EcoSession:
     def __init__(self, impl_path: str, golden_path: str, seed: int = 0,
-                 n_patterns: int = 4096):
+                 n_patterns: int = 4096, weight_path: str | None = None):
         self.impl = parse_verilog_file(impl_path)
         self.golden = parse_verilog_file(golden_path)
         self.rng = random.Random(seed)
+        # ICCAD-2017 resource cost = weight sum of the base (support) signals
+        # a patch uses; each used signal counts once. Default weight 1.
+        self.weights: dict[str, int] = {}
+        if weight_path is None:
+            cand = os.path.join(os.path.dirname(impl_path), "weight.txt")
+            weight_path = cand if os.path.exists(cand) else None
+        if weight_path:
+            for line in open(weight_path):
+                p = line.split()
+                if len(p) == 2:
+                    self.weights[p[0]] = int(p[1])
         self._check_boundary()
         self.pi_names = [w.name for w in self.impl.in_words]
         self.po_names = [w.name for w in self.impl.out_words]
@@ -64,6 +77,9 @@ class EcoSession:
         self.n_pat = n_patterns
         self.n_lanes = (self.n_pat + 63) // 64
         self._gen_stimulus()
+        # ICCAD-2017 style: the patch points are the nets used but not driven
+        # in the implementation (F); the flow synthesizes a function for each.
+        self.targets = self._undriven_targets()
         self._golden_po = self._sim_po_bits(self.golden, {})
         self._name_net = {}          # impl: net id -> readable name
         for w in self.impl.in_words + self.impl.out_words:
@@ -84,19 +100,55 @@ class EcoSession:
 
     # ---------------------------------------------------------- simulation
     def _gen_stimulus(self):
-        pat = self.n_pat
-        cols = {}
+        # per-PI-bit 0/1 lists (extensible with CEGIS counterexamples).
+        # Few enough PIs -> exhaustive stimulus = the EXACT care set, so the
+        # synthesized patch is provably correct without CEGIS refinement.
+        pi_bits = [(w.name, i) for w in self.impl.in_words
+                   for i in range(w.width)]
+        n_pi = len(pi_bits)
+        self.exhaustive = n_pi <= 16
+        self._pi_bits: dict[tuple, list[int]] = {}
+        if self.exhaustive:
+            self.n_pat = 1 << n_pi
+            for j, key in enumerate(pi_bits):
+                period = 1 << j
+                self._pi_bits[key] = [((p // period) & 1) for p in range(self.n_pat)]
+        else:
+            for key in pi_bits:
+                col = [self.rng.getrandbits(1) for _ in range(self.n_pat)]
+                col[0] = 0
+                if self.n_pat > 1:
+                    col[1] = 1
+                self._pi_bits[key] = col
+        self._repack()
+
+    def _repack(self):
+        self.n_pat = len(next(iter(self._pi_bits.values())))
+        self.n_lanes = (self.n_pat + 63) // 64
+        stim = {}
         for w in self.impl.in_words:
-            for b in w.bits:
-                arr = np.array([self.rng.getrandbits(64) for _ in range(self.n_lanes)],
-                               dtype=np.uint64)
-                cols[b] = arr
-        # a few corner lanes: all-0, all-1
-        for b in cols:
-            cols[b][0] = np.uint64(0)
-            if self.n_lanes > 1:
-                cols[b][1] = _ALL1
-        self._stim = cols
+            for i, b in enumerate(w.bits):
+                arr = np.zeros(self.n_lanes, np.uint64)
+                for p, bit in enumerate(self._pi_bits[(w.name, i)]):
+                    if bit:
+                        arr[p >> 6] |= np.uint64(1) << np.uint64(p & 63)
+                stim[(w.name, i)] = arr
+        self._stim_by_name = stim
+        self._stim = {}                          # impl PI net -> packed
+        for w in self.impl.in_words:
+            for i, b in enumerate(w.bits):
+                self._stim[b] = stim[(w.name, i)]
+
+    def _add_patterns(self, pats: list[dict]):
+        """Append counterexample PI patterns (dict PI-word-name -> int) and
+        recompute the golden reference."""
+        for pat in pats:
+            for w in self.impl.in_words:
+                v = pat.get(w.name, 0)
+                for i in range(w.width):
+                    self._pi_bits[(w.name, i)].append((v >> i) & 1)
+        self._repack()
+        self._golden_po = self._sim_po_bits(self.golden, {})
 
     def _pi_vals(self, nl: Netlist) -> dict[int, np.ndarray]:
         # map impl PI nets to the shared stimulus by NAME (golden reuses it)
@@ -117,15 +169,31 @@ class EcoSession:
                 forced[self._net_by_name(nl, nm)] = arr
         return self._sim_all(nl, forced)
 
+    def _undriven_targets(self) -> list[str]:
+        driven = {g.out for g in self.impl.gates} | set(self.impl.pis)
+        for c in (self.impl.const0, self.impl.const1):
+            if c is not None:
+                driven.add(c)
+        used = set(self.impl.pos)
+        for g in self.impl.gates:
+            used |= set(g.ins)
+        return [self.impl.net_names.get(n, str(n)) for n in used - driven]
+
     def _sim_all(self, nl: Netlist, forced: dict) -> dict:
         """Evaluate EVERY gate (not just the PO cone) so dangling internal
-        signals are still readable as patch-reuse candidates."""
+        signals are still readable as patch-reuse candidates.  Undriven target
+        nets baseline to 0 unless the caller forces them."""
         vals = dict(self._pi_vals(nl))
         z = np.zeros(self.n_lanes, np.uint64)
         if nl.const0 is not None:
             vals[nl.const0] = z
         if nl.const1 is not None:
             vals[nl.const1] = z ^ _ALL1
+        if nl is self.impl:
+            for t in self.targets:
+                tid = self._net_by_name(nl, t)
+                if tid not in forced:
+                    vals[tid] = z
         vals.update(forced)
         for g in self._full_topo(nl):
             if g.out in forced:
@@ -300,11 +368,21 @@ class EcoSession:
             out[nm] = vals[self._net_by_name(self.impl, nm)]
         return out
 
+    def w(self, name: str) -> int:
+        return self.weights.get(name, 1)
+
+    def _finish(self, patch: Patch) -> Patch:
+        patch.support = tuple(sorted(set(patch.support)))
+        patch.resource_cost = sum(self.w(s) for s in patch.support)
+        return patch
+
     def synthesize(self, target: str, candidates: list[str] | None = None,
-                   max_sop_terms: int = 4) -> Patch:
-        """Smallest patch over existing signals realizing target's care set.
-        Tiers: constant (0 gates) → wire/inverter → one 2-input gate → small
-        SOP.  Don't-cares are free to exploit."""
+                   max_sop_terms: int = 6) -> Patch:
+        """Patch realizing the target's care set with MINIMUM resource cost
+        (weight sum of the base signals it reads -- the ICCAD-2017 metric).
+        Tiers: constant -> single signal / complement -> one 2-input gate ->
+        small SOP.  Cheapest support wins across tiers (a single high-weight
+        PI can cost more than two low-weight internal nets); don't-cares free."""
         rec = self.rectify(target)
         if not rec["feasible"]:
             return Patch(target, "unpatched",
@@ -312,47 +390,145 @@ class EcoSession:
                          f"({rec['n_infeasible']} infeasible patterns)",
                          feasible=False)
         on, off = rec["onset"], rec["offset"]
-        # tier 0: constant
         if rec["n_on"] == 0:
-            return Patch(target, "const", "0", const=0)
+            return self._finish(Patch(target, "const", "0", const=0))
         if rec["n_off"] == 0:
-            return Patch(target, "const", "1", const=1)
+            return self._finish(Patch(target, "const", "1", const=1))
         cands = candidates or self.candidate_nets(target)
+        cands = sorted(cands, key=self.w)     # cheap signals first
         sig = self._signal_bits(cands)
 
-        def covers(fn) -> bool:               # fn packed == care requirement
+        def covers(fn) -> bool:
             return self._packed_zero((fn & on) ^ on) and \
                 self._packed_zero(fn & off)
 
-        # tier 1: existing signal or its complement (a wire / one inverter)
+        best: Patch | None = None
+
+        def consider(p):
+            nonlocal best
+            p = self._finish(p)
+            if best is None or p.resource_cost < best.resource_cost:
+                best = p
+
+        # tier 1: one existing signal or its complement (support = {s})
         for nm in cands:
+            if best is not None and self.w(nm) >= best.resource_cost:
+                break
             s = sig[nm]
             if covers(s):
-                return Patch(target, "wire", nm)
-            if covers(s ^ _ALL1):
+                consider(Patch(target, "wire", nm, support=(nm,)))
+            elif covers(s ^ _ALL1):
                 out = self._fresh("eco_n")
-                return Patch(target, "gate", f"~{nm}",
-                             ops=[("not", [nm], out)])
-        # tier 2: one 2-input gate of two signals (each maybe inverted)
+                consider(Patch(target, "gate", f"~{nm}",
+                               ops=[("not", [nm], out)], support=(nm,)))
+        # tier 2: one 2-input gate of two signals (support = {a,b})
         forms = [("and", False, False), ("and", True, False),
                  ("and", False, True), ("and", True, True),
                  ("or", False, False), ("or", True, False),
                  ("or", False, True), ("or", True, True),
                  ("xor", False, False), ("xor", True, False)]
-        for a, b in itertools.combinations(cands, 2):
+        wmin = self.w(cands[0]) if cands else 1
+        for a, b in itertools.combinations(cands[:80], 2):
+            if best is not None and self.w(a) + wmin >= best.resource_cost:
+                break
+            if best is not None and self.w(a) + self.w(b) >= best.resource_cost:
+                continue
             sa, sb = sig[a], sig[b]
             for k, ina, inb in forms:
                 va = sa ^ _ALL1 if ina else sa
                 vb = sb ^ _ALL1 if inb else sb
-                fn = self._gate_eval(k, va, vb)
-                if covers(fn):
-                    return self._two_input_patch(target, k, a, ina, b, inb)
-        # tier 3: SOP over the candidate pool (uses NetX-style enumerate)
-        p = self._sop(target, cands, sig, on, off, max_sop_terms)
+                if covers(self._gate_eval(k, va, vb)):
+                    consider(self._two_input_patch(target, k, a, ina, b, inb))
+                    break
+        # tier 3: minimum-weight support (rectification-signal validation) +
+        # a function over it — the general case the simple tiers miss
+        p = self._min_support_patch(target, cands, sig, on, off)
         if p is not None:
-            return p
+            consider(p)
+        if best is not None:
+            return best
         return Patch(target, "unpatched",
-                     "no patch found within tier budget", feasible=False)
+                     "no single-net patch found", feasible=False)
+
+    def _min_support_patch(self, target, cands, sig, on, off,
+                           max_support: int = 16, pool: int = 800) -> Patch | None:
+        """Greedy minimum-weight *distinguishing* support: pick base signals
+        (cheapest / best split first) until every onset care pattern is
+        separated from every offset one; then realize any function over that
+        support. Resource cost = weight sum of the chosen support — the
+        ICCAD-2017 objective and the crux of 'rectification signal validation'."""
+        # unpack the care patterns (onset target=1, offset target=0)
+        care = on | off
+        idx = [p for p in range(self.n_pat)
+               if (int(care[p >> 6]) >> (p & 63)) & 1]
+        if not idx:
+            return None
+        tgt = np.array([(int(on[p >> 6]) >> (p & 63)) & 1 for p in idx], bool)
+        use = cands[:pool]                     # cheapest `pool` candidates
+        col = {nm: np.array([(int(sig[nm][p >> 6]) >> (p & 63)) & 1
+                             for p in idx], bool) for nm in use}
+        # feasibility: two care rows equal on ALL candidates but different
+        # target -> unfixable by any single-net patch
+        S: list[str] = []
+        sig_id = np.zeros(len(idx), np.int64)
+        def conflicts(sid):
+            """Number of (onset,offset) pattern pairs still in the same group
+            — monotonically non-increasing as the support grows, so greedy on
+            its reduction converges."""
+            order = np.argsort(sid, kind="stable")
+            total = 0
+            i = 0
+            while i < len(order):
+                j = i
+                while j < len(order) and sid[order[j]] == sid[order[i]]:
+                    j += 1
+                grp = order[i:j]
+                n1 = int(tgt[grp].sum())
+                total += n1 * (len(grp) - n1)
+                i = j
+            return total
+        cur_bad = conflicts(sig_id)
+        for _ in range(max_support):
+            if cur_bad == 0:
+                break
+            pick = None
+            for nm in use:
+                if nm in S:
+                    continue
+                cand_sid = sig_id * 2 + col[nm]
+                b = conflicts(cand_sid)
+                gain = cur_bad - b
+                if gain <= 0:
+                    continue
+                score = gain / self.w(nm)
+                if pick is None or score > pick[0]:
+                    pick = (score, nm, cand_sid, b)
+            if pick is None:
+                return None                    # infeasible with this pool
+            _sc, nm, sig_id, cur_bad = pick
+            S.append(nm)
+        if cur_bad != 0:
+            return None
+        # S is a valid support: realize the exact function as one full-literal
+        # cube per distinct ONSET signature over S (canonical; gate count is
+        # irrelevant to the resource metric, only the support weight matters)
+        rows = {int(s): int(t) for s, t in zip(sig_id, tgt)}  # sig -> target
+        cube_sigs = sorted(s for s, t in rows.items() if t)
+        if not cube_sigs:
+            return self._finish(Patch(target, "const", "0", const=0))
+        colmat = [col[nm] for nm in S]
+        # signature bit order matches how sig_id was accumulated (sig*2+col)
+        cubes = []
+        for cs in cube_sigs:
+            bits = [(cs >> (len(S) - 1 - j)) & 1 for j in range(len(S))]
+            lits = [(S[j], bits[j] == 0) for j in range(len(S))]   # inv if bit 0
+            # packed value of this cube over all patterns
+            packed = _ALL1
+            for nm, inv in lits:
+                packed = packed & (sig[nm] ^ _ALL1 if inv else sig[nm])
+            cubes.append((packed, "&".join(f"{'~' if i else ''}{n}"
+                                            for n, i in lits), lits))
+        return self._build_sop_patch(target, cubes)
 
     @staticmethod
     def _gate_eval(k, a, b):
@@ -384,7 +560,8 @@ class EcoSession:
         ops.append((k, [na, nb], out))
         ea = f"~{a}" if ina else a
         eb = f"~{b}" if inb else b
-        return Patch(target, "gate", f"({ea} {k} {eb})", ops=ops)
+        return Patch(target, "gate", f"({ea} {k} {eb})", ops=ops,
+                     support=(a, b))
 
     def _sop(self, target, cands, sig, on, off, max_terms) -> Patch | None:
         """Greedy sum-of-products over up-to-2-literal cubes covering onset
@@ -428,9 +605,11 @@ class EcoSession:
         ops = []
         term_outs = []
         descs = []
+        support = set()
         for packed, desc, lits in cubes:
             ins = []
             for nm, inv in lits:
+                support.add(nm)
                 if inv:
                     o = self._fresh("eco_n"); ops.append(("not", [nm], o))
                     ins.append(o)
@@ -442,16 +621,13 @@ class EcoSession:
                 o = self._fresh("eco_a"); ops.append(("and", ins, o))
                 term_outs.append(o)
             descs.append(desc)
-        if len(term_outs) == 1:
-            expr = descs[0]
-            # single cube already drives; if it was a bare wire, rewrap
-            if not ops:
-                return Patch(target, "wire", expr)
-        out = term_outs[0]
+        if len(term_outs) == 1 and not ops:
+            return Patch(target, "wire", descs[0], support=tuple(support))
         if len(term_outs) > 1:
-            out = self._fresh("eco_o")
-            ops.append(("or", term_outs, out))
-        return Patch(target, "sop", " | ".join(descs), ops=ops)
+            o = self._fresh("eco_o")
+            ops.append(("or", term_outs, o))
+        return Patch(target, "sop", " | ".join(descs), ops=ops,
+                     support=tuple(support))
 
     # ---------------------------------------------------------- verify
     def _patched_netlist(self, patch: Patch) -> Netlist:
@@ -504,9 +680,55 @@ class EcoSession:
             ap = os.path.join(tmp, "p.aig"); ag = os.path.join(tmp, "g.aig")
             _to_aig(vp, ap, "top", max(120.0, abc_timeout))
             _to_aig(gp, ag, "top", max(120.0, abc_timeout))
-            status, _out = _abc_cec(ap, ag, abc_timeout)
+            status, out = _abc_cec(ap, ag, abc_timeout)
             res["cec"] = status
             res["ok"] = status in ("equiv", "presumed")
+            if status == "cex":
+                from ..verify.cec import _parse_cex
+                res["cex"] = _parse_cex(out, self.impl.in_words)
         except subprocess.SubprocessError as e:
             res["cec"] = f"error:{e}"
         return res
+
+    def solve(self, target: str, max_iters: int = 24,
+              abc_timeout: float = 60.0, verbose: bool = False) -> dict:
+        """CEGIS for one target: synthesize the minimum-resource patch on the
+        current stimulus, CEC it; on a counterexample add the pattern to the
+        stimulus and re-synthesize until proven equivalent (the 'rectification
+        signal validation' loop — the same cex refinement NetX extraction
+        uses, retargeted to ECO patch validation)."""
+        import time
+        t0 = time.time()
+        for it in range(max_iters):
+            patch = self.synthesize(target)
+            if not patch.feasible:
+                return {"ok": False, "target": target, "reason": patch.expr,
+                        "iters": it, "seconds": round(time.time() - t0, 1)}
+            res = self.verify(patch, abc_timeout)
+            if verbose:
+                print(f"    iter {it}: |S|={len(patch.support)} "
+                      f"cost={patch.resource_cost} cec={res.get('cec')}",
+                      flush=True)
+            if res["ok"]:
+                return {"ok": True, "target": target, "patch": patch,
+                        "resource_cost": patch.resource_cost,
+                        "support": list(patch.support), "gates": patch.cost,
+                        "cec": res.get("cec"), "iters": it + 1,
+                        "seconds": round(time.time() - t0, 1)}
+            cex = res.get("cex")
+            if not cex:
+                return {"ok": False, "target": target,
+                        "reason": f"cec {res.get('cec')} without cex",
+                        "iters": it, "seconds": round(time.time() - t0, 1)}
+            # add the cex plus jittered neighbours (bit flips) to better pin
+            # down the care set, as NetX extraction enriches its sample bank
+            pats = [cex]
+            for _ in range(8):
+                p = dict(cex)
+                for w in self.impl.in_words:
+                    if self.rng.random() < 0.2:
+                        p[w.name] = p.get(w.name, 0) ^ (1 << self.rng.randrange(w.width))
+                pats.append(p)
+            self._add_patterns(pats)
+        return {"ok": False, "target": target, "reason": "max_iters",
+                "iters": max_iters, "seconds": round(time.time() - t0, 1)}
