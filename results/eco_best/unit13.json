@@ -1,0 +1,19 @@
+{
+ "unit": "unit13",
+ "target": "t_0",
+ "support": [
+  "n52",
+  "n118",
+  "g28",
+  "n202",
+  "n43",
+  "n129",
+  "n181",
+  "n17"
+ ],
+ "cost": 2656,
+ "cec": "equiv",
+ "gates": 265,
+ "source": "agent",
+ "n_pi": 25
+}

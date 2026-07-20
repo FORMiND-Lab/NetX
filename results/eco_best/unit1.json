@@ -1,0 +1,13 @@
+{
+ "unit": "unit1",
+ "target": "t_0",
+ "support": [
+  "g2",
+  "g1"
+ ],
+ "cost": 4,
+ "cec": "equiv",
+ "gates": 6,
+ "source": "greedy-baseline",
+ "n_pi": 3
+}
