@@ -165,8 +165,11 @@ def _once(e: Expr) -> Expr:
     if isinstance(e, Mod2k):
         a = _once(e.a)
         if isinstance(a, Const):
-            return Const(a.val & ((1 << e.k) - 1))
-        return Mod2k(a, e.k)
+            v = a.val & ((1 << e.k) - 1)
+            if e.signed and e.k > 0 and v >> (e.k - 1):
+                v -= 1 << e.k
+            return Const(v)
+        return Mod2k(a, e.k, e.signed)
     raise TypeError(e)
 
 

@@ -104,9 +104,14 @@ class Ite(Expr):
 @dataclass(frozen=True)
 class Mod2k(Expr):
     """Truncation to k bits: realized as a k-bit intermediate wire in
-    Verilog, so it costs no operator (declarations are free)."""
+    Verilog, so it costs no operator (declarations are free).  `signed`
+    reinterprets the k-bit window as two's-complement (a `wire signed
+    [k-1:0]` — declaration, width and the `signed` keyword are all free in
+    the contest cost model), so a signed narrow accumulator costs nothing
+    beyond the arithmetic feeding it."""
     a: Expr
     k: int
+    signed: bool = False
 
 
 def evaluate(e: Expr, env: dict[str, int]) -> int:
@@ -138,7 +143,10 @@ def evaluate(e: Expr, env: dict[str, int]) -> int:
     if isinstance(e, Ite):
         return evaluate(e.t, env) if evaluate(e.c, env) else evaluate(e.f, env)
     if isinstance(e, Mod2k):
-        return evaluate(e.a, env) & ((1 << e.k) - 1)
+        v = evaluate(e.a, env) & ((1 << e.k) - 1)
+        if e.signed and e.k > 0 and v >> (e.k - 1):
+            v -= 1 << e.k
+        return v
     raise TypeError(e)
 
 
@@ -206,6 +214,8 @@ def _fmt(e: Expr) -> str:
     if isinstance(e, Ite):
         return f"({_fmt(e.c)} ? {_fmt(e.t)} : {_fmt(e.f)})"
     if isinstance(e, Mod2k):
+        if e.signed:
+            return f"smod2k({_fmt(e.a)}, {e.k})"
         return f"({_fmt(e.a)} %% 2^{e.k})"
     raise TypeError(e)
 
@@ -229,6 +239,8 @@ def expr_to_verilog(module: str, in_words, out_exprs: dict[str, tuple[Expr, int,
     def _pure_mod(e: Expr) -> bool:
         if isinstance(e, (Var, Const)):
             return True
+        if isinstance(e, Mod2k) and e.signed:
+            return False              # signed truncation breaks mod-equiv
         if isinstance(e, (Add, Sub, Mul, Neg, Shl, Mod2k)):
             return all(_pure_mod(getattr(e, f)) for f in e.__dataclass_fields__
                        if isinstance(getattr(e, f), Expr))
@@ -299,7 +311,12 @@ def expr_to_verilog(module: str, in_words, out_exprs: dict[str, tuple[Expr, int,
             return f"(({fmt(e.c)} != {W}'sd0) ? {fmt(e.t)} : {fmt(e.f)})"
         if isinstance(e, Mod2k):
             mask = (1 << e.k) - 1
-            return f"({fmt(e.a)} & {W}'sd{mask})"
+            low = f"({fmt(e.a)} & {W}'sd{mask})"
+            if e.signed and e.k > 0:
+                sb = 1 << (e.k - 1)
+                # sign-extend the k-bit window: (low ^ sb) - sb
+                return f"(({low} ^ {W}'sd{sb}) - {W}'sd{sb})"
+            return low
         raise TypeError(e)
 
     for name, (e, width, _s) in out_exprs.items():

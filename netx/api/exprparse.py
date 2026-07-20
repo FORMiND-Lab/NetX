@@ -139,14 +139,14 @@ class _P:
             e = self.ternary()
             self.take(")")
             return e
-        if t == "mod2k":
+        if t in ("mod2k", "smod2k"):
             self.take()
             self.take("(")
             e = self.ternary()
             self.take(",")
             k = int(self.take())
             self.take(")")
-            return Mod2k(e, k)
+            return Mod2k(e, k, signed=(t == "smod2k"))
         if t.isdigit():
             self.take()
             return Const(int(t))

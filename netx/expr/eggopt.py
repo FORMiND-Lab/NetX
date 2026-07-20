@@ -365,6 +365,16 @@ def egg_minimize(exprs: dict[str, Expr], bool_vars: set[str],
     Returns possibly-rewritten expressions; falls back to the originals on
     any failure or if the result is not cheaper / not equivalent.
     """
+    # the s-expr encoding doesn't carry Mod2k's signed flag; skip saturation
+    # rather than silently rewrite a signed truncation to unsigned
+    def _has_signed_mod(e: Expr) -> bool:
+        if isinstance(e, Mod2k) and e.signed:
+            return True
+        return any(_has_signed_mod(getattr(e, f)) for f in
+                   getattr(e, "__dataclass_fields__", ())
+                   if isinstance(getattr(e, f), Expr))
+    if any(_has_signed_mod(e) for e in exprs.values()):
+        return exprs
     try:
         classes, roots = saturate(exprs, bool_vars, node_cap=node_cap)
         chosen = _extract_ilp(classes, roots, time_limit=ilp_time)
