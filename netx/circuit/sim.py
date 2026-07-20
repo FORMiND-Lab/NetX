@@ -13,15 +13,25 @@ from .netlist import Netlist, Word
 _ALL1 = np.uint64(0xFFFFFFFFFFFFFFFF)
 
 
-def simulate(nl: Netlist, pi_vals: dict[int, np.ndarray], n_lanes: int) -> dict[int, np.ndarray]:
-    """pi_vals maps PI net -> uint64 array of shape (n_lanes,)."""
+def simulate(nl: Netlist, pi_vals: dict[int, np.ndarray], n_lanes: int,
+             forced: dict[int, np.ndarray] | None = None) -> dict[int, np.ndarray]:
+    """pi_vals maps PI net -> uint64 array of shape (n_lanes,).
+
+    `forced` overrides the value of specific nets (the gate that would drive
+    the net is skipped): used by the ECO flow to evaluate the circuit with a
+    patch target held at a candidate value, and to read the rectification
+    function of any internal signal."""
     vals: dict[int, np.ndarray] = dict(pi_vals)
+    forced = forced or {}
     zero = np.zeros(n_lanes, dtype=np.uint64)
     if nl.const0 is not None:
         vals[nl.const0] = zero
     if nl.const1 is not None:
         vals[nl.const1] = zero ^ _ALL1
     for g in nl.topo_gates():
+        if g.out in forced:
+            vals[g.out] = forced[g.out]
+            continue
         ins = [vals[i] for i in g.ins]
         k = g.kind
         if k == "not":
