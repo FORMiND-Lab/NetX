@@ -329,7 +329,7 @@ def solve_bit(case: "Case2021", g1_bit: int, r2_bit: int, budget_s=120.0,
     must avoid `forbid_nets` (other rectified targets + their fanout), whose
     values change once every target is patched."""
     from .session import EcoSession
-    from .optimal import optimal_support
+    from .optimal import optimal_support, greedy_support
     from .patchgen import _realize_verified
     tmp = tempfile.mkdtemp(prefix="netx21b_")
     ip = os.path.join(tmp, "impl.v"); gp = os.path.join(tmp, "gold.v")
@@ -341,15 +341,21 @@ def solve_bit(case: "Case2021", g1_bit: int, r2_bit: int, budget_s=120.0,
     tname = s.targets[0]
     s._cur_target = tname
     forbid = {f"w{n}" for n in (forbid_nets or set())}
-    sup, _c, opt = optimal_support(s, tname, budget_s=budget_s, forbid=forbid)
+    # min-cardinality support if the MILP *proves* optimal quickly, else a fast
+    # guaranteed-valid greedy one (a timed-out MILP support is NOT validated)
+    sup, _c, opt = optimal_support(s, tname, budget_s=min(budget_s, 30),
+                                   forbid=forbid)
+    if sup is None or not opt:
+        sup = greedy_support(s, tname, budget_s=budget_s, forbid=forbid)
+        opt = False
     if sup is None:
         return None
     # build the function EXACTLY over the SAT-validated support (sampling can
-    # miss rare onsets), then confirm with CEC
+    # miss rare onsets), then confirm with CEC; fall back to sim realization for
+    # supports too wide to enumerate
     patch = _exact_patch(case, s, tname, r2_bit, sup)
-    res = s.verify(patch, 60.0)
-    if not res["ok"]:
-        patch = _realize_verified(s, tname, sup, 60.0)   # fallback
+    if patch is None or not s.verify(patch, 60.0)["ok"]:
+        patch = _realize_verified(s, tname, sup, 60.0)
         if patch is None:
             return None
     return {"g1_bit": g1_bit, "support": sup, "patch": patch,

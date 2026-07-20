@@ -61,6 +61,42 @@ def _set_cover(cands, weights, pair_covers, time_limit=10.0):
     return [cands[i] for i in range(n) if res.x[i] > 0.5]
 
 
+def greedy_support(session, target, budget_s=120.0, forbid=None,
+                   timeout_ms=20000):
+    """A *valid* support fast: grow by the cheapest SAT distinguisher of each
+    conflict pair until UNSAT, then drop redundant signals.  Not minimum-weight
+    (use optimal_support for that), but always converges — good when patch size,
+    not support weight, is the objective (ICCAD-2021)."""
+    session._cur_target = target
+    rf = _Rectify(session, target)
+    feas, _ = rf.feasible(timeout_ms)
+    if feas is False:
+        return None
+    forbid = forbid or set()
+    sup: list = []
+    t0 = time.time()
+    while time.time() - t0 < budget_s:
+        ok, pair = rf.validate(sup, timeout_ms)
+        if ok is True:
+            break
+        if pair is None:
+            return None
+        vals = session._eval_two(pair[0], pair[1])
+        cand = sorted((n for n, (a, b) in vals.items()
+                       if a != b and n not in forbid), key=session.w)
+        if not cand:
+            return None
+        sup.append(cand[0])
+    else:
+        return None
+    for x in sorted(sup, key=session.w, reverse=True):
+        trial = [y for y in sup if y != x]
+        v, _ = rf.validate(trial, timeout_ms)
+        if v is True:
+            sup = trial
+    return sup
+
+
 def optimal_support(session, target, budget_s=600.0, pool_cap=None,
                     timeout_ms=20000, verbose=False, forbid=None):
     """Return (support, cost, optimal_bool) — minimum-weight valid support.
