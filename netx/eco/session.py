@@ -371,6 +371,33 @@ class EcoSession:
     def w(self, name: str) -> int:
         return self.weights.get(name, 1)
 
+    def _eval_two(self, x1: dict, x2: dict) -> dict:
+        """Value of every candidate signal on two specific PI patterns (for
+        the formal distinguisher: which signal separates a conflict pair)."""
+        v1 = self._sim(self.impl, self._forced_from_pat(x1))
+        v2 = self._sim(self.impl, self._forced_from_pat(x2))
+        # only 2 patterns needed; reuse the 2-lane sim via a tiny stimulus
+        out = {}
+        cands = self.candidate_nets(self._cur_target) if getattr(
+            self, "_cur_target", None) else []
+        for nm in cands:
+            nid = self._net_by_name(self.impl, nm)
+            out[nm] = (int(v1[nid][0]) & 1, int(v2[nid][0]) & 1)
+        return out
+
+    def _forced_from_pat(self, pat: dict) -> dict:
+        """A 1-lane forced-PI map from a PI-word-value dict (for _sim)."""
+        z = np.zeros(self.n_lanes, np.uint64)
+        forced = {}
+        for w_ in self.impl.in_words:
+            val = pat.get(w_.name, 0)
+            for i, b in enumerate(w_.bits):
+                arr = z.copy()
+                if (val >> i) & 1:
+                    arr[0] = np.uint64(1)
+                forced[self._name_net[b]] = arr
+        return forced
+
     def _finish(self, patch: Patch) -> Patch:
         patch.support = tuple(sorted(set(patch.support)))
         patch.resource_cost = sum(self.w(s) for s in patch.support)
@@ -689,6 +716,168 @@ class EcoSession:
         except subprocess.SubprocessError as e:
             res["cec"] = f"error:{e}"
         return res
+
+    def _realize(self, target: str, S: list[str]) -> Patch:
+        """Build a function over a GIVEN (validated) support S from the
+        simulation care set — one full-literal cube per distinct onset
+        signature; gate count is free, only support weight is the cost."""
+        rec = self.rectify(target)
+        on, off = rec["onset"], rec["offset"]
+        if rec["n_on"] == 0:
+            return self._finish(Patch(target, "const", "0", const=0))
+        if rec["n_off"] == 0:
+            return self._finish(Patch(target, "const", "1", const=1))
+        sig = self._signal_bits(S)
+        idx = [p for p in range(self.n_pat)
+               if (int((on | off)[p >> 6]) >> (p & 63)) & 1]
+        tgt = {}
+        for p in idx:
+            key = tuple(int((sig[n][p >> 6]) >> (p & 63)) & 1 for n in S)
+            t = (int(on[p >> 6]) >> (p & 63)) & 1
+            tgt[key] = t
+        cubes = []
+        for key, t in tgt.items():
+            if not t:
+                continue
+            lits = [(S[j], key[j] == 0) for j in range(len(S))]
+            packed = _ALL1
+            for nm, inv in lits:
+                packed = packed & (sig[nm] ^ _ALL1 if inv else sig[nm])
+            cubes.append((packed, "&".join(f"{'~' if i else ''}{n}"
+                                           for n, i in lits), lits))
+        if not cubes:
+            return self._finish(Patch(target, "const", "0", const=0))
+        return self._finish(self._build_sop_patch(target, cubes))
+
+    def solve_formal(self, target: str, abc_timeout: float = 60.0,
+                     sat_timeout_ms: int = 20000, max_support: int = 48,
+                     verbose: bool = False) -> dict:
+        """Formal (SAT) + simulation ECO for one target: a SAT-validated
+        minimum-weight rectification support, then a simulation-built function
+        over it, CEC-refined. Exact regardless of PI count — the formal
+        complement that fixes sampling incompleteness."""
+        import time
+        from .formal import RectifyFormal
+        t0 = time.time()
+        self._cur_target = target
+        rf = RectifyFormal(self, target)
+        feas, cex = rf.feasible(sat_timeout_ms)
+        if feas is None:
+            return {"ok": False, "target": target, "reason": "feasibility TO",
+                    "seconds": round(time.time() - t0, 1)}
+        if feas is False:
+            return {"ok": False, "target": target,
+                    "reason": "single-target infeasible (needs multi-net)",
+                    "seconds": round(time.time() - t0, 1)}
+        # complementary support search: SAT guarantees progress (each conflict
+        # pair has a distinguishing signal), SIMULATION ranks the choice by
+        # global conflict-reduction / weight over the enriched bank. Never
+        # plateaus (unlike pure-sim greedy), stays weight-aware (unlike
+        # pure-SAT greedy).
+        cands = sorted(self.candidate_nets(target), key=self.w)
+        S: list[str] = []
+        for _ in range(max_support):
+            valid, pair = rf.validate(S, sat_timeout_ms)
+            if valid is True:
+                break
+            if valid is None:
+                return {"ok": False, "target": target, "iters": len(S),
+                        "reason": "support-validation TO",
+                        "seconds": round(time.time() - t0, 1)}
+            self._add_patterns([pair[0], pair[1]])
+            best = self._pick_support_signal(target, S, cands, pair)
+            if best is None:
+                return {"ok": False, "target": target, "support": S,
+                        "reason": "no distinguisher", "iters": len(S),
+                        "seconds": round(time.time() - t0, 1)}
+            S.append(best)
+            if verbose:
+                print(f"    +{best} (|S|={len(S)}, w={sum(self.w(x) for x in S)})",
+                      flush=True)
+        else:
+            return {"ok": False, "target": target, "support": S,
+                    "reason": "max_support", "seconds": round(time.time() - t0, 1)}
+        # minimize the validated support: drop the highest-weight signals that
+        # are not needed (S\{s} still SAT-valid) — greedy toward min resource
+        for s in sorted(S, key=self.w, reverse=True):
+            trial = [x for x in S if x != s]
+            v, _p = rf.validate(trial, sat_timeout_ms)
+            if v is True:
+                S = trial
+        # realize the function over the validated support; CEC-refine. Each
+        # cex (plus jittered neighbours) fills an unsampled S-combo; S stays
+        # valid so this converges in |distinct care combos| steps.
+        for _ in range(40):
+            patch = self._realize(target, S)
+            res = self.verify(patch, abc_timeout)
+            if res["ok"]:
+                return {"ok": True, "target": target, "patch": patch,
+                        "resource_cost": sum(self.w(x) for x in S),
+                        "support": list(S), "gates": patch.cost,
+                        "cec": res.get("cec"),
+                        "seconds": round(time.time() - t0, 1)}
+            if not res.get("cex"):
+                return {"ok": False, "target": target,
+                        "reason": f"cec {res.get('cec')}",
+                        "seconds": round(time.time() - t0, 1)}
+            pats = [res["cex"]]
+            for _j in range(16):
+                p = dict(res["cex"])
+                for w_ in self.impl.in_words:
+                    if self.rng.random() < 0.25:
+                        p[w_.name] = p.get(w_.name, 0) ^ \
+                            (1 << self.rng.randrange(w_.width))
+                pats.append(p)
+            self._add_patterns(pats)
+        return {"ok": False, "target": target, "reason": "function refine TO",
+                "seconds": round(time.time() - t0, 1)}
+
+    def _pick_support_signal(self, target, S, cands, pair):
+        """Among candidates that distinguish the SAT conflict pair, pick the
+        one with the best sampled-conflict reduction per unit weight."""
+        v1 = self._eval_two(pair[0], pair[1])          # {name: (b1,b2)}
+        distinguishers = [c for c in cands
+                          if c in v1 and v1[c][0] != v1[c][1]]
+        if not distinguishers:
+            return None
+        # conflict-pair count over the current bank, projected on S (+cand)
+        on = self.rectify(target)
+        onset, offset = on["onset"], on["offset"]
+        idx = [p for p in range(self.n_pat)
+               if (int((onset | offset)[p >> 6]) >> (p & 63)) & 1]
+        if not idx:
+            return distinguishers[0]
+        tgt = np.array([(int(onset[p >> 6]) >> (p & 63)) & 1 for p in idx], bool)
+        sigS = self._signal_bits(S) if S else {}
+        base_sid = np.zeros(len(idx), np.int64)
+        for nm in S:
+            col = np.array([(int(sigS[nm][p >> 6]) >> (p & 63)) & 1
+                            for p in idx], bool)
+            base_sid = base_sid * 2 + col
+        sigc = self._signal_bits(distinguishers)
+
+        def conflicts(sid):
+            order = np.argsort(sid, kind="stable")
+            tot = i = 0
+            while i < len(order):
+                j = i
+                while j < len(order) and sid[order[j]] == sid[order[i]]:
+                    j += 1
+                grp = order[i:j]
+                n1 = int(tgt[grp].sum())
+                tot += n1 * (len(grp) - n1)
+                i = j
+            return tot
+        cur = conflicts(base_sid)
+        best = None
+        for c in distinguishers:
+            col = np.array([(int(sigc[c][p >> 6]) >> (p & 63)) & 1
+                            for p in idx], bool)
+            gain = cur - conflicts(base_sid * 2 + col)
+            score = (gain + 1) / self.w(c)             # +1: break ties by weight
+            if best is None or score > best[0]:
+                best = (score, c)
+        return best[1]
 
     def solve(self, target: str, max_iters: int = 24,
               abc_timeout: float = 60.0, verbose: bool = False) -> dict:
