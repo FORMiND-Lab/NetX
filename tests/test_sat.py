@@ -1,0 +1,56 @@
+"""NetX symbolic SAT engine: CNF encoding + incremental CaDiCaL, and the
+incremental ECO rectifier agreeing with the z3 reference."""
+import os
+import pytest
+
+from netx.verify.sat import Cnf, Tseitin, SatSolver
+
+BENCH = os.path.join(os.path.dirname(__file__), "..", "benchmarks", "eco")
+
+
+def test_cnf_solver_basic():
+    c = Cnf()
+    a, b = c.new_var(), c.new_var()
+    c.add([a, b]); c.add([-a])
+    s = SatSolver(c)
+    assert s.solve() is True
+    assert s.value(b) is True          # a false forces b true
+    assert s.solve([-b]) is False      # contradiction under assumption
+
+
+def test_tseitin_and_gate():
+    from netx.circuit.netlist import Netlist
+    nl = Netlist()
+    x = nl.new_net("x"); y = nl.new_net("y"); o = nl.new_net("o")
+    nl.pis = [x, y]
+    nl.add_gate("and", o, (x, y))
+    enc = Tseitin()
+    lit = enc.encode(nl, {x: enc.cnf.new_var(), y: enc.cnf.new_var()})
+    s = SatSolver(enc.cnf)
+    # o must be 1 only when both inputs 1
+    assert s.solve([lit[o]]) is True
+    assert s.value(lit[x]) and s.value(lit[y])
+    assert s.solve([lit[o], -lit[x]]) is False
+
+
+@pytest.mark.parametrize("case", ["unit1", "unit4"])
+def test_incremental_matches_z3(case):
+    pytest.importorskip("z3")
+    from netx.eco.session import EcoSession
+    from netx.eco.formal import RectifyFormal
+    from netx.eco.formal_inc import RectifyIncremental
+    d = os.path.join(os.path.dirname(__file__), "..",
+                     "benchmarks", "eco", "iccad2017", case)
+    if not os.path.exists(os.path.join(d, "F.v")):
+        pytest.skip("bench missing")
+    s = EcoSession(os.path.join(d, "F.v"), os.path.join(d, "G.v"))
+    t = s.targets[0]; s._cur_target = t
+    z = RectifyFormal(s, t); inc = RectifyIncremental(s, t)
+    assert z.feasible()[0] == inc.feasible()[0]
+    # empty support is invalid for both, and both agree on a valid support
+    assert z.validate([])[0] == inc.validate([])[0]
+    from netx.eco.optimal import optimal_support
+    sup, _cost, opt = optimal_support(s, t, budget_s=60)
+    if opt:
+        assert z.validate(sup)[0] is True
+        assert inc.validate(sup)[0] is True

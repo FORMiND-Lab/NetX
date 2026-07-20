@@ -32,7 +32,10 @@ import time
 import numpy as np
 from scipy.optimize import Bounds, LinearConstraint, milp
 
-from .formal import RectifyFormal
+try:
+    from .formal_inc import RectifyIncremental as _Rectify   # CaDiCaL (fast)
+except Exception:                                             # noqa: BLE001
+    from .formal import RectifyFormal as _Rectify            # z3 fallback
 
 
 def _set_cover(cands, weights, pair_covers, time_limit=10.0):
@@ -65,7 +68,7 @@ def optimal_support(session, target, budget_s=600.0, pool_cap=None,
     optimal_bool is True when the MILP+SAT loop converged (proved optimal over
     the candidate pool); False if it stopped on the time budget (best-so-far)."""
     session._cur_target = target
-    rf = RectifyFormal(session, target)
+    rf = _Rectify(session, target)
     feas, _ = rf.feasible(timeout_ms)
     if feas is False:
         return None, None, False           # needs a multi-net patch
