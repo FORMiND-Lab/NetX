@@ -1,0 +1,12 @@
+{
+ "unit": "unit12",
+ "target": "t_0",
+ "support": [
+  "n12834"
+ ],
+ "cost": 104,
+ "cec": "equiv",
+ "gates": 1,
+ "source": "milp-optimal",
+ "n_pi": 46
+}

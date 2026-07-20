@@ -1,0 +1,17 @@
+{
+ "unit": "unit2",
+ "target": "t_0",
+ "support": [
+  "n285",
+  "n303",
+  "n654",
+  "n656",
+  "n321",
+  "n322"
+ ],
+ "cost": 8,
+ "cec": "equiv",
+ "gates": 38,
+ "source": "milp-optimal",
+ "n_pi": 157
+}

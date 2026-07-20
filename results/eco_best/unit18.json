@@ -1,0 +1,13 @@
+{
+ "unit": "unit18",
+ "target": "t_0",
+ "support": [
+  "n2026",
+  "n2392"
+ ],
+ "cost": 18,
+ "cec": "equiv",
+ "gates": 3,
+ "source": "milp-optimal",
+ "n_pi": 245
+}
