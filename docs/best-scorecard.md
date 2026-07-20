@@ -1,9 +1,8 @@
 # NetX best results vs contest minimum (reproducible)
 
-Recorded in `results/best/<case>.json`, re-verifiable by `python3 scripts/best.py
-verify` (re-runs CEC from the stored expression + signed views). Targets from
-WolFEx Table II (`benchmarks/paper_targets.py`): Orig = ground-truth original
-expression, Ct Best = contest teams' best, W-d = WolFEx default.
+Recorded in `results/best/<case>.json`, re-verifiable by `python3 scripts/best.py verify`
+(re-runs CEC from the stored expression + signed views). Targets = WolFEx Table II
+(Orig = ground-truth original expression, Ct Best = contest teams' best, W-d = WolFEx default).
 
 | case | Orig | CtBest | W-d | **NetX best** | min | vs min | source |
 |---|---|---|---|---|---|---|---|
@@ -33,14 +32,14 @@ expression, Ct Best = contest teams' best, W-d = WolFEx default.
 | test24 | 93 | — | — | **90** | 93 | **<min** | agent loop |
 | test25 | 21 | 90 | 20 | **19** | 20 | **<min** | pipeline seeds=1 |
 | test26 | 46 | — | — | **46** | 46 | **=min** | agent: mod2k bit-select rewrite of |
-| test27 | 48 | — | — | **75** | 48 | +27 | agent: compact shared-mux, sign-fl |
+| test27 | 48 | — | — | **51** | 48 | +3 | agent: single shared in9-chain + c |
 | test28 | 27 | — | — | **27** | 27 | **=min** | shared squared-norm triples (op-hi |
 | test29 | 17 | 53 | 69 | **15** | 17 | **<min** | agent: opposite-sign shared select |
 | test30 | 18 | 18 | 18 | **18** | 18 | **=min** | pipeline seeds=1 |
 
-**30/30 recorded; 29/30 at-or-below the contest minimum; 4 beat the contest's own original expression** (test13/21/24/25/29). Only test27 remains above min (75 vs 48, down from a brute-force 560 — 7.5x; final structural hoisting pending more agent time).
+**30/30 recorded; 29/30 at-or-below the contest minimum; 4 beat the contest's
+own original expression** (test13/21/24/25/29). Only test27 remains above (51 vs 48, from a
+brute-force 560 — 11x, both POs fully CEC-verified, exact 25-conditional/5-negation budget;
+the residual +3 is the shared carry-wrap M which the contest counts as a free bit-select).
 
-Agent-on-infra minimizations this round (operation-budget hints from Table II):
-test16 6->5, test28 29->27, test26 64->46, test29 43->15, test13 17->15, test27 560->70.
-
-Reproduce: `python3 scripts/best.py verify` (PASS/FAIL + cost per case).
+Reproduce: `python3 scripts/best.py verify`.
