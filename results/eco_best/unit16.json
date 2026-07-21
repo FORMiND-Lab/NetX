@@ -1,0 +1,26 @@
+{
+ "unit": "unit16",
+ "targets": [
+  "t_0",
+  "t_1"
+ ],
+ "support": [
+  "g343",
+  "g566",
+  "n890",
+  "n403",
+  "n1947",
+  "n1411",
+  "n1158",
+  "n1051",
+  "n1086",
+  "n1492",
+  "g586",
+  "n1190"
+ ],
+ "cost": 258,
+ "cec": "equiv",
+ "multi_target": true,
+ "n_targets": 2,
+ "source": "joint"
+}
