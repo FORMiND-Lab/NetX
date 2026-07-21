@@ -14,15 +14,21 @@ What it provides, all task-neutral:
     equiv    combinational equivalence & differing-output/bit localisation
     learn    resynthesis: support validation, minimum/greedy support search,
              exact function synthesis — "is T a function of S, and which?"
+             (Resynthesizer, one target) and its joint generalisation to
+             several simultaneous, interdependent targets over one SHARED
+             support (JointResynthesizer) — "are T1..Tk jointly a function
+             of S, and which functions?"
 
 Task layers (functional ECO in netx.eco, word-level extraction in netx.flow)
-*compose* these primitives by supplying a CareModel; the agent layer drives
-either the primitives or the task interfaces.
+*compose* these primitives by supplying a CareModel (or JointCareModel); the
+agent layer drives either the primitives or the task interfaces.
 """
 
 from .engine import Cnf, Tseitin, SatSolver
 from .equiv import differing_bits, differing_outputs, equivalent
-from .learn import Resynthesizer, CareModel, Instance
+from .learn import (Resynthesizer, CareModel, Instance,
+                    JointResynthesizer, JointCareModel, JointInstance)
 
 __all__ = ["Cnf", "Tseitin", "SatSolver", "differing_bits", "differing_outputs",
-           "equivalent", "Resynthesizer", "CareModel", "Instance"]
+           "equivalent", "Resynthesizer", "CareModel", "Instance",
+           "JointResynthesizer", "JointCareModel", "JointInstance"]

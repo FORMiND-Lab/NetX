@@ -161,3 +161,62 @@ def test_iccad21_frontier_copy():
     r = frontier_copy_solve(Case2021(d))
     assert r["status"] == "patched" and r["cec"] == "equiv"
     assert r["n_verified_matches"] > 0
+
+
+def test_joint_resynthesizer_domain_neutral():
+    """JointResynthesizer with no ECO involved: 2 boolean targets t0,t1 of a
+    3-bit input x=(a,b,c), spec S0=a&b, S1=a^c, jointly resynthesized over
+    candidates {a,b,c} (as literal "nets" 0,1,2) with a trivial care model."""
+    from netx.sat.engine import Tseitin
+    from netx.sat.learn import JointInstance, JointResynthesizer
+
+    class TinyCare:
+        """work(v, x) = (v0==S0(x)) and (v1==S1(x)); a,b,c are fresh vars per
+        instance, net ids 0/1/2 map directly to their literals."""
+        def _vars(self, enc):
+            a, b, c = enc.cnf.new_var(), enc.cnf.new_var(), enc.cnf.new_var()
+            return {0: a, 1: b, 2: c}
+
+        def _work(self, enc, k):
+            r = self._vars(enc)
+            a, b, c = r[0], r[1], r[2]
+            s0 = enc.cnf.new_var(); enc.cnf.gate_and(s0, [a, b])       # a&b
+            s1 = enc.cnf.new_var(); enc.cnf.gate_xor2(s1, a, c)        # a^c
+            work = []
+            for v in range(1 << k):
+                v0, v1 = v & 1, (v >> 1) & 1
+                e0 = enc.cnf.new_var()                # e0 <-> (v0==s0)
+                if v0:
+                    enc.cnf.add([-e0, s0]); enc.cnf.add([e0, -s0])
+                else:
+                    enc.cnf.add([-e0, -s0]); enc.cnf.add([e0, s0])
+                e1 = enc.cnf.new_var()
+                if v1:
+                    enc.cnf.add([-e1, s1]); enc.cnf.add([e1, -s1])
+                else:
+                    enc.cnf.add([-e1, -s1]); enc.cnf.add([e1, s1])
+                w = enc.cnf.new_var(); enc.cnf.gate_and(w, [e0, e1])
+                work.append(w)
+            return r, work
+
+        def instance(self, enc, tag, k):
+            r, work = self._work(enc, k)
+            by = {(f"x{n}", 0): lit for n, lit in r.items()}
+            return JointInstance(by, work, r)
+
+        def synth_instance(self, enc, tag, k):
+            r, work = self._work(enc, k)
+            return r, work
+
+        def infeasible_literal(self, enc, tag, k):
+            return None                            # every x has a correct v
+
+    care = TinyCare()
+    r = JointResynthesizer(care, k=2, candidate_nets=[0, 1, 2])
+    assert r.feasible()[0] is True
+    ok, _cover, _pair = r.validate([0, 1, 2])       # full support must be valid
+    assert ok is True
+    sup = r.greedy_support(budget_s=10)
+    assert sup is not None
+    onsets = r.synthesize(sup)
+    assert onsets is not None and len(onsets) == 2

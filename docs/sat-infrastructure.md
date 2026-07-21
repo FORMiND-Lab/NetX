@@ -34,6 +34,16 @@ subroutine of ECO**:
   the **exact truth table** over a validated support. All task-neutral; a
   `CareModel` supplies the only task-specific bit: how to encode the target's
   onset/offset over the input space.
+  `JointResynthesizer` generalises this to **several simultaneous,
+  interdependent targets over one shared support** — *"are T1..Tk jointly a
+  function of S, and which functions?"* Marginalising each target over the
+  others does not converge (the marginal function is far more complex than any
+  joint one); instead a support is valid iff every conflicting input pair has
+  *some* joint target-vector v correct at both — UNSAT of
+  `S(x1)=S(x2) ∧ ⋀_v (¬work(v,x1) ∨ ¬work(v,x2))`, reusing the same CEGIS +
+  set-cover search. `work(v)` generalises onset/offset (k=1 reduces to exactly
+  `Resynthesizer`'s definition); a `JointCareModel` supplies it. Exact for a
+  handful of targets (k ≲ 4-5; the validator encodes 2^k circuit copies).
 
 Agent-callable directly: `python -m netx.sat.cli {equivalent|diff-outputs|diff-bits} a.v b.v`.
 
@@ -48,6 +58,10 @@ ECO is now a thin consumer of `netx.sat`:
 - **`optimal`** — `optimal_support` / `greedy_support` are ~10-line adapters
   that build the care model and call `Resynthesizer.min_support` /
   `greedy_support`, translating signal names ↔ net ids.
+- **`joint.JointRectifyCare`** — the ECO `JointCareModel`: force *all* undriven
+  targets to a vector v, compare to golden ⇒ work(v). Again the only ECO-
+  specific SAT logic; `JointRectify` is ECO-domain glue (build `Patch`s from
+  the synthesized truth tables, splice, abc-CEC) over `JointResynthesizer`.
 - **`iccad21`** — the 2021 contest interface: diff via `sat.equiv`, per-bit
   function via `Resynthesizer.exact_function`, plus the contest patch I/O.
 - **`session`, `patchgen`** — ECO semantics (targets, patches, costs, CEC).

@@ -1,54 +1,38 @@
-"""Joint multi-output rectification for several undriven ECO targets.
+"""ECO joint multi-target rectification, expressed on the general SAT joint
+resynthesis engine (netx.sat.learn.JointResynthesizer).
 
-Marginalising each target over the others makes every target's individual
-function complex (it never converges).  The targets are interdependent, so they
-must be synthesised *jointly*, over a **shared** base-signal support S, with a
-single consistent target vector chosen per S-value:
-
-  * validity — S is a valid joint support iff there is no input pair (x1, x2)
-    with S(x1)=S(x2) that no single target vector v can fix at both:
-
-        UNSAT of  S(x1)=S(x2)  ∧  ⋀_v ( ¬work(v,x1) ∨ ¬work(v,x2) )
-
-    where work(v, x) = ( F[t:=v] ≡ G )(x).  This reuses the CEGIS + weighted
-    set-cover support search (SAT model names the separating candidates).
-  * synthesis — for each S-value a, pick a v that fixes *every* input with
-    S=a (∀x, checked as UNSAT of  S=a ∧ ¬work(v)); target t_i's function is the
-    a → v_i truth table.
-
-The 2^k `work(v,·)` copies make this exact for a handful of targets (k ≤ 4).
+The ECO-specific part is only the *joint care model*: forcing all `k` undriven
+targets to a vector v and comparing to golden gives work(v,x) = "v is correct
+at x".  Everything else — joint support validation, minimum/greedy search,
+per-target truth-table synthesis — is the task-neutral machinery shared with
+single-target rectification (netx.eco.formal_inc.RectifyCare is the k=1 case
+of the same idea).  `JointRectify` adds only ECO-domain glue: building `Patch`
+objects from the synthesized truth tables, splicing them into the netlist, and
+abc-CEC verification.
 """
 
 from __future__ import annotations
 
-import numpy as np
-from scipy.optimize import Bounds, LinearConstraint, milp
+import copy
+import os
+import tempfile
 
-from ..sat.engine import Tseitin, SatSolver
+from ..sat.engine import Tseitin
+from ..sat.learn import JointInstance, JointResynthesizer
 from .iccad21 import _forward_reachable
 
 
-class JointRectify:
+class JointRectifyCare:
+    """Joint care model for all of an EcoSession's undriven targets: work(v,x)
+    = forcing every target to v's bits makes the implementation match golden."""
+
     def __init__(self, session):
         self.s = session
         self.impl = session.impl
         self.golden = session.golden
         self.targets = list(session.targets)
         self.tnets = [session._net_by_name(self.impl, t) for t in self.targets]
-        self.k = len(self.targets)
-        # candidate base signals: not any target's fanout, not a target
-        forbid = _forward_reachable(self.impl, set(self.tnets))
-        pool = {}
-        for t in self.targets:
-            for n in session.candidate_nets(t):
-                nid = session._net_by_name(self.impl, n)
-                if nid not in forbid:
-                    pool[nid] = n
-        self.cand = list(pool)                    # net ids
-        self.id2name = pool
-        self._build()
 
-    # ---- encodings --------------------------------------------------------
     def _pi(self, enc, tag):
         by = {}
         for w in self.impl.in_words:
@@ -73,88 +57,81 @@ class JointRectify:
         v = enc.cnf.new_var(); enc.cnf.gate_and(v, eqs); return v
 
     def _forcing(self, v):
-        return {self.tnets[i]: bool((v >> i) & 1) for i in range(self.k)}
+        return {self.tnets[i]: bool((v >> i) & 1) for i in range(len(self.tnets))}
 
-    def _instance(self, enc, tag):
-        """Return (pi_by_name, [work(v) for v in 2^k], clean net->lit)."""
+    def _work(self, enc, tag, k):
         by, ipi, gpi = self._pi(enc, tag)
         g = enc.encode(self.golden, gpi)
         work = [self._po_eq(enc, enc.encode(self.impl, ipi, self._forcing(v)), g)
-                for v in range(1 << self.k)]
+                for v in range(1 << k)]
         clean = enc.encode(self.impl, ipi, {n: False for n in self.tnets})
         return by, work, clean
 
-    def _build(self):
-        enc = Tseitin()
-        na, wa, ca = self._instance(enc, "a")
-        nb, wb, cb = self._instance(enc, "b")
-        for v in range(1 << self.k):              # ⋀_v (¬work_a[v] ∨ ¬work_b[v])
-            enc.cnf.add([-wa[v], -wb[v]])
-        self._sel, self._ra, self._rb = {}, {}, {}
-        for nid in self.cand:
-            sa, sb = ca[nid], cb[nid]
-            e = enc.cnf.new_var()
-            enc.cnf.add([-e, -sa, sb]); enc.cnf.add([-e, sa, -sb])
-            self._sel[nid] = e; self._ra[nid] = sa; self._rb[nid] = sb
-        self._na, self._nb = na, nb
-        self._conf = SatSolver(enc.cnf)
+    # ---- JointCareModel interface -----------------------------------------
+    def instance(self, enc: Tseitin, tag: str, k: int) -> JointInstance:
+        by, work, clean = self._work(enc, tag, k)
+        return JointInstance(by, work, clean)
 
-    # ---- feasibility ------------------------------------------------------
-    def feasible(self, timeout_ms=20000):
-        enc = Tseitin()
-        _n, work, _c = self._instance(enc, "f")
-        # infeasible input exists iff SAT that every v fails: ⋀_v ¬work[v]
-        return SatSolver(enc.cnf).solve([-w for w in work]) is False
+    def synth_instance(self, enc: Tseitin, tag: str, k: int):
+        _by, work, clean = self._work(enc, tag, k)
+        return clean, work
 
-    # ---- support validation + search -------------------------------------
-    def validate(self, support):
-        r = self._conf.solve([self._sel[n] for n in support])
-        if r is False:
-            return True, None
-        if r is None:
-            return None, None
-        cover = {n for n in self._sel
-                 if self._conf.value(self._ra[n]) != self._conf.value(self._rb[n])}
-        return False, cover
+    def infeasible_literal(self, enc: Tseitin, tag: str, k: int):
+        """A literal true iff no target vector v fixes x: ⋀_v ¬work(v,x)."""
+        _by, work, _clean = self._work(enc, tag, k)
+        neg = []
+        for w in work:
+            n = enc.cnf.new_var()
+            enc.cnf.add([-n, -w]); enc.cnf.add([n, w])
+            neg.append(n)
+        v = enc.cnf.new_var(); enc.cnf.gate_and(v, neg); return v
 
-    def min_support(self, budget_s=300.0, timeout_ms=20000):
-        import time
-        pool = sorted(self.cand, key=lambda n: self.s.w(self.id2name[n]))
-        idx = {n: i for i, n in enumerate(pool)}
-        covers, t0, sup = [], time.time(), []
-        while time.time() - t0 < budget_s:
-            sup = _set_cover(pool, lambda n: self.s.w(self.id2name[n]), covers)
-            if sup is None:
-                return None, False
-            ok, cover = self.validate(sup)
-            if ok is True:
-                return sup, True
-            if cover is None:
-                break
-            c = {idx[n] for n in cover if n in idx}
-            if not c:
-                return None, False
-            covers.append(c)
-        return (sup or None), False
+
+def _joint_resynth(session):
+    """Build a JointResynthesizer over every target, candidates = base signals
+    that are not any target's fanout (their values change once patched)."""
+    care = JointRectifyCare(session)
+    k = len(care.tnets)
+    forbid = _forward_reachable(session.impl, set(care.tnets))
+    pool = {}
+    for t in session.targets:
+        for n in session.candidate_nets(t):
+            nid = session._net_by_name(session.impl, n)
+            if nid not in forbid:
+                pool[nid] = n
+    return JointResynthesizer(care, k, list(pool),
+                              weight=lambda nid: session.w(pool.get(nid, ""))), pool
+
+
+class JointRectify:
+    """ECO facade: joint-rectify every undriven target of an EcoSession."""
+
+    def __init__(self, session):
+        self.s = session
+        self.r, self.id2name = _joint_resynth(session)
+        self.targets = list(session.targets)
+        self.k = self.r.k
+        self.cand = list(self.id2name)
+
+    def feasible(self):
+        return self.r.feasible()[0]
+
+    def min_support(self, budget_s=600.0):
+        return self.r.min_support(budget_s=budget_s)
 
     def greedy_support(self, budget_s=120.0):
-        import time
-        sup, t0 = [], time.time()
-        while time.time() - t0 < budget_s:
-            ok, cover = self.validate(sup)
-            if ok is True:
-                break
-            if not cover:
-                return None
-            sup.append(min(cover, key=lambda n: self.s.w(self.id2name[n])))
-        else:
-            return None
-        for n in sorted(sup, key=lambda n: self.s.w(self.id2name[n]), reverse=True):
-            if self.validate([x for x in sup if x != n])[0] is True:
-                sup = [x for x in sup if x != n]
-        return sup
+        return self.r.greedy_support(budget_s=budget_s)
 
-    # ---- joint synthesis --------------------------------------------------
+    def validate(self, support):
+        ok, cover, _pair = self.r.validate(support)
+        return ok, cover
+
+    def synthesize(self, support, max_support=18):
+        onsets = self.r.synthesize(support, max_support)
+        if onsets is None:
+            return None
+        return dict(zip(self.targets, onsets))
+
     def solve(self, budget_s=180.0, prove_optimal=False):
         """Rectify all targets jointly.  Returns dict with per-target patches,
         the shared support, resource weight, and the abc-CEC result."""
@@ -192,9 +169,8 @@ class JointRectify:
                 "resource_cost": sum(self.s.w(n) for n in supn)}
 
     def _verify(self, patches):
-        import copy, os, tempfile
         from ..verify.cec import netlist_to_verilog, _to_aig, _abc_cec
-        nl = copy.deepcopy(self.impl)
+        nl = copy.deepcopy(self.s.impl)
         for t, p in patches.items():
             tnet = self.s._net_by_name(nl, t)
             nl.gates = [g for g in nl.gates if g.out != tnet]
@@ -215,56 +191,8 @@ class JointRectify:
         tmp = tempfile.mkdtemp(prefix="netxjoint_")
         pv = os.path.join(tmp, "p.v"); gv = os.path.join(tmp, "g.v")
         open(pv, "w").write(netlist_to_verilog(nl, nl.out_words, "top"))
-        open(gv, "w").write(netlist_to_verilog(self.golden, self.golden.out_words, "top"))
+        open(gv, "w").write(netlist_to_verilog(self.s.golden,
+                                               self.s.golden.out_words, "top"))
         pa = os.path.join(tmp, "pa.aig"); ga = os.path.join(tmp, "ga.aig")
         _to_aig(pv, pa, "top", 240); _to_aig(gv, ga, "top", 240)
         return _abc_cec(pa, ga, 180)[0]
-
-    def synthesize(self, support, max_support=18):
-        """Truth tables per target over `support`: for each S-value pick a v
-        fixing every input with S=a.  Returns {target: [minterm bit tuples]}."""
-        m = len(support)
-        if m > max_support:
-            return None
-        enc = Tseitin()
-        _n, work, clean = self._instance(enc, "s")
-        sup_lits = [clean[n] for n in support]
-        solver = SatSolver(enc.cnf)
-        onsets = {t: [] for t in self.targets}
-        for a in range(1 << m):
-            assume = [sup_lits[j] if (a >> j) & 1 else -sup_lits[j]
-                      for j in range(m)]
-            if solver.solve(assume) is not True:
-                continue                          # S-value a unreachable
-            chosen = None
-            for v in range(1 << self.k):          # a v that fixes all x with S=a
-                # UNSAT of (S=a ∧ ¬work[v]) => v fixes every input with S=a
-                if solver.solve(assume + [-work[v]]) is False:
-                    chosen = v; break
-            if chosen is None:
-                return None                       # support not actually valid
-            bits = tuple((a >> j) & 1 for j in range(m))
-            for i, t in enumerate(self.targets):
-                if (chosen >> i) & 1:
-                    onsets[t].append(bits)
-        return onsets
-
-
-def _set_cover(cands, weight, covers, time_limit=10.0):
-    n = len(cands)
-    if not covers:
-        return []
-    cost = np.array([weight(c) for c in cands], dtype=float)
-    rows = []
-    for cov in covers:
-        row = np.zeros(n)
-        for i in cov:
-            row[i] = 1.0
-        rows.append(row)
-    A = np.vstack(rows)
-    cons = LinearConstraint(A, lb=np.ones(len(rows)), ub=np.full(len(rows), np.inf))
-    res = milp(c=cost, constraints=[cons], integrality=np.ones(n),
-               bounds=Bounds(0, 1), options={"time_limit": time_limit})
-    if res.x is None:
-        return None
-    return [cands[i] for i in range(n) if res.x[i] > 0.5]

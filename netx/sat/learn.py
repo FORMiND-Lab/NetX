@@ -214,6 +214,194 @@ class Resynthesizer:
         return minterms
 
 
+# --------------------------------------------------------------------------- #
+#  Joint resynthesis of several targets over a SHARED support                  #
+# --------------------------------------------------------------------------- #
+class JointInstance:
+    """One input-namespace copy for k joint targets: PI vars, work(v) for each
+    of the 2**k target-vector assignments (work(v,x) = "vector v is correct at
+    x"), and a net->literal map for reading candidate signals."""
+    def __init__(self, pi_by_name, work, read):
+        self.pi_by_name = pi_by_name
+        self.work = work                          # list of 2**k literals
+        self.read = read
+
+
+class JointCareModel(Protocol):
+    """Task-specific encoding of k simultaneous resynthesis targets.  `work(v)`
+    generalises a single target's onset/offset: for k=1, work(1)/work(0) are
+    exactly `CareModel`'s onset/offset (a target is "correct" there iff forced
+    to that value the spec is met) — `Resynthesizer` is the k=1 case of the
+    same idea, kept separate here for its simpler API."""
+
+    def instance(self, enc: Tseitin, tag: str, k: int) -> JointInstance: ...
+
+    def synth_instance(self, enc: Tseitin, tag: str, k: int):
+        """Return (read: net->lit, work: list of 2**k literals) for synthesis."""
+        ...
+
+    def infeasible_literal(self, enc: Tseitin, tag: str, k: int):
+        """A literal true on inputs no target-vector fixes.  None if always
+        feasible."""
+        return None
+
+
+class JointResynthesizer:
+    """SAT resynthesis of k targets JOINTLY over a shared candidate support.
+
+    Marginalising each target over the others (fixing k-1 of them and asking
+    "is target i a function of S") does not work — the targets are mutually
+    interdependent and the marginal function is usually far more complex than
+    any joint one, so its support search does not converge.  Instead, a shared
+    support S is valid iff every conflicting input pair (x1, x2) — one where
+    S(x1)=S(x2) — has *some* target vector v that is simultaneously correct at
+    both:
+
+        UNSAT of  S(x1)=S(x2)  ∧  ⋀_v ( ¬work(v,x1) ∨ ¬work(v,x2) )
+
+    reusing the same CEGIS + weighted-set-cover support search as the k=1 case
+    (`Resynthesizer`).  Synthesis then picks, for each reachable S-value a, a
+    single v that fixes *every* input with S=a (checked as UNSAT of
+    S=a ∧ ¬work(v)); target i's function is the a → v_i truth table.  Exact for
+    a handful of targets (k ≲ 4-5; the validator encodes 2**k circuit copies)."""
+
+    def __init__(self, care: JointCareModel, k: int, candidate_nets, weight=None):
+        self.care = care
+        self.k = k
+        self.cands = list(candidate_nets)
+        self.weight = weight or (lambda _n: 1.0)
+        self._build()
+
+    def _build(self):
+        enc = Tseitin()
+        a = self.care.instance(enc, "a", self.k)
+        b = self.care.instance(enc, "b", self.k)
+        for va, vb in zip(a.work, b.work):
+            enc.cnf.add([-va, -vb])               # ⋀_v ¬work_a[v] ∨ ¬work_b[v]
+        self._sel, self._ra, self._rb = {}, {}, {}
+        for n in self.cands:
+            if n not in a.read or n not in b.read:
+                continue
+            sa, sb = a.read[n], b.read[n]
+            e = enc.cnf.new_var()
+            enc.cnf.add([-e, -sa, sb]); enc.cnf.add([-e, sa, -sb])
+            self._sel[n] = e; self._ra[n] = sa; self._rb[n] = sb
+        self._names_a, self._names_b = a.pi_by_name, b.pi_by_name
+        self._conf = SatSolver(enc.cnf)
+
+    def feasible(self, timeout_ms: int = 20000):
+        enc = Tseitin()
+        lit = self.care.infeasible_literal(enc, "f", self.k)
+        if lit is None:
+            return True, None
+        r = SatSolver(enc.cnf).solve([lit])
+        if r is False:
+            return True, None
+        if r is None:
+            return None, None
+        return False, None
+
+    def validate(self, support, timeout_ms: int = 20000):
+        assum = [self._sel[n] for n in support if n in self._sel]
+        r = self._conf.solve(assum)
+        if r is False:
+            return True, None, None
+        if r is None:
+            return None, None, None
+        cover = {n for n in self._sel
+                 if self._conf.value(self._ra[n]) != self._conf.value(self._rb[n])}
+        pair = (self._pattern(self._names_a), self._pattern(self._names_b))
+        return False, cover, pair
+
+    def _pattern(self, names):
+        pat = {}
+        for (w, i), v in names.items():
+            if self._conf.value(v):
+                pat[w] = pat.get(w, 0) | (1 << i)
+            else:
+                pat.setdefault(w, 0)
+        return pat
+
+    def min_support(self, budget_s: float = 600.0, forbid=None,
+                    timeout_ms: int = 20000):
+        feas, _ = self.feasible(timeout_ms)
+        if feas is False:
+            return None, False
+        forbid = forbid or set()
+        pool = [n for n in self.cands if n in self._sel and n not in forbid]
+        pool.sort(key=lambda n: self.weight(n))
+        idx = {n: i for i, n in enumerate(pool)}
+        covers, t0, support = [], time.time(), []
+        while time.time() - t0 < budget_s:
+            support = _set_cover(pool, self.weight, covers)
+            if support is None:
+                return None, False
+            ok, cover, _ = self.validate(support, timeout_ms)
+            if ok is True:
+                return support, True
+            if cover is None:
+                break
+            c = {idx[n] for n in cover if n in idx}
+            if not c:
+                return None, False
+            covers.append(c)
+        return (support or None), False
+
+    def greedy_support(self, budget_s: float = 120.0, forbid=None,
+                       timeout_ms: int = 20000):
+        feas, _ = self.feasible(timeout_ms)
+        if feas is False:
+            return None
+        forbid = forbid or set()
+        sup, t0 = [], time.time()
+        while time.time() - t0 < budget_s:
+            ok, cover, _ = self.validate(sup, timeout_ms)
+            if ok is True:
+                break
+            if not cover:
+                return None
+            choices = sorted((n for n in cover if n not in forbid),
+                             key=lambda n: self.weight(n))
+            if not choices:
+                return None
+            sup.append(choices[0])
+        else:
+            return None
+        for n in sorted(sup, key=lambda n: self.weight(n), reverse=True):
+            trial = [x for x in sup if x != n]
+            if self.validate(trial, timeout_ms)[0] is True:
+                sup = trial
+        return sup
+
+    def synthesize(self, support, max_support: int = 18):
+        """Return `k` minterm-lists (one per target index) over `support`, or
+        None if too wide to enumerate / support turns out invalid."""
+        m = len(support)
+        if m > max_support:
+            return None
+        enc = Tseitin()
+        read, work = self.care.synth_instance(enc, "s", self.k)
+        sup_lits = [read[n] for n in support]
+        s = SatSolver(enc.cnf)
+        onsets = [[] for _ in range(self.k)]
+        for a in range(1 << m):
+            assume = [sup_lits[j] if (a >> j) & 1 else -sup_lits[j]
+                      for j in range(m)]
+            if s.solve(assume) is not True:
+                continue                          # S-value a unreachable
+            chosen = None
+            for v in range(1 << self.k):
+                if s.solve(assume + [-work[v]]) is False:
+                    chosen = v; break
+            if chosen is None:
+                return None                       # support not actually valid
+            bits = tuple((a >> j) & 1 for j in range(m))
+            for i in range(self.k):
+                if (chosen >> i) & 1:
+                    onsets[i].append(bits)
+        return onsets
+
+
 def _set_cover(cands, weight, covers, time_limit=10.0):
     n = len(cands)
     if not covers:
