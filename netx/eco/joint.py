@@ -177,8 +177,9 @@ class JointRectify:
         ok, cover, _pair = self.r.validate(support)
         return ok, cover
 
-    def synthesize(self, support, max_patterns=200_000):
-        onsets = self.r.synthesize(support, max_patterns=max_patterns)
+    def synthesize(self, support, max_patterns=200_000, budget_s=None):
+        onsets = self.r.synthesize(support, max_patterns=max_patterns,
+                                   budget_s=budget_s)
         if onsets is None:
             return None
         return dict(zip(self.targets, onsets))
@@ -209,9 +210,11 @@ class JointRectify:
             sup = self.greedy_support(budget_s=remaining)
         if sup is None:
             return {"ok": False, "reason": "no valid joint support in budget"}
-        onsets = self.synthesize(sup)
+        remaining = max(0.0, budget_s - (time.time() - t0))
+        onsets = self.synthesize(sup, budget_s=remaining)
         if onsets is None:
-            return {"ok": False, "reason": "support too wide / not realizable"}
+            return {"ok": False, "reason": "support too wide / not realizable "
+                    "in budget"}
         supn = [self.id2name[n] for n in sup]
         patches = {}
         for t in self.targets:

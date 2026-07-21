@@ -191,10 +191,11 @@ class Resynthesizer:
 
     # ---- exact function (truth table over a validated support) -----------
     def exact_function(self, support, max_support: int | None = None,
-                       max_patterns: int = 1_000_000):
+                       max_patterns: int = 1_000_000,
+                       budget_s: float | None = None):
         """Return a list of minterms (each a tuple of bits over `support`) on
         which the target is 1 — the exact function.  None if it doesn't fit
-        `max_patterns` (a safety cap, not a width cap — see below).
+        `max_patterns` or `budget_s` (safety caps, not a width cap — see below).
 
         This does NOT enumerate all 2**|support| assignments (impractical past
         ~20 support bits).  Instead it's an **AllSAT / projected enumeration**:
@@ -204,14 +205,22 @@ class Resynthesizer:
         O(number of DISTINCT REACHABLE support patterns), not O(2**|support|)
         — for real circuits that is typically far smaller (support bits are
         rarely independent), so this scales to arbitrarily wide supports as
-        long as the function itself has bounded reachable-pattern count.
+        long as the function itself has bounded reachable-pattern count — but
+        that count is NOT always small (a wide support with genuinely many
+        reachable behaviours costs proportionally more), so an OPTIONAL wall-
+        clock `budget_s` lets a caller bound this like `validate`/`feasible`
+        rather than relying on `max_patterns` alone.
         `max_support` is accepted for backward compatibility but unused."""
+        import time
+        t0 = time.time()
         enc = Tseitin()
         read, want1 = self.care.synth_instance(enc, "s")
         sup_lits = [read[n] for n in support]
         s = SatSolver(enc.cnf)
         minterms = []
         for _ in range(max_patterns):
+            if budget_s is not None and time.time() - t0 > budget_s:
+                return None
             r = s.solve([])                       # any still-unblocked input
             if r is not True:
                 return minterms if r is False else None   # None = unknown
@@ -524,15 +533,20 @@ class JointResynthesizer:
         return sup
 
     def synthesize(self, support, max_support: int | None = None,
-                   max_patterns: int = 1_000_000):
+                   max_patterns: int = 1_000_000, budget_s: float | None = None):
         """Return `k` minterm-lists (one per target index) over `support`, or
-        None if support turns out invalid or exceeds `max_patterns`.
+        None if support turns out invalid or exceeds `max_patterns`/`budget_s`.
 
         AllSAT / projected enumeration, same idea as `Resynthesizer.
         exact_function`: cost is O(distinct REACHABLE support patterns), not
-        O(2**|support|), so arbitrarily wide supports are fine as long as the
-        actual behaviour is not itself exponentially varied.  `max_support` is
-        accepted for backward compatibility but unused."""
+        O(2**|support|) — but that count isn't always small (a wide, genuinely
+        varied support costs proportionally more; unlike `validate`, each
+        pattern here also needs a nested per-vector check, so it's the more
+        expensive of the two), so an OPTIONAL wall-clock `budget_s` bounds it
+        like `validate`/`feasible` do.  `max_support` is accepted for backward
+        compatibility but unused."""
+        import time
+        t0 = time.time()
         m = len(support)
         enc = Tseitin()
         read, work = self.care.synth_instance(enc, "s", self.k)
@@ -540,6 +554,8 @@ class JointResynthesizer:
         s = SatSolver(enc.cnf)
         onsets = [[] for _ in range(self.k)]
         for _ in range(max_patterns):
+            if budget_s is not None and time.time() - t0 > budget_s:
+                return None
             r = s.solve([])
             if r is not True:
                 return onsets if r is False else None
