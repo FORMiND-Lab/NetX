@@ -34,19 +34,15 @@ except Exception:                                # noqa: BLE001
 # --------------------------------------------------------------------------- #
 #  CNF container + Tseitin gate encoding                                       #
 # --------------------------------------------------------------------------- #
-class Cnf:
-    """A growing CNF: variables are positive ints, literals are signed ints."""
-
-    def __init__(self) -> None:
-        self.nvars = 0
-        self.clauses: list[list[int]] = []
-
-    def new_var(self) -> int:
-        self.nvars += 1
-        return self.nvars
-
-    def add(self, clause: list[int]) -> None:
-        self.clauses.append(clause)
+class _GateBuilder:
+    """Tseitin gate constraints expressed purely via `.add(clause)` — a mixin
+    shared by `Cnf` (batch: clauses land in a list, pushed to a solver as one
+    bootstrap) and `SatSolver` (live: each `.add()` pushes straight into the
+    running incremental solver).  This is what lets `Tseitin.encode` target
+    EITHER a throwaway `Cnf` or a already-running `SatSolver` interchangeably
+    — true incremental encoding (growing a live query with new gates costs
+    only the new gates, no rebuild-from-scratch), not just incremental
+    *solving* (new assumptions/clauses over an already-fixed CNF)."""
 
     # y <-> const
     def set_const(self, y: int, val: bool) -> None:
@@ -77,11 +73,34 @@ class Cnf:
         self.add([y, a, -b])
 
 
-class Tseitin:
-    """Encode netlist gate cones into a shared CNF, one var per (instance,net)."""
+class Cnf(_GateBuilder):
+    """A growing CNF: variables are positive ints, literals are signed ints."""
 
     def __init__(self) -> None:
-        self.cnf = Cnf()
+        self.nvars = 0
+        self.clauses: list[list[int]] = []
+
+    def new_var(self) -> int:
+        self.nvars += 1
+        return self.nvars
+
+    def add(self, clause: list[int]) -> None:
+        self.clauses.append(clause)
+
+
+class Tseitin:
+    """Encode netlist gate cones into a CNF sink, one var per (instance,net).
+
+    `sink` defaults to a fresh throwaway `Cnf` (the usual case: build once,
+    hand to a new `SatSolver`).  Passing an already-running `SatSolver` as
+    `sink` instead makes `encode()` push its gates directly into the LIVE
+    solver — true incremental growth of a persistent query (see
+    `JointResynthesizer._add_known_v` for why this matters: excluding one more
+    target vector from an existing search should cost only that vector's
+    circuit copy, not a full re-encode of everything excluded so far)."""
+
+    def __init__(self, sink=None) -> None:
+        self.cnf = sink if sink is not None else Cnf()
 
     # ---- topo over ALL gates (dangling nets included, as ECO needs) -------
     @staticmethod
@@ -162,16 +181,21 @@ class Tseitin:
 # --------------------------------------------------------------------------- #
 #  Incremental solver wrapper                                                  #
 # --------------------------------------------------------------------------- #
-class SatSolver:
+class SatSolver(_GateBuilder):
     """Incremental SAT over a fixed CNF; queries vary by assumption literals.
 
     Backed by CaDiCaL (python-sat) when available, else z3 as a fallback so the
     engine is always usable.  `solve(assumptions)` returns True/False/None
-    (None = solver-reported unknown, only possible with a budget)."""
+    (None = solver-reported unknown, only possible with a budget).
+
+    Inherits `_GateBuilder` (set_const/eq/gate_and/gate_or/gate_xor2) via
+    `.add()` = `.add_clause()`, so it satisfies the same interface `Cnf` does
+    — a `Tseitin(sink=some_sat_solver)` can encode gates DIRECTLY into an
+    already-running solver, incrementally, with no rebuild."""
 
     def __init__(self, cnf: Cnf):
         self.cnf = cnf
-        self._model: list[int] | None = None
+        self._model: dict[int, bool] | None = None
         self._core: list[int] | None = None
         if _HAVE_PYSAT:
             self._s = _Cadical(bootstrap_with=cnf.clauses, with_proof=False)
@@ -192,22 +216,34 @@ class SatSolver:
                 self._b.setdefault(abs(l), self._z3.Bool(f"v{abs(l)}"))
             self._solver.add(self._z3.Or(*[self._lit(l) for l in clause]))
 
+    add = add_clause          # `_GateBuilder` calls `.add(...)`
+
     # ---- CaDiCaL path -----------------------------------------------------
     def solve(self, assumptions: list[int] | None = None) -> bool | None:
         assumptions = assumptions or []
         if _HAVE_PYSAT:
             r = self._s.solve(assumptions=assumptions)
-            self._model = self._s.get_model() if r else None
+            # get_model() is SPARSE: it only reports variables that appear in
+            # some clause seen so far, NOT a dense array indexed by var-1 (a
+            # variable allocated via new_var() but never yet clause-referenced
+            # — or one that only appears in clauses added after a lower-
+            # numbered gap — is simply absent).  Index by variable id via a
+            # dict, not by position, or reads silently misalign/IndexError.
+            self._model = ({abs(l): l > 0 for l in self._s.get_model()}
+                           if r else None)
             self._core = self._s.get_core() if r is False else None
             return r
         return self._solve_z3(assumptions)
 
     def value(self, lit: int) -> bool:
-        """Truth value of a variable/literal in the last SAT model."""
+        """Truth value of a variable/literal in the last SAT model.  A
+        variable absent from the model is unconstrained by every clause seen
+        (don't-care) — defaults to False, deterministically, within this
+        model."""
         if self._model is None:
             raise RuntimeError("no model; call solve() and get SAT first")
         var = abs(lit)
-        val = self._model[var - 1] > 0 if _HAVE_PYSAT else self._zval[var]
+        val = self._model.get(var, False) if _HAVE_PYSAT else self._zval[var]
         return val if lit > 0 else not val
 
     def core(self) -> list[int] | None:

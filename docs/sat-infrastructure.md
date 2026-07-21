@@ -43,27 +43,44 @@ subroutine of ECO**:
   `S(x1)=S(x2) ∧ ⋀_v (¬work(v,x1) ∨ ¬work(v,x2))` must be UNSAT, reusing the
   same CEGIS + set-cover search. `work(v)` generalises onset/offset (k=1
   reduces to exactly `Resynthesizer`'s definition); a `JointCareModel` supplies
-  it. **Encoding cost**: the naive form needs 2^k circuit copies (`feasible`
-  still does, as a one-time check). The hot path (`validate`, called many times
-  during support search) instead uses O(1) copies — targets driven by *free*
+  it. **Encoding cost**: the naive form needs 2^k circuit copies (still the
+  fallback for a `JointCareModel` that can't cheaply simulate). The hot path
+  (`validate`/`feasible`) instead uses O(1) copies — targets driven by *free*
   variables via `Tseitin.encode`'s literal-forcing (a generalisation: `forced`
   now accepts an existing literal, not just a constant, so a net can be wired
   to a shared/free variable — a task-neutral engine capability, not
-  ECO-specific) — and grows an excluded-vector set `known_v` **incrementally**:
-  a candidate pair is checked by cheap simulation (`care.simulate_work`, no
-  SAT) across all 2^k vectors; a vector that fixes both but isn't yet excluded
-  is added and the (small) base solver is rebuilt.  Converges in practice with
-  far fewer than 2^k known vectors (real circuits share a handful of "dominant"
-  fixing vectors across most inputs); worst case still bounds at 2^k, matching
-  the naive design. Verified behaviour-preserving against the naive design on
-  several ICCAD-2017 multi-target units. Honest limits: (1) each `known_v`
-  growth step rebuilds the base solver from scratch (encoding cost across all
-  rebuilds is O(|known_v|²), not O(|known_v|) — a live-incremental SAT-level
-  encoder would remove this, not yet implemented); (2) proving *feasibility*
-  (⋀_v the negation, an ∃x∀v query) doesn't benefit as much — some circuits
-  genuinely need all 2^k vectors excluded before the UNSAT proof closes, so
-  `feasible()` can still be the dominant cost on large circuits; `JointRectify`
-  treats a feasibility timeout as "proceed anyway" rather than blocking (the
+  ECO-specific) — and grows an excluded-vector set `known_v` on demand: a
+  candidate pair is checked by cheap simulation (`care.simulate_work`, no SAT)
+  across all 2^k vectors; a vector that fixes both but isn't yet excluded is
+  the missing piece. That growth is **truly incremental at the SAT-encoding
+  level**, not just at the algorithm level: `SatSolver` now implements the same
+  gate-building interface as `Cnf` (`set_const`/`eq`/`gate_and`/`gate_or`/
+  `gate_xor2`, via a shared `_GateBuilder` mixin, `.add()` = `.add_clause()`),
+  and `Tseitin(sink=a_live_solver)` pushes new gates DIRECTLY into that running
+  solver instead of into a throwaway `Cnf` that gets bootstrapped fresh. So
+  `_add_known_v` encodes only the NEW vectors each time — total encoding cost
+  across a whole search is O(|known_v|), not O(|known_v|²) from re-encoding
+  every previously-known vector on each growth step. This — a live-incremental
+  circuit encoder, task-neutral, usable by any query needing to grow a SAT
+  instance without starting over — is exactly the kind of NetX-infrastructure
+  capability this was pushed toward, independent of any one reference paper.
+  **Wide supports**: `exact_function`/`synthesize` no longer enumerate all
+  2^|support| assignments (impractical past ~20 bits) — they use **AllSAT /
+  projected enumeration** instead: repeatedly ask for any still-unvisited
+  support pattern, determine its value, add a blocking clause, repeat until
+  UNSAT. Cost is O(distinct *reachable* support patterns), not O(2^|support|)
+  — for real circuits, support bits are rarely independent, so this is
+  typically far smaller and removes the width cap entirely (bounded now only
+  by a `max_patterns` safety cap, not bit-count). Verified behaviour-preserving
+  (CEC-equiv) on several ICCAD-2017 multi-target units; results can differ from
+  the naive design (different SAT search trajectory → different, sometimes
+  *better*, local optimum) while staying correct. Honest remaining limit:
+  proving *feasibility* (∃x∀v, the negated direction) doesn't benefit as much
+  as `validate` from either technique — some circuits genuinely need all 2^k
+  vectors excluded before the UNSAT proof closes, so `feasible()` can still be
+  the dominant cost on large circuits even with incremental encoding (the
+  underlying SAT instance is just hard); `JointRectify` treats a feasibility
+  timeout as "proceed anyway" rather than blocking (the
   support search fails on its own if the problem is truly infeasible).
 
 Agent-callable directly: `python -m netx.sat.cli {equivalent|diff-outputs|diff-bits} a.v b.v`.

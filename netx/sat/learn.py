@@ -190,28 +190,42 @@ class Resynthesizer:
         return sup
 
     # ---- exact function (truth table over a validated support) -----------
-    def exact_function(self, support, max_support: int = 16):
+    def exact_function(self, support, max_support: int | None = None,
+                       max_patterns: int = 1_000_000):
         """Return a list of minterms (each a tuple of bits over `support`) on
-        which the target is 1 — the exact function.  None if too wide."""
-        k = len(support)
-        if k > max_support:
-            return None
+        which the target is 1 — the exact function.  None if it doesn't fit
+        `max_patterns` (a safety cap, not a width cap — see below).
+
+        This does NOT enumerate all 2**|support| assignments (impractical past
+        ~20 support bits).  Instead it's an **AllSAT / projected enumeration**:
+        repeatedly ask the solver for ANY still-unvisited support pattern, add
+        a blocking clause for it (so the next `solve` finds a different one),
+        and stop when UNSAT (every reachable pattern has been seen).  Cost is
+        O(number of DISTINCT REACHABLE support patterns), not O(2**|support|)
+        — for real circuits that is typically far smaller (support bits are
+        rarely independent), so this scales to arbitrarily wide supports as
+        long as the function itself has bounded reachable-pattern count.
+        `max_support` is accepted for backward compatibility but unused."""
         enc = Tseitin()
         read, want1 = self.care.synth_instance(enc, "s")
         sup_lits = [read[n] for n in support]
         s = SatSolver(enc.cnf)
         minterms = []
-        for a in range(1 << k):
-            assume = [sup_lits[j] if (a >> j) & 1 else -sup_lits[j]
-                      for j in range(k)]
-            # target must be 1 for this support pattern iff SOME care input with
-            # support==a is in the onset (want1).  Checking want1 on an arbitrary
-            # model is wrong: a pattern shared by onset and don't-care inputs
-            # could return a don't-care model (want1 false) — internal targets
-            # have large don't-care sets.
+        for _ in range(max_patterns):
+            r = s.solve([])                       # any still-unblocked input
+            if r is not True:
+                return minterms if r is False else None   # None = unknown
+            a_bits = tuple(1 if s.value(l) else 0 for l in sup_lits)
+            assume = [sup_lits[j] if a_bits[j] else -sup_lits[j]
+                      for j in range(len(sup_lits))]
+            # target must be 1 for this pattern iff SOME care input matching it
+            # is in the onset (want1); an arbitrary witness could be a don't-
+            # care (internal targets have large don't-care sets), so check
+            # explicitly rather than trusting the free-search model's want1.
             if s.solve(assume + [want1]) is True:
-                minterms.append(tuple((a >> j) & 1 for j in range(k)))
-        return minterms
+                minterms.append(a_bits)
+            s.add_clause([-l for l in assume])    # block this pattern, find next
+        return None                                # exceeded the safety cap
 
 
 # --------------------------------------------------------------------------- #
@@ -323,6 +337,10 @@ class JointResynthesizer:
         self._build()
 
     def _build(self):
+        """Build ONCE (O(1) circuit copies).  Excluding more target vectors
+        afterwards (`_add_known_v`) is TRULY incremental — new gates are
+        pushed directly into this same live solver, never rebuilt — so total
+        encoding cost across the whole search is O(|known_v|), not O(|known_v|²)."""
         enc = Tseitin()
         a = self.care.free_instance(enc, "a", self.k)
         b = self.care.free_instance(enc, "b", self.k)
@@ -335,13 +353,6 @@ class JointResynthesizer:
                  for key in a.pi_by_name if key in b.pi_by_name]
         if diffs:
             v = enc.cnf.new_var(); enc.cnf.gate_or(v, diffs); enc.cnf.add([v])
-        # exclude every KNOWN-so-far vector (grows lazily; empty on first build)
-        if self._known_v:
-            vs = sorted(self._known_v)
-            aw = self.care.instance_for_vs(enc, "a", a.pi_by_name, vs)
-            bw = self.care.instance_for_vs(enc, "b", b.pi_by_name, vs)
-            for v in vs:
-                enc.cnf.add([-aw[v], -bw[v]])
         self._sel, self._ra, self._rb = {}, {}, {}
         for n in self.cands:
             if n not in a.read or n not in b.read:
@@ -351,43 +362,60 @@ class JointResynthesizer:
             enc.cnf.add([-e, -sa, sb]); enc.cnf.add([-e, sa, -sb])
             self._sel[n] = e; self._ra[n] = sa; self._rb[n] = sb
         self._names_a, self._names_b = a.pi_by_name, b.pi_by_name
-        self._conf = SatSolver(enc.cnf)
+        self._a, self._b = a, b
+        self._conf = SatSolver(enc.cnf)            # LIVE solver, built once
+        self._known_v = set()
+
+    def _add_known_v(self, vs) -> None:
+        """Incrementally exclude more target vectors from `self._conf` — no
+        rebuild.  `Tseitin(sink=self._conf)` pushes the new vectors' circuit
+        copies directly into the already-running solver."""
+        new_vs = sorted(v for v in vs if v not in self._known_v)
+        if not new_vs:
+            return
+        enc = Tseitin(sink=self._conf)
+        aw = self.care.instance_for_vs(enc, "a", self._a.pi_by_name, new_vs)
+        bw = self.care.instance_for_vs(enc, "b", self._b.pi_by_name, new_vs)
+        for v in new_vs:
+            self._conf.add_clause([-aw[v], -bw[v]])
+        self._known_v.update(new_vs)
 
     @staticmethod
     def _xor(enc, x, y):
         d = enc.cnf.new_var(); enc.cnf.gate_xor2(d, x, y); return d
 
     def feasible(self, timeout_ms: int = 20000, budget_s: float = 20.0):
-        """CEGIS-incremental, mirroring `validate`: is ∀x∃v.work(v,x)?  Rather
-        than the 2**k-copy `infeasible_literal` upfront (still available via
-        `feasible_exact`, used when a care model can't cheaply simulate), grow
-        a known-vector set: search for an x fixed by none of the KNOWN v's; if
-        simulation finds an unknown v that does fix it, that was the missing
-        exclusion — add it and retry; if no v fixes it at all, x is a genuine
-        infeasible input."""
+        """CEGIS-incremental, mirroring `validate`: is ∀x∃v.work(v,x)?  Grow a
+        known-vector set INCREMENTALLY (true growth, no rebuild — same trick
+        as `validate`/`_add_known_v`, on its own live solver since this is a
+        single-instance query, not a pair): search for an x fixed by none of
+        the KNOWN v's; if simulation finds an unknown v that does fix it, that
+        was the missing exclusion — add it (incrementally) and retry; if no v
+        fixes it at all, x is a genuine infeasible input."""
         import time
         t0 = time.time()
         known: set[int] = set()
+        enc = Tseitin()
+        a = self.care.free_instance(enc, "f", self.k)
+        conf = SatSolver(enc.cnf)
         for _ in range((1 << self.k) + 1):
             if time.time() - t0 > budget_s:
                 return None, None
-            enc = Tseitin()
-            a = self.care.free_instance(enc, "f", self.k)
-            if known:
-                aw = self.care.instance_for_vs(enc, "f", a.pi_by_name, sorted(known))
-                for v in known:
-                    enc.cnf.add([-aw[v]])          # none of the known v's fix x
-            fsolver = SatSolver(enc.cnf)
-            r = fsolver.solve([])
+            r = conf.solve([])
             if r is False:
                 return True, None                  # every x fixed by a known v
             if r is None:
                 return None, None
-            x = self._pattern(a.pi_by_name, fsolver)
+            x = self._pattern(a.pi_by_name, conf)
             missing = [v for v in range(1 << self.k)
                       if v not in known and self.care.simulate_work(x, v)]
             if missing:
-                known.update(missing)
+                new_vs = sorted(missing)
+                sink = Tseitin(sink=conf)           # incremental push, no rebuild
+                aw = self.care.instance_for_vs(sink, "f", a.pi_by_name, new_vs)
+                for v in new_vs:
+                    conf.add_clause([-aw[v]])
+                known.update(new_vs)
                 continue
             return False, x                        # genuine infeasible input
         return None, None
@@ -396,7 +424,8 @@ class JointResynthesizer:
                 max_rebuilds: int | None = None, budget_s: float = 120.0):
         """(valid, cover, pair).  See class docstring for the incremental
         vector-exclusion algorithm.  `max_rebuilds` defaults to 2**k (the
-        worst-case bound, matching the old upfront design)."""
+        worst-case bound, matching the old upfront design) — each "rebuild" is
+        now a true incremental push (`_add_known_v`), not a full re-encode."""
         import time
         t0 = time.time()
         limit = (1 << self.k) + 1 if max_rebuilds is None else max_rebuilds
@@ -415,8 +444,7 @@ class JointResynthesizer:
                       if v not in self._known_v and self.care.simulate_work(x1, v)
                       and self.care.simulate_work(x2, v)]
             if missing:
-                self._known_v.update(missing)
-                self._build()                     # re-encode with the new exclusion(s)
+                self._add_known_v(missing)        # incremental push, no rebuild
                 continue
             cover = {n for n in self._sel
                      if self._conf.value(self._ra[n]) != self._conf.value(self._rb[n])}
@@ -484,33 +512,40 @@ class JointResynthesizer:
                 sup = trial
         return sup
 
-    def synthesize(self, support, max_support: int = 18):
+    def synthesize(self, support, max_support: int | None = None,
+                   max_patterns: int = 1_000_000):
         """Return `k` minterm-lists (one per target index) over `support`, or
-        None if too wide to enumerate / support turns out invalid."""
+        None if support turns out invalid or exceeds `max_patterns`.
+
+        AllSAT / projected enumeration, same idea as `Resynthesizer.
+        exact_function`: cost is O(distinct REACHABLE support patterns), not
+        O(2**|support|), so arbitrarily wide supports are fine as long as the
+        actual behaviour is not itself exponentially varied.  `max_support` is
+        accepted for backward compatibility but unused."""
         m = len(support)
-        if m > max_support:
-            return None
         enc = Tseitin()
         read, work = self.care.synth_instance(enc, "s", self.k)
         sup_lits = [read[n] for n in support]
         s = SatSolver(enc.cnf)
         onsets = [[] for _ in range(self.k)]
-        for a in range(1 << m):
-            assume = [sup_lits[j] if (a >> j) & 1 else -sup_lits[j]
+        for _ in range(max_patterns):
+            r = s.solve([])
+            if r is not True:
+                return onsets if r is False else None
+            a_bits = tuple(1 if s.value(l) else 0 for l in sup_lits)
+            assume = [sup_lits[j] if a_bits[j] else -sup_lits[j]
                       for j in range(m)]
-            if s.solve(assume) is not True:
-                continue                          # S-value a unreachable
             chosen = None
             for v in range(1 << self.k):
                 if s.solve(assume + [-work[v]]) is False:
                     chosen = v; break
             if chosen is None:
                 return None                       # support not actually valid
-            bits = tuple((a >> j) & 1 for j in range(m))
             for i in range(self.k):
                 if (chosen >> i) & 1:
-                    onsets[i].append(bits)
-        return onsets
+                    onsets[i].append(a_bits)
+            s.add_clause([-l for l in assume])    # block this pattern, find next
+        return None                                # exceeded the safety cap
 
 
 def _set_cover(cands, weight, covers, time_limit=10.0):

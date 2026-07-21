@@ -177,8 +177,8 @@ class JointRectify:
         ok, cover, _pair = self.r.validate(support)
         return ok, cover
 
-    def synthesize(self, support, max_support=18):
-        onsets = self.r.synthesize(support, max_support)
+    def synthesize(self, support, max_patterns=200_000):
+        onsets = self.r.synthesize(support, max_patterns=max_patterns)
         if onsets is None:
             return None
         return dict(zip(self.targets, onsets))

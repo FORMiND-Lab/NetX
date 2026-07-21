@@ -50,7 +50,7 @@ def _cec(s, target, support, abc_timeout=60.0):
     first, then sampling+CEGIS)."""
     from netx.eco.patchgen import _realize_verified
     s._cur_target = target
-    p = _realize_verified(s, target, support, abc_timeout, max_support=20)
+    p = _realize_verified(s, target, support, abc_timeout)
     return (p is not None), p
 
 

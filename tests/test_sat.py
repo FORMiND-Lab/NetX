@@ -241,3 +241,95 @@ def test_joint_resynthesizer_domain_neutral():
     assert sup is not None
     onsets = r.synthesize(sup)
     assert onsets is not None and len(onsets) == 2
+
+
+def test_satsolver_sparse_model_indexing():
+    """Regression: SatSolver.value() must not assume get_model() is a dense
+    array indexed by var-1 — CaDiCaL/python-sat only reports variables that
+    have appeared in some clause, so a variable read before ANY clause
+    mentions it (or one whose defining clauses lag behind others in variable
+    number) must still resolve correctly, not IndexError or silently misread
+    a neighbouring variable's value."""
+    from netx.sat.engine import Cnf, SatSolver
+    c = Cnf()
+    a, b = c.new_var(), c.new_var()   # allocated but not yet clause-referenced
+    s = SatSolver(c)
+    r1 = s.solve([])                  # empty CNF: get_model() is genuinely []
+    assert r1 is True
+    assert s.value(a) in (True, False)   # must not raise
+    assert s.value(b) in (True, False)
+    # now block whatever we found for `a` and confirm it actually flips
+    prev_a = s.value(a)
+    block = [-a] if prev_a else [a]
+    s.add_clause(block)
+    r2 = s.solve([])
+    assert r2 is True
+    assert s.value(a) != prev_a          # a's value differs from before
+    # a gap case: only a HIGH-numbered var (c) is clause-referenced; b (lower)
+    # never is — get_model() may report c without b appearing at the "right"
+    # dense offset.
+    d = c.new_var()
+    s.add_clause([d, -d])             # tautology referencing only d
+    assert s.solve([]) is True
+    assert s.value(d) in (True, False)
+    assert s.value(b) in (True, False)   # b still resolvable, not misaligned
+
+
+def test_allsat_wide_support_no_bitcount_cap():
+    """exact_function must not hard-cap on support width (only a pattern-count
+    safety cap).  AllSAT's win requires REACHABILITY to be restricted — a
+    support of independent free bits has 2**width reachable patterns regardless
+    (AllSAT gives no speedup there, honestly); the realistic case it targets is
+    a WIDE support whose signals are all DERIVED from a much smaller set of
+    true inputs (as in real circuits, where "support" candidates are internal
+    signals downstream of few PIs).  Here: 20 support signals, all gates over
+    just 4 real PI bits, so only <=16 patterns are truly reachable — must
+    resolve in a handful of iterations, not 2**20."""
+    from netx.sat.learn import Instance, Resynthesizer
+
+    class DerivedCare:
+        NPI, NSUP = 4, 20
+        def _pis(self, enc):
+            return [enc.cnf.new_var() for _ in range(self.NPI)]
+        def _support_signals(self, enc, p):
+            sigs = []
+            for i in range(self.NSUP):
+                a, b = p[i % self.NPI], p[(i + 1) % self.NPI]
+                y = enc.cnf.new_var()
+                if i % 3 == 0:
+                    enc.cnf.gate_and(y, [a, b])
+                elif i % 3 == 1:
+                    enc.cnf.gate_or(y, [a, b])
+                else:
+                    enc.cnf.gate_xor2(y, a, b)
+                sigs.append(y)
+            return sigs
+        def _target(self, enc, p):
+            y = enc.cnf.new_var(); enc.cnf.gate_and(y, [p[0], p[1]]); return y
+        def _neg(self, enc, lit):
+            n = enc.cnf.new_var(); enc.cnf.add([-n, -lit]); enc.cnf.add([n, lit])
+            return n
+        def instance(self, enc, tag):
+            p = self._pis(enc)
+            sigs = self._support_signals(enc, p)
+            by = {(f"p{i}", 0): pi for i, pi in enumerate(p)}
+            t = self._target(enc, p)
+            read = {i: s for i, s in enumerate(sigs)}
+            return Instance(by, t, self._neg(enc, t), read)
+        def synth_instance(self, enc, tag):
+            p = self._pis(enc)
+            sigs = self._support_signals(enc, p)
+            read = {i: s for i, s in enumerate(sigs)}
+            return read, self._target(enc, p)
+        def infeasible_literal(self, enc, tag):
+            return None
+
+    care = DerivedCare()
+    support = list(range(care.NSUP))       # width 20 -> 2**20 would be ~1e6
+    r = Resynthesizer(care, support)
+    import time
+    t0 = time.time()
+    minterms = r.exact_function(support, max_patterns=10_000)
+    dt = time.time() - t0
+    assert minterms is not None
+    assert dt < 15, f"AllSAT took {dt:.1f}s for a 16-reachable-pattern support"

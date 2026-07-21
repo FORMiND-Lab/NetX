@@ -65,11 +65,14 @@ def _abc_stats(aig: str, timeout: float = 60.0) -> dict:
             "aig_levels": int(lev.group(1)) if lev else None, "raw": out}
 
 
-def exact_realize(session, target, support, max_support=18):
-    """Build the target's function EXACTLY over a SAT-validated support via a
-    truth-table SAT enumeration (netx.sat.learn) — no sampling, so it never
+def exact_realize(session, target, support, max_patterns=200_000):
+    """Build the target's function EXACTLY over a SAT-validated support via
+    AllSAT / projected enumeration (netx.sat.learn) — no sampling, so it never
     misses rare onsets and correctly handles internal targets' don't-cares.
-    Returns a Patch, or None if the support is too wide to enumerate."""
+    Cost is O(distinct reachable support patterns), not O(2**|support|), so
+    wide supports are fine as long as the actual behaviour isn't itself
+    exponentially varied.  Returns a Patch, or None if it exceeds the safety
+    cap or the support turns out invalid."""
     from .session import Patch
     from .formal_inc import _resynth
     r, id2name = _resynth(session, target)
@@ -78,7 +81,7 @@ def exact_realize(session, target, support, max_support=18):
         sup_ids = [name2id[n] for n in support]
     except KeyError:
         return None
-    minterms = r.exact_function(sup_ids, max_support=max_support)
+    minterms = r.exact_function(sup_ids, max_patterns=max_patterns)
     if minterms is None:
         return None
     if not minterms:
@@ -91,12 +94,12 @@ def exact_realize(session, target, support, max_support=18):
     return session._finish(session._build_sop_patch(target, cubes))
 
 
-def _realize_verified(session, target, support, abc_timeout, max_support=18):
+def _realize_verified(session, target, support, abc_timeout, max_patterns=200_000):
     """Realise the target function over `support` and CEC it.  Prefer the exact
     SAT truth-table (correct for internal targets with large don't-care sets and
-    rare onsets); fall back to sampling + CEGIS refinement for supports too wide
-    to enumerate.  Returns the validated Patch, or None."""
-    p = exact_realize(session, target, support, max_support)
+    rare onsets); fall back to sampling + CEGIS refinement if it exceeds the
+    safety cap.  Returns the validated Patch, or None."""
+    p = exact_realize(session, target, support, max_patterns)
     if p is not None and session.verify(p, abc_timeout)["ok"]:
         return p
     for _ in range(40):
