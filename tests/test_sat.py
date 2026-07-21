@@ -333,3 +333,34 @@ def test_allsat_wide_support_no_bitcount_cap():
     dt = time.time() - t0
     assert minterms is not None
     assert dt < 15, f"AllSAT took {dt:.1f}s for a 16-reachable-pattern support"
+
+
+def test_joint_cli_validate_translates_names_to_ids(tmp_path):
+    """Regression: joint_cli.validate() must translate the agent-proposed
+    support (signal NAMES) to net ids before querying JointResynthesizer
+    (which is keyed by id) -- otherwise every assumption is silently dropped
+    and validate() ignores whatever support the agent proposed, repeating the
+    same 'add this signal' suggestion forever."""
+    import subprocess, sys, json, os
+    d = os.path.join(os.path.dirname(__file__), "..", "benchmarks", "iccad2017")
+    B = os.environ.get("NETX_TEST_2017_BENCH")
+    if not B:
+        import pytest
+        pytest.skip("real ICCAD-2017 multi-target bench not available in CI")
+    sess = str(tmp_path / "s")
+    root = os.path.join(os.path.dirname(__file__), "..")
+    def run(*a):
+        r = subprocess.run([sys.executable, "-m", "netx.eco.joint_cli", "-s",
+                            sess, *a], capture_output=True, text=True, cwd=root)
+        return json.loads(r.stdout)
+    run("load", f"{B}/unit16/F.v", f"{B}/unit16/G.v", '"unit16"')
+    sup = []
+    seen = set()
+    for _ in range(30):
+        v = run("validate", json.dumps({"support": sup, "budget_s": 20}))
+        if v["valid"] is True:
+            break
+        add = v["distinguishing_candidates"][0]["signal"]
+        assert add not in seen, f"regression: {add} suggested twice"
+        seen.add(add); sup.append(add)
+    assert v["valid"] is True
