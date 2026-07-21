@@ -104,3 +104,25 @@ def test_iccad21_multi_target():
     assert r["status"] == "patched"
     assert r["n_targets"] >= 2
     assert r["cec"] == "equiv"
+
+
+def test_sat_infra_equiv_and_resynth():
+    """The general (task-neutral) SAT infra: netlist equivalence + resynthesis
+    of a target as a function of a validated support, independent of ECO."""
+    from netx.circuit.netlist import Netlist
+    from netx.sat.equiv import equivalent, differing_bits
+    # a = AND(x,y); b = OR(x,y)  -> differ on output o
+    def build(kind):
+        nl = Netlist()
+        x = nl.new_net("x"); y = nl.new_net("y"); o = nl.new_net("o")
+        nl.pis = [x, y]
+        from netx.circuit.netlist import Word
+        nl.in_words = [Word("x", [x], True), Word("y", [y], True)]
+        nl.out_words = [Word("o", [o], False)]
+        nl.pos = [o]
+        nl.add_gate(kind, o, (x, y))
+        return nl
+    a, b = build("and"), build("or")
+    assert equivalent(a, a) is True
+    assert equivalent(a, b) is False
+    assert [(nm, i) for (nm, i, _x, _y) in differing_bits(a, b)] == [("o", 0)]

@@ -59,7 +59,7 @@ def emit_full(nl: Netlist, omit_out: int | None = None,
         if g.out not in pi_bits:
             lines.append(f"  wire w{g.out};")
     # gates, in topological order (2021 netlists are not topo-sorted)
-    from ..verify.sat import Tseitin
+    from ..sat.engine import Tseitin
     driven = set()
     for g in Tseitin._topo(nl):
         if omit_out is not None and g.out == omit_out:
@@ -95,37 +95,9 @@ class Case2021:
         return {w.name: w.bits for w in nl.out_words}
 
     def differing_pos(self) -> list[str]:
-        """PO words where G1 and R2 differ — exact, via a per-PO SAT miter
-        (simulation misses rare-input differences on these benchmarks)."""
-        from ..verify.sat import Tseitin, SatSolver
-        enc = Tseitin()
-        by_name = {}
-        for w in self.g1.in_words:
-            for i in range(w.width):
-                by_name[(w.name, i)] = enc.cnf.new_var()
-        g_pi = {b: by_name[(w.name, i)] for w in self.g1.in_words
-                for i, b in enumerate(w.bits)}
-        r_pi = {b: by_name[(w.name, i)] for w in self.r2.in_words
-                for i, b in enumerate(w.bits) if (w.name, i) in by_name}
-        gl = enc.encode(self.g1, g_pi)
-        rl = enc.encode(self.r2, r_pi)
-        rmap = {w.name: w for w in self.r2.out_words}
-        diff_sel = {}                            # PO name -> selector var
-        for w in self.g1.out_words:
-            wg = rmap.get(w.name)
-            if wg is None:
-                continue
-            bit_diffs = []
-            for bg, br in zip(w.bits, wg.bits):
-                d = enc.cnf.new_var()            # d <-> (gl[bg] xor rl[br])
-                enc.cnf.gate_xor2(d, gl[bg], rl[br])
-                bit_diffs.append(d)
-            sel = enc.cnf.new_var()
-            enc.cnf.gate_or(sel, bit_diffs)      # sel <-> any bit differs
-            diff_sel[w.name] = sel
-        solver = SatSolver(enc.cnf)
-        return [name for name, sel in diff_sel.items()
-                if solver.solve([sel]) is True]
+        """PO words where G1 and R2 differ (exact SAT miter)."""
+        from ..sat.equiv import differing_outputs
+        return differing_outputs(self.g1, self.r2)
 
     @staticmethod
     def _map_pi(nl, stim):
@@ -196,7 +168,7 @@ def emit_single_output(nl: Netlist, bit_net: int, port: str = "po",
     `bit_net`.  All other logic stays (as candidate signals).  If `omit`, the
     driver of `bit_net` is dropped so `port` is left undriven (the ECO target).
     Uses the same `w<netid>` naming as emit_full so support names are shared."""
-    from ..verify.sat import Tseitin
+    from ..sat.engine import Tseitin
     pi_ref = {b: (f"{w.name}[{i}]" if w.width > 1 else w.name)
               for w in nl.in_words for i, b in enumerate(w.bits)}
     pi_bits = set(pi_ref)
@@ -230,32 +202,9 @@ def emit_single_output(nl: Netlist, bit_net: int, port: str = "po",
 
 
 def _differing_bits(case: "Case2021"):
-    """Exact per-bit diff (word, idx, g1_net, r2_net) via one SAT miter."""
-    from ..verify.sat import Tseitin, SatSolver
-    enc = Tseitin()
-    by_name = {}
-    for w in case.g1.in_words:
-        for i in range(w.width):
-            by_name[(w.name, i)] = enc.cnf.new_var()
-    g_pi = {b: by_name[(w.name, i)] for w in case.g1.in_words
-            for i, b in enumerate(w.bits)}
-    r_pi = {b: by_name[(w.name, i)] for w in case.r2.in_words
-            for i, b in enumerate(w.bits) if (w.name, i) in by_name}
-    gl = enc.encode(case.g1, g_pi)
-    rl = enc.encode(case.r2, r_pi)
-    rmap = {w.name: w for w in case.r2.out_words}
-    checks = []
-    for w in case.g1.out_words:
-        wg = rmap.get(w.name)
-        if wg is None:
-            continue
-        for i, (bg, br) in enumerate(zip(w.bits, wg.bits)):
-            d = enc.cnf.new_var()
-            enc.cnf.gate_xor2(d, gl[bg], rl[br])
-            checks.append((w.name, i, bg, br, d))
-    solver = SatSolver(enc.cnf)
-    return [(nm, i, bg, br) for (nm, i, bg, br, d) in checks
-            if solver.solve([d]) is True]
+    """Exact per-bit diff (word, idx, g1_net, r2_net) — general SAT miter."""
+    from ..sat.equiv import differing_bits
+    return differing_bits(case.g1, case.r2)
 
 
 def _forward_reachable(nl: Netlist, seeds: set) -> set:
@@ -273,53 +222,26 @@ def _forward_reachable(nl: Netlist, seeds: set) -> set:
     return seen
 
 
-def _g1_netid(case, name):
-    if name.startswith("w") and name[1:].isdigit():
-        return int(name[1:])
-    for nid, nm in case.g1.net_names.items():
-        if nm == name:
-            return nid
-    for w in case.g1.in_words:
-        for i, b in enumerate(w.bits):
-            if name in (w.name, f"{w.name}[{i}]"):
-                return b
-    raise KeyError(name)
-
-
-def _exact_patch(case, session, target, r2_bit, support_names):
-    """Build the target's function EXACTLY (SAT truth-table over the support),
-    bypassing simulation — needed when a bit's onset is too rare for sampling.
-    Returns a Patch, or None if the support is too wide to enumerate."""
-    from ..verify.sat import Tseitin, SatSolver
-    k = len(support_names)
-    if k > 16:
-        return None
-    enc = Tseitin()
-    by_name = {}
-    for w in case.g1.in_words:
-        for i in range(w.width):
-            by_name[(w.name, i)] = enc.cnf.new_var()
-    g_pi = {b: by_name[(w.name, i)] for w in case.g1.in_words
-            for i, b in enumerate(w.bits)}
-    r_pi = {b: by_name[(w.name, i)] for w in case.r2.in_words
-            for i, b in enumerate(w.bits) if (w.name, i) in by_name}
-    gl = enc.encode(case.g1, g_pi)
-    rl = enc.encode(case.r2, r_pi)
-    sup_lits = [gl[_g1_netid(case, nm)] for nm in support_names]
-    gbit = rl[r2_bit]
+def _exact_patch(session, target, support_names):
+    """Build the target's function EXACTLY via the general SAT resynthesis
+    engine (truth table over the validated support), bypassing simulation —
+    needed when a bit's onset is too rare for sampling.  Returns a Patch, or
+    None if the support is too wide to enumerate."""
     from .session import Patch
-    solver = SatSolver(enc.cnf)
-    cubes = []
-    for a in range(1 << k):
-        assume = [sup_lits[j] if (a >> j) & 1 else -sup_lits[j] for j in range(k)]
-        if solver.solve(assume) is not True:
-            continue                              # infeasible support pattern
-        if solver.value(gbit):                    # target must be 1 here
-            lits = [(support_names[j], ((a >> j) & 1) == 0) for j in range(k)]
-            desc = "&".join(f"{'~' if inv else ''}{nm}" for nm, inv in lits)
-            cubes.append((None, desc, lits))
-    if not cubes:
+    from .formal_inc import _resynth
+    r, id2name = _resynth(session, target)
+    name2id = {v: k for k, v in id2name.items()}
+    sup_ids = [name2id[n] for n in support_names]
+    minterms = r.exact_function(sup_ids)          # tuples of bits over support
+    if minterms is None:
+        return None                               # too wide
+    if not minterms:
         return session._finish(Patch(target, "const", "0", const=0))
+    cubes = []
+    for bits in minterms:
+        lits = [(support_names[j], bits[j] == 0) for j in range(len(bits))]
+        desc = "&".join(f"{'~' if inv else ''}{nm}" for nm, inv in lits)
+        cubes.append((None, desc, lits))
     return session._finish(session._build_sop_patch(target, cubes))
 
 
@@ -353,7 +275,7 @@ def solve_bit(case: "Case2021", g1_bit: int, r2_bit: int, budget_s=120.0,
     # build the function EXACTLY over the SAT-validated support (sampling can
     # miss rare onsets), then confirm with CEC; fall back to sim realization for
     # supports too wide to enumerate
-    patch = _exact_patch(case, s, tname, r2_bit, sup)
+    patch = _exact_patch(s, tname, sup)
     if patch is None or not s.verify(patch, 60.0)["ok"]:
         patch = _realize_verified(s, tname, sup, 60.0)
         if patch is None:
