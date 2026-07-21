@@ -207,6 +207,64 @@ def _differing_bits(case: "Case2021"):
     return differing_bits(case.g1, case.r2)
 
 
+def _verified_matches(case: "Case2021", lanes: int = 64) -> dict:
+    """{r2_net: (g1_net, inverted)} for R2 wires that are *provably* equal (or
+    complementary) to a G1 wire.  Simulation proposes candidates by signature;
+    a shared-PI SAT miter verifies each, so no false match survives.  These are
+    the frontier leaves for copying R2's changed logic onto existing G1 wires."""
+    import numpy as np
+    from ..circuit.sim import simulate
+    from ..sat.engine import Tseitin, SatSolver
+    rng = np.random.default_rng(0)
+    stim = {(w.name, i): rng.integers(0, 1 << 63, size=lanes, dtype=np.uint64)
+            for w in case.g1.in_words for i in range(w.width)}
+
+    def mp(nl):
+        return {b: stim[(w.name, i)] for w in nl.in_words
+                for i, b in enumerate(w.bits) if (w.name, i) in stim}
+    gv = simulate(case.g1, mp(case.g1), lanes)
+    rv = simulate(case.r2, mp(case.r2), lanes)
+    mask = (1 << 64) - 1
+
+    def sg(a):
+        return tuple(int(x) for x in a)
+    g1_by = {}
+    for n, a in gv.items():
+        g1_by.setdefault(sg(a), n)
+    cand = {}                                    # r2_net -> (g1_net, inv) by sim
+    for n, a in rv.items():
+        s = sg(a)
+        if s in g1_by:
+            cand[n] = (g1_by[s], False)
+        elif tuple(x ^ mask for x in s) in g1_by:
+            cand[n] = (g1_by[tuple(x ^ mask for x in s)], True)
+    # SAT-verify each candidate over a shared-input miter
+    enc = Tseitin()
+    by = {}
+    for w in case.g1.in_words:
+        for i in range(w.width):
+            by[(w.name, i)] = enc.cnf.new_var()
+    gpi = {b: by[(w.name, i)] for w in case.g1.in_words
+           for i, b in enumerate(w.bits)}
+    rpi = {b: by[(w.name, i)] for w in case.r2.in_words
+           for i, b in enumerate(w.bits) if (w.name, i) in by}
+    gl = enc.encode(case.g1, gpi)
+    rl = enc.encode(case.r2, rpi)
+    checks = {}
+    for r2net, (g1net, inv) in cand.items():
+        d = enc.cnf.new_var()                    # d <-> (g1 XOR r2)
+        enc.cnf.gate_xor2(d, gl[g1net], rl[r2net])
+        checks[r2net] = (d, inv)
+    solver = SatSolver(enc.cnf)
+    verified = {}
+    for r2net, (d, inv) in checks.items():
+        # inv=False: g1==r2  -> d never true; inv=True: g1==~r2 -> d never false
+        probe = -d if inv else d
+        if solver.solve([probe]) is False:
+            verified[r2net] = cand[r2net]
+    return verified
+
+
 def _forward_reachable(nl: Netlist, seeds: set) -> set:
     """All nets transitively driven-from `seeds` (their fanout), inclusive."""
     fanout = {}
@@ -232,7 +290,7 @@ def _exact_patch(session, target, support_names):
     r, id2name = _resynth(session, target)
     name2id = {v: k for k, v in id2name.items()}
     sup_ids = [name2id[n] for n in support_names]
-    minterms = r.exact_function(sup_ids)          # tuples of bits over support
+    minterms = r.exact_function(sup_ids, max_support=18)   # tuples over support
     if minterms is None:
         return None                               # too wide
     if not minterms:
@@ -245,14 +303,33 @@ def _exact_patch(session, target, support_names):
     return session._finish(session._build_sop_patch(target, cubes))
 
 
+def _try_support(s, tname, forbid, budget_s):
+    """Find a valid support and a REALIZED+verified patch over it, or None."""
+    from .optimal import optimal_support, greedy_support
+    from .patchgen import _realize_verified
+    sup, _c, opt = optimal_support(s, tname, budget_s=min(budget_s, 30),
+                                   forbid=forbid)
+    if sup is None or not opt:
+        g = greedy_support(s, tname, budget_s=budget_s, forbid=forbid)
+        if g is not None:
+            sup, opt = g, False
+    if sup is None:
+        return None
+    patch = _exact_patch(s, tname, sup)          # exact truth-table if enumerable
+    if patch is None or not s.verify(patch, 60.0)["ok"]:
+        patch = _realize_verified(s, tname, sup, 60.0)   # sim fallback
+        if patch is None:
+            return None
+    return sup, opt, patch
+
+
 def solve_bit(case: "Case2021", g1_bit: int, r2_bit: int, budget_s=120.0,
               forbid_nets: set | None = None):
     """Rectify one differing PO bit as a clean single-output problem.  Support
-    must avoid `forbid_nets` (other rectified targets + their fanout), whose
-    values change once every target is patched."""
+    avoids `forbid_nets` (other rectified targets + fanout).  Returns None if
+    the bit's support is too wide to realize at the PO — the case then falls
+    back to frontier-copy (structural rectification)."""
     from .session import EcoSession
-    from .optimal import optimal_support, greedy_support
-    from .patchgen import _realize_verified
     tmp = tempfile.mkdtemp(prefix="netx21b_")
     ip = os.path.join(tmp, "impl.v"); gp = os.path.join(tmp, "gold.v")
     open(ip, "w").write(emit_single_output(case.g1, g1_bit, omit=True))
@@ -262,24 +339,11 @@ def solve_bit(case: "Case2021", g1_bit: int, r2_bit: int, budget_s=120.0,
         return None
     tname = s.targets[0]
     s._cur_target = tname
-    forbid = {f"w{n}" for n in (forbid_nets or set())}
-    # min-cardinality support if the MILP *proves* optimal quickly, else a fast
-    # guaranteed-valid greedy one (a timed-out MILP support is NOT validated)
-    sup, _c, opt = optimal_support(s, tname, budget_s=min(budget_s, 30),
-                                   forbid=forbid)
-    if sup is None or not opt:
-        sup = greedy_support(s, tname, budget_s=budget_s, forbid=forbid)
-        opt = False
-    if sup is None:
+    base = {f"w{n}" for n in (forbid_nets or set())}
+    r = _try_support(s, tname, base, budget_s)
+    if r is None:
         return None
-    # build the function EXACTLY over the SAT-validated support (sampling can
-    # miss rare onsets), then confirm with CEC; fall back to sim realization for
-    # supports too wide to enumerate
-    patch = _exact_patch(s, tname, sup)
-    if patch is None or not s.verify(patch, 60.0)["ok"]:
-        patch = _realize_verified(s, tname, sup, 60.0)
-        if patch is None:
-            return None
+    sup, opt, patch = r
     return {"g1_bit": g1_bit, "support": sup, "patch": patch,
             "n_support": len(sup), "proven_optimal_support": opt}
 
@@ -395,6 +459,156 @@ def emit_patch_multi(case: "Case2021", bit_patches: list) -> str:
     return "\n".join(lines)
 
 
+def frontier_copy_solve(case: "Case2021") -> dict:
+    """Structural ECO for large/arithmetic changes: copy R2's changed logic for
+    each differing PO bit down to the frontier of wires provably equal to a G1
+    wire, re-wiring those leaves to their G1 equivalents.  The patch is R2's
+    incremental logic on existing G1 signals — correct by construction (matches
+    are SAT-verified); a joint abc-CEC confirms it."""
+    import sys, tempfile
+    from ..verify.cec import _to_aig, _abc_cec
+    sys.setrecursionlimit(100000)
+    verified = _verified_matches(case)
+    bits = _differing_bits(case)
+    if not bits:
+        return {"case": case.name, "status": "already-equivalent", "aig_nodes": 0}
+    g1pi = {b: (f"{w.name}[{i}]" if w.width > 1 else w.name)
+            for w in case.g1.in_words for i, b in enumerate(w.bits)}
+    g1const = {case.g1.const0: "1'b0", case.g1.const1: "1'b1"}
+
+    def g1ref(gn):
+        return g1pi.get(gn) or g1const.get(gn) or f"w{gn}"
+    r2drv = {g.out: g for g in case.r2.gates}
+    r2pi = {b: (f"{w.name}[{i}]" if w.width > 1 else w.name)
+            for w in case.r2.in_words for i, b in enumerate(w.bits)}
+    r2const = {case.r2.const0: "1'b0", case.r2.const1: "1'b1"}
+    # a differing output's R2 net, if read inside another output's cone, must
+    # resolve to that output's *patched* wire (e.g. flags read the rectified y)
+    r2target = {rbit: gbit for (_n, _i, gbit, rbit) in bits}
+    inject, invc, decl, emitted = [], [0], set(), set()
+
+    def leafref(n):
+        if n in r2target:
+            return f"w{r2target[n]}"
+        if n in verified:
+            gn, inv = verified[n]
+            if inv:
+                v = f"rcinv{invc[0]}"; invc[0] += 1
+                inject.append(f"  wire {v};")
+                inject.append(f"  not gi{v}({v}, {g1ref(gn)});")
+                return v
+            return g1ref(gn)
+        if n in r2pi:
+            return r2pi[n]
+        if n in r2const:
+            return r2const[n]
+        if n in r2drv:
+            return f"rc{n}"                      # another copied cone gate
+        return None                              # unreachable leaf -> abort bit
+
+    ok = True
+    for (nm, i, gbit, rbit) in bits:
+        order, seen = [], set()
+
+        def rec(n):
+            if n in seen or n in verified or n in r2pi or n in r2const:
+                return
+            if n != rbit and n in r2target:      # another rectified output = leaf
+                return
+            seen.add(n)
+            if n not in r2drv:
+                return
+            for x in r2drv[n].ins:
+                rec(x)
+            order.append(r2drv[n])
+        rec(rbit)
+        # if the output itself is a leaf, drive it directly (bypass the
+        # r2target self-reference leafref would return for the current rbit)
+        if rbit in verified:
+            gn, inv = verified[rbit]
+            k = "not" if inv else "buf"
+            inject.append(f"  {k} grcb{gbit}(w{gbit}, {g1ref(gn)});")
+            continue
+        if rbit in r2pi:
+            inject.append(f"  buf grcb{gbit}(w{gbit}, {r2pi[rbit]});")
+            continue
+        if rbit in r2const:
+            inject.append(f"  assign w{gbit} = {r2const[rbit]};")
+            continue
+        for g in order:
+            if g.out in emitted:
+                continue
+            emitted.add(g.out)
+            args = [leafref(x) for x in g.ins]
+            if any(a is None for a in args):
+                ok = False; break
+            out = f"w{gbit}" if g.out == rbit else f"rc{g.out}"
+            if g.out != rbit and g.out not in decl:
+                decl.add(g.out); inject.append(f"  wire rc{g.out};")
+            inject.append(f"  {g.kind} grc{g.out}({out}, {', '.join(args)});")
+        if not ok:
+            break
+    if not ok:
+        return {"case": case.name, "status": "frontier-incomplete"}
+    body = emit_full(case.g1).splitlines()
+    drop = {g for (_n, _i, g, _r) in bits}
+    keep = [ln for ln in body if not (_DRIVER_RE.match(ln)
+                                      and int(_DRIVER_RE.match(ln).group(1)) in drop)]
+    tmp = tempfile.mkdtemp(prefix="netx21f_")
+    gp = os.path.join(tmp, "p.v"); rp = os.path.join(tmp, "r.v")
+    open(gp, "w").write("\n".join(keep[:-1] + inject + [keep[-1]]))
+    open(rp, "w").write(emit_full(case.r2))
+    ga, ra = os.path.join(tmp, "p.aig"), os.path.join(tmp, "r.aig")
+    try:
+        _to_aig(gp, ga, "top", 300); _to_aig(rp, ra, "top", 300)
+        cec, _ = _abc_cec(ga, ra, 240)
+    except Exception as e:      # noqa: BLE001
+        return {"case": case.name, "status": "emit-error",
+                "error": str(e)[:80], "patched_v": gp}
+    ninj = sum(1 for l in inject if l.strip().startswith(("and", "or", "nand",
+               "nor", "xor", "xnor", "not", "buf")))
+    aig = _frontier_patch_aig(case, bits, inject, tmp) if cec == "equiv" else None
+    return {"case": case.name, "status": "patched" if cec == "equiv"
+            else "frontier-cex", "cec": cec, "patch_gates": ninj,
+            "aig_nodes": aig, "n_verified_matches": len(verified),
+            "strategy": "frontier-copy"}
+
+
+def _frontier_patch_aig(case, bits, inject, tmp) -> int:
+    """Optimized AIG size of the frontier-copy patch alone (the injected cone,
+    read from existing G1 wires + PIs, driving the rectified outputs)."""
+    targets = {gbit for (_n, _i, gbit, _r) in bits}
+    text = "\n".join(l for l in inject if l.strip().startswith(
+        ("and", "or", "nand", "nor", "xor", "xnor", "not", "buf", "wire")))
+    leaves = sorted({int(n) for n in _re.findall(r"\bw(\d+)\b", text)}
+                    - targets)
+    outs = [f"w{g}" for g in sorted(targets)]
+    ins = [f"w{n}" for n in leaves]
+    lines = ["module top_eco(" + ", ".join(
+        outs + ins + [w.name for w in case.g1.in_words]) + ");"]
+    lines += [f"  output w{g};" for g in sorted(targets)]
+    lines += [f"  input w{n};" for n in leaves]
+    for w in case.g1.in_words:
+        rng = f"[{w.width - 1}:0] " if w.width > 1 else ""
+        lines.append(f"  input {rng}{w.name};")
+    lines += ["  " + l.strip() for l in inject]
+    lines.append("endmodule")
+    vp = os.path.join(tmp, "fpatch.v")
+    open(vp, "w").write("\n".join(lines))
+    import subprocess
+    from ..verify.cec import YOSYS
+    try:
+        r = subprocess.run(
+            [YOSYS, "-p", f"read_verilog {vp}; hierarchy -top top_eco; proc; "
+             "flatten; opt_expr; opt_clean; techmap; opt; aigmap; stat"],
+            capture_output=True, text=True, timeout=180)
+        out = r.stdout + r.stderr
+        ms = _re.findall(r"\$_AND_\s+(\d+)", out)      # last = final aigmap stat
+        return int(ms[-1]) if ms else 0
+    except Exception:      # noqa: BLE001
+        return -1
+
+
 def multi_solve_case(case: "Case2021", budget_s: float = 120.0,
                      verbose: bool = False) -> dict:
     """Rectify every differing PO bit independently, splice, and joint-CEC."""
@@ -411,8 +625,13 @@ def multi_solve_case(case: "Case2021", budget_s: float = 120.0,
     for (nm, i, gbit, rbit) in bits:
         r = solve_bit(case, gbit, rbit, budget_s, forbid_nets=forbid_nets)
         if r is None:
+            # a bit's support is too wide to rebuild at the PO (arithmetic /
+            # large change) -> structural frontier-copy for the whole case
+            fc = frontier_copy_solve(case)
+            if fc.get("cec") == "equiv":
+                return fc
             return {"case": case.name, "status": "bit-infeasible",
-                    "failed_bit": f"{nm}[{i}]"}
+                    "failed_bit": f"{nm}[{i}]", "frontier": fc.get("status")}
         patches.append(r)
         if verbose:
             print(f"  bit {nm}[{i}] -> support {r['n_support']} "

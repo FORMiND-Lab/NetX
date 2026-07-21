@@ -34,31 +34,24 @@ together (ABC), which shares logic across output bits — smaller than summing
 per-bit patches (e.g. test02 33→23, test06 56→44, test07 62→44). The emitted
 `patch.v` is valid Verilog (G1 bit-select wires as escaped identifiers).
 
-Released cases:
+| case | strategy | patch AIG | CEC |
+|------|----------|----------:|-----|
+| test01 | per-bit | 2 | equiv |
+| test02 | per-bit | 23 | equiv |
+| test03 | **frontier-copy** | 185 | equiv |
+| test04 | per-bit | 0 | equiv |
+| test05 | per-bit | 0 | equiv |
+| test06 | per-bit | 44 | equiv |
+| test07 | per-bit | 44 | equiv |
+| test08 | per-bit | 1 | equiv |
+| test09 | per-bit | 11 | equiv |
+| test10 | per-bit | 26 | equiv |
+| test11 | per-bit | 7 | equiv |
+| test12 | per-bit | 30 | equiv |
+| test13 | **frontier-copy** | 75 | equiv |
+| test14 | per-bit | 246 | equiv |
 
-| case | #targets | patch AIG | CEC |
-|------|---------:|----------:|-----|
-| test01 | 1 | 2 | equiv |
-| test02 | 10 | 23 | equiv |
-| test03 | — | — | ✗ (wide arithmetic PO) |
-| test04 | 1 | 0 | equiv |
-| test05 | 3 | 0 | equiv |
-| test06 | 19 | 44 | equiv |
-| test07 | 24 | 44 | equiv |
-| test08 | 7 | 1 | equiv |
-
-Hidden cases:
-
-| case | #targets | patch AIG | CEC |
-|------|---------:|----------:|-----|
-| test09 | 2 | 11 | equiv |
-| test10 | 4 | 26 | equiv |
-| test11 | 5 | 7 | equiv |
-| test12 | 14 | 30 | equiv |
-| test13 | — | — | ✗ (wide arithmetic PO) |
-| test14 | — | — | ✗ (wide arithmetic PO) |
-
-**11 / 14 cases produce an abc-CEC-equivalent patch** (released 7/8, hidden 4/6).
+**All 14 / 14 cases (released + hidden) produce an abc-CEC-equivalent patch.**
 
 ## Agent-drivable flow
 
@@ -68,16 +61,24 @@ The orchestration is exposed as atomic ops (`netx.eco.cli21`, mirroring the 2017
 bit/wire, reports support + optimality) `→ combine` (splice, joint-CEC, joint
 size, write patch.v) `→ solve` (the default per-bit strategy end to end).
 
-## Honest limitation
+## Frontier-copy (structural rectification for wide/arithmetic changes)
 
-The 3 unsolved cases (test03/13/14) share one cause: a **wide arithmetic output
-bit** whose value at the PO depends on many inputs, so rebuilding it *at the PO*
-needs a large support (beyond exact enumeration) and yields a large patch. The
-correct fix is **rectification at an internal wire** near the localized change
-(the paper's approach — G1 ≡ R1 and R1→R2 differ by a few lines, so the change
-is local), giving a small patch that reuses G1's shared arithmetic logic. NetX
-already rectifies single internal wires (`solve_case`); the open piece is
-searching a small *set* of internal wires (guided by the R1→R2 diff), which is
-the paper's rectification-signal-selection contribution.
+A differing PO bit of a changed ALU (test03/13/14) depends on many inputs, so
+rebuilding it *at the PO* needs a large support and a large patch. Instead,
+`frontier_copy_solve` exploits that **G1 ≡ R1 and R2 = R1 + a local change**:
+
+1. **verified matching** — simulate G1 and R2, propose G1↔R2 wire matches by
+   signature, then **SAT-verify** each on a shared-input miter. Only provably
+   equal (or complementary) wires survive — no false simulation match.
+2. **frontier copy** — for each differing output, traverse R2's fanin and stop
+   at wires matched to a G1 wire (or a PI/const); copy the R2 sub-circuit above
+   that frontier, wiring the matched leaves to their G1 equivalents. Another
+   rectified output read inside a cone resolves to its *patched* wire.
+3. **joint CEC** — abc-CEC the whole patched G1 against R2 (correct by
+   construction, but confirmed).
+
+`multi_solve_case` runs per-bit resynthesis first (smaller patches on shallow
+changes) and falls back to frontier-copy when a bit's support is too wide to
+rebuild at the PO.
 
 Reproduce: `python -m scripts.eco21_run`.

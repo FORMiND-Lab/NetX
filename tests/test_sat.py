@@ -146,3 +146,18 @@ def test_iccad21_agent_ops(tmp_path):
     assert len(ov["differing_bits"]) >= 2
     res = run("solve", json.dumps({"budget_s": 60}))
     assert res["ok"] and res["cec"] == "equiv"
+
+
+def test_iccad21_frontier_copy():
+    """Wide-arithmetic ECO conquered by SAT-verified frontier-copy: copy R2's
+    changed logic onto G1 wires proven equal to R2 intermediates."""
+    from netx.eco.iccad21 import Case2021, frontier_copy_solve
+    import os
+    d = os.path.join(os.path.dirname(__file__), "..", "benchmarks", "iccad21",
+                     "test03")
+    if not os.path.exists(os.path.join(d, "g1.v")):
+        import pytest
+        pytest.skip("iccad21 bench missing")
+    r = frontier_copy_solve(Case2021(d))
+    assert r["status"] == "patched" and r["cec"] == "equiv"
+    assert r["n_verified_matches"] > 0
