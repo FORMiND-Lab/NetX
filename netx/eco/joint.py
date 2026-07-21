@@ -17,8 +17,10 @@ import copy
 import os
 import tempfile
 
+import numpy as np
+
 from ..sat.engine import Tseitin
-from ..sat.learn import JointInstance, JointResynthesizer
+from ..sat.learn import JointFreeInstance, JointResynthesizer
 from .iccad21 import _forward_reachable
 
 
@@ -59,6 +61,16 @@ class JointRectifyCare:
     def _forcing(self, v):
         return {self.tnets[i]: bool((v >> i) & 1) for i in range(len(self.tnets))}
 
+    def _ipi_gpi_from_by(self, by):
+        """Rebuild the impl/golden PI maps from an existing `pi_by_name` dict
+        (shares the SAME variables as a prior `free_instance` call for the
+        same tag, so the encoded input is the identical logical x)."""
+        ipi = {b: by[(w.name, i)]
+               for w in self.impl.in_words for i, b in enumerate(w.bits)}
+        gpi = {b: by[(w.name, i)]
+               for w in self.golden.in_words for i, b in enumerate(w.bits)}
+        return ipi, gpi
+
     def _work(self, enc, tag, k):
         by, ipi, gpi = self._pi(enc, tag)
         g = enc.encode(self.golden, gpi)
@@ -68,9 +80,48 @@ class JointRectifyCare:
         return by, work, clean
 
     # ---- JointCareModel interface -----------------------------------------
-    def instance(self, enc: Tseitin, tag: str, k: int) -> JointInstance:
-        by, work, clean = self._work(enc, tag, k)
-        return JointInstance(by, work, clean)
+    def free_instance(self, enc: Tseitin, tag: str, k: int) -> JointFreeInstance:
+        """O(1)-cost instance: the k targets driven by k FRESH free variables
+        (not enumerated) via Tseitin.encode's literal-forcing; work = "some
+        assignment of those free vars fixes this input" (existential — the SAT
+        solver picks the target vector jointly with the input, one circuit
+        copy regardless of k)."""
+        by, ipi, gpi = self._pi(enc, tag)
+        g = enc.encode(self.golden, gpi)
+        tvars = [enc.cnf.new_var() for _ in range(k)]
+        forced = {self.tnets[i]: tvars[i] for i in range(k)}
+        fv = enc.encode(self.impl, ipi, forced)
+        work = self._po_eq(enc, fv, g)
+        return JointFreeInstance(by, work, fv, tvars)
+
+    def instance_for_vs(self, enc: Tseitin, tag: str, pi_by_name: dict, vs):
+        """Encode work(v,x) for a specific subset of vectors, over the SAME x
+        as a prior `free_instance(enc, tag, k)` call (`pi_by_name` shares its
+        variables) — the incremental-exclusion building block."""
+        ipi, gpi = self._ipi_gpi_from_by(pi_by_name)
+        g = enc.encode(self.golden, gpi)
+        return {v: self._po_eq(enc, enc.encode(self.impl, ipi, self._forcing(v)), g)
+                for v in vs}
+
+    def simulate_work(self, pattern: dict, v: int) -> bool:
+        """Cheap check (no SAT): does target vector v fix `pattern`?  Reuses
+        the session's existing single-pattern simulation helpers."""
+        forced_pi = self.s._forced_from_pat(pattern)     # name-keyed PI forcing
+        forced_impl = dict(forced_pi)
+        z = np.zeros(self.s.n_lanes, np.uint64)
+        for i, t in enumerate(self.targets):
+            arr = z.copy()
+            if (v >> i) & 1:
+                arr[0] = np.uint64(1)
+            forced_impl[t] = arr
+        fv = self.s._sim(self.impl, forced_impl)
+        gv = self.s._sim(self.golden, forced_pi)
+        for wi in self.impl.out_words:
+            wg = next(x for x in self.golden.out_words if x.name == wi.name)
+            for bi, bg in zip(wi.bits, wg.bits):
+                if (int(fv[bi][0]) & 1) != (int(gv[bg][0]) & 1):
+                    return False
+        return True
 
     def synth_instance(self, enc: Tseitin, tag: str, k: int):
         _by, work, clean = self._work(enc, tag, k)
@@ -113,8 +164,8 @@ class JointRectify:
         self.k = self.r.k
         self.cand = list(self.id2name)
 
-    def feasible(self):
-        return self.r.feasible()[0]
+    def feasible(self, budget_s=30.0):
+        return self.r.feasible(budget_s=budget_s)[0]
 
     def min_support(self, budget_s=600.0):
         return self.r.min_support(budget_s=budget_s)
@@ -136,7 +187,12 @@ class JointRectify:
         """Rectify all targets jointly.  Returns dict with per-target patches,
         the shared support, resource weight, and the abc-CEC result."""
         from .session import Patch
-        if not self.feasible():
+        # a CONFIRMED infeasibility (False) aborts; an unknown/timed-out check
+        # (None) does not — proving infeasibility can be as hard as the search
+        # itself for some circuits, and the support search below will fail on
+        # its own if the problem truly has no valid support, so it's not worth
+        # blocking on an expensive one-time check that hasn't paid off quickly
+        if self.feasible(budget_s=min(30.0, budget_s)) is False:
             return {"ok": False, "reason": "jointly infeasible (no target vector "
                     "fixes some input)"}
         sup = None

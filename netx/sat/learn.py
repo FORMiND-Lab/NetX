@@ -220,11 +220,27 @@ class Resynthesizer:
 class JointInstance:
     """One input-namespace copy for k joint targets: PI vars, work(v) for each
     of the 2**k target-vector assignments (work(v,x) = "vector v is correct at
-    x"), and a net->literal map for reading candidate signals."""
+    x"), and a net->literal map for reading candidate signals.  Used by the
+    (one-time, k-dependent-cost) feasibility and synthesis queries."""
     def __init__(self, pi_by_name, work, read):
         self.pi_by_name = pi_by_name
         self.work = work                          # list of 2**k literals
         self.read = read
+
+
+class JointFreeInstance:
+    """One input-namespace copy with the k targets wired to FREE variables
+    (not enumerated): `work` is a single literal, "some target vector fixes
+    this input" — an existential, so this costs exactly ONE circuit copy
+    regardless of k (unlike `JointInstance`).  Used by the hot path
+    (`validate`, called many times during support search).  `tvars` are the k
+    free variables themselves — exposed so `JointResynthesizer` can force two
+    instances' witnesses to differ (provably sound: see `validate`)."""
+    def __init__(self, pi_by_name, work, read, tvars=()):
+        self.pi_by_name = pi_by_name
+        self.work = work                          # single literal
+        self.read = read
+        self.tvars = tvars
 
 
 class JointCareModel(Protocol):
@@ -234,7 +250,24 @@ class JointCareModel(Protocol):
     to that value the spec is met) — `Resynthesizer` is the k=1 case of the
     same idea, kept separate here for its simpler API."""
 
-    def instance(self, enc: Tseitin, tag: str, k: int) -> JointInstance: ...
+    def free_instance(self, enc: Tseitin, tag: str, k: int) -> JointFreeInstance:
+        """O(1)-cost instance: targets wired to k free vars; work = "some
+        vector fixes this input" (existential, one circuit copy)."""
+        ...
+
+    def instance_for_vs(self, enc: Tseitin, tag: str, pi_by_name: dict, vs):
+        """Encode work(v,x) for a SPECIFIC subset of target vectors `vs`,
+        reusing the SAME input variables as a prior `free_instance(enc, tag, k)`
+        call (`pi_by_name`) so both refer to the same input x.  Returns
+        {v: work_literal}.  Used to incrementally grow the set of excluded
+        target vectors without paying for all 2**k upfront."""
+        ...
+
+    def simulate_work(self, pattern, v: int) -> bool:
+        """Cheap (no SAT) check: does target vector `v` fix input `pattern`
+        (a word-name -> int dict)?  Used to test a candidate conflict pair
+        found by `validate` without paying for 2**k circuit copies."""
+        ...
 
     def synth_instance(self, enc: Tseitin, tag: str, k: int):
         """Return (read: net->lit, work: list of 2**k literals) for synthesis."""
@@ -255,29 +288,60 @@ class JointResynthesizer:
     any joint one, so its support search does not converge.  Instead, a shared
     support S is valid iff every conflicting input pair (x1, x2) — one where
     S(x1)=S(x2) — has *some* target vector v that is simultaneously correct at
-    both:
+    both:  ¬∃v. work(v,x1) ∧ work(v,x2) ⟺ ⋀_v ¬work(v,x1) ∨ ¬work(v,x2).
 
-        UNSAT of  S(x1)=S(x2)  ∧  ⋀_v ( ¬work(v,x1) ∨ ¬work(v,x2) )
+    That universal-over-v is the expensive part: naively it needs 2**k circuit
+    copies UPFRONT (this is what `feasible`/`synthesize` still do, as one-time
+    costs, since they run once).  For the *hot path* (`validate`, called many
+    times during support search) that is wasteful when only a handful of the
+    2**k vectors ever turn out to matter — which is typical (most inputs share
+    a few "dominant" fixing vectors).  So `validate` grows the excluded-vector
+    set INCREMENTALLY and lazily:
 
-    reusing the same CEGIS + weighted-set-cover support search as the k=1 case
-    (`Resynthesizer`).  Synthesis then picks, for each reachable S-value a, a
-    single v that fixes *every* input with S=a (checked as UNSAT of
-    S=a ∧ ¬work(v)); target i's function is the a → v_i truth table.  Exact for
-    a handful of targets (k ≲ 4-5; the validator encodes 2**k circuit copies)."""
+      * `_known_v` starts empty; each rebuild of the base solver only excludes
+        vectors already in it (`⋀_{v∈known_v} ¬work(v,x1)∨¬work(v,x2)`), so the
+        first rebuild is the O(1)-copy case (no v excluded yet, individual
+        fixability is still required so trivial x1=x2 and other degenerate
+        pairs are avoided).
+      * a candidate pair (x1, x2) found by the solver is checked by cheap
+        SIMULATION (no SAT) across all 2**k vectors.  If some vector v fixes
+        both and v ∉ known_v, that is exactly the missing exclusion — add v
+        to `known_v` and rebuild (one more circuit-copy pair; strictly grows
+        toward, but usually stops well short of, the full 2**k old design).
+        If NO vector fixes both, it is a genuine conflict.
+
+    Worst case this converges after 2**k rebuilds (matching the old design's
+    upfront cost, just paid incrementally); in practice it typically needs only
+    the few vectors that actually recur across many inputs."""
 
     def __init__(self, care: JointCareModel, k: int, candidate_nets, weight=None):
         self.care = care
         self.k = k
         self.cands = list(candidate_nets)
         self.weight = weight or (lambda _n: 1.0)
+        self._known_v: set[int] = set()
         self._build()
 
     def _build(self):
         enc = Tseitin()
-        a = self.care.instance(enc, "a", self.k)
-        b = self.care.instance(enc, "b", self.k)
-        for va, vb in zip(a.work, b.work):
-            enc.cnf.add([-va, -vb])               # ⋀_v ¬work_a[v] ∨ ¬work_b[v]
+        a = self.care.free_instance(enc, "a", self.k)
+        b = self.care.free_instance(enc, "b", self.k)
+        enc.cnf.add([a.work])                     # x1 individually fixable
+        enc.cnf.add([b.work])                     # x2 individually fixable
+        # x1 != x2 (as full PI patterns) — without this the solver trivially
+        # returns x1=x2, which is always "fixable by a shared v" (it's the
+        # same input).
+        diffs = [self._xor(enc, a.pi_by_name[key], b.pi_by_name[key])
+                 for key in a.pi_by_name if key in b.pi_by_name]
+        if diffs:
+            v = enc.cnf.new_var(); enc.cnf.gate_or(v, diffs); enc.cnf.add([v])
+        # exclude every KNOWN-so-far vector (grows lazily; empty on first build)
+        if self._known_v:
+            vs = sorted(self._known_v)
+            aw = self.care.instance_for_vs(enc, "a", a.pi_by_name, vs)
+            bw = self.care.instance_for_vs(enc, "b", b.pi_by_name, vs)
+            for v in vs:
+                enc.cnf.add([-aw[v], -bw[v]])
         self._sel, self._ra, self._rb = {}, {}, {}
         for n in self.cands:
             if n not in a.read or n not in b.read:
@@ -289,34 +353,81 @@ class JointResynthesizer:
         self._names_a, self._names_b = a.pi_by_name, b.pi_by_name
         self._conf = SatSolver(enc.cnf)
 
-    def feasible(self, timeout_ms: int = 20000):
-        enc = Tseitin()
-        lit = self.care.infeasible_literal(enc, "f", self.k)
-        if lit is None:
-            return True, None
-        r = SatSolver(enc.cnf).solve([lit])
-        if r is False:
-            return True, None
-        if r is None:
-            return None, None
-        return False, None
+    @staticmethod
+    def _xor(enc, x, y):
+        d = enc.cnf.new_var(); enc.cnf.gate_xor2(d, x, y); return d
 
-    def validate(self, support, timeout_ms: int = 20000):
-        assum = [self._sel[n] for n in support if n in self._sel]
-        r = self._conf.solve(assum)
-        if r is False:
-            return True, None, None
-        if r is None:
-            return None, None, None
-        cover = {n for n in self._sel
-                 if self._conf.value(self._ra[n]) != self._conf.value(self._rb[n])}
-        pair = (self._pattern(self._names_a), self._pattern(self._names_b))
-        return False, cover, pair
+    def feasible(self, timeout_ms: int = 20000, budget_s: float = 20.0):
+        """CEGIS-incremental, mirroring `validate`: is ∀x∃v.work(v,x)?  Rather
+        than the 2**k-copy `infeasible_literal` upfront (still available via
+        `feasible_exact`, used when a care model can't cheaply simulate), grow
+        a known-vector set: search for an x fixed by none of the KNOWN v's; if
+        simulation finds an unknown v that does fix it, that was the missing
+        exclusion — add it and retry; if no v fixes it at all, x is a genuine
+        infeasible input."""
+        import time
+        t0 = time.time()
+        known: set[int] = set()
+        for _ in range((1 << self.k) + 1):
+            if time.time() - t0 > budget_s:
+                return None, None
+            enc = Tseitin()
+            a = self.care.free_instance(enc, "f", self.k)
+            if known:
+                aw = self.care.instance_for_vs(enc, "f", a.pi_by_name, sorted(known))
+                for v in known:
+                    enc.cnf.add([-aw[v]])          # none of the known v's fix x
+            fsolver = SatSolver(enc.cnf)
+            r = fsolver.solve([])
+            if r is False:
+                return True, None                  # every x fixed by a known v
+            if r is None:
+                return None, None
+            x = self._pattern(a.pi_by_name, fsolver)
+            missing = [v for v in range(1 << self.k)
+                      if v not in known and self.care.simulate_work(x, v)]
+            if missing:
+                known.update(missing)
+                continue
+            return False, x                        # genuine infeasible input
+        return None, None
 
-    def _pattern(self, names):
+    def validate(self, support, timeout_ms: int = 20000,
+                max_rebuilds: int | None = None, budget_s: float = 120.0):
+        """(valid, cover, pair).  See class docstring for the incremental
+        vector-exclusion algorithm.  `max_rebuilds` defaults to 2**k (the
+        worst-case bound, matching the old upfront design)."""
+        import time
+        t0 = time.time()
+        limit = (1 << self.k) + 1 if max_rebuilds is None else max_rebuilds
+        for _ in range(limit):
+            if time.time() - t0 > budget_s:
+                return None, None, None
+            assum = [self._sel[n] for n in support if n in self._sel]
+            r = self._conf.solve(assum)
+            if r is False:
+                return True, None, None
+            if r is None:
+                return None, None, None
+            x1 = self._pattern(self._names_a)
+            x2 = self._pattern(self._names_b)
+            missing = [v for v in range(1 << self.k)
+                      if v not in self._known_v and self.care.simulate_work(x1, v)
+                      and self.care.simulate_work(x2, v)]
+            if missing:
+                self._known_v.update(missing)
+                self._build()                     # re-encode with the new exclusion(s)
+                continue
+            cover = {n for n in self._sel
+                     if self._conf.value(self._ra[n]) != self._conf.value(self._rb[n])}
+            return False, cover, (x1, x2)
+        return None, None, None
+
+    def _pattern(self, names, solver=None):
+        solver = solver or self._conf
         pat = {}
         for (w, i), v in names.items():
-            if self._conf.value(v):
+            if solver.value(v):
                 pat[w] = pat.get(w, 0) | (1 << i)
             else:
                 pat.setdefault(w, 0)

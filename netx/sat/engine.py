@@ -111,10 +111,13 @@ class Tseitin:
         return order
 
     def encode(self, nl: Netlist, in_lit: dict[int, int],
-               forced: dict[int, bool] | None = None) -> dict[int, int]:
+               forced: dict[int, bool | int] | None = None) -> dict[int, int]:
         """Encode one instance of `nl`.  `in_lit` maps PI net -> literal (the
-        instance's input namespace).  `forced` pins nets to constants (target
-        forcing / baselining).  Returns net -> literal for every encoded net."""
+        instance's input namespace).  `forced` pins nets either to a CONSTANT
+        (bool — target forcing / baselining) or to an existing LITERAL (int —
+        wires the net to a free/shared variable or another signal entirely,
+        e.g. an existentially-quantified "some assignment" var shared across
+        several encoded instances).  Returns net -> literal for every net."""
         cnf = self.cnf
         forced = forced or {}
         lit: dict[int, int] = dict(in_lit)
@@ -123,7 +126,10 @@ class Tseitin:
         if nl.const1 is not None:
             v = cnf.new_var(); cnf.set_const(v, True); lit[nl.const1] = v
         for net, val in forced.items():
-            v = cnf.new_var(); cnf.set_const(v, val); lit[net] = v
+            if isinstance(val, bool):
+                v = cnf.new_var(); cnf.set_const(v, val); lit[net] = v
+            else:
+                lit[net] = val                    # drive net from an existing literal
         for g in self._topo(nl):
             if g.out in forced:
                 continue

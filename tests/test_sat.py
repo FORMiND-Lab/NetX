@@ -167,8 +167,7 @@ def test_joint_resynthesizer_domain_neutral():
     """JointResynthesizer with no ECO involved: 2 boolean targets t0,t1 of a
     3-bit input x=(a,b,c), spec S0=a&b, S1=a^c, jointly resynthesized over
     candidates {a,b,c} (as literal "nets" 0,1,2) with a trivial care model."""
-    from netx.sat.engine import Tseitin
-    from netx.sat.learn import JointInstance, JointResynthesizer
+    from netx.sat.learn import JointFreeInstance, JointResynthesizer
 
     class TinyCare:
         """work(v, x) = (v0==S0(x)) and (v1==S1(x)); a,b,c are fresh vars per
@@ -177,35 +176,57 @@ def test_joint_resynthesizer_domain_neutral():
             a, b, c = enc.cnf.new_var(), enc.cnf.new_var(), enc.cnf.new_var()
             return {0: a, 1: b, 2: c}
 
-        def _work(self, enc, k):
-            r = self._vars(enc)
+        def _spec(self, enc, r):
             a, b, c = r[0], r[1], r[2]
             s0 = enc.cnf.new_var(); enc.cnf.gate_and(s0, [a, b])       # a&b
             s1 = enc.cnf.new_var(); enc.cnf.gate_xor2(s1, a, c)        # a^c
-            work = []
-            for v in range(1 << k):
-                v0, v1 = v & 1, (v >> 1) & 1
-                e0 = enc.cnf.new_var()                # e0 <-> (v0==s0)
-                if v0:
-                    enc.cnf.add([-e0, s0]); enc.cnf.add([e0, -s0])
-                else:
-                    enc.cnf.add([-e0, -s0]); enc.cnf.add([e0, s0])
-                e1 = enc.cnf.new_var()
-                if v1:
-                    enc.cnf.add([-e1, s1]); enc.cnf.add([e1, -s1])
-                else:
-                    enc.cnf.add([-e1, -s1]); enc.cnf.add([e1, s1])
-                w = enc.cnf.new_var(); enc.cnf.gate_and(w, [e0, e1])
-                work.append(w)
-            return r, work
+            return s0, s1
 
-        def instance(self, enc, tag, k):
-            r, work = self._work(enc, k)
+        def _eq(self, enc, x, y):
+            d = enc.cnf.new_var(); enc.cnf.gate_xor2(d, x, y)
+            eq = enc.cnf.new_var()
+            enc.cnf.add([-eq, -d]); enc.cnf.add([eq, d])
+            return eq
+
+        def _work_for_v(self, enc, s0, s1, v):
+            v0, v1 = v & 1, (v >> 1) & 1
+            e0 = enc.cnf.new_var()
+            if v0:
+                enc.cnf.add([-e0, s0]); enc.cnf.add([e0, -s0])
+            else:
+                enc.cnf.add([-e0, -s0]); enc.cnf.add([e0, s0])
+            e1 = enc.cnf.new_var()
+            if v1:
+                enc.cnf.add([-e1, s1]); enc.cnf.add([e1, -s1])
+            else:
+                enc.cnf.add([-e1, -s1]); enc.cnf.add([e1, s1])
+            w = enc.cnf.new_var(); enc.cnf.gate_and(w, [e0, e1])
+            return w
+
+        def free_instance(self, enc, tag, k):
+            r = self._vars(enc)
             by = {(f"x{n}", 0): lit for n, lit in r.items()}
-            return JointInstance(by, work, r)
+            s0, s1 = self._spec(enc, r)
+            t = [enc.cnf.new_var() for _ in range(k)]
+            eq0, eq1 = self._eq(enc, t[0], s0), self._eq(enc, t[1], s1)
+            work = enc.cnf.new_var(); enc.cnf.gate_and(work, [eq0, eq1])
+            return JointFreeInstance(by, work, r, t)
+
+        def instance_for_vs(self, enc, tag, pi_by_name, vs):
+            r = {n: pi_by_name[(f"x{n}", 0)] for n in range(3)}
+            s0, s1 = self._spec(enc, r)
+            return {v: self._work_for_v(enc, s0, s1, v) for v in vs}
+
+        def simulate_work(self, pattern, v):
+            a, b, c = (pattern.get("x0", 0) & 1, pattern.get("x1", 0) & 1,
+                      pattern.get("x2", 0) & 1)
+            s0, s1 = a & b, a ^ c
+            return (v & 1) == s0 and ((v >> 1) & 1) == s1
 
         def synth_instance(self, enc, tag, k):
-            r, work = self._work(enc, k)
+            r = self._vars(enc)
+            s0, s1 = self._spec(enc, r)
+            work = [self._work_for_v(enc, s0, s1, v) for v in range(1 << k)]
             return r, work
 
         def infeasible_literal(self, enc, tag, k):

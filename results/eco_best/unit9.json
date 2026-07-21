@@ -1,0 +1,24 @@
+{
+ "unit": "unit9",
+ "targets": [
+  "t_3",
+  "t_2",
+  "t_0",
+  "t_1"
+ ],
+ "support": [
+  "n1348",
+  "n1314",
+  "n1389",
+  "n1322",
+  "n1418",
+  "n1448",
+  "n2723",
+  "n1294"
+ ],
+ "cost": 64,
+ "cec": "equiv",
+ "multi_target": true,
+ "n_targets": 4,
+ "source": "joint"
+}

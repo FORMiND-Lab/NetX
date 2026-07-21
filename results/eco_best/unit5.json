@@ -1,0 +1,27 @@
+{
+ "unit": "unit5",
+ "targets": [
+  "t_1",
+  "t_0"
+ ],
+ "support": [
+  "g10",
+  "g13",
+  "g20",
+  "g14",
+  "g15",
+  "g12",
+  "g22",
+  "g21",
+  "n12",
+  "g16",
+  "g23",
+  "g19",
+  "g24"
+ ],
+ "cost": 47,
+ "cec": "equiv",
+ "multi_target": true,
+ "n_targets": 2,
+ "source": "joint"
+}
