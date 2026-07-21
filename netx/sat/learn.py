@@ -471,11 +471,18 @@ class JointResynthesizer:
         pool.sort(key=lambda n: self.weight(n))
         idx = {n: i for i, n in enumerate(pool)}
         covers, t0, support = [], time.time(), []
-        while time.time() - t0 < budget_s:
+        while True:
+            remaining = budget_s - (time.time() - t0)
+            if remaining <= 0:
+                break
             support = _set_cover(pool, self.weight, covers)
             if support is None:
                 return None, False
-            ok, cover, _ = self.validate(support, timeout_ms)
+            # each validate() call has its OWN internal CEGIS loop with its own
+            # budget_s (default 120s) — without capping it to what's actually
+            # left, a single call can blow through the outer budget many times
+            # over (this was a real bug: a 180s outer budget once ran 1243s).
+            ok, cover, _ = self.validate(support, timeout_ms, budget_s=remaining)
             if ok is True:
                 return support, True
             if cover is None:
@@ -493,8 +500,11 @@ class JointResynthesizer:
             return None
         forbid = forbid or set()
         sup, t0 = [], time.time()
-        while time.time() - t0 < budget_s:
-            ok, cover, _ = self.validate(sup, timeout_ms)
+        while True:
+            remaining = budget_s - (time.time() - t0)
+            if remaining <= 0:
+                return None
+            ok, cover, _ = self.validate(sup, timeout_ms, budget_s=remaining)
             if ok is True:
                 break
             if not cover:
@@ -504,11 +514,12 @@ class JointResynthesizer:
             if not choices:
                 return None
             sup.append(choices[0])
-        else:
-            return None
         for n in sorted(sup, key=lambda n: self.weight(n), reverse=True):
+            remaining = budget_s - (time.time() - t0)
+            if remaining <= 0:
+                break
             trial = [x for x in sup if x != n]
-            if self.validate(trial, timeout_ms)[0] is True:
+            if self.validate(trial, timeout_ms, budget_s=remaining)[0] is True:
                 sup = trial
         return sup
 

@@ -186,22 +186,27 @@ class JointRectify:
     def solve(self, budget_s=180.0, prove_optimal=False):
         """Rectify all targets jointly.  Returns dict with per-target patches,
         the shared support, resource weight, and the abc-CEC result."""
+        import time
+        t0 = time.time()
         from .session import Patch
         # a CONFIRMED infeasibility (False) aborts; an unknown/timed-out check
         # (None) does not — proving infeasibility can be as hard as the search
         # itself for some circuits, and the support search below will fail on
         # its own if the problem truly has no valid support, so it's not worth
         # blocking on an expensive one-time check that hasn't paid off quickly
-        if self.feasible(budget_s=min(30.0, budget_s)) is False:
+        feas_budget = min(30.0, budget_s)
+        if self.feasible(budget_s=feas_budget) is False:
             return {"ok": False, "reason": "jointly infeasible (no target vector "
                     "fixes some input)"}
         sup = None
+        remaining = max(0.0, budget_s - (time.time() - t0))
         if prove_optimal:
-            sup, _opt = self.min_support(budget_s=budget_s)
+            sup, _opt = self.min_support(budget_s=remaining)
             if sup is not None and self.validate(sup)[0] is not True:
                 sup = None
         if sup is None:
-            sup = self.greedy_support(budget_s=budget_s)
+            remaining = max(0.0, budget_s - (time.time() - t0))
+            sup = self.greedy_support(budget_s=remaining)
         if sup is None:
             return {"ok": False, "reason": "no valid joint support in budget"}
         onsets = self.synthesize(sup)
