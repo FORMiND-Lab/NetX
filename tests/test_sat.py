@@ -424,3 +424,25 @@ def test_joint_synthesize_detects_sprawling_vs_compact():
     # the "compact" direction (few reachable patterns despite a real support)
     # is covered by test_allsat_wide_support_no_bitcount_cap via Resynthesizer,
     # the same underlying AllSAT/max_patterns mechanism JointResynthesizer uses
+
+
+def test_compression_scores_identifies_correlated_signal():
+    """compressive_search.compression_scores: a candidate that's a COPY of an
+    existing support signal should score ~1.0 (adds no new reachable
+    combinations); an independent one should score higher."""
+    from netx.eco.session import EcoSession
+    from netx.eco.compressive_search import compression_scores
+    d = os.path.join(os.path.dirname(__file__), "..", "benchmarks", "eco",
+                     "iccad2017", "unit4")
+    if not os.path.exists(os.path.join(d, "F.v")):
+        pytest.skip("bench missing")
+    s = EcoSession(os.path.join(d, "F.v"), os.path.join(d, "G.v"))
+    t = s.targets[0]
+    cands = s.candidate_nets(t)
+    assert len(cands) >= 2
+    support = [cands[0]]
+    scores = compression_scores(s, support, [cands[0], cands[1]])
+    # the support signal itself, re-offered as a "candidate", is perfectly
+    # correlated with itself -> growth ratio must be 1.0 (adds nothing new)
+    assert abs(scores[cands[0]] - 1.0) < 1e-9
+    assert scores[cands[1]] >= 1.0
