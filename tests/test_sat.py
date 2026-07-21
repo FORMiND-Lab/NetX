@@ -126,3 +126,23 @@ def test_sat_infra_equiv_and_resynth():
     assert equivalent(a, a) is True
     assert equivalent(a, b) is False
     assert [(nm, i) for (nm, i, _x, _y) in differing_bits(a, b)] == [("o", 0)]
+
+
+def test_iccad21_agent_ops(tmp_path):
+    """Agent-drivable 2021 ECO ops compose into a CEC-equiv solve."""
+    import subprocess, sys, json, os
+    d = os.path.join(os.path.dirname(__file__), "..", "benchmarks", "iccad21",
+                     "test08")
+    if not os.path.exists(os.path.join(d, "g1.v")):
+        import pytest
+        pytest.skip("iccad21 bench missing")
+    sess = str(tmp_path / "s")
+    root = os.path.join(os.path.dirname(__file__), "..")
+    def run(*a):
+        r = subprocess.run([sys.executable, "-m", "netx.eco.cli21", "-s", sess, *a],
+                           capture_output=True, text=True, cwd=root)
+        return json.loads(r.stdout)
+    ov = run("load", os.path.join(d, "g1.v"), os.path.join(d, "r2.v"))
+    assert len(ov["differing_bits"]) >= 2
+    res = run("solve", json.dumps({"budget_s": 60}))
+    assert res["ok"] and res["cec"] == "equiv"

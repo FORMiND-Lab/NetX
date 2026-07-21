@@ -27,33 +27,46 @@ every differing output, **multi-output rectification** (`multi_solve_case`):
 4. **splice + joint CEC** — all bit patches are spliced into G1 and abc-CEC'd
    against R2; patch size = optimized AIG nodes.
 
-## Results (patch size = optimized AIG nodes; all abc-CEC `equiv`)
+## Results (patch size = the whole top_eco optimized jointly; all abc-CEC `equiv`)
+
+Patch size is the AIG-node count of the **entire** `top_eco` patch optimized
+together (ABC), which shares logic across output bits — smaller than summing
+per-bit patches (e.g. test02 33→23, test06 56→44, test07 62→44). The emitted
+`patch.v` is valid Verilog (G1 bit-select wires as escaped identifiers).
 
 Released cases:
 
 | case | #targets | patch AIG | CEC |
 |------|---------:|----------:|-----|
 | test01 | 1 | 2 | equiv |
-| test02 | 10 | 33 | equiv |
+| test02 | 10 | 23 | equiv |
 | test03 | — | — | ✗ (wide arithmetic PO) |
 | test04 | 1 | 0 | equiv |
 | test05 | 3 | 0 | equiv |
-| test06 | 19 | 56 | equiv |
-| test07 | 24 | 62 | equiv |
-| test08 | 7 | 2 | equiv |
+| test06 | 19 | 44 | equiv |
+| test07 | 24 | 44 | equiv |
+| test08 | 7 | 1 | equiv |
 
 Hidden cases:
 
 | case | #targets | patch AIG | CEC |
 |------|---------:|----------:|-----|
-| test09 | 2 | 10 | equiv |
+| test09 | 2 | 11 | equiv |
 | test10 | 4 | 26 | equiv |
-| test11 | 5 | 9 | equiv |
-| test12 | 14 | 31 | equiv |
+| test11 | 5 | 7 | equiv |
+| test12 | 14 | 30 | equiv |
 | test13 | — | — | ✗ (wide arithmetic PO) |
 | test14 | — | — | ✗ (wide arithmetic PO) |
 
 **11 / 14 cases produce an abc-CEC-equivalent patch** (released 7/8, hidden 4/6).
+
+## Agent-drivable flow
+
+The orchestration is exposed as atomic ops (`netx.eco.cli21`, mirroring the 2017
+`netx.eco.cli`) so the target-selection strategy is agent-composable:
+`load → overview` (differing bits + candidate internal targets) `→ rectify` (one
+bit/wire, reports support + optimality) `→ combine` (splice, joint-CEC, joint
+size, write patch.v) `→ solve` (the default per-bit strategy end to end).
 
 ## Honest limitation
 
