@@ -20,18 +20,35 @@ Ops (JSON in/out):
                                     which candidates separate it (add one)
   greedy_support {budget_s?, forbid?}   a fast valid support (baseline/fallback)
   min_support    {budget_s?}        weight-minimal support if it converges
+  probe_synthesizable {support, max_patterns?, budget_s?}
+                                    CHEAP check before paying full synthesize()
+                                    cost: is this valid support's reachable-
+                                    pattern space small (fast) or sprawling
+                                    (would take a long time)?  A support can be
+                                    SAT-valid yet have a huge reachable space
+                                    (near-independent signals) — run this
+                                    BEFORE synthesize()/commit() on anything
+                                    you're not already confident about.
   synthesize {support, budget_s?}   realise + abc-CEC a patch over `support`
                                     (does not persist)
   commit     {support, budget_s?}   synthesize + record to results/eco_best
                                     if CEC-equiv and cheaper than the current
                                     best on file
   status                            current best-on-record for this unit
+
+Every op runs in a hard-killed subprocess capped at (its budget_s + 60s grace):
+CaDiCaL's python-sat binding can't be interrupted mid-solve, so this is what
+makes `budget_s` an ACTUAL wall-clock guarantee instead of an internal-only
+accounting hint that a single slow SAT call could blow past silently.  On
+timeout you get a clean {"error": "timed out..."} and the session is
+untouched — always safe to retry with a smaller ask.
 """
 
 from __future__ import annotations
 
 import argparse
 import json
+import multiprocessing as mp
 import os
 import pickle
 import sys
@@ -122,6 +139,47 @@ def min_support(session, budget_s: float = 300.0) -> dict:
             "resource_cost": sum(session.w(x) for x in names)}
 
 
+def probe_synthesizable(session, support: list, max_patterns: int = 3000,
+                        budget_s: float = 20.0) -> dict:
+    """Cheap check BEFORE spending a large budget on synthesize()/commit():
+    is this SAT-valid support's reachable-pattern space actually SMALL enough
+    to synthesize quickly, or does it SPRAWL?
+
+    A support being SAT-valid (few conflicts) does NOT imply it is cheap to
+    SYNTHESIZE — those are different properties.  A support built of cheap,
+    near-independent signals (e.g. many raw-ish primary-input-adjacent bits)
+    can validate fast yet have a huge number of distinct reachable
+    combinations, each needing its own truth-table entry — real case: a
+    32-signal support on one unit validated in seconds but its full synthesis
+    enumerated 228,970 reachable patterns after 550s with no sign of slowing.
+    This op runs the SAME enumeration but capped at `max_patterns`/`budget_s`
+    (small/cheap) — if it doesn't finish within that small cap, the support is
+    "sprawling": don't pay full synthesis cost, go back and try a different
+    support (e.g. swap the most recently-added or most PI-like signal for an
+    alternative, or try a support built from signals structurally closer to
+    each other / to the targets, which tends to compress better)."""
+    jr = _jr(session)
+    id2 = {v: k for k, v in jr.id2name.items()}
+    try:
+        sup_ids = [id2[n] for n in support]
+    except KeyError as e:
+        return {"compact": None, "reason": f"unknown candidate {e}"}
+    ok, _cover, _pair = jr.r.validate(sup_ids, budget_s=budget_s)
+    if ok is not True:
+        return {"compact": None, "reason": "support not valid yet; call "
+                "validate first"}
+    onsets = jr.r.synthesize(sup_ids, max_patterns=max_patterns, budget_s=budget_s)
+    if onsets is None:
+        return {"compact": False, "note": f"did not finish within "
+                f"{max_patterns} patterns / {budget_s}s -- likely sprawling; "
+                "try a different support rather than paying full synthesize() "
+                "cost on this one"}
+    total = sum(len(o) for o in onsets)
+    return {"compact": True, "onset_size_total": total,
+            "note": "small reachable space -- safe to run full synthesize()/"
+            "commit() on this support"}
+
+
 def synthesize(session, support: list, budget_s: float = 120.0) -> dict:
     jr = _jr(session)
     id2 = {v: k for k, v in jr.id2name.items()}
@@ -191,8 +249,56 @@ def status(session) -> dict:
 
 _OPS = {"overview": overview, "candidates": candidates, "feasible": feasible,
         "validate": validate, "greedy_support": greedy_support,
-        "min_support": min_support, "synthesize": synthesize,
-        "commit": commit, "status": status}
+        "min_support": min_support, "probe_synthesizable": probe_synthesizable,
+        "synthesize": synthesize, "commit": commit, "status": status}
+
+
+# --------------------------------------------------------------------------- #
+#  Hard process-level timeout                                                  #
+# --------------------------------------------------------------------------- #
+# CaDiCaL's python-sat binding does NOT support in-process interruption of a
+# running solve() (Cadical195.clear_interrupt raises NotImplementedError) --
+# a single SAT call is an un-preemptible blocking C call.  So a `budget_s` an
+# op *asks* CaDiCaL to respect can still block far longer in practice if one
+# underlying solve() call is itself slow (this bit real agent runs on large
+# circuits: ops "timed out" at 5x their budget with zero output).  The only
+# reliable way to make `budget_s` an ACTUAL wall-clock guarantee is to run the
+# op in a separate OS process and hard-kill it if it overruns.
+def _worker(fn, s, kw, session_path, q) -> None:
+    try:
+        out = fn(s, **kw)
+        out.pop("_patches", None)
+        with open(session_path, "wb") as f:
+            pickle.dump(s, f)
+        q.put(("ok", out))
+    except Exception as e:      # noqa: BLE001
+        q.put(("err", f"{type(e).__name__}: {e}"))
+
+
+def _run_bounded(fn, s, kw, session_path: str, hard_timeout: float) -> dict:
+    """Run fn(s, **kw) in a forked subprocess; hard-kill it if it overruns
+    hard_timeout.  On timeout, the session file is left UNTOUCHED (the worker
+    only rewrites it after finishing), so a timed-out call is always safe to
+    retry with a smaller/different request."""
+    ctx = mp.get_context("fork")
+    q = ctx.Queue()
+    p = ctx.Process(target=_worker, args=(fn, s, kw, session_path, q))
+    p.start()
+    p.join(hard_timeout)
+    if p.is_alive():
+        p.terminate()
+        p.join(3)
+        if p.is_alive():
+            p.kill()
+            p.join(2)
+        return {"error": f"timed out after {hard_timeout:.0f}s (hard process "
+                "kill -- CaDiCaL can't be interrupted in-process, so this is "
+                "an OS-level cutoff); session state is UNCHANGED -- safe to "
+                "retry with a smaller budget_s or a different/smaller support"}
+    if not q.empty():
+        tag, val = q.get()
+        return val if tag == "ok" else {"error": val}
+    return {"error": "worker exited without a result (crashed?)"}
 
 
 def main(argv=None) -> int:
@@ -219,14 +325,11 @@ def main(argv=None) -> int:
         print(json.dumps({"error": f"unknown op {ns.op}; {sorted(_OPS)}"}))
         return 1
     kw = json.loads(ns.args[0]) if ns.args else {}
-    try:
-        out = fn(s, **kw)
-    except Exception as e:      # noqa: BLE001
-        print(json.dumps({"error": f"{type(e).__name__}: {e}"}))
-        return 1
-    out.pop("_patches", None)
-    with open(_state(ns.session), "wb") as f:
-        pickle.dump(s, f)
+    # hard wall-clock cap = whatever budget_s the op was given (if any) + a
+    # grace margin for _build()/serialization overhead not covered by the
+    # op's own internal budget accounting
+    hard_timeout = kw.get("budget_s", 60.0) + 60.0
+    out = _run_bounded(fn, s, kw, _state(ns.session), hard_timeout)
     print(json.dumps(out, indent=1, default=str))
     return 0
 

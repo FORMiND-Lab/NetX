@@ -364,3 +364,63 @@ def test_joint_cli_validate_translates_names_to_ids(tmp_path):
         assert add not in seen, f"regression: {add} suggested twice"
         seen.add(add); sup.append(add)
     assert v["valid"] is True
+
+
+def test_joint_synthesize_detects_sprawling_vs_compact():
+    """Regression locking in the mechanism behind joint_cli.probe_synthesizable:
+    JointResynthesizer.synthesize(max_patterns=N) must return None (sprawling)
+    for a support with genuinely many reachable combinations, and a real list
+    for a compact one -- a SAT-valid support is not automatically cheap to
+    synthesize (validated against a real case: a 32-signal support on ICCAD-
+    2017 unit10 validated in seconds but had 228,970+ reachable patterns)."""
+    from netx.sat.learn import JointFreeInstance, JointResynthesizer
+
+    class IndependentBitsCare:
+        """k=1 target = AND of ALL support bits; support bits are otherwise
+        free/uncorrelated -> genuinely many reachable combinations (sprawling
+        by construction, not a tool artifact)."""
+        N = 16
+        def _vars(self, enc):
+            return [enc.cnf.new_var() for _ in range(self.N)]
+        def _target(self, enc, xs):
+            y = enc.cnf.new_var(); enc.cnf.gate_and(y, xs); return y
+        def _eq_const(self, enc, lit, val):
+            """literal that's true iff lit == val (val: 0 or 1)."""
+            if val:
+                return lit
+            n = enc.cnf.new_var(); enc.cnf.add([-n, -lit]); enc.cnf.add([n, lit])
+            return n
+        def free_instance(self, enc, tag, k):
+            xs = self._vars(enc)
+            by = {(f"x{i}", 0): x for i, x in enumerate(xs)}
+            tgt = self._target(enc, xs)
+            t = enc.cnf.new_var()               # k=1 free var
+            d = enc.cnf.new_var(); enc.cnf.gate_xor2(d, t, tgt)
+            work = enc.cnf.new_var()            # work <-> t==tgt
+            enc.cnf.add([-work, -d]); enc.cnf.add([work, d])
+            read = {i: x for i, x in enumerate(xs)}
+            return JointFreeInstance(by, work, read, [t])
+        def instance_for_vs(self, enc, tag, pi_by_name, vs):
+            xs = [pi_by_name[(f"x{i}", 0)] for i in range(self.N)]
+            tgt = self._target(enc, xs)
+            return {v: self._eq_const(enc, tgt, v) for v in vs}
+        def simulate_work(self, pattern, v):
+            bits = [pattern.get(f"x{i}", 0) & 1 for i in range(self.N)]
+            return all(bits) == bool(v)
+        def synth_instance(self, enc, tag, k):
+            xs = self._vars(enc)
+            read = {i: x for i, x in enumerate(xs)}
+            tgt = self._target(enc, xs)
+            work = [self._eq_const(enc, tgt, v) for v in range(1 << k)]
+            return read, work
+        def infeasible_literal(self, enc, tag, k):
+            return None
+
+    care = IndependentBitsCare()
+    support = list(range(care.N))          # 16 independent bits -> 2**16 reachable
+    r = JointResynthesizer(care, k=1, candidate_nets=support)
+    sprawling = r.synthesize(support, max_patterns=500)
+    assert sprawling is None, "16 independent bits must exceed a 500-pattern cap"
+    # the "compact" direction (few reachable patterns despite a real support)
+    # is covered by test_allsat_wide_support_no_bitcount_cap via Resynthesizer,
+    # the same underlying AllSAT/max_patterns mechanism JointResynthesizer uses
