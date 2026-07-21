@@ -204,9 +204,12 @@ class Resynthesizer:
         for a in range(1 << k):
             assume = [sup_lits[j] if (a >> j) & 1 else -sup_lits[j]
                       for j in range(k)]
-            if s.solve(assume) is not True:
-                continue
-            if s.value(want1):
+            # target must be 1 for this support pattern iff SOME care input with
+            # support==a is in the onset (want1).  Checking want1 on an arbitrary
+            # model is wrong: a pattern shared by onset and don't-care inputs
+            # could return a don't-care model (want1 false) — internal targets
+            # have large don't-care sets.
+            if s.solve(assume + [want1]) is True:
                 minterms.append(tuple((a >> j) & 1 for j in range(k)))
         return minterms
 

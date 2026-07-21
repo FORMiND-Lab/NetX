@@ -281,26 +281,9 @@ def _forward_reachable(nl: Netlist, seeds: set) -> set:
 
 
 def _exact_patch(session, target, support_names):
-    """Build the target's function EXACTLY via the general SAT resynthesis
-    engine (truth table over the validated support), bypassing simulation —
-    needed when a bit's onset is too rare for sampling.  Returns a Patch, or
-    None if the support is too wide to enumerate."""
-    from .session import Patch
-    from .formal_inc import _resynth
-    r, id2name = _resynth(session, target)
-    name2id = {v: k for k, v in id2name.items()}
-    sup_ids = [name2id[n] for n in support_names]
-    minterms = r.exact_function(sup_ids, max_support=18)   # tuples over support
-    if minterms is None:
-        return None                               # too wide
-    if not minterms:
-        return session._finish(Patch(target, "const", "0", const=0))
-    cubes = []
-    for bits in minterms:
-        lits = [(support_names[j], bits[j] == 0) for j in range(len(bits))]
-        desc = "&".join(f"{'~' if inv else ''}{nm}" for nm, inv in lits)
-        cubes.append((None, desc, lits))
-    return session._finish(session._build_sop_patch(target, cubes))
+    """Exact SAT truth-table patch (delegates to patchgen.exact_realize)."""
+    from .patchgen import exact_realize
+    return exact_realize(session, target, support_names)
 
 
 def _try_support(s, tname, forbid, budget_s):

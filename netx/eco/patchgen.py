@@ -65,10 +65,40 @@ def _abc_stats(aig: str, timeout: float = 60.0) -> dict:
             "aig_levels": int(lev.group(1)) if lev else None, "raw": out}
 
 
-def _realize_verified(session, target, support, abc_timeout):
-    """Realise the target function over `support`, CEGIS-refining on any CEC
-    counterexample until the patched netlist is equivalent to golden.  Returns
-    the validated Patch (its care set is now complete), or None."""
+def exact_realize(session, target, support, max_support=18):
+    """Build the target's function EXACTLY over a SAT-validated support via a
+    truth-table SAT enumeration (netx.sat.learn) — no sampling, so it never
+    misses rare onsets and correctly handles internal targets' don't-cares.
+    Returns a Patch, or None if the support is too wide to enumerate."""
+    from .session import Patch
+    from .formal_inc import _resynth
+    r, id2name = _resynth(session, target)
+    name2id = {v: k for k, v in id2name.items()}
+    try:
+        sup_ids = [name2id[n] for n in support]
+    except KeyError:
+        return None
+    minterms = r.exact_function(sup_ids, max_support=max_support)
+    if minterms is None:
+        return None
+    if not minterms:
+        return session._finish(Patch(target, "const", "0", const=0))
+    cubes = []
+    for bits in minterms:
+        lits = [(support[j], bits[j] == 0) for j in range(len(bits))]
+        desc = "&".join(f"{'~' if inv else ''}{nm}" for nm, inv in lits)
+        cubes.append((None, desc, lits))
+    return session._finish(session._build_sop_patch(target, cubes))
+
+
+def _realize_verified(session, target, support, abc_timeout, max_support=18):
+    """Realise the target function over `support` and CEC it.  Prefer the exact
+    SAT truth-table (correct for internal targets with large don't-care sets and
+    rare onsets); fall back to sampling + CEGIS refinement for supports too wide
+    to enumerate.  Returns the validated Patch, or None."""
+    p = exact_realize(session, target, support, max_support)
+    if p is not None and session.verify(p, abc_timeout)["ok"]:
+        return p
     for _ in range(40):
         p = session._realize(target, support)
         res = session.verify(p, abc_timeout)

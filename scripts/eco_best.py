@@ -46,16 +46,12 @@ def _session(bench, unit):
 
 
 def _cec(s, target, support, abc_timeout=60.0):
-    """Realise a function over `support` (refining on cex) and CEC it."""
-    for _ in range(40):
-        p = s._realize(target, support)
-        res = s.verify(p, abc_timeout)
-        if res["ok"]:
-            return True, p
-        if not res.get("cex"):
-            return False, None
-        s._add_patterns([res["cex"]])
-    return False, None
+    """Realise a CEC-verified function over `support` (exact SAT truth-table
+    first, then sampling+CEGIS)."""
+    from netx.eco.patchgen import _realize_verified
+    s._cur_target = target
+    p = _realize_verified(s, target, support, abc_timeout, max_support=20)
+    return (p is not None), p
 
 
 def greedy(s, target, budget_s=180.0, max_steps=60):
