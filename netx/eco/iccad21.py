@@ -316,6 +316,13 @@ def emit_patch(patch, targets: list[str]) -> str:
 
 import re as _re
 _DRIVER_RE = _re.compile(r"^\s*\w+\s+g(\d+)\(")
+_VALID_ID = _re.compile(r"^[a-zA-Z_][a-zA-Z0-9_$]*$")
+
+
+def vid(name: str) -> str:
+    """A G1 wire name as a legal Verilog identifier: bit-selects like `y[0]`
+    become escaped identifiers `\\y[0] ` that denote the very same wire."""
+    return name if _VALID_ID.match(name) else f"\\{name} "
 
 
 def emit_patched_full(case: "Case2021", bit_patches: list) -> str:
@@ -349,22 +356,25 @@ def emit_patched_full(case: "Case2021", bit_patches: list) -> str:
 
 
 def emit_patch_multi(case: "Case2021", bit_patches: list) -> str:
-    """Contest top_eco with all rectified bits as outputs."""
+    """Contest top_eco with all rectified bits as outputs (valid Verilog: G1
+    bit-select wire names are emitted as escaped identifiers)."""
     tnames = [case.g1.net_names.get(bp["g1_bit"], f"w{bp['g1_bit']}")
               for bp in bit_patches]
-    out_ports, in_ports, body = list(tnames), [], []
-    supports = []
+    out_ports, body, supports = list(tnames), [], []
     for bp, tn in zip(bit_patches, tnames):
         p = bp["patch"]
         for s in p.support:
             if s not in supports:
                 supports.append(s)
         pre = f"p{bp['g1_bit']}_"
+        # a support that is also a rectified output is read via its `_in` port
+        def portref(x):
+            return vid(x + "_in") if x in out_ports else vid(x)
         if not p.ops:
             if p.kind == "const":
-                body.append(f"  assign {tn} = 1'b{p.const};")
+                body.append(f"  assign {vid(tn)} = 1'b{p.const};")
             elif p.support:
-                body.append(f"  buf {pre}b({tn}, {p.support[0]});")
+                body.append(f"  buf {pre}b({vid(tn)}, {portref(p.support[0])});")
             continue
         root = p.ops[-1][2]
         internal = {o for _k, _i, o in p.ops}
@@ -372,13 +382,15 @@ def emit_patch_multi(case: "Case2021", bit_patches: list) -> str:
             if o != root:
                 body.append(f"  wire {pre}{o};")
         for k, ins, o in p.ops:
-            oo = tn if o == root else f"{pre}{o}"
-            args = ", ".join((f"{pre}{x}" if x in internal else x) for x in ins)
+            oo = vid(tn) if o == root else f"{pre}{o}"
+            args = ", ".join((f"{pre}{x}" if x in internal else portref(x))
+                             for x in ins)
             body.append(f"  {k} g_{pre}{o}({oo}, {args});")
     in_ports = [(s + "_in" if s in out_ports else s) for s in supports]
-    lines = [f"module top_eco({', '.join(out_ports + in_ports)});"]
-    lines += [f"  output {o};" for o in out_ports]
-    lines += [f"  input {p};" for p in in_ports]
+    ports = [vid(p) for p in out_ports + in_ports]
+    lines = [f"module top_eco({', '.join(ports)});"]
+    lines += [f"  output {vid(o)};" for o in out_ports]
+    lines += [f"  input {vid(p)};" for p in in_ports]
     lines += body + ["endmodule"]
     return "\n".join(lines)
 
@@ -412,19 +424,29 @@ def multi_solve_case(case: "Case2021", budget_s: float = 120.0,
     ga, ra = os.path.join(tmp, "pg.aig"), os.path.join(tmp, "pr.aig")
     _to_aig(gp, ga, "top", 240); _to_aig(rp, ra, "top", 240)
     cec, _ = _abc_cec(ga, ra, 180)
-    # total patch size (optimized AIG over the union of patch gates)
-    total_aig = 0
-    for bp in patches:
-        if bp["patch"].ops:
-            vp = os.path.join(tmp, f"p{bp['g1_bit']}.v")
-            ap = os.path.join(tmp, f"p{bp['g1_bit']}.aig")
-            open(vp, "w").write(_patch_module(bp["patch"]))
-            _to_aig(vp, ap, "patch", 120)
-            total_aig += _abc_stats(ap).get("aig_nodes") or 0
+    # patch size = the WHOLE top_eco patch optimized jointly (shares logic
+    # across bits), not the sum of independently-optimized bit patches
+    patch_v = emit_patch_multi(case, patches)
+    total_aig = _joint_patch_aig(patch_v, tmp)
     return {"case": case.name, "status": "patched", "n_targets": len(patches),
             "differing_bits": [f"{nm}[{i}]" for (nm, i, _g, _r) in bits],
-            "aig_nodes": total_aig, "cec": cec,
-            "patch_v": emit_patch_multi(case, patches)}
+            "aig_nodes": total_aig, "cec": cec, "patch_v": patch_v}
+
+
+def _joint_patch_aig(patch_v: str, tmp: str) -> int:
+    """Optimized AIG-node count of the whole top_eco patch (0 for a const/wire-
+    only patch that has no gates)."""
+    from .patchgen import _abc_stats
+    from ..verify.cec import _to_aig
+    if "g_" not in patch_v and " g" not in patch_v:   # only assigns/bufs
+        return 0
+    vp = os.path.join(tmp, "patch_eco.v"); ap = os.path.join(tmp, "patch_eco.aig")
+    open(vp, "w").write(patch_v)
+    try:
+        _to_aig(vp, ap, "top_eco", 180)
+        return _abc_stats(ap).get("aig_nodes") or 0
+    except Exception:      # noqa: BLE001
+        return -1          # measurement failed (patch still CEC-validated)
 
 
 def solve_case(case: "Case2021", max_targets: int = 40, budget_s: float = 120.0,
