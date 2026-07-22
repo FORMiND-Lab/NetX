@@ -10,17 +10,16 @@
   "n890",
   "n403",
   "n1947",
-  "n1411",
-  "n1158",
-  "n1051",
-  "n1086",
   "n1492",
+  "n1158",
+  "n1601",
+  "n1190",
   "g586",
-  "n1190"
+  "n1411"
  ],
- "cost": 258,
+ "cost": 236,
  "cec": "equiv",
  "multi_target": true,
  "n_targets": 2,
- "source": "joint"
+ "source": "joint-agent"
 }
