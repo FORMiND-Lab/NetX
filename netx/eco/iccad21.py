@@ -209,60 +209,12 @@ def _differing_bits(case: "Case2021"):
 
 def _verified_matches(case: "Case2021", lanes: int = 64) -> dict:
     """{r2_net: (g1_net, inverted)} for R2 wires that are *provably* equal (or
-    complementary) to a G1 wire.  Simulation proposes candidates by signature;
-    a shared-PI SAT miter verifies each, so no false match survives.  These are
-    the frontier leaves for copying R2's changed logic onto existing G1 wires."""
-    import numpy as np
-    from ..circuit.sim import simulate
-    from ..sat.engine import Tseitin, SatSolver
-    rng = np.random.default_rng(0)
-    stim = {(w.name, i): rng.integers(0, 1 << 63, size=lanes, dtype=np.uint64)
-            for w in case.g1.in_words for i in range(w.width)}
-
-    def mp(nl):
-        return {b: stim[(w.name, i)] for w in nl.in_words
-                for i, b in enumerate(w.bits) if (w.name, i) in stim}
-    gv = simulate(case.g1, mp(case.g1), lanes)
-    rv = simulate(case.r2, mp(case.r2), lanes)
-    mask = (1 << 64) - 1
-
-    def sg(a):
-        return tuple(int(x) for x in a)
-    g1_by = {}
-    for n, a in gv.items():
-        g1_by.setdefault(sg(a), n)
-    cand = {}                                    # r2_net -> (g1_net, inv) by sim
-    for n, a in rv.items():
-        s = sg(a)
-        if s in g1_by:
-            cand[n] = (g1_by[s], False)
-        elif tuple(x ^ mask for x in s) in g1_by:
-            cand[n] = (g1_by[tuple(x ^ mask for x in s)], True)
-    # SAT-verify each candidate over a shared-input miter
-    enc = Tseitin()
-    by = {}
-    for w in case.g1.in_words:
-        for i in range(w.width):
-            by[(w.name, i)] = enc.cnf.new_var()
-    gpi = {b: by[(w.name, i)] for w in case.g1.in_words
-           for i, b in enumerate(w.bits)}
-    rpi = {b: by[(w.name, i)] for w in case.r2.in_words
-           for i, b in enumerate(w.bits) if (w.name, i) in by}
-    gl = enc.encode(case.g1, gpi)
-    rl = enc.encode(case.r2, rpi)
-    checks = {}
-    for r2net, (g1net, inv) in cand.items():
-        d = enc.cnf.new_var()                    # d <-> (g1 XOR r2)
-        enc.cnf.gate_xor2(d, gl[g1net], rl[r2net])
-        checks[r2net] = (d, inv)
-    solver = SatSolver(enc.cnf)
-    verified = {}
-    for r2net, (d, inv) in checks.items():
-        # inv=False: g1==r2  -> d never true; inv=True: g1==~r2 -> d never false
-        probe = -d if inv else d
-        if solver.solve([probe]) is False:
-            verified[r2net] = cand[r2net]
-    return verified
+    complementary) to a G1 wire.  These are the frontier leaves for copying
+    R2's changed logic onto existing G1 wires.  Thin ECO adapter over the
+    task-neutral primitive in netx.sat.structural_match (proposes candidates
+    by simulation signature, SAT-verifies each over a shared-input miter)."""
+    from ..sat.structural_match import verified_matches
+    return verified_matches(case.g1, case.r2, lanes=lanes)
 
 
 def _forward_reachable(nl: Netlist, seeds: set) -> set:

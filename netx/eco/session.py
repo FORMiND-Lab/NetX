@@ -404,13 +404,20 @@ class EcoSession:
         return patch
 
     def synthesize(self, target: str, candidates: list[str] | None = None,
-                   max_sop_terms: int = 6) -> Patch:
+                   max_sop_terms: int = 6, rec: dict | None = None,
+                   max_support: int = 16, support_pool: int = 800) -> Patch:
         """Patch realizing the target's care set with MINIMUM resource cost
         (weight sum of the base signals it reads -- the ICCAD-2017 metric).
         Tiers: constant -> single signal / complement -> one 2-input gate ->
         small SOP.  Cheapest support wins across tiers (a single high-weight
-        PI can cost more than two low-weight internal nets); don't-cares free."""
-        rec = self.rectify(target)
+        PI can cost more than two low-weight internal nets); don't-cares free.
+
+        `rec` (optional): a precomputed onset/offset/dc/feasible dict in the
+        same shape as `rectify()`'s return value, letting a caller substitute
+        a different care model (e.g. `netx.eco.marginal`'s multi-target
+        existential-over-other-targets onset/offset) without forcing the
+        other undriven targets to a fixed baseline the way `rectify()` does."""
+        rec = rec if rec is not None else self.rectify(target)
         if not rec["feasible"]:
             return Patch(target, "unpatched",
                          f"target {target} not single-patch feasible "
@@ -469,7 +476,8 @@ class EcoSession:
                     break
         # tier 3: minimum-weight support (rectification-signal validation) +
         # a function over it — the general case the simple tiers miss
-        p = self._min_support_patch(target, cands, sig, on, off)
+        p = self._min_support_patch(target, cands, sig, on, off,
+                                    max_support=max_support, pool=support_pool)
         if p is not None:
             consider(p)
         if best is not None:
@@ -695,6 +703,75 @@ class EcoSession:
             if pv.shape[0] else True
         res = {"ok": sim_ok, "sim_equiv": sim_ok, "cost": patch.cost,
                "patch": patch.expr, "target": patch.target}
+        if not sim_ok:
+            return res
+        tmp = tempfile.mkdtemp(prefix="netxeco_")
+        try:
+            vp = os.path.join(tmp, "patched.v")
+            gp = os.path.join(tmp, "golden.v")
+            open(vp, "w").write(netlist_to_verilog(nl, nl.out_words, "top"))
+            open(gp, "w").write(netlist_to_verilog(self.golden,
+                                                   self.golden.out_words, "top"))
+            ap = os.path.join(tmp, "p.aig"); ag = os.path.join(tmp, "g.aig")
+            _to_aig(vp, ap, "top", max(120.0, abc_timeout))
+            _to_aig(gp, ag, "top", max(120.0, abc_timeout))
+            status, out = _abc_cec(ap, ag, abc_timeout)
+            res["cec"] = status
+            res["ok"] = status in ("equiv", "presumed")
+            if status == "cex":
+                from ..verify.cec import _parse_cex
+                res["cex"] = _parse_cex(out, self.impl.in_words)
+        except subprocess.SubprocessError as e:
+            res["cec"] = f"error:{e}"
+        return res
+
+    def _patched_netlist_multi(self, patches: dict[str, Patch]) -> Netlist:
+        """A copy of impl with EVERY target's driver replaced by its patch —
+        the multi-target generalization of `_patched_netlist`, one net-name
+        scope shared across all splices (so a later patch may not accidentally
+        reuse an earlier patch's fresh internal names)."""
+        import copy
+        nl = copy.deepcopy(self.impl)
+        name2net: dict[str, int] = {}
+
+        def net_of(nm: str) -> int:
+            if nm in name2net:
+                return name2net[nm]
+            return self._net_by_name(nl, nm)
+        for target, patch in patches.items():
+            tnet = self._net_by_name(nl, target)
+            nl.gates = [g for g in nl.gates if g.out != tnet]
+            if patch.kind == "const":
+                nl.add_gate("buf", tnet, (nl.get_const(patch.const),))
+            elif patch.kind == "wire":
+                nl.add_gate("buf", tnet, (net_of(patch.expr),))
+            else:
+                for k, ins, out in patch.ops[:-1]:
+                    nid = nl.new_net(out)
+                    name2net[out] = nid
+                    nl.add_gate(k, nid, tuple(net_of(i) for i in ins))
+                k, ins, _out = patch.ops[-1]
+                nl.add_gate(k, tnet, tuple(net_of(i) for i in ins))
+        object.__setattr__(nl, "_topo_cache", None)
+        object.__setattr__(nl, "_driver_map", None)
+        return nl
+
+    def verify_multi(self, patches: dict[str, Patch],
+                     abc_timeout: float = 60.0) -> dict:
+        """Simulation + abc CEC of the implementation with ALL of `patches`
+        spliced in simultaneously — the multi-target counterpart of `verify`,
+        needed whenever targets are patched independently (e.g.
+        `netx.eco.marginal`) rather than by one joint synthesis call."""
+        if any(not p.feasible for p in patches.values()):
+            bad = [t for t, p in patches.items() if not p.feasible]
+            return {"ok": False, "reason": f"infeasible patch(es): {bad}"}
+        nl = self._patched_netlist_multi(patches)
+        pv = self._po_bits(simulate(nl, self._pi_vals(nl), self.n_lanes), nl)
+        sim_ok = bool(np.all(self._all_bits_equal(pv, self._golden_po) == _ALL1)) \
+            if pv.shape[0] else True
+        cost = sum(p.resource_cost for p in patches.values())
+        res = {"ok": sim_ok, "sim_equiv": sim_ok,
+               "targets": list(patches), "cost": cost}
         if not sim_ok:
             return res
         tmp = tempfile.mkdtemp(prefix="netxeco_")

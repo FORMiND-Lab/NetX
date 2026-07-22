@@ -1,0 +1,25 @@
+{
+ "unit": "unit19",
+ "targets": [
+  "t_1",
+  "t_3",
+  "t_0",
+  "t_2"
+ ],
+ "support": [
+  "n12642",
+  "n12647",
+  "n12651",
+  "n12654",
+  "n3840",
+  "n7059",
+  "n7060",
+  "n7423",
+  "n7430"
+ ],
+ "cost": 21478,
+ "cec": "equiv",
+ "multi_target": true,
+ "n_targets": 4,
+ "source": "structural-copy"
+}
