@@ -97,7 +97,7 @@ class RectifyCare:
         eq0 = self._po_eq(enc, f0, g)
         infeas = enc.cnf.new_var()
         enc.cnf.gate_and(infeas, [self._neg(enc, eq1), self._neg(enc, eq0)])
-        return infeas
+        return infeas, by_name
 
 
 def _resynth(session, target) -> Resynthesizer:

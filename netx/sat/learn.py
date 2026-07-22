@@ -57,8 +57,10 @@ class CareModel(Protocol):
         ...
 
     def infeasible_literal(self, enc: Tseitin, tag: str):
-        """Optional: a literal true on inputs no single-target patch can fix
-        (feasibility check).  Return None if the task is always feasible."""
+        """Optional: (literal, pi_by_name) where the literal is true on inputs
+        no single-target patch can fix (feasibility check); pi_by_name lets
+        the caller read back which input that is, on SAT, as a counterexample.
+        Return None if the task is always feasible."""
         return None
 
 
@@ -96,17 +98,27 @@ class Resynthesizer:
 
     # ---- feasibility ------------------------------------------------------
     def feasible(self, timeout_ms: int = 20000):
+        """(feasible, counterexample): counterexample is a PI-word dict, the
+        input on which no single-target patch can fix the output (None unless
+        infeasible is proven)."""
         enc = Tseitin()
-        lit = self.care.infeasible_literal(enc, "f")
-        if lit is None:
+        res = self.care.infeasible_literal(enc, "f")
+        if res is None:
             return True, None
+        lit, by_name = res
         s = SatSolver(enc.cnf)
         r = s.solve([lit])
         if r is False:
             return True, None
         if r is None:
             return None, None
-        return False, None
+        pat = {}
+        for (w, i), v in by_name.items():
+            if s.value(v):
+                pat[w] = pat.get(w, 0) | (1 << i)
+            else:
+                pat.setdefault(w, 0)
+        return False, pat
 
     # ---- support validation ----------------------------------------------
     def validate(self, support, timeout_ms: int = 20000):
