@@ -1,5 +1,35 @@
 # NetX ECO on the real ICCAD-2017 benchmarks
 
+**Status as of 2026-07-22: 17/20 units solved, all abc-CEC-verified** (see
+`results/eco_best/*.json` for the current, re-verifiable record of every
+solved unit — this is the authoritative source; the walkthrough below is
+historical narrative and was not kept in lockstep with every subsequent
+fix). 10/10 single-target units (proven weight-optimal via CEGIS + weighted
+MIN SET COVER, `netx/eco/optimal.py`). 7/10 multi-target units: unit5/9/16
+via joint shared-support SAT synthesis (`netx/eco/joint.py`), and
+**unit6/10/19/20 — the four units that resisted every signal-selection/
+synthesis technique tried (shared-support search, BDD entropy analysis,
+Gauss-Seidel CEGIS bootstrap — all failed, see
+`netx/eco/coordinate_descent.py`'s docstring for the full account) — via a
+structural "find the golden circuit's own matching signal and copy its
+fan-in cone" technique instead of searching for a function at all**
+(`netx/eco/structural.py` + `netx/eco/marginal.py` +
+`netx/sat/structural_match.py`). A DAC'25 SOTA paper using this same
+benchmark suite hits the identical wall on 3 of these same 4 units and says
+they need "structural rewriting" to resolve — this is that technique.
+
+Remaining open: unit11 (k=8), unit14 (k=12), unit17 (k=8) — higher-target-
+count units where the `marginal.py` existential-decomposition assumption
+(each target's care set computed independently, existentially over the
+others) breaks down: unit14/17's independently-synthesized per-target
+patches, once combined, do NOT abc-CEC against golden (caught correctly by
+`verify_multi`, not a false positive) — these units apparently need genuine
+cross-target coordination, not independent per-target search. unit11 comes
+within 1 sampled pattern of finding an exact golden-signal match for one of
+its 8 targets (`t_3`: 14151/14152 patterns agree) but not exactly — a
+near-miss, not a confirmed wall like unit6/10/19/20 were.
+
+
 Ran the NetX ECO flow directly on the ICCAD-2017 CAD Contest Problem A suite
 (resource-aware patch generation; 20 units, `github.com/ispras/hdl-benchmarks`
 `iccad-2017/`). Each unit gives `F.v` (implementation with undriven **target**
