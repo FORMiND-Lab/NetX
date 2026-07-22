@@ -385,6 +385,30 @@ class EcoSession:
             out[nm] = (int(v1[nid][0]) & 1, int(v2[nid][0]) & 1)
         return out
 
+    def _pattern_at(self, idx: int) -> dict:
+        """The PI-word-value dict for sampled-stimulus index `idx` (inverse of
+        `_forced_from_pat`: reads the shared per-bit stimulus columns instead
+        of writing them)."""
+        pat = {}
+        for w in self.impl.in_words:
+            val = 0
+            for i in range(w.width):
+                if self._pi_bits[(w.name, i)][idx]:
+                    val |= 1 << i
+            pat[w.name] = val
+        return pat
+
+    def _first_bad_pattern(self, eqmask: np.ndarray) -> dict | None:
+        """The first sampled-stimulus PI pattern where `eqmask` (packed,
+        `_all_bits_equal`'s output) has a 0 bit, as a PI-word-value dict --
+        a genuine simulation-level counterexample, for CEGIS loops that need
+        one even when the mismatch is caught before reaching abc CEC."""
+        bits = np.unpackbits((eqmask ^ _ALL1).view(np.uint8), bitorder="little")
+        idx = np.argmax(bits[:self.n_pat])
+        if not bits[idx]:
+            return None
+        return self._pattern_at(int(idx))
+
     def _forced_from_pat(self, pat: dict) -> dict:
         """A 1-lane forced-PI map from a PI-word-value dict (for _sim)."""
         z = np.zeros(self.n_lanes, np.uint64)
@@ -767,12 +791,13 @@ class EcoSession:
             return {"ok": False, "reason": f"infeasible patch(es): {bad}"}
         nl = self._patched_netlist_multi(patches)
         pv = self._po_bits(simulate(nl, self._pi_vals(nl), self.n_lanes), nl)
-        sim_ok = bool(np.all(self._all_bits_equal(pv, self._golden_po) == _ALL1)) \
-            if pv.shape[0] else True
+        eqmask = self._all_bits_equal(pv, self._golden_po) if pv.shape[0] else None
+        sim_ok = bool(np.all(eqmask == _ALL1)) if eqmask is not None else True
         cost = sum(p.resource_cost for p in patches.values())
         res = {"ok": sim_ok, "sim_equiv": sim_ok,
                "targets": list(patches), "cost": cost}
         if not sim_ok:
+            res["cex"] = self._first_bad_pattern(eqmask)
             return res
         tmp = tempfile.mkdtemp(prefix="netxeco_")
         try:

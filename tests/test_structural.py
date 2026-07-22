@@ -18,7 +18,9 @@ import pytest
 
 from netx.eco.marginal import marginal_care, marginal_solve
 from netx.eco.session import EcoSession
-from netx.eco.structural import structural_solve
+from netx.eco.structural import (
+    _ConeBuilder, _valid_vectors_at, structural_solve, structural_solve_targeted,
+)
 
 have_abc = subprocess.run(["which", "yosys-abc"],
                           capture_output=True).returncode == 0
@@ -183,3 +185,106 @@ def test_marginal_solve_end_to_end(tmp_path):
     s = _write(tmp_path, F_MULTI, G_MULTI)
     res = marginal_solve(s, max_iters=10, abc_timeout=30.0)
     assert res["ok"] and res["cec"] == "equiv"
+
+
+def _sim_patch_at(s, target, patch, pattern):
+    """The patched value of `target` at one PI pattern (dict), holding every
+    OTHER undriven target at const 0 -- for directly probing `_ConeBuilder`
+    output without needing a full multi-target splice."""
+    from netx.eco.session import Patch
+    others = {t: Patch(t, "const", "0", const=0) for t in s.targets if t != target}
+    nl = s._patched_netlist_multi({**others, target: patch})
+    forced = s._forced_from_pat(pattern)
+    vals = s._sim(nl, forced)
+    tid = s._net_by_name(nl, target)
+    return bool(int(vals[tid][0]) & 1)
+
+
+def test_build_with_overrides_is_a_mux_not_a_blind_flip(tmp_path):
+    """Regression for a real bug: an earlier version XORed in a "correction"
+    bit assuming the base cone always DISAGREES with the desired value at an
+    override point (true for find_best_g_signal's OWN overrides, which come
+    from a measured mismatch) -- but `structural_solve_targeted` passes in
+    externally-determined desired values that the base cone may already
+    satisfy, and blindly flipping then produces the WRONG value.  Caught by
+    comparing before/after adding an override and finding the target's value
+    unexpectedly changed even though the "desired" value already held."""
+    s = _write(tmp_path, F_SINGLE, G_SINGLE)
+    m = s._net_by_name(s.golden, "m")            # golden's and(a,b)
+    cb = _ConeBuilder(s, {})
+    p_base = cb.build(m, False, "t_0")
+
+    pat_m_true = {"a": 1, "b": 1, "c": 0}          # m = a&b = 1 here
+    pat_m_false = {"a": 0, "b": 1, "c": 0}         # m = 0 here
+    assert _sim_patch_at(s, "t_0", p_base, pat_m_true) is True
+    assert _sim_patch_at(s, "t_0", p_base, pat_m_false) is False
+
+    # override to the value the base ALREADY computes: must be a no-op
+    cb1 = _ConeBuilder(s, {})
+    p_agree = cb1.build_with_overrides(m, False, "t_0", [(pat_m_true, True)],
+                                       s.impl.in_words)
+    assert _sim_patch_at(s, "t_0", p_agree, pat_m_true) is True
+    # and the base's value elsewhere must be untouched
+    assert _sim_patch_at(s, "t_0", p_agree, pat_m_false) is False
+
+    # override to the OPPOSITE of what the base computes: must flip
+    cb2 = _ConeBuilder(s, {})
+    p_flip = cb2.build_with_overrides(m, False, "t_0", [(pat_m_true, False)],
+                                      s.impl.in_words)
+    assert _sim_patch_at(s, "t_0", p_flip, pat_m_true) is False
+    assert _sim_patch_at(s, "t_0", p_flip, pat_m_false) is False
+
+
+def test_valid_vectors_at_matches_direct_masks(tmp_path):
+    """_valid_vectors_at (single-pattern, used by structural_solve_targeted
+    to diagnose which target is at fault at a failing input) must agree with
+    the full-stimulus marginal_care machinery on a fully-determined case."""
+    s = _write(tmp_path, F_MULTI, G_MULTI)
+    # a=1,b=1,c=0 -> t_0*=and(a,b)=1, t_1*=or(b,c)=1
+    valid = _valid_vectors_at(s, {"a": 1, "b": 1, "c": 0})
+    idx = {t: i for i, t in enumerate(s.targets)}
+    for v in valid:
+        assert bool((v >> idx["t_0"]) & 1) is True
+        assert bool((v >> idx["t_1"]) & 1) is True
+
+
+@needs_tools
+def test_structural_solve_targeted_end_to_end(tmp_path):
+    """structural_solve_targeted (find-and-copy per target, then diagnose
+    and locally correct any cross-target combination error via
+    _valid_vectors_at) must reach a genuinely CEC-verified result on a case
+    where one target's value is read by another (y1 depends on t_0 too, not
+    just its own target) -- a milder version of the real cross-target
+    coupling `structural_solve`'s independent per-target matching can, in
+    principle, get wrong (see marginal.py's documented decomposition gap;
+    this particular fixture turns out mild enough that plain
+    `structural_solve` already succeeds on it too -- the real, DELIBERATELY
+    hard case this was built for is unit11/14/17, not vendored here, see
+    `netx/eco/structural.py`'s docstrings for that investigation)."""
+    f = """\
+module top ( y0 , y1 , a , b , c );
+input a , b , c ;
+output y0 , y1 ;
+wire t_0 ;
+wire t_1 ;
+
+xor ( y0 , t_0 , a );
+xor ( y1 , t_1 , t_0 );
+
+endmodule
+"""
+    g = """\
+module top ( y0 , y1 , a , b , c );
+input a , b , c ;
+output y0 , y1 ;
+wire m ;
+
+and ( m , a , b );
+xor ( y0 , m , a );
+xor ( y1 , c , m );
+
+endmodule
+"""
+    s = _write(tmp_path, f, g)
+    targeted = structural_solve_targeted(s, abc_timeout=30.0, max_iters=50)
+    assert targeted["ok"] and targeted["cec"] == "equiv"
