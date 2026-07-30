@@ -1,0 +1,136 @@
+/* Technology-neutral cell library for dataset bit-level netlists.
+ *
+ * Area values are deliberately uniform.  This library constrains the legal
+ * gate vocabulary; it is not intended to model a physical standard-cell
+ * process or provide meaningful PPA estimates.
+ */
+library(primitive_v1) {
+  cell(BUF) {
+    area: 1;
+    pin(A) { direction: input; }
+    pin(Y) { direction: output; function: "A"; }
+  }
+  cell(NOT) {
+    area: 1;
+    pin(A) { direction: input; }
+    pin(Y) { direction: output; function: "!A"; }
+  }
+  cell(AND2) {
+    area: 1;
+    pin(A) { direction: input; }
+    pin(B) { direction: input; }
+    pin(Y) { direction: output; function: "A & B"; }
+  }
+  cell(OR2) {
+    area: 1;
+    pin(A) { direction: input; }
+    pin(B) { direction: input; }
+    pin(Y) { direction: output; function: "A | B"; }
+  }
+  cell(NAND2) {
+    area: 1;
+    pin(A) { direction: input; }
+    pin(B) { direction: input; }
+    pin(Y) { direction: output; function: "!(A & B)"; }
+  }
+  cell(NOR2) {
+    area: 1;
+    pin(A) { direction: input; }
+    pin(B) { direction: input; }
+    pin(Y) { direction: output; function: "!(A | B)"; }
+  }
+  cell(XOR2) {
+    area: 1;
+    pin(A) { direction: input; }
+    pin(B) { direction: input; }
+    pin(Y) { direction: output; function: "A ^ B"; }
+  }
+  cell(XNOR2) {
+    area: 1;
+    pin(A) { direction: input; }
+    pin(B) { direction: input; }
+    pin(Y) { direction: output; function: "!(A ^ B)"; }
+  }
+
+  /* No-reset DFFs. */
+  cell(DFF_N) {
+    area: 1;
+    ff(IQ, IQN) { clocked_on: "!C"; next_state: "D"; }
+    pin(D) { direction: input; }
+    pin(C) { direction: input; clock: true; }
+    pin(Q) { direction: output; function: "IQ"; }
+  }
+  cell(DFF_P) {
+    area: 1;
+    ff(IQ, IQN) { clocked_on: "C"; next_state: "D"; }
+    pin(D) { direction: input; }
+    pin(C) { direction: input; clock: true; }
+    pin(Q) { direction: output; function: "IQ"; }
+  }
+
+  /* DFF_<clock polarity><reset polarity><reset value>. */
+  cell(DFF_NN0) {
+    area: 1;
+    ff(IQ, IQN) { clocked_on: "!C"; next_state: "D"; clear: "!R"; }
+    pin(D) { direction: input; }
+    pin(R) { direction: input; }
+    pin(C) { direction: input; clock: true; }
+    pin(Q) { direction: output; function: "IQ"; }
+  }
+  cell(DFF_NN1) {
+    area: 1;
+    ff(IQ, IQN) { clocked_on: "!C"; next_state: "D"; preset: "!R"; }
+    pin(D) { direction: input; }
+    pin(R) { direction: input; }
+    pin(C) { direction: input; clock: true; }
+    pin(Q) { direction: output; function: "IQ"; }
+  }
+  cell(DFF_NP0) {
+    area: 1;
+    ff(IQ, IQN) { clocked_on: "!C"; next_state: "D"; clear: "R"; }
+    pin(D) { direction: input; }
+    pin(R) { direction: input; }
+    pin(C) { direction: input; clock: true; }
+    pin(Q) { direction: output; function: "IQ"; }
+  }
+  cell(DFF_NP1) {
+    area: 1;
+    ff(IQ, IQN) { clocked_on: "!C"; next_state: "D"; preset: "R"; }
+    pin(D) { direction: input; }
+    pin(R) { direction: input; }
+    pin(C) { direction: input; clock: true; }
+    pin(Q) { direction: output; function: "IQ"; }
+  }
+  cell(DFF_PN0) {
+    area: 1;
+    ff(IQ, IQN) { clocked_on: "C"; next_state: "D"; clear: "!R"; }
+    pin(D) { direction: input; }
+    pin(R) { direction: input; }
+    pin(C) { direction: input; clock: true; }
+    pin(Q) { direction: output; function: "IQ"; }
+  }
+  cell(DFF_PN1) {
+    area: 1;
+    ff(IQ, IQN) { clocked_on: "C"; next_state: "D"; preset: "!R"; }
+    pin(D) { direction: input; }
+    pin(R) { direction: input; }
+    pin(C) { direction: input; clock: true; }
+    pin(Q) { direction: output; function: "IQ"; }
+  }
+  cell(DFF_PP0) {
+    area: 1;
+    ff(IQ, IQN) { clocked_on: "C"; next_state: "D"; clear: "R"; }
+    pin(D) { direction: input; }
+    pin(R) { direction: input; }
+    pin(C) { direction: input; clock: true; }
+    pin(Q) { direction: output; function: "IQ"; }
+  }
+  cell(DFF_PP1) {
+    area: 1;
+    ff(IQ, IQN) { clocked_on: "C"; next_state: "D"; preset: "R"; }
+    pin(D) { direction: input; }
+    pin(R) { direction: input; }
+    pin(C) { direction: input; clock: true; }
+    pin(Q) { direction: output; function: "IQ"; }
+  }
+}

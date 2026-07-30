@@ -5,3 +5,4 @@ benchmarks/gen/
 benchmarks/real/
 results/
 .pytest_cache/
+data

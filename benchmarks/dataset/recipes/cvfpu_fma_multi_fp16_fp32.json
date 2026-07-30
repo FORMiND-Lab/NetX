@@ -1,0 +1,71 @@
+{
+  "schema_version": 1,
+  "id": "cvfpu_fma_multi_fp16_fp32_dataset",
+  "project": {
+    "name": "OpenHW Group CVFPU (FPnew)",
+    "upstream_url": "https://github.com/openhwgroup/cvfpu"
+  },
+  "source": {
+    "top": "top",
+    "verilog_files": [
+      "rtl/top.v"
+    ],
+    "files": [
+      "rtl/top.v",
+      "metadata.yaml",
+      "source/Bender.yml",
+      "source/LICENSE.apache",
+      "source/LICENSE.solderpad",
+      "source/deps/common_cells/LICENSE",
+      "source/src/fpnew_pkg.sv",
+      "source/src/fpnew_classifier.sv",
+      "source/src/fpnew_rounding.sv",
+      "source/src/fpnew_fma_multi.sv",
+      "source/deps/common_cells/src/cf_math_pkg.sv",
+      "source/deps/common_cells/src/lzc.sv",
+      "source/deps/common_cells/include/common_cells/registers.svh",
+      "source/vendor/cvw/fma/fmalza.sv"
+    ],
+    "include_dirs": [],
+    "defines": [],
+    "configuration": {
+      "formats": [
+        "FP16",
+        "FP32"
+      ],
+      "num_pipeline_registers": 0,
+      "packed_simd": true,
+      "source_form": "sv2v-elaborated RTL retained by the local source dataset"
+    }
+  },
+  "arithmetic": {
+    "modules": [
+      "fpnew_fma_multi_0710F"
+    ],
+    "include_submodules": true,
+    "sequential": false,
+    "mapping": "primitive-v1"
+  },
+  "formal": {
+    "clock": null,
+    "reset": null,
+    "reset_active": 0,
+    "compare_outputs": [
+      "in_ready_o",
+      "result_o",
+      "status_o",
+      "extension_bit_o",
+      "tag_o",
+      "mask_o",
+      "aux_o",
+      "out_valid_o",
+      "busy_o",
+      "early_out_valid_o"
+    ],
+    "undefined_policy": "zero",
+    "expected": "equivalent",
+    "proof_timeout_seconds": 300,
+    "btor_depth": 1,
+    "btor_timeout_seconds": 300
+  }
+}
