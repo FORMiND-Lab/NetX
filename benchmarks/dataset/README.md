@@ -15,7 +15,7 @@
 工作站已经安装了，直接激活环境：
 
 ```bash
-source "$HOME/.local/opt/oss-cad-suite-2026-07-29/oss-cad-suite/environment"
+source /opt/oss-cad-suite/environment
 ```
 
 ## 2. 如何挑选电路
