@@ -1,0 +1,53 @@
+{
+  "schema_version": 1,
+  "id": "openmsp430_execution_unit",
+  "project": {
+    "name": "openMSP430 execution unit",
+    "upstream_url": "https://github.com/olgirard/openmsp430"
+  },
+  "source": {
+    "top": "omsp_execution_unit",
+    "verilog_files": [
+      "core/rtl/verilog/openMSP430_defines.v",
+      "core/rtl/verilog/omsp_alu.v",
+      "core/rtl/verilog/omsp_register_file.v",
+      "core/rtl/verilog/omsp_clock_gate.v",
+      "core/rtl/verilog/omsp_execution_unit.v"
+    ],
+    "files": [
+      "core/rtl/verilog/openMSP430_defines.v",
+      "core/rtl/verilog/openMSP430_undefines.v",
+      "core/rtl/verilog/omsp_alu.v",
+      "core/rtl/verilog/omsp_register_file.v",
+      "core/rtl/verilog/omsp_clock_gate.v",
+      "core/rtl/verilog/omsp_execution_unit.v"
+    ],
+    "include_dirs": ["core/rtl/verilog"],
+    "defines": []
+  },
+  "arithmetic": {
+    "modules": ["omsp_alu"],
+    "include_submodules": false,
+    "sequential": false,
+    "mapping": "primitive-v1"
+  },
+  "formal": {
+    "clock": "mclk",
+    "reset": "puc_rst",
+    "reset_active": 1,
+    "compare_outputs": [
+      "mdb_out",
+      "mab",
+      "mb_en",
+      "mb_wr",
+      "pc_sw",
+      "pc_sw_wr",
+      "dbg_reg_din"
+    ],
+    "undefined_policy": "preserve",
+    "expected": "equivalent",
+    "proof_timeout_seconds": 900,
+    "btor_depth": 20,
+    "btor_timeout_seconds": 300
+  }
+}

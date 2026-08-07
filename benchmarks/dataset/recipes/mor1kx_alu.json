@@ -1,0 +1,61 @@
+{
+  "arithmetic": {
+    "mapping": "primitive-v1",
+    "modules": [
+      "mor1kx_execute_alu"
+    ],
+    "sequential": false
+  },
+  "formal": {
+    "btor_depth": 1,
+    "btor_timeout_seconds": 300,
+    "clock": null,
+    "compare_outputs": [
+      "alu_result_o",
+      "adder_result_o",
+      "flag_set_o",
+      "flag_clear_o",
+      "carry_set_o",
+      "carry_clear_o",
+      "overflow_set_o",
+      "overflow_clear_o",
+      "alu_valid_o"
+    ],
+    "expected": "equivalent",
+    "proof_timeout_seconds": 300,
+    "reset": null,
+    "reset_active": 1,
+    "undefined_policy": "preserve"
+  },
+  "id": "mor1kx_alu",
+  "project": {
+    "name": "OpenRISC mor1kx",
+    "upstream_url": "https://github.com/openrisc/mor1kx",
+    "license": "CERN-OHL-W-2.0"
+  },
+  "schema_version": 1,
+  "source": {
+    "configuration": {
+      "adapter": "adapters/mor1kx_alu_top.v",
+      "description": "mor1kx execute-stage ALU wrapped with opcode decoder. FEATURE_MULTIPLIER=NONE, FEATURE_DIVIDER=NONE, FEATURE_FPU=NONE, OPTION_SHIFTER=BARREL: pure combinational datapath with word-level add/sub/shift/logic."
+    },
+    "defines": [],
+    "files": [
+      "rtl/verilog/mor1kx_alu_top.v",
+      "rtl/verilog/mor1kx_execute_alu.v",
+      "rtl/verilog/mor1kx-defines.v",
+      "rtl/verilog/mor1kx-sprs.v",
+      "LICENSE"
+    ],
+    "include_dirs": [
+      "rtl/verilog"
+    ],
+    "top": "mor1kx_alu_top",
+    "verilog_files": [
+      "rtl/verilog/mor1kx_alu_top.v",
+      "rtl/verilog/mor1kx_execute_alu.v",
+      "rtl/verilog/mor1kx-defines.v",
+      "rtl/verilog/mor1kx-sprs.v"
+    ]
+  }
+}

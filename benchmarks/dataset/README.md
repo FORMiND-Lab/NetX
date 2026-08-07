@@ -4,9 +4,9 @@
 
 - `spec`：保留 `$mul/$add/$sub/...` 等 word-level 算术单元的参考实现。
 - `impl`：控制逻辑保持 RTL 结构，只把 recipe 指定的算术 IP 映射成 bit-level 门级网表。
-- `miter`：共享输入并比较 spec/impl 全部指定输出的验证顶层，模块名固定为 `top`。
-- `BTOR2`：包含输入、状态转移和 `bad` property 的求解器模型。
-- `reports`：记录结构、证明结果、求解时间、内存、工具版本和 BTOR2 规模。
+- `dut`：共享输入并比较 spec/impl 全部指定输出的验证顶层，模块名固定为 `dut`。
+- `formal`：同时提供 SystemVerilog、BTOR2 和 AIGER 三种验证模型。
+- `meta.json`：只记录源码链接、顶层模块名和算术 IP 名称。
 
 ## 1. 环境准备
 
@@ -37,7 +37,7 @@ source /opt/oss-cad-suite/environment
 - 依赖项目及其许可证。
 - 实际参与构建的文件。
 
-构建器会复制 recipe 中 `source.files` 列出的文件并计算 SHA256，但不会替你判断许可证兼容性。
+构建器会临时复制 recipe 中 `source.files` 列出的文件用于构建，但不会替你判断许可证兼容性。
 
 ### 2.2 一个合适的 DUT 应具备什么
 
@@ -101,10 +101,10 @@ spec__<source.top>
 impl__<source.top>
 ```
 
-验证 miter 的模块名始终是：
+形式验证 DUT 的模块名始终是：
 
 ```verilog
-module top (...);
+module dut (...);
 ```
 
 ### 3.2 算术模块
@@ -224,8 +224,11 @@ Recipe 使用 JSON。下面是一份可修改的模板：
 `id` 会成为输出目录名：
 
 ```text
-data/<id>/
+data/LEC/<id>/
+data/SEC/<id>/
 ```
+
+`formal.clock` 为空时归入 `LEC`，存在时归入 `SEC`。
 
 只允许小写字母、数字和下划线。建议包含项目、模块和配置：
 
@@ -245,8 +248,7 @@ ibex_alu_rv32m
 - `upstream_url`：上游地址。
 
 Recipe 不包含 `license` 字段。许可证或 NOTICE 文件仍可按需加入
-`source.files`，但构建器不校验或解释许可证。Git checkout 会记录
-origin、HEAD 和 dirty 状态；普通下载目录记录为非 Git 源码。
+`source.files`，但构建器不校验或解释许可证。
 
 ### 4.3 `source.verilog_files`
 
@@ -258,7 +260,7 @@ origin、HEAD 和 dirty 状态；普通下载目录记录为非 Git 源码。
 
 ### 4.4 `source.files`
 
-这里列所有需要复制到样本中的文件：
+这里列所有需要临时复制并参与构建的文件：
 
 - 实际参与构建的 RTL。
 - include/define/package。
@@ -339,7 +341,7 @@ origin、HEAD 和 dirty 状态；普通下载目录记录为非 Git 源码。
 "reset_active": 0
 ```
 
-时序 miter 在初始周期约束 reset 有效，从第一次复位状态转移后开始比较输出，并使用 SBY `prove` 做无界证明。
+时序 DUT 在初始周期约束 reset 有效，从第一次复位状态转移后开始比较输出，并使用 SBY `prove` 做无界证明。
 
 不要用 `setundef` 代替真实寄存器 reset。若状态没有 reset，需要明确设计的初始状态语义，或者增加合理的 formal assumption。
 
@@ -415,9 +417,8 @@ python3 -m benchmarks.dataset build \
 
 - spec
 - impl
-- miter
-- BTOR2
-- NOT_RUN 报告
+- DUT 的 SV、BTOR2 和 AIGER 模型
+- proof 状态为 `NOT_RUN` 的 `meta.json`
 
 使用临时输出目录便于反复调 recipe，因为构建器不会覆盖已有目录。
 
@@ -432,11 +433,11 @@ python3 -m benchmarks.dataset build \
 
 完整构建会执行：
 
-1. 源码复制和哈希记录。
+1. 临时复制构建所需源码。
 2. spec/impl elaboration。
 3. 算术 IP 局部门级映射。
 4. 结构审计。
-5. miter 和 BTOR2 生成。
+5. DUT 的 SV、BTOR2 和 AIGER 模型生成。
 6. 等价证明。
 7. BTOR 引擎 benchmark。
 8. 获胜 BTOR 引擎单独复跑，记录可比较时间。
@@ -458,111 +459,76 @@ python3 -m benchmarks.dataset build \
 ### 5.4 校验已有样本
 
 ```bash
-python3 -m benchmarks.dataset validate data/<sample-id>
+python3 -m benchmarks.dataset validate data/SEC/<sample-id>
 ```
 
 校验内容包括：
 
 - 必需文件是否存在。
-- manifest SHA256 是否一致。
+- `meta.json` 是否只包含 `source/module/ip`。
+- 根目录共享库是否与构建器自带版本一致。
 - BTOR2 是否有 `bad`。
+- AIGER 文件头是否合法。
 - 时序 BTOR2 是否包含 `state/next`。
-- proof 和 benchmark 状态。
 
 ## 6. 输出目录怎么看
 
 ```text
-data/<sample-id>/
-  manifest.json
-  source/
-    spec/
-    impl/                       # 仅使用独立 --impl-root 时存在
-  spec/
-    model.v
-  impl/
-    model.v
-    arithmetic_gates.v
+<output-root>/
+  LEC/
+    <sample-id>/
+      spec/
+        model.v
+      impl/
+        model.v
+        netlist.v
+      formal/
+        dut.sv
+        dut.btor2
+        dut.aig
+      meta.json
+  SEC/
+    <sample-id>/
+      spec/
+      impl/
+      formal/
+      meta.json
+  lib/
     primitive.lib
-    primitive_cells.v
-  formal/
-    miter.sv
-    equivalence.sby
-    btor_benchmark.sby
-    btor_benchmark_selected.sby # 选出 BTOR 引擎后生成
-    miter.btor2
-  reports/
-    build.json
-    formal.json
-    complexity.json
-  logs/
-  traces/
+    primitive_cell.v
 ```
 
 各文件含义：
 
-- `source/spec/`：本次实际使用并复制的上游文件。
 - `spec/model.v`：带 `spec__` 命名空间的 word-level 参考设计。
 - `impl/model.v`：未做门级映射的 `impl__` 控制/顶层模块。
-- `impl/arithmetic_gates.v`：选定算术 IP 的门级实现。
-- `impl/primitive.lib`：ABC 与 DFF 映射使用的 Liberty。
-- `impl/primitive_cells.v`：形式验证读取门级网表时使用的功能模型。
-- `formal/miter.sv`：共享输入并比较输出的 `top`。
-- `formal/miter.btor2`：最终求解器模型。
+- `impl/netlist.v`：经过逻辑优化和技术映射的算术 IP 网表。
+- `lib/primitive.lib`：所有样本共用的 ABC/DFF Liberty。
+- `lib/primitive_cell.v`：所有样本共用的 primitive 功能模型。
+- `formal/dut.sv`：共享输入并比较输出的形式验证顶层 `dut`。
+- `formal/dut.btor2`：位向量求解器模型。
+- `formal/dut.aig`：AIGER 求解器模型。
+- `meta.json`：源码链接、顶层模块名和算术 IP 名称。
 
-## 7. 如何阅读报告
+源码副本、Yosys/SBY 配置、日志和中间报告只在构建期间使用，成功结束后不会进入最终样本。
 
-### 7.1 `reports/build.json`
+## 7. `meta.json`
 
-主要查看：
+元数据固定为三个字段：
 
-- `ports`：顶层端口方向和宽度。
-- `same_source`：spec/impl 是否来自同一源码树。
-- `structure.spec_word_arithmetic_cells`：spec 中保留的 word-level 算术。
-- `structure.impl_arithmetic_cells`：impl 算术网表的 cell。
-- `structure.control_cells`：未门级化的控制结构。
-- `structure.same_source_control_match`：同源时非算术逻辑是否一致。
-
-期望现象：
-
-```text
-spec: $mul/$add/$sub/...
-impl: AND2/NAND2/XOR2/.../DFF_*
-control: $mux/$pmux/$adff/...
+```json
+{
+  "source": "https://github.com/openrisc/or1200",
+  "module": "or1200_mult_mac",
+  "ip": [
+    "or1200_gmultp2_32x32"
+  ]
+}
 ```
 
-### 7.2 `reports/formal.json`
-
-状态含义：
-
-- `PASS`：证明等价，或在给定 BMC 深度没有反例。
-- `FAIL`：找到反例。
-- `TIMEOUT`：达到时间限制，是有效的复杂度结果。
-- `ERROR`：工具或模型错误，需要检查日志。
-- `NOT_RUN`：使用了 `--prepare-only`。
-
-`proof` 是正确性结论；`btor_benchmark` 主要用于复杂度测量。时序样本可能出现：
-
-```text
-proof: PASS
-btor_benchmark: TIMEOUT
-```
-
-这表示无界等价已经证明，但指定深度的 BTOR benchmark 在限时内没有完成，不是构建错误。
-
-### 7.3 `reports/complexity.json`
-
-记录：
-
-- BTOR2 文件大小。
-- 节点总数。
-- 操作符直方图。
-- 输入位数。
-- 状态位数。
-- property 数量。
-- 引擎、深度、wall time 和 peak RSS。
-- CPU、内存、操作系统和工具版本。
-
-`spec` 保留 word-level 算术，因此最终 miter BTOR2 中仍可能看到 `mul/add/sub`；这不表示 impl 映射失败。应结合 `build.json` 的 `impl_arithmetic_cells` 判断。
+- `source`：recipe 中的上游源码链接。
+- `module`：被验证的顶层模块名称。
+- `ip`：被逻辑优化并映射成 `impl/netlist.v` 的算术 IP 名称。
 
 ## 8. 自定义门库
 
@@ -572,11 +538,13 @@ btor_benchmark: TIMEOUT
 benchmarks/dataset/lib/primitive.lib
 ```
 
-合法组合单元：
+Liberty 提供并允许映射使用的组合单元：
 
 ```text
 BUF NOT AND2 OR2 NAND2 NOR2 XOR2 XNOR2
 ```
+
+不强制使用 NAND/NOT 基底。NAND/NOT 虽然功能完备，但这种限制较为人工，而且形式求解器转成 AIG/CNF 后经常能消除额外反相器和冗余门，门数增大不等于验证难度按比例增加。
 
 常量直接使用：
 
@@ -595,13 +563,39 @@ Liberty 中同时定义：
 - `DFF_NP0/NP1`
 - `DFF_NN0/NN1`
 
-综合顺序：
+每个输出根目录只保存一份共享库：
+
+```text
+<output-root>/lib/primitive.lib
+<output-root>/lib/primitive_cell.v
+```
+
+算术模块先执行保持模块边界的逻辑优化，再做技术映射：
 
 ```yosys
+opt_expr -fine
+opt_muxtree
+opt_reduce
+share
+wreduce
+opt -nosdff -nodffe
+fsm -expand
+memory_map
+booth
+alumacc
+opt -full
+opt_clean
 techmap
-dfflibmap -liberty impl/primitive.lib
-abc -liberty impl/primitive.lib
+opt -full
+dfflibmap -liberty ../../lib/primitive.lib
+abc -liberty ../../lib/primitive.lib -script \
+  "+strash;balance;rewrite;rewrite,-z;balance;refactor;\
+   refactor,-z;balance;rewrite,-z;balance;dc2;dch;map"
 ```
+
+其中 `fsm -expand` 重构 IP 内部状态机，`booth` 将乘法器改写为 radix-4 Booth 结构。ABC 使用一轮 resyn2 风格的 `balance/rewrite/refactor/dc2/dch` 组合，在完整 primitive 组合门库中重新选取结构。这些变换只作用于 `arithmetic.modules` 选中的模块，外围控制逻辑和时钟周期边界保持不变；流程不使用 retiming。
+
+这里有意只执行一轮。重复执行相同 rewrite 流程通常会收敛；是否更难取决于 miter 经 AIG/CNF 归一化后的剩余结构，不能由命令轮数或门数直接保证。最终仍应使用 rIC3 实测筛选困难样本。
 
 ## 9. 已提供的示例
 

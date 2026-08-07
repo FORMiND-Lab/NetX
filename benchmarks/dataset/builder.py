@@ -73,16 +73,52 @@ PRIMITIVE_SEQUENTIAL_CELLS = {
 REQUIRED_ARTIFACTS = (
     "spec/model.v",
     "impl/model.v",
-    "impl/arithmetic_gates.v",
-    "impl/primitive.lib",
-    "impl/primitive_cells.v",
-    "formal/miter.sv",
-    "formal/equivalence.sby",
-    "formal/btor_benchmark.sby",
-    "formal/miter.btor2",
-    "reports/build.json",
-    "reports/formal.json",
-    "reports/complexity.json",
+    "impl/netlist.v",
+    "formal/dut.sv",
+    "formal/dut.btor2",
+    "formal/dut.aig",
+)
+SHARED_ARTIFACTS = {
+    "primitive.lib": "primitive.lib",
+    "primitive_cell.v": "primitive_cells.v",
+}
+
+# These passes operate only on the arithmetic modules selected below.  They
+# deliberately reshape the word-level RTL before technology mapping while
+# leaving the surrounding control modules untouched.
+PRE_MAPPING_OPTIMIZATION_PASSES = (
+    "opt_expr -fine",
+    "opt_muxtree",
+    "opt_reduce",
+    "share",
+    "wreduce",
+    "opt -nosdff -nodffe",
+    "fsm -expand",
+    "memory_map",
+    "booth",
+    "alumacc",
+    "opt -full",
+    "opt_clean",
+)
+
+# A single resyn2-style ABC round deliberately chooses a structurally
+# different implementation without restricting the result to an artificial
+# NAND-only basis. Repeating the round tends to converge and can make the
+# resulting equivalence problem easier after solver preprocessing.
+ABC_LOGIC_REWRITE_SCRIPT = (
+    "+strash;"
+    "balance;"
+    "rewrite;"
+    "rewrite,-z;"
+    "balance;"
+    "refactor;"
+    "refactor,-z;"
+    "balance;"
+    "rewrite,-z;"
+    "balance;"
+    "dc2;"
+    "dch;"
+    "map"
 )
 
 
@@ -323,39 +359,11 @@ def _sanitize_log(path: Path, cwd: Path) -> None:
         path.write_text(_portable_log_text(path.read_text(), cwd))
 
 
-def _git_metadata(root: Path) -> dict[str, Any]:
-    # ``git -C <root>`` searches parent directories.  That is undesirable for
-    # downloaded archives placed inside this project's data/ directory: they
-    # would otherwise be attributed to the enclosing NetX checkout.  Only
-    # record provenance when source-root itself is a Git worktree root.
-    if not (root / ".git").exists():
-        return {"is_git": False, "origin": None, "head": None, "dirty": None}
-
-    def query(*args: str) -> str | None:
-        proc = subprocess.run(
-            ["git", "-C", str(root), *args],
-            text=True,
-            stdout=subprocess.PIPE,
-            stderr=subprocess.DEVNULL,
-            check=False,
-        )
-        return proc.stdout.strip() if proc.returncode == 0 else None
-
-    status = query("status", "--porcelain")
-    return {
-        "is_git": True,
-        "origin": query("remote", "get-url", "origin"),
-        "head": query("rev-parse", "HEAD"),
-        "dirty": bool(status) if status is not None else None,
-    }
-
-
 def _copy_sources(
     recipe: dict[str, Any], source_root: Path, destination: Path
-) -> dict[str, str]:
+) -> None:
     if not source_root.is_dir():
         raise DatasetError(f"source root is not a directory: {source_root}")
-    hashes: dict[str, str] = {}
     for value in recipe["source"]["files"]:
         relative = _safe_relative(value, "source.files")
         source = source_root / relative
@@ -364,15 +372,29 @@ def _copy_sources(
         target = destination / relative
         target.parent.mkdir(parents=True, exist_ok=True)
         shutil.copyfile(source, target)
-        hashes[relative.as_posix()] = sha256(target)
-    return hashes
+
+
+def _ensure_shared_artifacts(output_root: Path) -> Path:
+    library = output_root / "lib"
+    library.mkdir(parents=True, exist_ok=True)
+    for target_name, source_name in SHARED_ARTIFACTS.items():
+        source = PACKAGE_DIR / "lib" / source_name
+        target = library / target_name
+        if target.exists():
+            if not target.is_file() or sha256(target) != sha256(source):
+                raise DatasetError(
+                    f"shared artifact differs from the bundled version: {target}"
+                )
+            continue
+        shutil.copyfile(source, target)
+    return library
 
 
 def _read_command(recipe: dict[str, Any], source_prefix: Path) -> str:
     source = recipe["source"]
     arguments = ["read_verilog", "-sv"]
     for include_dir in source.get("include_dirs", []):
-        arguments.append("-I" + ys_quote(source_prefix / include_dir))
+        arguments.append("-I" + str(source_prefix / include_dir))
     for define in source.get("defines", []):
         if any(char.isspace() for char in define):
             raise DatasetError(f"source define must not contain whitespace: {define!r}")
@@ -557,6 +579,7 @@ def _build_models(
     spec_prefix: Path,
     impl_prefix: Path,
     same_source: bool,
+    shared_root: Path,
 ) -> tuple[dict[str, Any], dict[str, Any]]:
     top = recipe["source"]["top"]
     common_tail = [f"hierarchy -check -top {top}", "proc", "opt_clean"]
@@ -597,6 +620,7 @@ def _build_models(
 
     impl_before_path = sample / "reports" / "impl_before_mapping.json"
     impl_after_path = sample / "reports" / "impl_structure.json"
+    primitive_lib = Path(os.path.relpath(shared_root / "primitive.lib", sample))
     impl_lines = [
         _read_command(recipe, impl_prefix),
         *common_tail,
@@ -604,10 +628,14 @@ def _build_models(
         "select -clear",
         "select -none",
         *[f"select -add {name}" for name in sorted(arithmetic)],
+        *PRE_MAPPING_OPTIMIZATION_PASSES,
         "techmap",
-        "opt",
-        "dfflibmap -liberty impl/primitive.lib",
-        "abc -liberty impl/primitive.lib",
+        "opt -full",
+        f"dfflibmap -liberty {ys_quote(primitive_lib)}",
+        (
+            f"abc -liberty {ys_quote(primitive_lib)} "
+            f"-script {ys_quote(ABC_LOGIC_REWRITE_SCRIPT)}"
+        ),
         "opt_clean",
         "select *",
         "check",
@@ -626,7 +654,7 @@ def _build_models(
             f"select -add impl__{name}"
             for name in sorted(arithmetic)
         ],
-        "write_verilog -noattr -noexpr -selected impl/arithmetic_gates.v",
+        "write_verilog -noattr -noexpr -selected impl/netlist.v",
     ]
     _yosys(sample, "write_impl_model", impl_lines)
     impl_before = _load_json(impl_before_path)
@@ -659,7 +687,7 @@ def _declaration(kind: str, name: str, width: int) -> str:
     return f"  {kind} wire {dimension}{name};"
 
 
-def _generate_miter(
+def _generate_dut(
     sample: Path, recipe: dict[str, Any], design: dict[str, Any]
 ) -> dict[str, Any]:
     top = recipe["source"]["top"]
@@ -695,7 +723,7 @@ def _generate_miter(
         name for name, port in ports.items() if port["direction"] == "output"
     ]
     header = ", ".join(input_names)
-    lines = [f"module top({header});"]
+    lines = [f"module dut({header});"]
     for name in input_names:
         lines.append(_declaration("input", name, _port_width(ports[name])))
     for name in output_names:
@@ -743,7 +771,7 @@ def _generate_miter(
             ]
         )
     lines.append("endmodule")
-    path = sample / "formal" / "miter.sv"
+    path = sample / "formal" / "dut.sv"
     path.write_text("\n".join(lines) + "\n")
     return {
         name: {
@@ -813,9 +841,12 @@ def btor_metrics(path: Path) -> dict[str, Any]:
 
 
 def _generate_btor(
-    sample: Path, recipe: dict[str, Any]
+    sample: Path, recipe: dict[str, Any], shared_root: Path
 ) -> dict[str, Any]:
-    raw = sample / "formal" / "miter.raw.btor2"
+    raw = sample / "formal" / "dut.raw.btor2"
+    primitive_cells = Path(
+        os.path.relpath(shared_root / "primitive_cell.v", sample)
+    )
     undefined_cleanup = (
         ["setundef -zero", "opt_clean"]
         if recipe["formal"].get("undefined_policy", "preserve") == "zero"
@@ -826,8 +857,8 @@ def _generate_btor(
         "write_btor",
         [
             "read_verilog +/simcells.v",
-            "read_verilog -formal -sv impl/primitive_cells.v spec/model.v impl/model.v impl/arithmetic_gates.v formal/miter.sv",
-            "hierarchy -check -top top",
+            f"read_verilog -formal -sv {ys_quote(primitive_cells)} spec/model.v impl/model.v impl/netlist.v formal/dut.sv",
+            "hierarchy -check -top dut",
             "proc",
             "async2sync",
             "flatten",
@@ -837,14 +868,63 @@ def _generate_btor(
             "dffunmap",
             "opt_clean",
             "check",
-            "write_btor -s formal/miter.raw.btor2",
+            "write_btor -s formal/dut.raw.btor2",
         ],
     )
     canonical = _canonicalize_btor(raw)
-    target = sample / "formal" / "miter.btor2"
+    target = sample / "formal" / "dut.btor2"
     target.write_text(canonical)
     raw.unlink()
     return btor_metrics(target)
+
+
+def _generate_aig(
+    sample: Path, recipe: dict[str, Any], shared_root: Path
+) -> dict[str, Any]:
+    target = sample / "formal" / "dut.aig"
+    primitive_cells = Path(
+        os.path.relpath(shared_root / "primitive_cell.v", sample)
+    )
+    undefined_cleanup = [
+        (
+            "setundef -zero"
+            if recipe["formal"].get("undefined_policy", "preserve") == "zero"
+            else "setundef -anyseq"
+        ),
+        "opt_clean",
+    ]
+    _yosys(
+        sample,
+        "write_aig",
+        [
+            "read_verilog +/simcells.v",
+            f"read_verilog -formal -sv {ys_quote(primitive_cells)} spec/model.v impl/model.v impl/netlist.v formal/dut.sv",
+            "hierarchy -check -top dut",
+            "proc",
+            "async2sync",
+            "flatten",
+            "opt",
+            "memory_map",
+            *undefined_cleanup,
+            "chformal -lower",
+            "techmap",
+            "opt -noff",
+            "dffunmap",
+            "techmap",
+            "opt -noff",
+            *undefined_cleanup,
+            "aigmap",
+            "opt_clean",
+            "check",
+            "write_aiger -symbols formal/dut.aig",
+        ],
+    )
+    if not target.is_file() or target.stat().st_size == 0:
+        raise DatasetError("Yosys did not produce formal/dut.aig")
+    return {
+        "file_bytes": target.stat().st_size,
+        "sha256": sha256(target),
+    }
 
 
 def _sby_text(
@@ -854,6 +934,7 @@ def _sby_text(
     *,
     engines: list[str] | None = None,
     autotune: bool = True,
+    primitive_cells_source: str = "../../../lib/primitive_cell.v",
     undefined_policy: str = "preserve",
     lower_formal: bool = False,
 ) -> str:
@@ -881,8 +962,8 @@ def _sby_text(
     script = [
         "[script]",
         "read_verilog +/simcells.v",
-        "read_verilog -formal -sv primitive_cells.v spec_model.v impl_model.v arithmetic_gates.v miter.sv",
-        "prep -top top",
+        "read_verilog -formal -sv primitive_cells.v spec_model.v impl_model.v netlist.v dut.sv",
+        "prep -top dut",
     ]
     if lower_formal:
         script.append("chformal -lower")
@@ -895,9 +976,9 @@ def _sby_text(
             "[files]",
             "spec_model.v ../spec/model.v",
             "impl_model.v ../impl/model.v",
-            "arithmetic_gates.v ../impl/arithmetic_gates.v",
-            "primitive_cells.v ../impl/primitive_cells.v",
-            "miter.sv miter.sv",
+            "netlist.v ../impl/netlist.v",
+            f"primitive_cells.v {primitive_cells_source}",
+            "dut.sv dut.sv",
             "",
         ]
     )
@@ -905,13 +986,19 @@ def _sby_text(
 
 
 def _write_sby_files(
-    sample: Path, recipe: dict[str, Any], btor_solvers: list[str]
+    sample: Path,
+    recipe: dict[str, Any],
+    btor_solvers: list[str],
+    shared_root: Path,
 ) -> None:
     formal = recipe["formal"]
     undefined_policy = formal.get("undefined_policy", "preserve")
     proof_mode = "prove" if formal.get("clock") is not None else "bmc"
     proof_depth = None if proof_mode == "prove" else 1
     lower_formal = formal.get("clock") is None
+    primitive_cells_source = os.path.relpath(
+        shared_root / "primitive_cell.v", sample / "formal"
+    )
     (sample / "formal" / "equivalence.sby").write_text(
         _sby_text(
             proof_mode,
@@ -919,6 +1006,7 @@ def _write_sby_files(
             proof_depth,
             undefined_policy=undefined_policy,
             lower_formal=lower_formal,
+            primitive_cells_source=primitive_cells_source,
         )
     )
     candidates = btor_solvers or list(BTOR_SOLVERS)
@@ -931,6 +1019,7 @@ def _write_sby_files(
             autotune=False,
             undefined_policy=undefined_policy,
             lower_formal=lower_formal,
+            primitive_cells_source=primitive_cells_source,
         )
     )
 
@@ -1060,41 +1149,6 @@ def _run_formal(sample: Path, recipe: dict[str, Any]) -> dict[str, Any]:
     }
 
 
-def _host_metadata() -> dict[str, Any]:
-    memory_kb = None
-    try:
-        for line in Path("/proc/meminfo").read_text().splitlines():
-            if line.startswith("MemTotal:"):
-                memory_kb = int(line.split()[1])
-                break
-    except (OSError, ValueError):
-        pass
-    return {
-        "platform": platform.platform(),
-        "machine": platform.machine(),
-        "processor": platform.processor(),
-        "cpu_count": os.cpu_count(),
-        "memory_kb": memory_kb,
-        "python": platform.python_version(),
-    }
-
-
-def _recorded_toolchain(flight: dict[str, Any]) -> dict[str, Any]:
-    recorded = json.loads(json.dumps(flight))
-    for tool in recorded["tools"].values():
-        tool.pop("path", None)
-    return recorded
-
-
-def _artifact_hashes(sample: Path) -> dict[str, str]:
-    paths = list(REQUIRED_ARTIFACTS)
-    return {
-        relative: sha256(sample / relative)
-        for relative in paths
-        if (sample / relative).is_file()
-    }
-
-
 def _expected_matches(expected: str, status: str) -> bool:
     if expected == "unknown":
         return status in RESULT_STATES
@@ -1115,7 +1169,11 @@ def build(
     source_root = source_root.resolve()
     impl_root = impl_root.resolve() if impl_root else source_root
     recipe = load_recipe(recipe_path)
-    sample = output_root.resolve() / recipe["id"]
+    output_root = output_root.resolve()
+    circuit_class = "SEC" if recipe["formal"].get("clock") is not None else "LEC"
+    for category in ("LEC", "SEC"):
+        (output_root / category).mkdir(parents=True, exist_ok=True)
+    sample = output_root / circuit_class / recipe["id"]
     if sample.exists():
         raise DatasetError(f"output already exists; refusing to overwrite: {sample}")
 
@@ -1130,6 +1188,8 @@ def build(
             + flight["requirements_hint"]
         )
 
+    shared_root = _ensure_shared_artifacts(output_root)
+
     for directory in (
         "source/spec",
         "spec",
@@ -1141,36 +1201,32 @@ def build(
     ):
         (sample / directory).mkdir(parents=True, exist_ok=True)
 
-    shutil.copyfile(
-        PACKAGE_DIR / "lib" / "primitive.lib",
-        sample / "impl" / "primitive.lib",
-    )
-    shutil.copyfile(
-        PACKAGE_DIR / "lib" / "primitive_cells.v",
-        sample / "impl" / "primitive_cells.v",
-    )
-
     same_source = source_root == impl_root
-    spec_hashes = _copy_sources(recipe, source_root, sample / "source" / "spec")
+    _copy_sources(recipe, source_root, sample / "source" / "spec")
     if same_source:
-        impl_hashes = spec_hashes
         impl_prefix = Path("source/spec")
     else:
         (sample / "source" / "impl").mkdir(parents=True, exist_ok=True)
-        impl_hashes = _copy_sources(recipe, impl_root, sample / "source" / "impl")
+        _copy_sources(recipe, impl_root, sample / "source" / "impl")
         impl_prefix = Path("source/impl")
 
-    build_started = time.time()
-    design, structure = _build_models(
+    design, _structure = _build_models(
         sample,
         recipe,
         Path("source/spec"),
         impl_prefix,
         same_source,
+        shared_root,
     )
-    ports = _generate_miter(sample, recipe, design)
-    metrics = _generate_btor(sample, recipe)
-    _write_sby_files(sample, recipe, flight["available_btor_solvers"])
+    _generate_dut(sample, recipe, design)
+    _generate_btor(sample, recipe, shared_root)
+    _generate_aig(sample, recipe, shared_root)
+    _write_sby_files(
+        sample,
+        recipe,
+        flight["available_btor_solvers"],
+        shared_root,
+    )
 
     if prepare_only:
         formal_report = {
@@ -1183,52 +1239,17 @@ def build(
         }
     else:
         formal_report = _run_formal(sample, recipe)
-    write_json(sample / "reports" / "formal.json", formal_report)
+    metadata = {
+        "source": recipe["project"]["upstream_url"],
+        "module": recipe["source"]["top"],
+        "ip": recipe["arithmetic"]["modules"],
+    }
+    write_json(sample / "meta.json", metadata)
 
-    complexity = {
-        "btor2": metrics,
-        "benchmark": formal_report["btor_benchmark"],
-        "host": _host_metadata(),
-        "toolchain": _recorded_toolchain(flight),
-    }
-    write_json(sample / "reports" / "complexity.json", complexity)
-    build_report = {
-        "schema_version": SCHEMA_VERSION,
-        "sample_id": recipe["id"],
-        "duration_seconds": round(time.time() - build_started, 6),
-        "prepare_only": prepare_only,
-        "structure": structure,
-        "ports": ports,
-        "same_source": same_source,
-    }
-    write_json(sample / "reports" / "build.json", build_report)
-
-    manifest = {
-        "schema_version": SCHEMA_VERSION,
-        "id": recipe["id"],
-        "project": recipe["project"],
-        "recipe": recipe,
-        "source": {
-            "spec": {
-                "git": _git_metadata(source_root),
-                "files": spec_hashes,
-            },
-            "impl": {
-                "git": _git_metadata(impl_root),
-                "files": impl_hashes,
-                "same_as_spec": same_source,
-            },
-        },
-        "result": {
-            "expected": recipe["formal"]["expected"],
-            "proof": formal_report["proof"]["status"],
-            "btor_benchmark": formal_report["btor_benchmark"]["status"],
-        },
-        "artifacts": {},
-    }
-    write_json(sample / "manifest.json", manifest)
-    manifest["artifacts"] = _artifact_hashes(sample)
-    write_json(sample / "manifest.json", manifest)
+    for transient in ("source", "reports", "logs", "traces"):
+        shutil.rmtree(sample / transient)
+    for sby_file in (sample / "formal").glob("*.sby"):
+        sby_file.unlink()
 
     proof_status = formal_report["proof"]["status"]
     if not prepare_only and not _expected_matches(
@@ -1243,42 +1264,49 @@ def build(
 
 def validate_sample(sample: Path) -> dict[str, Any]:
     sample = sample.resolve()
-    manifest_path = sample / "manifest.json"
-    if not manifest_path.is_file():
-        raise DatasetError(f"missing manifest: {manifest_path}")
-    manifest = _load_json(manifest_path)
-    if manifest.get("schema_version") != SCHEMA_VERSION:
-        raise DatasetError("unsupported sample schema_version")
+    metadata_path = sample / "meta.json"
+    if not metadata_path.is_file():
+        raise DatasetError(f"missing metadata: {metadata_path}")
+    metadata = _load_json(metadata_path)
+    if set(metadata) != {"source", "module", "ip"}:
+        raise DatasetError("meta.json must contain only source, module, and ip")
+    if not isinstance(metadata["source"], str) or not metadata["source"]:
+        raise DatasetError("meta.source must be a non-empty URL")
+    if not isinstance(metadata["module"], str) or not metadata["module"]:
+        raise DatasetError("meta.module must be a non-empty module name")
+    if not isinstance(metadata["ip"], list) or not metadata["ip"]:
+        raise DatasetError("meta.ip must be a non-empty array")
+    if sample.parent.name not in {"LEC", "SEC"}:
+        raise DatasetError("sample must be located under LEC or SEC")
     for relative in REQUIRED_ARTIFACTS:
         if not (sample / relative).is_file():
             raise DatasetError(f"missing required artifact: {relative}")
-    for relative, expected_hash in manifest.get("artifacts", {}).items():
-        path = sample / _safe_relative(relative, "manifest.artifacts")
+    for name, bundled_name in SHARED_ARTIFACTS.items():
+        path = sample.parent.parent / "lib" / name
         if not path.is_file():
-            raise DatasetError(f"hashed artifact is missing: {relative}")
-        actual = sha256(path)
-        if actual != expected_hash:
-            raise DatasetError(f"artifact hash mismatch: {relative}")
-    metrics = btor_metrics(sample / "formal" / "miter.btor2")
-    formal_report = _load_json(sample / "reports" / "formal.json")
-    for section in ("proof", "btor_benchmark"):
-        status = formal_report.get(section, {}).get("status")
-        if status not in RESULT_STATES:
-            raise DatasetError(f"invalid {section} status: {status!r}")
+            raise DatasetError(f"missing shared artifact: lib/{name}")
+        if sha256(path) != sha256(PACKAGE_DIR / "lib" / bundled_name):
+            raise DatasetError(f"shared artifact hash mismatch: lib/{name}")
+    metrics = btor_metrics(sample / "formal" / "dut.btor2")
+    aig_header = (sample / "formal" / "dut.aig").read_bytes()[:4]
+    if not aig_header.startswith((b"aig", b"aag")):
+        raise DatasetError("formal/dut.aig is not an AIGER file")
     for generated in (
         sample / "spec" / "model.v",
         sample / "impl" / "model.v",
-        sample / "impl" / "arithmetic_gates.v",
-        sample / "formal" / "miter.sv",
-        sample / "formal" / "miter.btor2",
+        sample / "impl" / "netlist.v",
+        sample / "formal" / "dut.sv",
+        sample / "formal" / "dut.btor2",
     ):
         text = generated.read_text()
         if "/tmp/" in text or str(sample) in text:
             raise DatasetError(f"generated artifact contains an absolute path: {generated}")
     return {
-        "id": manifest.get("id"),
+        "id": sample.name,
+        "class": sample.parent.name,
         "valid": True,
-        "proof": formal_report["proof"]["status"],
-        "btor_benchmark": formal_report["btor_benchmark"]["status"],
+        "source": metadata["source"],
+        "module": metadata["module"],
+        "ip": metadata["ip"],
         "btor2": metrics,
     }

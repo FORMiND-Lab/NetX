@@ -1,12 +1,11 @@
 import json
 import os
-import subprocess
 from pathlib import Path
 
 import pytest
 
 from benchmarks.dataset import DatasetError, build, preflight, validate_sample
-from benchmarks.dataset.builder import _git_metadata, _parse_autotune
+from benchmarks.dataset.builder import _parse_autotune
 
 
 SEQUENTIAL_FIXTURE = """
@@ -83,51 +82,59 @@ def test_prepare_only_builds_partial_sequential_sample(tmp_path: Path) -> None:
 
     spec = (sample / "spec/model.v").read_text()
     control = (sample / "impl/model.v").read_text()
-    gates = (sample / "impl/arithmetic_gates.v").read_text()
-    miter = (sample / "formal/miter.sv").read_text()
-    btor = (sample / "formal/miter.btor2").read_text()
-    build_report = json.loads((sample / "reports/build.json").read_text())
+    gates = (sample / "impl/netlist.v").read_text()
+    dut = (sample / "formal/dut.sv").read_text()
+    btor = (sample / "formal/dut.btor2").read_text()
+    aig = (sample / "formal/dut.aig").read_bytes()
+    metadata = json.loads((sample / "meta.json").read_text())
+    dataset_root = sample.parents[1]
 
+    assert sample == tmp_path / "data/SEC/fixture"
+    assert (dataset_root / "LEC").is_dir()
+    assert (dataset_root / "SEC").is_dir()
     assert " * " in spec
     assert "\\$mul" not in gates
     assert any(gate in gates for gate in ("NAND2", "NOR2", "AND2", "XOR2"))
-    assert (sample / "impl/primitive.lib").is_file()
-    assert (sample / "impl/primitive_cells.v").is_file()
-    library = (sample / "impl/primitive.lib").read_text()
+    assert not (sample / "impl/primitive.lib").exists()
+    assert not (sample / "impl/primitive_cell.v").exists()
+    assert (dataset_root / "lib/primitive.lib").is_file()
+    assert (dataset_root / "lib/primitive_cell.v").is_file()
+    library = (dataset_root / "lib/primitive.lib").read_text()
     assert "cell(DFF_PP0)" in library
     assert "cell(ZERO)" not in library
     assert "cell(ONE)" not in library
-    assert "module ZERO" not in (sample / "impl/primitive_cells.v").read_text()
+    assert "module ZERO" not in (
+        dataset_root / "lib/primitive_cell.v"
+    ).read_text()
+    assert metadata == {
+        "source": "https://example.invalid/fixture",
+        "module": "dut",
+        "ip": ["arithmetic"],
+    }
     assert "module impl__dut" in control
     assert "always @(posedge clk)" in control
     assert "module impl__arithmetic" not in control
-    assert miter.startswith("module top(")
-    assert "assume(rst == 1'b1)" in miter
-    assert "if (f_past_valid) assert" in miter
+    assert dut.startswith("module dut(")
+    assert "assume(rst == 1'b1)" in dut
+    assert "if (f_past_valid) assert" in dut
     assert any(" state " in f" {line} " for line in btor.splitlines())
     assert any(" next " in f" {line} " for line in btor.splitlines())
     assert any(" bad " in f" {line} " for line in btor.splitlines())
-    assert build_report["structure"]["same_source_control_match"] is True
-    assert json.loads((sample / "reports/formal.json").read_text())["proof"]["status"] == "NOT_RUN"
-    btor_sby = (sample / "formal/btor_benchmark.sby").read_text()
-    assert "[autotune]" not in btor_sby
-    assert "chformal -lower" not in btor_sby
-    assert "chformal -lower" not in (
-        sample / "formal/equivalence.sby"
-    ).read_text()
-    engine_lines = [
-        line
-        for line in btor_sby.splitlines()
-        if line.startswith("btor ")
+    assert aig.startswith((b"aig", b"aag"))
+    assert sorted(path.name for path in (sample / "formal").iterdir()) == [
+        "dut.aig",
+        "dut.btor2",
+        "dut.sv",
     ]
-    assert engine_lines
-    assert all(line.split()[1] in {"btormc", "pono", "rIC3"} for line in engine_lines)
+    for transient in ("source", "reports", "logs", "traces"):
+        assert not (sample / transient).exists()
 
     validation = validate_sample(sample)
     assert validation["valid"] is True
-    assert validation["proof"] == "NOT_RUN"
+    assert validation["module"] == "dut"
+    assert validation["ip"] == ["arithmetic"]
     for path in sample.rglob("*"):
-        if path.is_file() and "source" not in path.relative_to(sample).parts:
+        if path.is_file() and path.suffix != ".aig":
             assert str(tmp_path) not in path.read_text()
 
 
@@ -151,13 +158,12 @@ endmodule
     recipe_path = tmp_path / "combinational.json"
     recipe_path.write_text(json.dumps(recipe))
     sample = build(recipe_path, source, tmp_path / "data", prepare_only=True)
-    miter = (sample / "formal/miter.sv").read_text()
-    assert "always @*" in miter
-    assert "f_past_valid" not in miter
-    equivalence_sby = (sample / "formal/equivalence.sby").read_text()
-    assert "mode bmc" in equivalence_sby
-    assert "depth 1" in equivalence_sby
-    assert "chformal -lower" in equivalence_sby
+    assert sample == tmp_path / "data/LEC/combinational"
+    dut = (sample / "formal/dut.sv").read_text()
+    assert "always @*" in dut
+    assert "f_past_valid" not in dut
+    metadata = json.loads((sample / "meta.json").read_text())
+    assert set(metadata) == {"source", "module", "ip"}
 
 
 def test_stateful_arithmetic_requires_explicit_contract(tmp_path: Path) -> None:
@@ -182,7 +188,7 @@ endmodule
     allowed = tmp_path / "stateful_arithmetic_allowed.json"
     allowed.write_text(json.dumps(recipe_data))
     sample = build(allowed, source, tmp_path / "data", prepare_only=True)
-    gates = (sample / "impl/arithmetic_gates.v").read_text()
+    gates = (sample / "impl/netlist.v").read_text()
     assert "\\$mul" not in gates
     assert "DFF_P " in gates
     assert "$_SDFF_" not in gates
@@ -216,21 +222,18 @@ endmodule
     recipe.write_text(json.dumps(recipe_data))
 
     sample = build(recipe, source, tmp_path / "data", prepare_only=True)
-    gates = (sample / "impl/arithmetic_gates.v").read_text()
-    structure = json.loads((sample / "reports/build.json").read_text())[
-        "structure"
-    ]
+    gates = (sample / "impl/netlist.v").read_text()
+    metadata = json.loads((sample / "meta.json").read_text())
 
     assert gates.count("module ") == 2
     assert "\\$mul" not in gates
     assert "\\$add" not in gates
-    assert structure["requested_arithmetic_modules"] == ["arithmetic"]
-    assert len(structure["arithmetic_modules"]) == 2
+    assert metadata["ip"] == ["arithmetic"]
 
 
-def test_rejects_missing_source_and_bad_manifest(tmp_path: Path) -> None:
+def test_rejects_missing_source_entry(tmp_path: Path) -> None:
     source = make_source(tmp_path)
-    recipe_path = make_recipe(tmp_path, "bad_manifest")
+    recipe_path = make_recipe(tmp_path, "bad_source_entry")
     recipe = json.loads(recipe_path.read_text())
     recipe["source"]["verilog_files"] = ["missing.v"]
     recipe_path.write_text(json.dumps(recipe))
@@ -251,7 +254,7 @@ def test_refuses_to_overwrite_existing_sample(tmp_path: Path) -> None:
     assert marker.read_text() == "keep"
 
 
-def test_modified_impl_root_is_recorded(tmp_path: Path) -> None:
+def test_modified_impl_root_builds_with_minimal_metadata(tmp_path: Path) -> None:
     spec_source = make_source(tmp_path, name="spec_source")
     impl_rtl = SEQUENTIAL_FIXTURE.replace(
         "select_product ? product : {8'h00, a}",
@@ -266,10 +269,12 @@ def test_modified_impl_root_is_recorded(tmp_path: Path) -> None:
         impl_root=impl_source,
         prepare_only=True,
     )
-    manifest = json.loads((sample / "manifest.json").read_text())
-    report = json.loads((sample / "reports/build.json").read_text())
-    assert manifest["source"]["impl"]["same_as_spec"] is False
-    assert report["same_source"] is False
+    metadata = json.loads((sample / "meta.json").read_text())
+    assert metadata == {
+        "source": "https://example.invalid/fixture",
+        "module": "dut",
+        "ip": ["arithmetic"],
+    }
 
 
 def test_full_build_requires_sby_and_btor_solver(tmp_path: Path) -> None:
@@ -300,23 +305,6 @@ def test_sby_lowercase_engine_status_records_selected_engine() -> None:
     assert engine == "btor pono"
 
 
-def test_nested_archive_is_not_attributed_to_parent_git_repo(
-    tmp_path: Path,
-) -> None:
-    subprocess.run(["git", "init", "-q", str(tmp_path)], check=True)
-    source_root = tmp_path / "data" / "downloaded-archive"
-    source_root.mkdir(parents=True)
-
-    metadata = _git_metadata(source_root)
-
-    assert metadata == {
-        "is_git": False,
-        "origin": None,
-        "head": None,
-        "dirty": None,
-    }
-
-
 def test_or1200_integration_when_source_is_supplied(tmp_path: Path) -> None:
     root_value = os.environ.get("OR1200_ROOT")
     if not root_value:
@@ -326,5 +314,5 @@ def test_or1200_integration_when_source_is_supplied(tmp_path: Path) -> None:
     recipe = Path("benchmarks/dataset/recipes/or1200_mult_mac.json")
     sample = build(recipe, Path(root_value), tmp_path / "data")
     report = validate_sample(sample)
-    assert report["proof"] == "PASS"
+    assert report["valid"] is True
     assert report["btor2"]["bad_count"] >= 1
