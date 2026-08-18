@@ -345,7 +345,29 @@ Recipe 不包含 `license` 字段。许可证或 NOTICE 文件仍可按需加入
 
 不要用 `setundef` 代替真实寄存器 reset。若状态没有 reset，需要明确设计的初始状态语义，或者增加合理的 formal assumption。
 
-### 4.9 X/Z 与 `undefined_policy`
+### 4.9 弹性流水线延迟对齐
+
+当 impl 比 spec 多一个 ready/valid 流水级时，可以在 spec 输出端加入一个
+1-entry 弹性对齐器：
+
+```json
+"elastic_output_alignment": {
+  "ready_input": "out_ready",
+  "ready_output": "in_ready",
+  "valid_output": "out_valid",
+  "data_outputs": ["out_data"]
+}
+```
+
+构建器只在 formal miter 内给 spec 增加这个状态，不修改参考 RTL。spec 的
+`ready_input` 由对齐器反压，impl 仍连接外部 ready；比较点变为 spec 对齐后的
+ready/valid/data 与 impl 原始输出。这样两边可以在任意 backpressure 下逐拍比较，
+而不是假设 ready 恒为 1 或只比较无停顿轨迹。
+
+启用该选项时必须提供 clock/reset，且 `compare_outputs` 必须恰好包含配置中的
+ready、valid 和全部 data 输出。
+
+### 4.10 X/Z 与 `undefined_policy`
 
 默认策略：
 
@@ -369,7 +391,7 @@ Recipe 不包含 `license` 字段。许可证或 NOTICE 文件仍可按需加入
 - 源码显式 `DONT_CARE`：可以考虑 `undefined_policy: zero`。
 - 未连接输出或缺失模块：应修复 RTL/recipe，不应直接清零掩盖问题。
 
-### 4.10 `expected`
+### 4.11 `expected`
 
 可选值：
 
@@ -570,7 +592,40 @@ Liberty 中同时定义：
 <output-root>/lib/primitive_cell.v
 ```
 
-算术模块先执行保持模块边界的逻辑优化，再做技术映射：
+算术模块先执行保持模块边界的逻辑优化，再做技术映射。乘法器结构可以通过
+recipe 的 `arithmetic.multiplier_architecture` 或 CLI 覆盖项选择：
+
+```json
+"arithmetic": {
+  "modules": ["my_multiplier"],
+  "sequential": false,
+  "multiplier_architecture": "wallace"
+}
+```
+
+支持的值：
+
+- `array`：保留 `$mul`，交给 Yosys `alumacc`/默认 techmap 展开；
+- `booth`：Yosys radix-4 Booth，也是兼容旧 recipe 的默认值；
+- `booth-lowpower`：Yosys `booth -lowpower`；
+- `wallace`：NetX 生成部分积并逐层执行 3:2 Wallace 压缩；
+- `dadda`：NetX 按 Dadda 列高序列执行 3:2/2:2 压缩。
+
+命令行可以覆盖 recipe：
+
+```bash
+python3 -m benchmarks.dataset build RECIPE.json \
+  --source-root SOURCE \
+  --output-root OUTPUT \
+  --multiplier-architecture dadda \
+  --prepare-only
+```
+
+选择结果和生成器统计写入 `impl/multiplier.json`。Yosys 当前没有名为 Wallace
+或 Dadda 的内置 pass；`maccmap` 会产生 carry-save 加法树，但不提供这两种压缩
+调度的选择，因此这两个选项使用 `benchmarks.dataset.multiplier` 中的专用生成器。
+
+默认 Booth 流程如下：
 
 ```yosys
 opt_expr -fine
@@ -593,7 +648,11 @@ abc -liberty ../../lib/primitive.lib -script \
    refactor,-z;balance;rewrite,-z;balance;dc2;dch;map"
 ```
 
-其中 `fsm -expand` 重构 IP 内部状态机，`booth` 将乘法器改写为 radix-4 Booth 结构。ABC 使用一轮 resyn2 风格的 `balance/rewrite/refactor/dc2/dch` 组合，在完整 primitive 组合门库中重新选取结构。这些变换只作用于 `arithmetic.modules` 选中的模块，外围控制逻辑和时钟周期边界保持不变；流程不使用 retiming。
+其中 `fsm -expand` 重构 IP 内部状态机；当选择 `booth` 时，`booth` 将乘法器
+改写为 radix-4 Booth 结构。ABC 使用一轮 resyn2 风格的
+`balance/rewrite/refactor/dc2/dch` 组合，在完整 primitive 组合门库中重新选取结构。
+这些变换只作用于 `arithmetic.modules` 选中的模块，外围控制逻辑和时钟周期边界
+保持不变；流程不使用 retiming。
 
 这里有意只执行一轮。重复执行相同 rewrite 流程通常会收敛；是否更难取决于 miter 经 AIG/CNF 归一化后的剩余结构，不能由命令轮数或门数直接保证。最终仍应使用 rIC3 实测筛选困难样本。
 
@@ -657,3 +716,56 @@ python3 -m benchmarks.dataset build \
 - `NumPipeRegs=0`，纯组合、0 state bit。
 - 源码含有意 `DONT_CARE`，使用 `undefined_policy: zero`。
 - 组合 proof 使用一帧穷尽检查。
+
+### 9.3 NVDLA 乘法流水线的等延迟 retiming
+
+Booth、Wallace 和 Dadda recipe：
+
+```text
+benchmarks/dataset/recipes/nvdla_cdp_mul_int_pipe_retimed_sec.json
+benchmarks/dataset/recipes/nvdla_cdp_mul_int_pipe_wallace_retimed_sec.json
+benchmarks/dataset/recipes/nvdla_cdp_mul_int_pipe_dadda_retimed_sec.json
+```
+
+实现变体：
+
+```text
+benchmarks/dataset/impl_variants/nvdla_cdp_mul_int_pipe_retimed
+```
+
+构建：
+
+```bash
+python3 -m benchmarks.dataset build \
+  benchmarks/dataset/recipes/nvdla_cdp_mul_int_pipe_wallace_retimed_sec.json \
+  --source-root \
+    data/A-dataset/datasets/sec/nvdla/nvdla_cdp_mul_int_pipe_sec/source/spec \
+  --impl-root \
+    benchmarks/dataset/impl_variants/nvdla_cdp_mul_int_pipe_retimed \
+  --output-root data/dataset_new
+```
+
+参考算术模块在乘法器输出端保存低 8 bit 结果；实现变体将寄存器移动到乘法器
+两个输入端，并可同时将乘法器替换为 Booth、Wallace 或 Dadda。`mul_rdy`、
+`mul_unit_vld` 和 `mul_unit_lsb` 的逐拍行为及外部延迟保持不变，外围
+ready/valid 控制 RTL 逐字相同。因为最终只观察乘积低 8 bit，`wreduce` 会将
+门级实现中的输入状态缩减为两个 8-bit 寄存器。
+
+### 9.4 NVDLA Wallace/Dadda 两周期弹性乘法器
+
+Recipe：
+
+```text
+benchmarks/dataset/recipes/nvdla_cdp_mul_int_pipe_wallace_2stage_sec.json
+benchmarks/dataset/recipes/nvdla_cdp_mul_int_pipe_dadda_2stage_sec.json
+```
+
+实现变体：
+
+```text
+benchmarks/dataset/impl_variants/nvdla_cdp_mul_int_pipe_2stage
+```
+
+第一级保存乘法操作数，第二级保存 Wallace/Dadda 结果。两个流水级都支持
+ready/valid backpressure。formal miter 在原单级 spec 后增加一个弹性输出级，
+然后逐拍比较 ready、valid 和 data，因此证明覆盖任意 stall 序列。

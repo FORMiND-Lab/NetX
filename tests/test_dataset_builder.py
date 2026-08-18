@@ -1,11 +1,12 @@
 import json
 import os
+import subprocess
 from pathlib import Path
 
 import pytest
 
 from benchmarks.dataset import DatasetError, build, preflight, validate_sample
-from benchmarks.dataset.builder import _parse_autotune
+from benchmarks.dataset.builder import _generate_dut, _parse_autotune
 
 
 SEQUENTIAL_FIXTURE = """
@@ -27,7 +28,9 @@ endmodule
 """
 
 
-def make_source(tmp_path: Path, rtl: str = SEQUENTIAL_FIXTURE, name: str = "source") -> Path:
+def make_source(
+    tmp_path: Path, rtl: str = SEQUENTIAL_FIXTURE, name: str = "source"
+) -> Path:
     root = tmp_path / name
     root.mkdir()
     (root / "design.v").write_text(rtl)
@@ -103,9 +106,7 @@ def test_prepare_only_builds_partial_sequential_sample(tmp_path: Path) -> None:
     assert "cell(DFF_PP0)" in library
     assert "cell(ZERO)" not in library
     assert "cell(ONE)" not in library
-    assert "module ZERO" not in (
-        dataset_root / "lib/primitive_cell.v"
-    ).read_text()
+    assert "module ZERO" not in (dataset_root / "lib/primitive_cell.v").read_text()
     assert metadata == {
         "source": "https://example.invalid/fixture",
         "module": "dut",
@@ -164,6 +165,68 @@ endmodule
     assert "f_past_valid" not in dut
     metadata = json.loads((sample / "meta.json").read_text())
     assert set(metadata) == {"source", "module", "ip"}
+
+
+@pytest.mark.parametrize("architecture", ["wallace", "dadda"])
+def test_structural_multiplier_architectures(tmp_path: Path, architecture: str) -> None:
+    rtl = """
+module arithmetic(input signed [4:0] a, input [3:0] b,
+                  output signed [9:0] product);
+  assign product = a * b;
+endmodule
+module dut(input signed [4:0] a, input [3:0] b,
+           output signed [9:0] product);
+  arithmetic u_arithmetic(a, b, product);
+endmodule
+"""
+    source = make_source(tmp_path, rtl)
+    sample_id = f"structural_{architecture}"
+    recipe_data = json.loads(make_recipe(tmp_path, sample_id).read_text())
+    recipe_data["formal"].update(
+        {
+            "clock": None,
+            "reset": None,
+            "compare_outputs": ["product"],
+        }
+    )
+    recipe_data["arithmetic"]["multiplier_architecture"] = architecture
+    recipe = tmp_path / f"{sample_id}.json"
+    recipe.write_text(json.dumps(recipe_data))
+
+    sample = build(recipe, source, tmp_path / "data", prepare_only=True)
+    gates = (sample / "impl/netlist.v").read_text()
+    multiplier = json.loads((sample / "impl/multiplier.json").read_text())
+
+    assert "\\$mul" not in gates
+    assert multiplier["architecture"] == architecture
+    assert multiplier["generator"] == "netx-structural-v1"
+    assert multiplier["configurations"]
+    assert multiplier["configurations"][0]["partial_products"] == 20
+    if architecture == "wallace":
+        assert multiplier["configurations"][0]["half_adders"] == 0
+    else:
+        assert multiplier["configurations"][0]["half_adders"] > 0
+
+    primitive = sample.parents[1] / "lib" / "primitive_cell.v"
+    proof = subprocess.run(
+        [
+            "yosys",
+            "-Q",
+            "-p",
+            (
+                f"read_verilog -formal -sv {primitive} "
+                "spec/model.v impl/model.v impl/netlist.v formal/dut.sv; "
+                "prep -top dut; flatten; chformal -lower; opt_clean; "
+                "sat -verify -prove-asserts"
+            ),
+        ],
+        cwd=sample,
+        text=True,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.STDOUT,
+        check=False,
+    )
+    assert proof.returncode == 0, proof.stdout
 
 
 def test_stateful_arithmetic_requires_explicit_contract(tmp_path: Path) -> None:
@@ -277,6 +340,58 @@ def test_modified_impl_root_builds_with_minimal_metadata(tmp_path: Path) -> None
     }
 
 
+def test_elastic_output_alignment_delays_spec_only(tmp_path: Path) -> None:
+    sample = tmp_path / "sample"
+    (sample / "formal").mkdir(parents=True)
+    design = {
+        "modules": {
+            "pipe": {
+                "ports": {
+                    "clk": {"direction": "input", "bits": [1]},
+                    "rst_n": {"direction": "input", "bits": [2]},
+                    "out_ready": {"direction": "input", "bits": [3]},
+                    "in_valid": {"direction": "input", "bits": [4]},
+                    "in_data": {"direction": "input", "bits": list(range(5, 13))},
+                    "in_ready": {"direction": "output", "bits": [13]},
+                    "out_valid": {"direction": "output", "bits": [14]},
+                    "out_data": {
+                        "direction": "output",
+                        "bits": list(range(15, 23)),
+                    },
+                }
+            }
+        }
+    }
+    recipe = {
+        "source": {"top": "pipe"},
+        "formal": {
+            "clock": "clk",
+            "reset": "rst_n",
+            "reset_active": 0,
+            "compare_outputs": ["in_ready", "out_data", "out_valid"],
+            "elastic_output_alignment": {
+                "ready_input": "out_ready",
+                "ready_output": "in_ready",
+                "valid_output": "out_valid",
+                "data_outputs": ["out_data"],
+            },
+        },
+    }
+
+    _generate_dut(sample, recipe, design)
+    dut = (sample / "formal/dut.sv").read_text()
+
+    assert ".out_ready(spec_align_ready)" in dut
+    assert ".out_ready(out_ready)" in dut
+    assert "assign spec_align_ready = ~spec_align_valid | out_ready;" in dut
+    assert "spec_align_valid <= spec_out_valid;" in dut
+    assert "spec_align_out_data <= spec_out_data;" in dut
+    assert (
+        "assert({spec_in_ready, spec_align_out_data, spec_align_valid} == "
+        "{impl_in_ready, impl_out_data, impl_out_valid});"
+    ) in dut
+
+
 def test_full_build_requires_sby_and_btor_solver(tmp_path: Path) -> None:
     flight = preflight()
     if flight["ok"]:
@@ -298,8 +413,7 @@ def test_sby_internal_timeout_is_reported_as_timeout() -> None:
 
 def test_sby_lowercase_engine_status_records_selected_engine() -> None:
     status, engine = _parse_autotune(
-        "SBY summary: engine_1 (btor pono) returned pass\n"
-        "SBY DONE (PASS, rc=0)\n"
+        "SBY summary: engine_1 (btor pono) returned pass\nSBY DONE (PASS, rc=0)\n"
     )
     assert status == "PASS"
     assert engine == "btor pono"

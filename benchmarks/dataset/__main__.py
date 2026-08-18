@@ -7,7 +7,14 @@ import json
 import sys
 from pathlib import Path
 
-from .builder import DatasetError, VerificationMismatch, build, preflight, validate_sample
+from .builder import (
+    DatasetError,
+    VerificationMismatch,
+    build,
+    preflight,
+    validate_sample,
+)
+from .multiplier import MULTIPLIER_ARCHITECTURES
 
 
 def parser() -> argparse.ArgumentParser:
@@ -25,6 +32,14 @@ def parser() -> argparse.ArgumentParser:
     create.add_argument("--impl-root", type=Path)
     create.add_argument("--output-root", type=Path, default=Path("data"))
     create.add_argument("--prepare-only", action="store_true")
+    create.add_argument(
+        "--multiplier-architecture",
+        choices=sorted(MULTIPLIER_ARCHITECTURES),
+        help=(
+            "override arithmetic.multiplier_architecture "
+            "(default: booth for backward compatibility)"
+        ),
+    )
 
     validate = commands.add_parser("validate", help="validate a materialized sample")
     validate.add_argument("sample", type=Path)
@@ -53,6 +68,7 @@ def main(argv: list[str] | None = None) -> int:
                 args.output_root,
                 impl_root=args.impl_root,
                 prepare_only=args.prepare_only,
+                multiplier_architecture=args.multiplier_architecture,
             )
             print(output)
             return 0

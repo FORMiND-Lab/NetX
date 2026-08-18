@@ -1,0 +1,52 @@
+{
+  "schema_version": 1,
+  "id": "nvdla_cdp_mul_int_pipe_sec",
+  "project": {
+    "name": "NVDLA",
+    "upstream_url": "https://github.com/nvdla/hw"
+  },
+  "source": {
+    "top": "nvdla_cdp_mul_int_dataset",
+    "verilog_files": [
+      "nvdla_cdp_mul_int_pipe_split.v"
+    ],
+    "files": [
+      "nvdla_cdp_mul_int_pipe_split.v",
+      "NV_NVDLA_CDP_DP_MUL_unit.v",
+      "int_pipe_wrapper.v",
+      "fp17_mul_stub.v",
+      "LICENSE",
+      "ADAPTATION.md",
+      "generation.json",
+      "provenance.json",
+      "rebuild.py",
+      "rebuild.sh",
+      "frontend.log"
+    ],
+    "include_dirs": [],
+    "defines": []
+  },
+  "arithmetic": {
+    "modules": [
+      "nvdla_cdp_mul_int_pipe_arith"
+    ],
+    "sequential": true,
+    "include_submodules": false,
+    "mapping": "primitive-v1"
+  },
+  "formal": {
+    "clock": "nvdla_core_clk",
+    "reset": "nvdla_core_rstn",
+    "reset_active": 0,
+    "compare_outputs": [
+      "mul_rdy",
+      "mul_unit_lsb",
+      "mul_unit_vld"
+    ],
+    "undefined_policy": "preserve",
+    "expected": "equivalent",
+    "proof_timeout_seconds": 300,
+    "btor_depth": 20,
+    "btor_timeout_seconds": 300
+  }
+}

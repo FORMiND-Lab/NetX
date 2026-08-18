@@ -16,6 +16,13 @@ from collections import Counter
 from pathlib import Path
 from typing import Any, Iterable
 
+from .multiplier import (
+    CUSTOM_MULTIPLIER_ARCHITECTURES,
+    MULTIPLIER_ARCHITECTURES,
+    generate_techmap,
+    multiplier_configs,
+)
+
 
 SCHEMA_VERSION = 1
 PACKAGE_DIR = Path(__file__).resolve().parent
@@ -86,7 +93,7 @@ SHARED_ARTIFACTS = {
 # These passes operate only on the arithmetic modules selected below.  They
 # deliberately reshape the word-level RTL before technology mapping while
 # leaving the surrounding control modules untouched.
-PRE_MAPPING_OPTIMIZATION_PASSES = (
+PRE_MULTIPLIER_OPTIMIZATION_PASSES = (
     "opt_expr -fine",
     "opt_muxtree",
     "opt_reduce",
@@ -95,7 +102,9 @@ PRE_MAPPING_OPTIMIZATION_PASSES = (
     "opt -nosdff -nodffe",
     "fsm -expand",
     "memory_map",
-    "booth",
+)
+
+POST_MULTIPLIER_OPTIMIZATION_PASSES = (
     "alumacc",
     "opt -full",
     "opt_clean",
@@ -199,7 +208,9 @@ def load_recipe(path: Path) -> dict[str, Any]:
             raise DatasetError("source.include_dirs entries must be strings")
         _safe_relative(value, "source.include_dirs")
     defines = source.get("defines", [])
-    if not isinstance(defines, list) or not all(isinstance(item, str) for item in defines):
+    if not isinstance(defines, list) or not all(
+        isinstance(item, str) for item in defines
+    ):
         raise DatasetError("source.defines must be an array of strings")
     top = source.get("top")
     if not isinstance(top, str) or not VERILOG_ID_RE.fullmatch(top):
@@ -207,7 +218,9 @@ def load_recipe(path: Path) -> dict[str, Any]:
 
     arithmetic = _require_object(recipe.get("arithmetic"), "arithmetic")
     modules = _require_list(arithmetic.get("modules"), "arithmetic.modules")
-    if not all(isinstance(item, str) and VERILOG_ID_RE.fullmatch(item) for item in modules):
+    if not all(
+        isinstance(item, str) and VERILOG_ID_RE.fullmatch(item) for item in modules
+    ):
         raise DatasetError("arithmetic.modules must contain simple Verilog identifiers")
     if not isinstance(arithmetic.get("sequential", False), bool):
         raise DatasetError("arithmetic.sequential must be true or false")
@@ -215,13 +228,21 @@ def load_recipe(path: Path) -> dict[str, Any]:
         raise DatasetError("arithmetic.include_submodules must be true or false")
     if arithmetic.get("mapping", "primitive-v1") != "primitive-v1":
         raise DatasetError("arithmetic.mapping must be primitive-v1")
+    multiplier_architecture = arithmetic.get("multiplier_architecture", "booth")
+    if multiplier_architecture not in MULTIPLIER_ARCHITECTURES:
+        choices = ", ".join(sorted(MULTIPLIER_ARCHITECTURES))
+        raise DatasetError(
+            f"arithmetic.multiplier_architecture must be one of: {choices}"
+        )
 
     formal = _require_object(recipe.get("formal"), "formal")
     expected = formal.get("expected")
     if expected not in {"equivalent", "different", "unknown"}:
         raise DatasetError("formal.expected must be equivalent, different, or unknown")
     outputs = _require_list(formal.get("compare_outputs"), "formal.compare_outputs")
-    if not all(isinstance(item, str) and VERILOG_ID_RE.fullmatch(item) for item in outputs):
+    if not all(
+        isinstance(item, str) and VERILOG_ID_RE.fullmatch(item) for item in outputs
+    ):
         raise DatasetError("formal.compare_outputs contains an invalid port name")
     clock = formal.get("clock")
     reset = formal.get("reset")
@@ -237,7 +258,47 @@ def load_recipe(path: Path) -> dict[str, Any]:
         raise DatasetError("formal.reset_active must be 0 or 1")
     if formal.get("undefined_policy", "preserve") not in {"preserve", "zero"}:
         raise DatasetError("formal.undefined_policy must be preserve or zero")
-    for field, default in (("proof_timeout_seconds", 300), ("btor_depth", 20), ("btor_timeout_seconds", 300)):
+    alignment = formal.get("elastic_output_alignment")
+    if alignment is not None:
+        alignment = _require_object(
+            alignment, "formal.elastic_output_alignment"
+        )
+        if clock is None or reset is None:
+            raise DatasetError(
+                "formal.elastic_output_alignment requires clock and reset"
+            )
+        for field in ("ready_input", "ready_output", "valid_output"):
+            value = alignment.get(field)
+            if not isinstance(value, str) or not VERILOG_ID_RE.fullmatch(value):
+                raise DatasetError(
+                    f"formal.elastic_output_alignment.{field} must be a simple port name"
+                )
+        data_outputs = _require_list(
+            alignment.get("data_outputs"),
+            "formal.elastic_output_alignment.data_outputs",
+        )
+        if not all(
+            isinstance(item, str) and VERILOG_ID_RE.fullmatch(item)
+            for item in data_outputs
+        ):
+            raise DatasetError(
+                "formal.elastic_output_alignment.data_outputs contains an invalid port name"
+            )
+        aligned_outputs = {
+            alignment["ready_output"],
+            alignment["valid_output"],
+            *data_outputs,
+        }
+        if set(outputs) != aligned_outputs or len(outputs) != len(aligned_outputs):
+            raise DatasetError(
+                "formal.compare_outputs must contain exactly the elastic alignment "
+                "ready, valid, and data outputs"
+            )
+    for field, default in (
+        ("proof_timeout_seconds", 300),
+        ("btor_depth", 20),
+        ("btor_timeout_seconds", 300),
+    ):
         value = formal.get(field, default)
         if not isinstance(value, int) or value <= 0:
             raise DatasetError(f"formal.{field} must be a positive integer")
@@ -283,9 +344,7 @@ def preflight() -> dict[str, Any]:
         for name in ("yosys", "yosys-abc", "sby", "btorsim")
         if not tools[name]["available"]
     ]
-    available_btor = [
-        name for name in BTOR_SOLVERS if tools[name]["available"]
-    ]
+    available_btor = [name for name in BTOR_SOLVERS if tools[name]["available"]]
     return {
         "ok": not missing_core and bool(available_btor),
         "oss_cad_suite_release": "2026-07-29",
@@ -359,9 +418,7 @@ def _sanitize_log(path: Path, cwd: Path) -> None:
         path.write_text(_portable_log_text(path.read_text(), cwd))
 
 
-def _copy_sources(
-    recipe: dict[str, Any], source_root: Path, destination: Path
-) -> None:
+def _copy_sources(recipe: dict[str, Any], source_root: Path, destination: Path) -> None:
     if not source_root.is_dir():
         raise DatasetError(f"source root is not a directory: {source_root}")
     for value in recipe["source"]["files"]:
@@ -455,7 +512,9 @@ def _assert_structure(
         if name not in spec_modules:
             raise DatasetError(f"arithmetic module was not elaborated: {name}")
         cell_types = _module_cells(spec_modules[name])
-        sequential = sorted(kind for kind in cell_types if SEQUENTIAL_CELL_RE.search(kind))
+        sequential = sorted(
+            kind for kind in cell_types if SEQUENTIAL_CELL_RE.search(kind)
+        )
         sequential_cells[name] = sequential
         if sequential and not arithmetic_is_sequential:
             raise DatasetError(
@@ -467,12 +526,24 @@ def _assert_structure(
     for name in arithmetic_modules:
         spec_arithmetic.update(_module_cells(spec_modules[name]))
         impl_arithmetic.update(_module_cells(after_modules[name]))
-    word_spec = {name: count for name, count in spec_arithmetic.items() if name in WORD_ARITHMETIC_CELLS}
-    word_impl = {name: count for name, count in impl_arithmetic.items() if name in WORD_ARITHMETIC_CELLS}
+    word_spec = {
+        name: count
+        for name, count in spec_arithmetic.items()
+        if name in WORD_ARITHMETIC_CELLS
+    }
+    word_impl = {
+        name: count
+        for name, count in impl_arithmetic.items()
+        if name in WORD_ARITHMETIC_CELLS
+    }
     if not word_spec:
-        raise DatasetError("selected arithmetic modules contain no word-level arithmetic cells")
+        raise DatasetError(
+            "selected arithmetic modules contain no word-level arithmetic cells"
+        )
     if word_impl:
-        raise DatasetError(f"impl arithmetic still contains word-level cells: {word_impl}")
+        raise DatasetError(
+            f"impl arithmetic still contains word-level cells: {word_impl}"
+        )
     illegal_impl = {
         name: count
         for name, count in impl_arithmetic.items()
@@ -512,7 +583,9 @@ def _assert_structure(
         "spec_word_arithmetic_cells": word_spec,
         "control_cells": dict(sorted(control_cells.items())),
         "control_cell_count": sum(control_cells.values()),
-        "control_operators_present": any(CONTROL_CELL_RE.search(name) for name in control_cells),
+        "control_operators_present": any(
+            CONTROL_CELL_RE.search(name) for name in control_cells
+        ),
         "same_source_control_match": same_source and not changed_control,
     }
 
@@ -552,16 +625,13 @@ def _resolve_arithmetic_modules(
         if len(matches) > 1:
             raise DatasetError(
                 f"arithmetic module {logical_name} has multiple parameterized "
-                "elaborations: "
-                + ", ".join(matches)
+                "elaborations: " + ", ".join(matches)
             )
         resolved.add(matches[0])
     return resolved
 
 
-def _include_module_descendants(
-    roots: set[str], modules: dict[str, Any]
-) -> set[str]:
+def _include_module_descendants(roots: set[str], modules: dict[str, Any]) -> set[str]:
     selected = set(roots)
     pending = list(roots)
     while pending:
@@ -571,6 +641,24 @@ def _include_module_descendants(
                 selected.add(cell_type)
                 pending.append(cell_type)
     return selected
+
+
+def _multiplier_lowering_passes(
+    architecture: str, custom_map: Path | None = None
+) -> list[str]:
+    if architecture == "array":
+        return []
+    if architecture == "booth":
+        return ["booth"]
+    if architecture == "booth-lowpower":
+        return ["booth -lowpower"]
+    if architecture in CUSTOM_MULTIPLIER_ARCHITECTURES:
+        if custom_map is None:
+            raise DatasetError(
+                f"{architecture} multiplier lowering requires a generated techmap"
+            )
+        return [f"techmap -map {ys_quote(custom_map)}"]
+    raise DatasetError(f"unknown multiplier architecture: {architecture}")
 
 
 def _build_models(
@@ -601,13 +689,9 @@ def _build_models(
     modules = set(spec_json.get("modules", {}))
     if top not in modules:
         raise DatasetError(f"top module was not elaborated: {top}")
-    arithmetic = _resolve_arithmetic_modules(
-        recipe["arithmetic"]["modules"], modules
-    )
+    arithmetic = _resolve_arithmetic_modules(recipe["arithmetic"]["modules"], modules)
     if recipe["arithmetic"].get("include_submodules", False):
-        arithmetic = _include_module_descendants(
-            arithmetic, spec_json["modules"]
-        )
+        arithmetic = _include_module_descendants(arithmetic, spec_json["modules"])
 
     spec_lines = [
         _read_command(recipe, spec_prefix),
@@ -619,16 +703,60 @@ def _build_models(
     _yosys(sample, "write_spec_model", spec_lines)
 
     impl_before_path = sample / "reports" / "impl_before_mapping.json"
+    multiplier_input_path = sample / "reports" / "impl_multiplier_input.json"
     impl_after_path = sample / "reports" / "impl_structure.json"
     primitive_lib = Path(os.path.relpath(shared_root / "primitive.lib", sample))
+    multiplier_architecture = recipe["arithmetic"].get(
+        "multiplier_architecture", "booth"
+    )
+    custom_map: Path | None = None
+    multiplier_report: list[dict[str, Any]] = []
+
+    if multiplier_architecture in CUSTOM_MULTIPLIER_ARCHITECTURES:
+        inspect_lines = [
+            _read_command(recipe, impl_prefix),
+            *common_tail,
+            f"write_json {ys_quote(impl_before_path.relative_to(sample))}",
+            "select -clear",
+            "select -none",
+            *[f"select -add {name}" for name in sorted(arithmetic)],
+            *PRE_MULTIPLIER_OPTIMIZATION_PASSES,
+            f"write_json {ys_quote(multiplier_input_path.relative_to(sample))}",
+        ]
+        _yosys(sample, "inspect_impl_multipliers", inspect_lines)
+        multiplier_input = _load_json(multiplier_input_path)
+        try:
+            configs = multiplier_configs(multiplier_input, sorted(arithmetic))
+        except ValueError as exc:
+            raise DatasetError(str(exc)) from exc
+        if not configs:
+            raise DatasetError(
+                "selected arithmetic modules contain no $mul cells for "
+                f"{multiplier_architecture} lowering"
+            )
+        try:
+            techmap_text, multiplier_report = generate_techmap(
+                configs, multiplier_architecture
+            )
+        except ValueError as exc:
+            raise DatasetError(str(exc)) from exc
+        custom_map = Path("logs/multiplier_map.v")
+        (sample / custom_map).write_text(techmap_text)
+
     impl_lines = [
         _read_command(recipe, impl_prefix),
         *common_tail,
-        f"write_json {ys_quote(impl_before_path.relative_to(sample))}",
+        *(
+            []
+            if custom_map is not None
+            else [f"write_json {ys_quote(impl_before_path.relative_to(sample))}"]
+        ),
         "select -clear",
         "select -none",
         *[f"select -add {name}" for name in sorted(arithmetic)],
-        *PRE_MAPPING_OPTIMIZATION_PASSES,
+        *PRE_MULTIPLIER_OPTIMIZATION_PASSES,
+        *_multiplier_lowering_passes(multiplier_architecture, custom_map),
+        *POST_MULTIPLIER_OPTIMIZATION_PASSES,
         "techmap",
         "opt -full",
         f"dfflibmap -liberty {ys_quote(primitive_lib)}",
@@ -643,17 +771,11 @@ def _build_models(
         *_rename_lines(modules, "impl__"),
         "select -clear",
         "select -none",
-        *[
-            f"select -add impl__{name}"
-            for name in sorted(modules - arithmetic)
-        ],
+        *[f"select -add impl__{name}" for name in sorted(modules - arithmetic)],
         "write_verilog -noattr -selected impl/model.v",
         "select -clear",
         "select -none",
-        *[
-            f"select -add impl__{name}"
-            for name in sorted(arithmetic)
-        ],
+        *[f"select -add impl__{name}" for name in sorted(arithmetic)],
         "write_verilog -noattr -noexpr -selected impl/netlist.v",
     ]
     _yosys(sample, "write_impl_model", impl_lines)
@@ -667,11 +789,29 @@ def _build_models(
         same_source,
         sorted(arithmetic),
     )
+    write_json(
+        sample / "impl" / "multiplier.json",
+        {
+            "architecture": multiplier_architecture,
+            "generator": (
+                "netx-structural-v1"
+                if multiplier_architecture in CUSTOM_MULTIPLIER_ARCHITECTURES
+                else "yosys"
+            ),
+            "configurations": multiplier_report,
+        },
+    )
     # The raw Yosys JSON is only an internal audit representation. In a large
     # IP it can dwarf every useful artifact and contains tool-install source
     # attributes, so retain the compact structural summary instead.
-    for path in (spec_json_path, impl_before_path, impl_after_path):
-        path.unlink()
+    for path in (
+        spec_json_path,
+        impl_before_path,
+        multiplier_input_path,
+        impl_after_path,
+    ):
+        if path.exists():
+            path.unlink()
     return spec_json, structure
 
 
@@ -699,7 +839,9 @@ def _generate_dut(
         if not VERILOG_ID_RE.fullmatch(name):
             raise DatasetError(f"v1 requires simple top port names: {name!r}")
         if port.get("direction") not in {"input", "output"}:
-            raise DatasetError(f"v1 does not support {port.get('direction')} port {name}")
+            raise DatasetError(
+                f"v1 does not support {port.get('direction')} port {name}"
+            )
 
     formal = recipe["formal"]
     compare_outputs = formal["compare_outputs"]
@@ -716,9 +858,33 @@ def _generate_dut(
     if formal.get("clock") is None and formal.get("reset") is not None:
         raise DatasetError("formal.reset requires formal.clock")
 
-    input_names = [
-        name for name, port in ports.items() if port["direction"] == "input"
-    ]
+    alignment = formal.get("elastic_output_alignment")
+    if alignment is not None:
+        ready_input = alignment["ready_input"]
+        ready_output = alignment["ready_output"]
+        valid_output = alignment["valid_output"]
+        data_outputs = alignment["data_outputs"]
+        for name in (ready_input,):
+            if name not in ports or ports[name].get("direction") != "input":
+                raise DatasetError(
+                    "elastic alignment ready input is not a top input port: " + name
+                )
+            if _port_width(ports[name]) != 1:
+                raise DatasetError(
+                    "elastic alignment ready input must be one bit: " + name
+                )
+        for name in (ready_output, valid_output, *data_outputs):
+            if name not in ports or ports[name].get("direction") != "output":
+                raise DatasetError(
+                    "elastic alignment signal is not a top output port: " + name
+                )
+        for name in (ready_output, valid_output):
+            if _port_width(ports[name]) != 1:
+                raise DatasetError(
+                    "elastic alignment ready/valid outputs must be one bit: " + name
+                )
+
+    input_names = [name for name, port in ports.items() if port["direction"] == "input"]
     output_names = [
         name for name, port in ports.items() if port["direction"] == "output"
     ]
@@ -728,13 +894,32 @@ def _generate_dut(
         lines.append(_declaration("input", name, _port_width(ports[name])))
     for name in output_names:
         width = _port_width(ports[name])
-        lines.append(_declaration("wire", f"spec_{name}", width).replace("wire wire", "wire"))
-        lines.append(_declaration("wire", f"impl_{name}", width).replace("wire wire", "wire"))
+        lines.append(
+            _declaration("wire", f"spec_{name}", width).replace("wire wire", "wire")
+        )
+        lines.append(
+            _declaration("wire", f"impl_{name}", width).replace("wire wire", "wire")
+        )
 
-    def instance(prefix: str, label: str) -> list[str]:
+    if alignment is not None:
+        lines.append("  wire spec_align_ready;")
+        lines.append("  reg spec_align_valid;")
+        for name in alignment["data_outputs"]:
+            width = _port_width(ports[name])
+            dimension = "" if width == 1 else f"[{width - 1}:0] "
+            lines.append(f"  reg {dimension}spec_align_{name};")
+
+    def instance(
+        prefix: str, label: str, input_overrides: dict[str, str] | None = None
+    ) -> list[str]:
+        input_overrides = input_overrides or {}
         connections = []
         for name, port in ports.items():
-            signal = name if port["direction"] == "input" else f"{label}_{name}"
+            signal = (
+                input_overrides.get(name, name)
+                if port["direction"] == "input"
+                else f"{label}_{name}"
+            )
             connections.append(f"    .{name}({signal})")
         return [
             f"  {prefix}{top} u_{label} (",
@@ -742,9 +927,57 @@ def _generate_dut(
             "  );",
         ]
 
-    lines.extend(instance("spec__", "spec"))
+    spec_overrides = (
+        {alignment["ready_input"]: "spec_align_ready"}
+        if alignment is not None
+        else {}
+    )
+    lines.extend(instance("spec__", "spec", spec_overrides))
     lines.extend(instance("impl__", "impl"))
-    spec_concat = ", ".join(f"spec_{name}" for name in compare_outputs)
+    if alignment is not None:
+        ready_input = alignment["ready_input"]
+        ready_output = alignment["ready_output"]
+        valid_output = alignment["valid_output"]
+        data_outputs = alignment["data_outputs"]
+        reset_active = formal.get("reset_active", 1)
+        reset_edge = "posedge" if reset_active else "negedge"
+        lines.extend(
+            [
+                f"  assign spec_align_ready = ~spec_align_valid | {ready_input};",
+                (
+                    f"  always @(posedge {formal['clock']}, {reset_edge} "
+                    f"{formal['reset']})"
+                ),
+                f"    if ({formal['reset']} == 1'b{reset_active}) begin",
+                "      spec_align_valid <= 1'b0;",
+                *[
+                    f"      spec_align_{name} <= {_port_width(ports[name])}'b0;"
+                    for name in data_outputs
+                ],
+                "    end else if (spec_align_ready) begin",
+                f"      spec_align_valid <= spec_{valid_output};",
+                f"      if (spec_{valid_output}) begin",
+                *[
+                    f"        spec_align_{name} <= spec_{name};"
+                    for name in data_outputs
+                ],
+                "      end",
+                "    end",
+            ]
+        )
+
+        def aligned_spec_signal(name: str) -> str:
+            if name == ready_output:
+                return f"spec_{name}"
+            if name == valid_output:
+                return "spec_align_valid"
+            return f"spec_align_{name}"
+
+        spec_concat = ", ".join(
+            aligned_spec_signal(name) for name in compare_outputs
+        )
+    else:
+        spec_concat = ", ".join(f"spec_{name}" for name in compare_outputs)
     impl_concat = ", ".join(f"impl_{name}" for name in compare_outputs)
     equality = f"{{{spec_concat}}} == {{{impl_concat}}}"
     clock = formal.get("clock")
@@ -844,9 +1077,7 @@ def _generate_btor(
     sample: Path, recipe: dict[str, Any], shared_root: Path
 ) -> dict[str, Any]:
     raw = sample / "formal" / "dut.raw.btor2"
-    primitive_cells = Path(
-        os.path.relpath(shared_root / "primitive_cell.v", sample)
-    )
+    primitive_cells = Path(os.path.relpath(shared_root / "primitive_cell.v", sample))
     undefined_cleanup = (
         ["setundef -zero", "opt_clean"]
         if recipe["formal"].get("undefined_policy", "preserve") == "zero"
@@ -882,9 +1113,7 @@ def _generate_aig(
     sample: Path, recipe: dict[str, Any], shared_root: Path
 ) -> dict[str, Any]:
     target = sample / "formal" / "dut.aig"
-    primitive_cells = Path(
-        os.path.relpath(shared_root / "primitive_cell.v", sample)
-    )
+    primitive_cells = Path(os.path.relpath(shared_root / "primitive_cell.v", sample))
     undefined_cleanup = [
         (
             "setundef -zero"
@@ -1164,11 +1393,17 @@ def build(
     *,
     impl_root: Path | None = None,
     prepare_only: bool = False,
+    multiplier_architecture: str | None = None,
 ) -> Path:
     recipe_path = recipe_path.resolve()
     source_root = source_root.resolve()
     impl_root = impl_root.resolve() if impl_root else source_root
     recipe = load_recipe(recipe_path)
+    if multiplier_architecture is not None:
+        if multiplier_architecture not in MULTIPLIER_ARCHITECTURES:
+            choices = ", ".join(sorted(MULTIPLIER_ARCHITECTURES))
+            raise DatasetError(f"multiplier architecture must be one of: {choices}")
+        recipe["arithmetic"]["multiplier_architecture"] = multiplier_architecture
     output_root = output_root.resolve()
     circuit_class = "SEC" if recipe["formal"].get("clock") is not None else "LEC"
     for category in ("LEC", "SEC"):
@@ -1178,7 +1413,10 @@ def build(
         raise DatasetError(f"output already exists; refusing to overwrite: {sample}")
 
     flight = preflight()
-    if not flight["tools"]["yosys"]["available"] or not flight["tools"]["yosys-abc"]["available"]:
+    if (
+        not flight["tools"]["yosys"]["available"]
+        or not flight["tools"]["yosys-abc"]["available"]
+    ):
         raise DatasetError("Yosys and yosys-abc are required even for --prepare-only")
     if not prepare_only and not flight["ok"]:
         raise DatasetError(
@@ -1300,7 +1538,9 @@ def validate_sample(sample: Path) -> dict[str, Any]:
     ):
         text = generated.read_text()
         if "/tmp/" in text or str(sample) in text:
-            raise DatasetError(f"generated artifact contains an absolute path: {generated}")
+            raise DatasetError(
+                f"generated artifact contains an absolute path: {generated}"
+            )
     return {
         "id": sample.name,
         "class": sample.parent.name,
