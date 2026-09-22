@@ -6,3 +6,4 @@ benchmarks/real/
 results/
 .pytest_cache/
 data
+.scientific-discovery/
