@@ -69,11 +69,24 @@ class Netlist:
         return self.const0
 
     # ---- topology --------------------------------------------------------
+    # netlists are static after parsing; expensive traversals are memoized
     def driver_map(self) -> dict[int, Gate]:
-        return {g.out: g for g in self.gates}
+        d = getattr(self, "_driver_map", None)
+        if d is None or len(d) != len(self.gates):
+            d = {g.out: g for g in self.gates}
+            object.__setattr__(self, "_driver_map", d)
+        return d
 
     def topo_gates(self) -> list[Gate]:
         """Gates in topological order (inputs before users)."""
+        cached = getattr(self, "_topo_cache", None)
+        if cached is not None and cached[0] == len(self.gates):
+            return cached[1]
+        order = self._topo_gates_uncached()
+        object.__setattr__(self, "_topo_cache", (len(self.gates), order))
+        return order
+
+    def _topo_gates_uncached(self) -> list[Gate]:
         driver = self.driver_map()
         order: list[Gate] = []
         state: dict[int, int] = {}  # 0 unvisited, 1 on stack, 2 done

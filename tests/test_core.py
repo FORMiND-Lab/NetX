@@ -87,7 +87,7 @@ def test_extract_square_case():
     P = backward_rewrite(nl, w.bits[:8], mod_bits=8)
     E = poly_extract(P, [WordVars(x.name, x.bits) for x in nl.in_words])
     s = to_string(E)
-    assert "in1 * in1" in s
+    assert "in1 ** 2" in s          # identical factors fold to a power
     env = {"in1": 200, "in2": 3000}
     assert evaluate(E, env) % (1 << 8) == (200 * 200 + 3000) % (1 << 8)
 
@@ -95,7 +95,8 @@ def test_extract_square_case():
 def test_cost_model():
     e = Add(Mul(Var("a"), Var("b")), Const(3))
     assert cost(e) == 2
-    assert cost(Pow(Var("a"), 3)) == 2
+    # x**k is one `**` operator (contest counting), not k-1 multiplications
+    assert cost(Pow(Var("a"), 3)) == 1
 
 
 @pytest.mark.skipif(subprocess.run(["which", "yosys-abc"], capture_output=True).returncode != 0,

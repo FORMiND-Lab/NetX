@@ -216,7 +216,15 @@ def load_recipe(path: Path) -> dict[str, Any]:
     if not isinstance(top, str) or not VERILOG_ID_RE.fullmatch(top):
         raise DatasetError("source.top must be a simple Verilog identifier")
 
-    arithmetic = _require_object(recipe.get("arithmetic"), "arithmetic")
+    mode = recipe.get("mode", "arithmetic")
+    if mode not in {"arithmetic", "sequential-recovery", "combinational-recovery"}:
+        raise DatasetError("mode must be arithmetic, sequential-recovery or combinational-recovery")
+    recovery_mode = mode.endswith("-recovery")
+    arithmetic = _require_object(
+        recipe.get("arithmetic", {"modules": [top], "sequential": True})
+        if recovery_mode else recipe.get("arithmetic"),
+        "arithmetic",
+    )
     modules = _require_list(arithmetic.get("modules"), "arithmetic.modules")
     if not all(
         isinstance(item, str) and VERILOG_ID_RE.fullmatch(item) for item in modules
@@ -239,9 +247,9 @@ def load_recipe(path: Path) -> dict[str, Any]:
     expected = formal.get("expected")
     if expected not in {"equivalent", "different", "unknown"}:
         raise DatasetError("formal.expected must be equivalent, different, or unknown")
-    outputs = _require_list(formal.get("compare_outputs"), "formal.compare_outputs")
+    outputs = _require_list(formal.get("compare_outputs", ["*"] if recovery_mode else None), "formal.compare_outputs")
     if not all(
-        isinstance(item, str) and VERILOG_ID_RE.fullmatch(item) for item in outputs
+        isinstance(item, str) and (VERILOG_ID_RE.fullmatch(item) or (recovery_mode and item == "*")) for item in outputs
     ):
         raise DatasetError("formal.compare_outputs contains an invalid port name")
     clock = formal.get("clock")
@@ -1399,6 +1407,12 @@ def build(
     source_root = source_root.resolve()
     impl_root = impl_root.resolve() if impl_root else source_root
     recipe = load_recipe(recipe_path)
+    if recipe.get("mode", "").endswith("-recovery"):
+        if impl_root != source_root or multiplier_architecture is not None:
+            raise DatasetError("recovery mode uses its own frozen synthesis configuration")
+        from .recovery import build_recovery
+
+        return build_recovery(recipe, source_root, output_root, prepare_only=prepare_only)
     if multiplier_architecture is not None:
         if multiplier_architecture not in MULTIPLIER_ARCHITECTURES:
             choices = ", ".join(sorted(MULTIPLIER_ARCHITECTURES))

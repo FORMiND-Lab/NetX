@@ -1,0 +1,23 @@
+{
+  "source_repository": "https://github.com/d-kfmnn/amulet2",
+  "source_commit": "cff5957454c84a223b766b40fd493d753a8d6c76",
+  "source_license": "MIT",
+  "configure": [
+    "./configure.sh",
+    "-c"
+  ],
+  "build": [
+    "make",
+    "-j4",
+    "CFLAGS=-Wall -Wextra -std=c++11 -O3 -DHAVEGETRUSAGE -DHAVEUNLOCKEDIO -I../amulet-deps/extracted/usr/include/x86_64-linux-gnu -L../amulet-deps/extracted/usr/lib/x86_64-linux-gnu"
+  ],
+  "gmp_development_package": {
+    "name": "libgmp-dev_2%3a6.2.1+dfsg1-1.1_amd64.deb",
+    "sha256": "a12b9dd1bf84dd3357c2aee2cb9c10092ebccff0c879648566ae87d27ba7ecc0",
+    "scope": "local dpkg-deb extraction; no global installation"
+  },
+  "compiler": "g++ (Debian 12.2.0-14) 12.2.0",
+  "binary": "/home/xudong/ws/prj/NetX/results/ir/iteration-v3/amulet2/amulet",
+  "binary_sha256": "c13a847e5ecc31f15c869872e8538c4a1eb5749b641a6b5b1f1521209d9becc8",
+  "role": "optional exact full-product certificate backend; no implementation or reference data provided to compiler"
+}

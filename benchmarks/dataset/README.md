@@ -1,5 +1,68 @@
 # Dataset Builder
 
+## 完整时序恢复试点
+
+`mode: "sequential-recovery"` 是独立于下文部分算术映射的构建模式。
+它展开完整 DUT，保留时序状态，并输出 `agent/` 与 `evaluator/` 两个目录。
+只有 `agent/{netlist.v,cells.v,contract.json}` 可以交给恢复模型。
+当前限定单个直接上升沿时钟、显式外部复位和完整输出比较；不把状态切割结果计为时序恢复。
+
+```bash
+source /opt/oss-cad-suite/environment
+.venv/bin/python -m benchmarks.dataset hard-pilot \
+  --source-cache /tmp/netx-hard-sources \
+  --output-root results/hard-sequential/dataset
+```
+
+来源固定在 `hard_cases.py` 中的上游 commit；每次新的采集进程重新核对下载的固定快照，
+同一进程复用已经取得的源码。源码缓存按版本隔离，实际构建文件及 include 的 SHA256
+保存在样本的 `evaluator/build.json`。该文件也保存 Git revision、工具版本、种子、
+结构规模、证明状态与耗时。样本目录存在时拒绝重建，避免覆盖证据。
+
+试点包含四个真实母设计（闭合 ALU/中间寄存器的 Ibex、AXI DMA、带命令队列的
+OpenTitan SPI、非掩码 OpenTitan AES）和两个构造母设计，每个两种配置。
+Ibex 使用最多四次资源共享合并；SPI 使用显式 FSM 重编码。
+DMA 的两个状态寄存器只有一位，默认重编码不能产生差异，因此改用
+`ENABLE_UNALIGNED` 的功能梯度，分别保留参考定义。
+AES 使用 LUT/Canright S-box 的等价实现候选，它是表示对照，不能单独证明跨边界共享的收益。
+构造样本分别增加阈值提前终止和包重放。所有样本均为开发数据，不宣称未见设计泛化。
+
+每个 `recovery` recipe 必须声明 `family/origin/axis/variant/pair_kind/abstraction`。
+`source.frontend` 可选 `verilog` 或 `slang`，支持整数参数及 slang 的限定枚举参数。
+恢复模式不需要 `arithmetic` 配置；省略 `formal.compare_outputs` 表示比较全部输出，
+不允许省略某些输出。默认初始复位一次，随后允许重复复位和任意输入。
+
+`--prepare-only` 只生成输入，不授予 `qualified` 状态。之后可独立检查一次：
+
+```bash
+.venv/bin/python -m benchmarks.dataset qualify-recovery \
+  results/hard-sequential/dataset/ibex_control --timeout 1800
+.venv/bin/python -m benchmarks.dataset validate results/hard-sequential/dataset/ibex_control
+.venv/bin/python -m benchmarks.dataset check-recovery \
+  results/hard-sequential/dataset/ibex_control candidate.sv --output results/candidate-check
+```
+
+金标准检查把参考 RTL 的组合未定义值作为独立任意值，要求对所有选择证明一致；
+不把它们统一清零。明确的寄存器初值经 FF `INIT` 参数保留，内部名称和位分组会移除。
+综合得到的寄存器对应只作为待证明的不变式，不能作为内部状态相等的假设。
+参考验证与模型候选验证分别记录：前者可使用私有综合对应，后者只能使用公开网表。
+
+恢复成功需要时序证明与功能抽象两关。静态筛查能拒绝门级复制，但通过筛查只得到
+`review_required`；还须针对冻结的逐族清单记录具体源代码证据。
+`review_candidate` 将审核绑定到候选、网表、单元模型、契约与 recipe 的哈希。
+改变任一材料使旧审核失效；缺少证明、验证超时或未知均不能登记成功。
+功能测试和 cover 轨迹只证明所测行为或可达性，不替代等价证明。
+
+模型试点入口为 `python -m exp recover`，使用现有 `agent` 可选依赖中的 HTTP 客户端。
+先运行 `python -m exp preflight --output results/hard-sequential/recovery/isolation.json`。
+恢复进程在独立文件系统与网络命名空间内运行，只能通过本地 Unix 通道访问模型代理。
+预检失败时整批在模型请求前停止。工具链中的同名 `bwrap` 可能是占位脚本，入口优先
+使用用户安装并经过预检的真实 Bubblewrap。默认恢复预算 1800 秒，最终验证预算 600 秒。
+参考未获证、输入变更和未完成抽象审核都不能升级成恢复成功。
+
+扩展数据规模必须先通过试点；不因目录中有十二个名字就声称有十二个有效难例。
+按母设计和唯一输入分别计数，证明瓶颈、恢复失败和基础设施错误分开报告。
+
 这个工具用于把本地 RTL 工程转换成可复现的形式验证数据样本。每个样本包含：
 
 - `spec`：保留 `$mul/$add/$sub/...` 等 word-level 算术单元的参考实现。
@@ -769,3 +832,31 @@ benchmarks/dataset/impl_variants/nvdla_cdp_mul_int_pipe_2stage
 第一级保存乘法操作数，第二级保存 Wallace/Dadda 结果。两个流水级都支持
 ready/valid backpressure。formal miter 在原单级 spec 后增加一个弹性输出级，
 然后逐拍比较 ready、valid 和 data，因此证明覆盖任意 stall 序列。
+
+## 10. 完整 DUT 的困难网表校准
+
+`hard-calibration` 使用 `hard_cases.py` 中固定的六个母设计和构建参数，
+先做独立功能测试和完整金标准证明。准备材料及失败证据保存在 `results/`。
+HLS 的运行时输入不会替换成测试向量常量。NW 需要固定 Bambu 2024.10，
+通过 `NETX_BAMBU` 指定可执行文件；JPEG 当前因错误退出路径的综合语义不完整而排除。
+
+```bash
+python -m benchmarks.dataset hard-calibration \
+  --source-cache /tmp/netx-hard-sources \
+  --output-root results/hard-netlists-20261016/dataset --families idma
+python -m exp recover results/hard-netlists-20261016/dataset/idma_0 \
+  --output results/hard-netlists-20261016/recovery/generic-3600 \
+  --generic-tools --seconds 3600 --final-seconds 1800 --workers 1
+python -m exp clean results/hard-netlists-20261016
+```
+
+困难筛选固定 GPT-6 Astra / high，通过 Codex 使用 shell、Python、Yosys/ABC、
+仿真器和统一等价检查器，不提供 NetX。允许自行编写分析脚本和调整通用工具。
+3600 秒停止恢复，以最早合格候选的宿主提交时间判定；独立终验不计入恢复时间。
+服务、资源、金标准故障和候选未决不计困难。`--netx-tools` 仅用于另行诊断。
+
+`publish-hard` 只导出已判定困难的样本到 `data/benchmarks/hard/`：一个三列
+`sources.csv`、共用 `cells.v`、每例两个 RTL 文件。参考与来源表不会挂载给恢复模型。
+日志保留上限为 8 MiB，模型流记录 128 MiB；工作区 8 GiB、单轮结果 32 GiB 为
+周期检查的停止阈值。已结束验证的可重建中间文件会自动清理；反例、候选和判定保留。
+公共在线检查器每次检查结束后也清理独立证明目录；输入文件位于该目录时跳过清理。

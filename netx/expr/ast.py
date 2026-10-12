@@ -70,6 +70,12 @@ class Shl(Expr):
 
 
 @dataclass(frozen=True)
+class Shr(Expr):
+    a: Expr
+    k: int   # a >> k (constant shift, floor semantics on non-negative values)
+
+
+@dataclass(frozen=True)
 class Cmp(Expr):
     op: str  # '<', '<=', '>', '>='
     a: Expr
@@ -95,6 +101,19 @@ class Ite(Expr):
     f: Expr
 
 
+@dataclass(frozen=True)
+class Mod2k(Expr):
+    """Truncation to k bits: realized as a k-bit intermediate wire in
+    Verilog, so it costs no operator (declarations are free).  `signed`
+    reinterprets the k-bit window as two's-complement (a `wire signed
+    [k-1:0]` — declaration, width and the `signed` keyword are all free in
+    the contest cost model), so a signed narrow accumulator costs nothing
+    beyond the arithmetic feeding it."""
+    a: Expr
+    k: int
+    signed: bool = False
+
+
 def evaluate(e: Expr, env: dict[str, int]) -> int:
     if isinstance(e, Var):
         return env[e.name]
@@ -112,6 +131,8 @@ def evaluate(e: Expr, env: dict[str, int]) -> int:
         return evaluate(e.a, env) ** e.k
     if isinstance(e, Shl):
         return evaluate(e.a, env) << evaluate(e.b, env)
+    if isinstance(e, Shr):
+        return evaluate(e.a, env) >> e.k
     if isinstance(e, Cmp):
         a, b = evaluate(e.a, env), evaluate(e.b, env)
         return int({"<": a < b, "<=": a <= b, ">": a > b, ">=": a >= b}[e.op])
@@ -121,6 +142,11 @@ def evaluate(e: Expr, env: dict[str, int]) -> int:
         return int(evaluate(e.a, env) != evaluate(e.b, env))
     if isinstance(e, Ite):
         return evaluate(e.t, env) if evaluate(e.c, env) else evaluate(e.f, env)
+    if isinstance(e, Mod2k):
+        v = evaluate(e.a, env) & ((1 << e.k) - 1)
+        if e.signed and e.k > 0 and v >> (e.k - 1):
+            v -= 1 << e.k
+        return v
     raise TypeError(e)
 
 
@@ -132,13 +158,18 @@ def cost(e: Expr) -> int:
         return 0 if isinstance(e.a, Const) else 1 + cost(e.a)
     if isinstance(e, (Add, Sub, Mul, Shl)):
         return 1 + cost(e.a) + cost(e.b)
+    if isinstance(e, Shr):
+        return 1 + cost(e.a)
     if isinstance(e, Pow):
-        # x**k has no Verilog operator; emitted as repeated *
-        return (e.k - 1) + cost(e.a)
+        # x**k is a single Verilog `**` operator (the contest counts it once,
+        # e.g. paper test11 in1**3 = cost 1, not two multiplications)
+        return 1 + cost(e.a)
     if isinstance(e, (Cmp, Eq, Ne)):
         return 1 + cost(e.a) + cost(e.b)
     if isinstance(e, Ite):
         return 1 + cost(e.c) + cost(e.t) + cost(e.f)
+    if isinstance(e, Mod2k):
+        return cost(e.a)          # narrow intermediate wire: free
     raise TypeError(e)
 
 
@@ -169,9 +200,11 @@ def _fmt(e: Expr) -> str:
     if isinstance(e, Mul):
         return f"({_fmt(e.a)} * {_fmt(e.b)})"
     if isinstance(e, Pow):
-        return "(" + " * ".join([_fmt(e.a)] * e.k) + ")"
+        return f"({_fmt(e.a)} ** {e.k})"
     if isinstance(e, Shl):
         return f"({_fmt(e.a)} << {_fmt(e.b)})"
+    if isinstance(e, Shr):
+        return f"({_fmt(e.a)} >> {e.k})"
     if isinstance(e, Cmp):
         return f"({_fmt(e.a)} {e.op} {_fmt(e.b)})"
     if isinstance(e, Eq):
@@ -180,6 +213,10 @@ def _fmt(e: Expr) -> str:
         return f"({_fmt(e.a)} != {_fmt(e.b)})"
     if isinstance(e, Ite):
         return f"({_fmt(e.c)} ? {_fmt(e.t)} : {_fmt(e.f)})"
+    if isinstance(e, Mod2k):
+        if e.signed:
+            return f"smod2k({_fmt(e.a)}, {e.k})"
+        return f"({_fmt(e.a)} %% 2^{e.k})"
     raise TypeError(e)
 
 
@@ -195,7 +232,36 @@ def expr_to_verilog(module: str, in_words, out_exprs: dict[str, tuple[Expr, int,
     Comparison/ite results are 1-bit; arithmetic is done at large width by
     letting Verilog self-determine (we cast via $signed on signed inputs).
     """
-    W = 128  # all arithmetic is done in W-bit signed vectors (exact for our sizes)
+    # Pure modular expressions (+,-,*,<<,mod,const,var) are equivalent under
+    # truncation, so the PO width suffices; comparisons/ite/>> need exact
+    # values and get wide vectors. Narrow vectors keep yosys synthesis of
+    # multiplier-heavy candidates tractable during CEC.
+    def _pure_mod(e: Expr) -> bool:
+        if isinstance(e, (Var, Const)):
+            return True
+        if isinstance(e, Mod2k) and e.signed:
+            return False              # signed truncation breaks mod-equiv
+        if isinstance(e, (Add, Sub, Mul, Neg, Shl, Mod2k)):
+            return all(_pure_mod(getattr(e, f)) for f in e.__dataclass_fields__
+                       if isinstance(getattr(e, f), Expr))
+        if isinstance(e, Pow):
+            return _pure_mod(e.a)
+        return False
+
+    def _max_modk(e: Expr) -> int:
+        k = e.k if isinstance(e, Mod2k) else 0
+        for f in getattr(e, "__dataclass_fields__", ()):
+            v = getattr(e, f)
+            if isinstance(v, Expr):
+                k = max(k, _max_modk(v))
+        return k
+
+    max_w = max(w for _e, w, _s in out_exprs.values())
+    if all(_pure_mod(e) for e, _w, _s in out_exprs.values()):
+        W = max(max_w, max((w.width for w in in_words), default=1),
+                max(_max_modk(e) for e, _w, _s in out_exprs.values())) + 1
+    else:
+        W = 128
     signed_inputs = signed_inputs or set()
     lines = [f"module {module}("]
     ports = [w.name for w in in_words] + list(out_exprs)
@@ -229,6 +295,10 @@ def expr_to_verilog(module: str, in_words, out_exprs: dict[str, tuple[Expr, int,
             return "(" + " * ".join([fmt(e.a)] * e.k) + ")"
         if isinstance(e, Shl):
             return f"({fmt(e.a)} << {fmt(e.b)})"
+        if isinstance(e, Shr):
+            # >>> on a signed vector: arithmetic shift = floor, matching
+            # Python's >> semantics on negatives
+            return f"({fmt(e.a)} >>> {e.k})"
         if isinstance(e, Cmp):
             # both sides are W-bit signed → Verilog compares signed. 1-bit
             # result is zero-extended back to W bits by the $signed cast.
@@ -239,6 +309,14 @@ def expr_to_verilog(module: str, in_words, out_exprs: dict[str, tuple[Expr, int,
             return f"$signed({{{{{W-1}{{1'b0}}}}, {fmt(e.a)} != {fmt(e.b)}}})"
         if isinstance(e, Ite):
             return f"(({fmt(e.c)} != {W}'sd0) ? {fmt(e.t)} : {fmt(e.f)})"
+        if isinstance(e, Mod2k):
+            mask = (1 << e.k) - 1
+            low = f"({fmt(e.a)} & {W}'sd{mask})"
+            if e.signed and e.k > 0:
+                sb = 1 << (e.k - 1)
+                # sign-extend the k-bit window: (low ^ sb) - sb
+                return f"(({low} ^ {W}'sd{sb}) - {W}'sd{sb})"
+            return low
         raise TypeError(e)
 
     for name, (e, width, _s) in out_exprs.items():

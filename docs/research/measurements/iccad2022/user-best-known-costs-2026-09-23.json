@@ -1,0 +1,131 @@
+{
+  "schema": "netx.user-reported-costs.v1",
+  "provided_on": "2026-09-23",
+  "source": "User-provided table in this task",
+  "role": "evaluator_only_reference",
+  "interpretation": "User-reported best-known costs; not proved lower bounds. Corresponding RTL and equivalence evidence were not supplied with the table.",
+  "used_by_recovery_or_simplifier": false,
+  "total_cost": 499,
+  "cases": [
+    {
+      "case": "test01",
+      "cost": 2
+    },
+    {
+      "case": "test02",
+      "cost": 2
+    },
+    {
+      "case": "test03",
+      "cost": 3
+    },
+    {
+      "case": "test04",
+      "cost": 6
+    },
+    {
+      "case": "test05",
+      "cost": 6
+    },
+    {
+      "case": "test06",
+      "cost": 3
+    },
+    {
+      "case": "test07",
+      "cost": 8
+    },
+    {
+      "case": "test08",
+      "cost": 4
+    },
+    {
+      "case": "test09",
+      "cost": 3
+    },
+    {
+      "case": "test10",
+      "cost": 4
+    },
+    {
+      "case": "test11",
+      "cost": 2
+    },
+    {
+      "case": "test12",
+      "cost": 23
+    },
+    {
+      "case": "test13",
+      "cost": 15
+    },
+    {
+      "case": "test14",
+      "cost": 2
+    },
+    {
+      "case": "test15",
+      "cost": 9
+    },
+    {
+      "case": "test16",
+      "cost": 5
+    },
+    {
+      "case": "test17",
+      "cost": 7
+    },
+    {
+      "case": "test18",
+      "cost": 6
+    },
+    {
+      "case": "test19",
+      "cost": 50
+    },
+    {
+      "case": "test20",
+      "cost": 18
+    },
+    {
+      "case": "test21",
+      "cost": 31
+    },
+    {
+      "case": "test22",
+      "cost": 25
+    },
+    {
+      "case": "test23",
+      "cost": 3
+    },
+    {
+      "case": "test24",
+      "cost": 89
+    },
+    {
+      "case": "test25",
+      "cost": 19
+    },
+    {
+      "case": "test26",
+      "cost": 46
+    },
+    {
+      "case": "test27",
+      "cost": 48
+    },
+    {
+      "case": "test28",
+      "cost": 27
+    },
+    {
+      "case": "test29",
+      "cost": 15
+    },
+    {
+      "case": "test30",
+      "cost": 18
+    }
+  ]
+}

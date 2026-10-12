@@ -43,12 +43,55 @@ def parser() -> argparse.ArgumentParser:
 
     validate = commands.add_parser("validate", help="validate a materialized sample")
     validate.add_argument("sample", type=Path)
+    candidate = commands.add_parser("check-recovery", help="check sequential candidate equivalence and screen abstraction")
+    candidate.add_argument("sample", type=Path)
+    candidate.add_argument("candidate", type=Path)
+    candidate.add_argument("--output", type=Path, required=True)
+    candidate.add_argument("--timeout", type=int, default=600)
+    qualify = commands.add_parser("qualify-recovery", help="prove a prepared recovery sample once")
+    qualify.add_argument("sample", type=Path)
+    qualify.add_argument("--timeout", type=int, default=1800)
+    pilot = commands.add_parser("hard-pilot", help="prepare the frozen six-family sequential pilot")
+    pilot.add_argument("--source-cache", type=Path, required=True)
+    pilot.add_argument("--output-root", type=Path, required=True)
+    pilot.add_argument("--families", nargs="+", choices=["ibex", "dma", "spi", "aes", "accumulator", "packet"])
+    pilot.add_argument("--prepare-only", action="store_true")
+    calibration = commands.add_parser("hard-calibration", help="build and qualify the fixed twelve-case hard-netlist calibration")
+    calibration.add_argument("--source-cache", type=Path, required=True)
+    calibration.add_argument("--output-root", type=Path, required=True)
+    calibration.add_argument("--families", nargs="+", choices=["cvfpu", "cvfpu_narrow", "dfdiv", "idma", "corundum", "jpeg", "nw"])
+    calibration.add_argument("--prepare-only", action="store_true")
+    broad = commands.add_parser('hard-open', help='prepare pinned whole open-source blocks')
+    broad.add_argument('--source-cache', type=Path, required=True)
+    broad.add_argument('--output-root', type=Path, required=True)
+    broad.add_argument('--families', nargs='+')
+    broad.add_argument('--prepare-only', action='store_true')
     return result
 
 
 def main(argv: list[str] | None = None) -> int:
     args = parser().parse_args(argv)
     try:
+        if args.command == 'hard-open':
+            from .open_sources import CRYPTO, prepare_open
+            rows = prepare_open(args.source_cache, args.output_root, args.families or CRYPTO,
+                                prepare_only=args.prepare_only)
+            return 0 if all(r['status'] in {'qualified', 'prepared'} for r in rows) else 2
+        if args.command == "hard-calibration":
+            from .hard_cases import CALIBRATION_FAMILIES, prepare_calibration
+            rows = prepare_calibration(args.source_cache, args.output_root, args.families or CALIBRATION_FAMILIES,
+                                       prepare_only=args.prepare_only)
+            return 0 if all(r["status"] in {"prepared", "qualified"} for r in rows) else 2
+        if args.command == "hard-pilot":
+            from .hard_cases import FAMILIES, prepare_pilot
+            rows = prepare_pilot(args.source_cache, args.output_root, args.families or FAMILIES,
+                                 prepare_only=args.prepare_only)
+            return 0 if all(r["status"] in {"prepared", "qualified"} for r in rows) else 2
+        if args.command == "qualify-recovery":
+            from .recovery import qualify_prepared
+            report = qualify_prepared(args.sample.resolve(), timeout=args.timeout)
+            print(json.dumps(report, indent=2))
+            return 0 if report["status"] == "qualified" else 2
         if args.command == "preflight":
             report = preflight()
             if args.json:
@@ -71,8 +114,20 @@ def main(argv: list[str] | None = None) -> int:
                 multiplier_architecture=args.multiplier_architecture,
             )
             print(output)
+            if (output / "evaluator/build.json").exists() and not args.prepare_only:
+                report = json.loads((output / "evaluator/build.json").read_text())
+                return 0 if report["status"] == "qualified" else 2
             return 0
-        report = validate_sample(args.sample)
+        if args.command == "check-recovery":
+            from .recovery import check_candidate
+            report = check_candidate(args.sample, args.candidate, args.output, timeout=args.timeout)
+            print(json.dumps(report, indent=2, sort_keys=True))
+            return 0 if report["formal"]["status"] == "equiv" else 2
+        if (args.sample / "agent/contract.json").exists():
+            from .recovery import validate_recovery
+            report = validate_recovery(args.sample)
+        else:
+            report = validate_sample(args.sample)
         print(json.dumps(report, indent=2, sort_keys=True))
         return 0
     except VerificationMismatch as exc:

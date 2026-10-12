@@ -135,10 +135,96 @@ def poly_extract(P: Poly, words: list[WordVars], depth: int = 0,
                     special, base_p = j, others[0]
                     break
             if special is not None and base_p is not None:
+                from ..expr.ast import Ite, cost as _cost
                 PQ = evals[special] - base_p
                 EQ = poly_extract(PQ, words, depth + 1, exp_base, max_depth)
                 ER = poly_extract(base_p, words, depth + 1, exp_base, max_depth)
-                return _add(_mul(EQ, Eq(Var(w.name), Const(special))), ER)
+                guard = Eq(Var(w.name), Const(special))
+                e_mul = _add(_mul(EQ, guard), ER)
+                try:
+                    # alternative: if-then-else on the branch polynomials
+                    ET = poly_extract(evals[special], words, depth + 1,
+                                      exp_base, max_depth)
+                    e_ite = Ite(guard, ET, ER)
+                    return e_ite if _cost(e_ite) < _cost(e_mul) else e_mul
+                except ExtractFail:
+                    return e_mul
+    # --- single-word affine-mod fallback: matches (a + b*X) mod 2^k ---------
+    # (arises from narrow intermediate wires in the original RTL, e.g.
+    #  `wire [2:0] t = 1 - in1;` used in a wider context)
+    for w in words:
+        xbits = set(w.bits)
+        if pvars and pvars <= xbits and len(w.bits) <= 10:
+            n = 1 << len(w.bits)
+            f = []
+            for v in range(n):
+                pv = P.assign({b: (v >> i) & 1 for i, b in enumerate(w.bits)})
+                if not pv.is_const():
+                    break
+                f.append(pv.const_val())
+            if len(f) == n:
+                # bit-select: f(v) == (v >> j) & 1 (or complement), cost 1
+                from ..expr.ast import Mod2k, Shr
+                for j in range(len(w.bits)):
+                    sel = [(v >> j) & 1 for v in range(n)]
+                    if f == sel:
+                        return Mod2k(Shr(Var(w.name), j), 1) if j else \
+                            Mod2k(Var(w.name), 1)
+                    if f == [1 - s for s in sel]:
+                        inner = Mod2k(Shr(Var(w.name), j), 1) if j else \
+                            Mod2k(Var(w.name), 1)
+                        return _add(Const(1), _mul(Const(-1), inner))
+                lo = min(f)
+                span = max(f) - lo
+                k0 = 1
+                while (1 << k0) <= span:
+                    k0 += 1
+                for k, signed in ((k, s) for k in (k0, k0 + 1)
+                                  for s in (False, True)):
+                    m = 1 << k
+                    def vv(v: int) -> int:
+                        if signed and v >> (len(w.bits) - 1):
+                            return v - n
+                        return v
+                    a = f[0] - lo
+                    b = (f[1] - lo - a) if n > 1 else 0
+                    if all((a + b * vv(v)) % m == (f[v] - lo) % m
+                           for v in range(n)):
+                        from ..expr.ast import Mod2k
+                        inner: Expr = Const(a)
+                        if b == 1:
+                            inner = _add(Var(w.name), Const(a))
+                        elif b != 0:
+                            inner = _add(_mul(Const(b), Var(w.name)), Const(a))
+                        if signed:
+                            w.signed = True
+                        return _add(Mod2k(inner, k), Const(lo))
+    # --- small-word case split: nested (X==j) ? Ej : ... over X's domain -----
+    # (multiplexers selected by a small multi-bit word, e.g. test07)
+    if depth < max_depth - 8:
+        cands = [w for w in words
+                 if 2 <= len(w.bits) <= 3 and set(w.bits) & pvars]
+        if cands:
+            w = min(cands, key=lambda w: len(w.bits))
+            from ..expr.ast import Ite
+            n = 1 << len(w.bits)
+            branches = []
+            try:
+                for j in range(n):
+                    Pj = P.assign({b: (j >> i) & 1
+                                   for i, b in enumerate(w.bits)})
+                    branches.append(
+                        poly_extract(Pj, [x for x in words if x is not w],
+                                     depth + 8, exp_base, max_depth))
+            except ExtractFail:
+                branches = None
+            if branches is not None:
+                e = branches[-1]
+                for j in range(n - 2, -1, -1):
+                    if branches[j] == e:
+                        continue
+                    e = Ite(Eq(Var(w.name), Const(j)), branches[j], e)
+                return e
     # --- bit-level fallback: 1-bit words can appear as plain variables -------
     bit_words = {w.bits[0]: w.name for w in words if len(w.bits) == 1}
     if pvars <= set(bit_words):

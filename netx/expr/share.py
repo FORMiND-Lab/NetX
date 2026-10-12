@@ -1,0 +1,155 @@
+"""Cross-PO common-subexpression sharing (poor man's egg+ILP stage).
+
+Contest cost = operator occurrences in the emitted Verilog. Since wire
+declarations are free, ANY subexpression can be materialized once and
+reused, so the shared cost of a set of PO expressions is simply the number
+of operator nodes in the union DAG of their canonicalized ASTs.
+
+Canonicalization flattens and sorts commutative chains (Add, Mul) so that
+syntactically different but identical-by-commutativity subtrees unify.
+"""
+
+from __future__ import annotations
+
+from .ast import (Add, Cmp, Const, Eq, Expr, Ite, Mod2k, Mul, Ne, Neg, Pow,
+                  Shl, Shr, Sub, Var, to_string)
+
+
+def _flatten(e: Expr, cls) -> list[Expr]:
+    if isinstance(e, cls):
+        return _flatten(e.a, cls) + _flatten(e.b, cls)
+    return [e]
+
+
+def normalize(e: Expr, freq: dict | None = None) -> Expr:
+    """Deterministic form: commutative chains flattened, sorted, left-folded.
+
+    When `freq` (term -> occurrence count across all POs) is given, terms
+    that appear in more expressions sort first, so common prefixes of Add/Mul
+    chains coincide across POs and the union DAG shares them.
+    """
+    if isinstance(e, (Var, Const)):
+        return e
+    if isinstance(e, (Add, Mul)):
+        cls = type(e)
+        terms = [normalize(t, freq) for t in _flatten(e, cls)]
+        # constants folded to the front
+        const = 0 if cls is Add else 1
+        rest = []
+        for t in terms:
+            if isinstance(t, Const):
+                const = const + t.val if cls is Add else const * t.val
+            else:
+                rest.append(t)
+        if freq:
+            rest.sort(key=lambda t: (-freq.get(t, 0), to_string(t)))
+        else:
+            rest.sort(key=to_string)
+        if not rest:
+            return Const(const)
+        out = rest[0]
+        for t in rest[1:]:
+            out = cls(out, t)
+        identity = 0 if cls is Add else 1
+        if const != identity:
+            out = cls(out, Const(const)) if cls is Add else cls(Const(const), out)
+        return out
+    if isinstance(e, Ite):
+        c = normalize(e.c, freq)
+        t = normalize(e.t, freq)
+        f = normalize(e.f, freq)
+        # mux common-base sharing: if one branch's Add-terms contain the
+        # other's, rebuild the larger as `smaller + extra` so `smaller` is a
+        # literal shared subtree (base once, base+extra once, ite once).
+        t, f = _align_ite_branches(t, f, freq)
+        return Ite(c, t, f)
+    kw = {}
+    for f in e.__dataclass_fields__:
+        v = getattr(e, f)
+        kw[f] = normalize(v, freq) if isinstance(v, Expr) else v
+    return type(e)(**kw)
+
+
+def _fold_add(terms: list[Expr]) -> Expr:
+    out = terms[0]
+    for t in terms[1:]:
+        out = Add(out, t)
+    return out
+
+
+def _align_ite_branches(t: Expr, f: Expr, freq):
+    """If the Add-terms of one branch are a sub-multiset of the other's,
+    rewrite the larger branch as `smaller + extra` so the smaller (the shared
+    mux base) is a literal subtree of both branches — the union DAG then
+    counts the base once."""
+    tt = _flatten(t, Add)
+    ff = _flatten(f, Add)
+    if len(tt) <= 1 and len(ff) <= 1:
+        return t, f
+    big, small, swap = (tt, ff, False) if len(tt) >= len(ff) else (ff, tt, True)
+    rem = list(big)
+    for m in small:
+        if m in rem:
+            rem.remove(m)
+        else:
+            return t, f                      # not a sub-multiset: leave as is
+    if not rem:
+        return t, f                          # identical branches
+    base = f if not swap else t              # the smaller branch, as normalized
+    larger = Add(base, _fold_add(rem))
+    return (larger, f) if not swap else (t, larger)
+
+
+def _term_freq(exprs: list[Expr]) -> dict:
+    """How many POs each (normalized) Add/Mul chain member appears in."""
+    freq: dict = {}
+    for e in exprs:
+        seen: set = set()
+        stack = [normalize(e)]
+        while stack:
+            t = stack.pop()
+            if isinstance(t, (Add, Mul)):
+                for m in _flatten(t, type(t)):
+                    if not isinstance(m, (Add, Mul)):
+                        seen.add(m)
+                    else:
+                        stack.append(m)
+            else:
+                for f in getattr(t, "__dataclass_fields__", ()):
+                    v = getattr(t, f)
+                    if isinstance(v, Expr):
+                        stack.append(v)
+        for m in seen:
+            freq[m] = freq.get(m, 0) + 1
+    return freq
+
+
+def _op_cost(e: Expr) -> int:
+    if isinstance(e, (Var, Const, Mod2k)):
+        return 0
+    if isinstance(e, Neg):
+        return 0 if isinstance(e.a, Const) else 1
+    if isinstance(e, Pow):
+        return 1                         # single `**` operator
+    if isinstance(e, (Add, Sub, Mul, Shl, Shr, Cmp, Eq, Ne, Ite)):
+        return 1
+    raise TypeError(e)
+
+
+def shared_cost(exprs: dict[str, Expr]) -> int:
+    """Total operator count of the union DAG (each distinct subtree once)."""
+    freq = _term_freq(list(exprs.values()))
+    seen: set[Expr] = set()
+    total = 0
+    stack = [normalize(e, freq) for e in exprs.values()]
+    while stack:
+        e = stack.pop()
+        if isinstance(e, (Var, Const)) or e in seen:
+            continue
+        seen.add(e)
+        total += _op_cost(e)
+        for f in e.__dataclass_fields__:
+            v = getattr(e, f)
+            if isinstance(v, Expr):
+                stack.append(v)
+    return total

@@ -7,3 +7,7 @@ results/
 .pytest_cache/
 data
 .scientific-discovery/
+.venv/
+.ruff_cache/
+refer/poc/
+refer/

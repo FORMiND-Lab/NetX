@@ -1,0 +1,152 @@
+{
+  "schema": "netx.poc-source.v1",
+  "revision": "d6eca65f7b1910184e9d77e2d6a5d6ac303f4758",
+  "source_snapshot": "refer/poc",
+  "source_manifest_sha256": "5ecd12d2998b08d09f9301a516ccca69dfdf6ab5a0c8ca1a05e396de7374c868",
+  "files": [
+    {
+      "path": "netx/__init__.py",
+      "sha256": "5aef9ed9281dd170f8f4c7451ce75a39ac780bd81bf29a5b8c86d1084b009b2d"
+    },
+    {
+      "path": "netx/agent/__init__.py",
+      "sha256": "c0856047d4132f7ca9d1d6fc2f241961119afa002b957d79c94e95d63d6df3c3"
+    },
+    {
+      "path": "netx/agent/loop.py",
+      "sha256": "2f4b12105ade0353a946b66c9a69bbd740c92a99e3773095e797b858cc700b58"
+    },
+    {
+      "path": "netx/agent/playbook.py",
+      "sha256": "d5094293d67227be1a35648adb48adbba0a45129c9b8903743a201fb18c94100"
+    },
+    {
+      "path": "netx/api/__init__.py",
+      "sha256": "044b20c2a89ccacbc0e4bc6974e7f17dd2f09ba512f94126a8e2c6cd522384f6"
+    },
+    {
+      "path": "netx/api/cli.py",
+      "sha256": "bad70f89aeb14e836affa8624ba1c81a8bc4bf5622729ded046f5e3f4c5b987d"
+    },
+    {
+      "path": "netx/api/exprparse.py",
+      "sha256": "f232dcf3dff07b2061004c55e99ab2a91ab8fa5ccc9bbba2d893ba9eb4ffaffe"
+    },
+    {
+      "path": "netx/api/macros.py",
+      "sha256": "9d1143da267176f4be86016db179d46a17c7ca094c7d5db2553a91813e145e1d"
+    },
+    {
+      "path": "netx/api/ops.py",
+      "sha256": "a5cd2944ed9953458da107a9bef74955101f00bca356663e76215c94fcc21e35"
+    },
+    {
+      "path": "netx/api/session.py",
+      "sha256": "5c0f1d57f857e3619ef9638f377e58ac4877a9b4db5ad82f59f0a339fb3f9519"
+    },
+    {
+      "path": "netx/circuit/__init__.py",
+      "sha256": "4dcef107cf34737e836a864c559e147e6b980539630d46cf024567798c2ec5cc"
+    },
+    {
+      "path": "netx/circuit/aiger.py",
+      "sha256": "d70c22704188fc3225080e577b30586b1cc9f39643e3cb7e0f6c63981522cd4a"
+    },
+    {
+      "path": "netx/circuit/netlist.py",
+      "sha256": "c56c18b1cfde40e453014ada30ef847f56b6b332280985c1c3aee997093caa39"
+    },
+    {
+      "path": "netx/circuit/sim.py",
+      "sha256": "e15b65d53b45bdb77f6aa40a35da072fe8889fa06bbe9b800abd56c820cb32d7"
+    },
+    {
+      "path": "netx/circuit/verilog.py",
+      "sha256": "5981812ea42f8d1a800f28e5f30d922e26e105d14ab8f4909f9e0991c07c0915"
+    },
+    {
+      "path": "netx/expr/__init__.py",
+      "sha256": "56b4853a4082152cf71f62d635191e4a3484a98273d39aabbcdb319736613268"
+    },
+    {
+      "path": "netx/expr/ast.py",
+      "sha256": "ce59ae800a4526bf9863528a23a5a6008cdf5846601af8e6cf9b262aaa0eedd5"
+    },
+    {
+      "path": "netx/expr/eggopt.py",
+      "sha256": "0d5432f0c53edfd9822057e9a8d3bb0f0cecaf1a8ebac6f3c94fb5a0573cf0f3"
+    },
+    {
+      "path": "netx/expr/share.py",
+      "sha256": "ce9c2ba1fd3f3e45f87e78e3bface78f090fbac2b018d8ffeeb01f9c2218104a"
+    },
+    {
+      "path": "netx/expr/simplify.py",
+      "sha256": "628cf9d951fc087f199b9ef01a269f07ea53c323225d5a1e0fbd765949f12e81"
+    },
+    {
+      "path": "netx/flow/__init__.py",
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+    },
+    {
+      "path": "netx/flow/netxflow.py",
+      "sha256": "9c1b1c7aae28c819d9e1b3cbdb61c6852b309e5de76c9dddbe47058ff3fa907f"
+    },
+    {
+      "path": "netx/flow/runner.py",
+      "sha256": "320c5af366830f5b4f9dda91b15dd6466a75916a24b71922cd249c1d40e1368a"
+    },
+    {
+      "path": "netx/flow/wolfex.py",
+      "sha256": "e5bd5f6ff7d45a9fb9c73bbc75fe64c15a149b19c19a73e09d7daf5ea5c6489a"
+    },
+    {
+      "path": "netx/mcp_server.py",
+      "sha256": "3c1a26a1d50094b370f7fddc4e55328a339280d3be0b02697ade9be30e0f4405"
+    },
+    {
+      "path": "netx/poly/__init__.py",
+      "sha256": "8c181d35e4387ba02e4195994192bd38029209ab5173eef0c5d8f1b4a4ee1a55"
+    },
+    {
+      "path": "netx/poly/extract.py",
+      "sha256": "a5a8405e865279d30518bc38be061211aa070f0c706aafac737da17f177cee67"
+    },
+    {
+      "path": "netx/poly/poly.py",
+      "sha256": "51cc081eb38756b6330f7e93df087cee95298c824f7d41f1345da5eca1fdf28c"
+    },
+    {
+      "path": "netx/poly/rewrite.py",
+      "sha256": "684083588ea8daf3d38852aba07dcb7b0965ab811f82d88ec04e918e1be9ff19"
+    },
+    {
+      "path": "netx/regress/__init__.py",
+      "sha256": "f154957d08fe63bae01f6c8b562d1d9f52af7ed1879a91afc8cfb4e7150902a6"
+    },
+    {
+      "path": "netx/regress/interp.py",
+      "sha256": "538d7d56f31ba9f8a3b605a001ee4fda062713081e35362175caab99c4354b88"
+    },
+    {
+      "path": "netx/regress/lcf.py",
+      "sha256": "dc5bde5e41dacd93d537aa40a6f737e0c83bc283f4cdf545ff5c51eeeecf571d"
+    },
+    {
+      "path": "netx/regress/sr.py",
+      "sha256": "692b34fd5af92583ff477729d4230b9061fed890fcaabfba78fe43516ce6ef0a"
+    },
+    {
+      "path": "netx/verify/__init__.py",
+      "sha256": "e656fcc3a45c7519b0af297b56360ace9123b87964d0d804718aa2ab51a0f1d5"
+    },
+    {
+      "path": "netx/verify/cec.py",
+      "sha256": "ec3e2ccf02f8ae672dc1a2da35ad176ce174b2aa52880813a7aaf5c38a2d9b8c"
+    }
+  ],
+  "branch_base": "af4dcae",
+  "replaced_first_commit": "f5a5eb9",
+  "previous_head": "c04c3e2391b028b5b5c187142e144f72c8d09c1f",
+  "backup_branch": "codex/ir-before-poc-20260929"
+}

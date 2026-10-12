@@ -11,9 +11,22 @@ dependencies = ["numpy", "sympy", "z3-solver", "networkx"]
 
 [project.optional-dependencies]
 dev = ["pytest"]
+scoring = ["pyslang==11.0.0"]
+mcp = ["mcp==1.30.0"]
+egraph = ["egglog==14.0.0; python_version >= '3.12'", "scipy==1.18.1; python_version >= '3.12'"]
+agent = ["anthropic"]
+
+[project.scripts]
+netx-mcp = "netx.mcp_server:mcp.run"
+netx-ops = "netx.api.cli:main"
+netx-agent = "netx.agent.loop:main"
 
 [tool.setuptools.packages.find]
-include = ["netx*"]
+include = ["netx*", "benchmarks*", "exp*"]
+namespaces = false
+
+[tool.setuptools.package-data]
+"benchmarks.dataset" = ["toolchain.lock.json", "lib/*", "recipes/*.json", "impl_variants/*/*.v", "hard/*.sv"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

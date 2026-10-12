@@ -1,0 +1,13 @@
+Command: .venv/bin/python -m pytest tests Lean/route2/tests -q
+Git revision: 79d6865fedbd5a2d06b73a9728950bc6eb45dd0f
+.......................................................s................ [ 69%]
+...............................                                          [100%]
+102 passed, 1 skipped in 126.10s (0:02:06)
+
+Final pilot report and retry checks, 2026-10-15
+Code: repository commit containing this entry; parent 26812aa.
+Command: .venv/bin/python -m pytest tests/test_dataset_builder.py -q -k 'pilot_report or recovery_proxy_bounded_retries'
+5 passed, 27 deselected in 6.14s
+Final artifact audit: 8 qualified inputs, exactly one uninterrupted attempt each; all accepted with equiv proof, matching candidate/input/cells/contract/recipe hashes and frozen semantic checklists. Recovery and independent proof completion are within 1800/600-second budgets. Four gold-proof timeouts have no model episode.
+Valid recovery totals: 4358.13325324608 seconds; 20430721 input tokens, 166579 output tokens; usage complete.
+Report regenerated with .venv/bin/python -m exp report results/hard-sequential-20261015; git diff --check passed.

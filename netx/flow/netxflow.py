@@ -1,0 +1,343 @@
+"""NetX PoC flow: decomposition-first word-level function extraction.
+
+Differences from the WolFEx-style flow:
+  * control skeleton first: recursive Shannon cofactoring on 1-bit support
+    words with cofactor de-duplication by simulation signature, *before* any
+    arithmetic fitting;
+  * exact sparse word interpolation (regress/interp.py) replaces both the
+    SR arithmetic search and LCF - deterministic, no timeout knobs;
+  * truncated polynomial rewriting is computed once per PO and cofactored by
+    partial assignment (reused as an oracle instead of re-run per attempt);
+  * one persistent sample bank per case; counterexamples feed every later
+    sub-problem; CEC calls are counted and minimized.
+"""
+
+from __future__ import annotations
+
+import random
+import time
+
+from ..circuit.netlist import Netlist, Word
+from ..circuit.sim import sim_words
+from ..expr.ast import (Add, Cmp, Const, Eq, Expr, Ite, Sub, Var, cost,
+                        evaluate, to_string, variables)
+from ..expr.simplify import simplify
+from ..poly.extract import ExtractFail, WordVars, poly_extract
+from ..poly.rewrite import RewriteBlowup, backward_rewrite
+from ..regress.interp import word_interpolate
+from ..regress.lcf import lcf_comparator
+from ..regress.sr import SRProblem, _search_predicate
+from ..verify.cec import check_expr, signed_env
+from .wolfex import FlowResult, POResult, _substitute_po_vars
+
+PR_TRUNC = 8
+MAX_CTRL_DEPTH = 4
+
+
+class NetxFlow:
+    def __init__(self, nl: Netlist, seed: int = 0, abc_timeout: float = 30.0,
+                 rewrite_budget: int = 150_000, verbose: bool = False,
+                 use_egraph: bool = True):
+        self.use_egraph = use_egraph
+        self.nl = nl
+        self.rng = random.Random(seed)
+        self.abc_timeout = abc_timeout
+        self.rewrite_budget = rewrite_budget
+        self.verbose = verbose
+        self.widths = {w.name: w.width for w in nl.in_words}
+        self.solved: dict[str, tuple[Expr, Word]] = {}
+        self.signed_words: set[str] = set()
+        self.stats = {"abc_cec": 0, "sim_batches": 0, "interp_calls": 0,
+                      "pr_rewrites": 0}
+        # persistent sample bank (raw PI envs), shared across POs
+        self.bank: list[dict[str, int]] = [
+            {nm: self.rng.getrandbits(w) for nm, w in self.widths.items()}
+            for _ in range(96)]
+        self._po_cache: dict[str, list[int]] = {}
+
+    def log(self, *a):
+        if self.verbose:
+            print("   ", *a, flush=True)
+
+    # ---- simulation helpers -------------------------------------------------
+    def _sim_po(self, po: Word, envs: list[dict[str, int]]) -> list[int]:
+        self.stats["sim_batches"] += 1
+        ins = {nm: [e[nm] for e in envs] for nm in self.widths}
+        mask = (1 << po.width) - 1
+        return [v & mask for v in sim_words(self.nl, ins)[po.name]]
+
+    def _support_words(self, po: Word) -> list[Word]:
+        sup = self.nl.support_pis(po.bits)
+        return [w for w in self.nl.in_words if sup & set(w.bits)]
+
+    def _check(self, po: Word, e: Expr, signed_inputs: set[str]):
+        self.stats["abc_cec"] += 1
+        e_pi = _substitute_po_vars(e, {n: x for n, (x, _w) in self.solved.items()})
+        return check_expr(self.nl, po, e_pi, signed_inputs=signed_inputs,
+                          rng=self.rng, abc_timeout=self.abc_timeout)
+
+    # ---- truncated PR oracle -------------------------------------------------
+    def _pr_poly(self, po: Word):
+        """Lazy truncated PI polynomial of the PO word (thunk with cache)."""
+        cache: list = []
+
+        def thunk():
+            if not cache:
+                k = min(po.width, PR_TRUNC)
+                try:
+                    self.stats["pr_rewrites"] += 1
+                    cache.append(backward_rewrite(self.nl, po.bits[:k],
+                                                  mod_bits=k,
+                                                  max_terms=self.rewrite_budget))
+                except RewriteBlowup:
+                    cache.append(None)
+            return cache[0]
+        return thunk
+
+    # ---- leaf solvers ---------------------------------------------------------
+    def _leaf_arith(self, po: Word, fixed: dict[str, int], names: list[str],
+                    signed_views: set[str], P=None) -> Expr | None:
+        mod = 1 << po.width if po.width > 1 else None
+
+        def fun(envs: list[dict[str, int]]) -> list[int]:
+            # unfixed variables outside `names` get fresh random values: a
+            # leaf fit may only succeed if the function truly ignores them
+            full = []
+            for e in envs:
+                f = {nm: e.get(nm, self.rng.getrandbits(self.widths[nm]))
+                     for nm in self.widths}
+                f.update(fixed)
+                full.append(f)
+            return self._sim_po(po, full)
+
+        self.stats["interp_calls"] += 1
+        e = word_interpolate(fun, names, self.widths, mod, self.rng,
+                             signed_views=signed_views)
+        if e is not None:
+            return e
+        # PR oracle cofactor: assign fixed control bits inside the polynomial
+        P = P() if callable(P) else P
+        if P is not None:
+            assign = {}
+            for nm, val in fixed.items():
+                w = next(w for w in self.nl.in_words if w.name == nm)
+                for i, b in enumerate(w.bits):
+                    assign[b] = (val >> i) & 1
+            Pc = P.assign(assign) if assign else P
+            words = [WordVars(w.name, w.bits) for w in self.nl.in_words
+                     if w.name in names]
+            try:
+                ec = poly_extract(Pc, words)
+                for w in words:
+                    if w.signed:
+                        self.signed_words.add(w.name)
+                return ec
+            except ExtractFail:
+                return None
+        return None
+
+    def _po_deps(self, name: str) -> set[str]:
+        """PO names transitively referenced by the solved expr of `name`."""
+        seen: set[str] = set()
+        stack = [name]
+        while stack:
+            n = stack.pop()
+            if n not in self.solved:
+                continue
+            for v in variables(self.solved[n][0]) - set(self.widths):
+                if v not in seen:
+                    seen.add(v)
+                    stack.append(v)
+        return seen
+
+    def _leaf_pred(self, po: Word, fixed: dict[str, int], names: list[str],
+                   signed_views: set[str],
+                   exclude: set[str] | None = None) -> Expr | None:
+        # sample-based quick predicate search over support + solved POs
+        exclude = (exclude or set()) | {po.name}
+        derived = {n: (self._solved_pi_expr(n), w) for n, (e, w) in
+                   self.solved.items()
+                   if n not in exclude and not (self._po_deps(n) & exclude)}
+
+        def viewed(env: dict[str, int]) -> dict[str, int]:
+            v = signed_env(env, self.widths, signed_views)
+            for n, (epi, w) in derived.items():
+                val = evaluate(epi, v) & ((1 << w.width) - 1)
+                if w.width > 1 and val >> (w.width - 1) and \
+                        self._po_reports_signed.get(n, False):
+                    val -= 1 << w.width
+                v[n] = val
+            return v
+
+        envs = [dict(b, **fixed) for b in self.bank]
+        ys = self._sim_po(po, envs)
+        samples = [(viewed(e), y) for e, y in zip(envs, ys)]
+        cand_names = names + [n for n in derived
+                              if derived[n][1].width > 1]
+        hints = tuple(sorted({self.widths[n] for n in names
+                              if self.widths[n] > 1} |
+                             {derived[n][1].width for n in derived
+                              if derived[n][1].width > 1}))
+        prob = SRProblem(cand_names, samples, None, hints)
+        e = _search_predicate(prob, time.time() + 10.0)
+        if e is not None:
+            return e
+        # boundary binary search (exact thresholds, vectorized probes)
+        ctx_fill = {nm: self.rng.getrandbits(self.widths[nm])
+                    for nm in self.widths}
+
+        def sample_fn(env: dict[str, int]) -> int:
+            full = {nm: env.get(nm, ctx_fill[nm]) for nm in self.widths}
+            full.update(fixed)
+            return self._sim_po(po, [full])[0]
+
+        def batch_fn(envs: list[dict[str, int]]) -> list[int]:
+            fulls = []
+            for e in envs:
+                full = {nm: e.get(nm, ctx_fill[nm]) for nm in self.widths}
+                full.update(fixed)
+                fulls.append(full)
+            return self._sim_po(po, fulls)
+
+        return lcf_comparator(self.nl, po, names, self.widths, sample_fn,
+                              self.rng, signed_views=signed_views,
+                              batch_fn=batch_fn)
+
+    def _solved_pi_expr(self, name: str) -> Expr:
+        return _substitute_po_vars(self.solved[name][0],
+                                   {n: x for n, (x, _w) in self.solved.items()})
+
+    # ---- recursive skeleton -----------------------------------------------------
+    def _solve_rec(self, po: Word, fixed: dict[str, int], ctrls: list[str],
+                   names: list[str], signed_views: set[str], P,
+                   memo: dict, depth: int) -> Expr | None:
+        # cofactor signature for de-duplication
+        envs = [dict(b, **fixed) for b in self.bank[:48]]
+        sig = tuple(self._sim_po(po, envs))
+        if sig in memo:
+            return memo[sig]
+        if all(s == sig[0] for s in sig):
+            cands: Expr | None = Const(sig[0])
+        else:
+            cands = None
+        if cands is None and po.width > 1:
+            cands = self._leaf_arith(po, fixed, names, signed_views, P)
+        if cands is None and po.width == 1:
+            cands = self._leaf_pred(po, fixed, names, signed_views)
+        if cands is None and depth < MAX_CTRL_DEPTH and ctrls:
+            c, rest = ctrls[0], ctrls[1:]
+            rest_names = [n for n in names if n != c]
+            e1 = self._solve_rec(po, {**fixed, c: 1}, rest, rest_names,
+                                 signed_views, P, memo, depth + 1)
+            e0 = self._solve_rec(po, {**fixed, c: 0}, rest, rest_names,
+                                 signed_views, P, memo, depth + 1) \
+                if e1 is not None else None
+            if e1 is not None and e0 is not None:
+                cands = e1 if e1 == e0 else Ite(Var(c), e1, e0)
+        memo[sig] = cands
+        return cands
+
+    _po_reports_signed: dict[str, bool]
+
+    def run(self) -> FlowResult:
+        t0 = time.time()
+        self._po_reports_signed = {}
+        out = FlowResult(self.nl.name)
+        for po in self._po_order():
+            t = time.time()
+            r = POResult(po.name)
+            sup = self._support_words(po)
+            names_all = [w.name for w in sup]
+            ctrls = [w.name for w in sup if w.width == 1][:5]
+            arith_names = [n for n in names_all if n not in ctrls]
+            P = self._pr_poly(po) if po.width > 1 else None
+            e = None
+            for views in (set(), {n for n in names_all if self.widths[n] > 1}):
+                memo: dict = {}
+                cand = self._solve_rec(po, {}, ctrls,
+                                       arith_names or names_all, views, P,
+                                       memo, 0)
+                if cand is None:
+                    continue
+                cand = simplify(cand)
+                # CEGIS at the PO level
+                ok = False
+                for _ in range(6):
+                    res = self._check(po, cand, views & set(self.widths))
+                    if res.ok:
+                        ok = True
+                        self._final_status = "verified" \
+                            if res.status == "equiv" else "presumed"
+                        break
+                    if res.cex is None:
+                        break
+                    self.bank.append(res.cex)
+                    for _j in range(4):
+                        p = dict(res.cex)
+                        for nm in self.widths:
+                            if self.rng.random() < 0.3:
+                                p[nm] = (p[nm] + self.rng.randint(-2, 2)) \
+                                    % (1 << self.widths[nm])
+                        self.bank.append(p)
+                    memo = {}
+                    cand = self._solve_rec(po, {}, ctrls,
+                                           arith_names or names_all, views, P,
+                                           memo, 0)
+                    if cand is None:
+                        break
+                    cand = simplify(cand)
+                if ok and cand is not None:
+                    e = cand
+                    self.signed_words |= views
+                    break
+            r.seconds = time.time() - t
+            if e is not None:
+                e = simplify(e)
+                r.expr, r.method = e, "NetX"
+                r.status = getattr(self, "_final_status", "verified")
+                r.signed = self._po_signed(po, e)
+                self._po_reports_signed[po.name] = r.signed
+                self.solved[po.name] = (e, po)
+                self.log(f"{po.name} <- {to_string(e)} cost={cost(e)} "
+                         f"{r.seconds:.1f}s")
+            else:
+                self.log(f"{po.name}: UNSOLVED {r.seconds:.1f}s")
+            out.pos.append(r)
+        # second pass: with the full solved pool, 1-bit POs may get cheaper
+        # forms (e.g. `out2 = out1 > 7` instead of re-deriving the sum)
+        for r in out.pos:
+            if r.expr is None or r.status == "unsolved":
+                continue
+            po = next(w for w in self.nl.out_words if w.name == r.po)
+            if po.width != 1:
+                continue
+            sup = [w.name for w in self._support_words(po)]
+            e2 = self._leaf_pred(po, {}, sup, self.signed_words)
+            if e2 is None:
+                continue
+            e2 = simplify(e2)
+            if cost(e2) < r.cost and self._check(po, e2,
+                                                 self.signed_words).ok:
+                self.log(f"{r.po} improved: {to_string(e2)} cost={cost(e2)}")
+                r.expr = e2
+                self.solved[r.po] = (e2, po)
+        from .wolfex import WolfexFlow
+        WolfexFlow._egraph_minimize(self, out)
+        out.seconds = time.time() - t0
+        out.stats = dict(self.stats)
+        return out
+
+    def _po_order(self) -> list[Word]:
+        sized = [(len(self.nl.fanin_cone(w.bits)[0]), w)
+                 for w in self.nl.out_words]
+        return [w for _n, w in sorted(sized, key=lambda x: x[0])]
+
+    def _po_signed(self, po: Word, e: Expr) -> bool:
+        e_pi = _substitute_po_vars(e, {n: x for n, (x, _w) in
+                                       self.solved.items()})
+        for _ in range(64):
+            p = {nm: self.rng.getrandbits(w) for nm, w in self.widths.items()}
+            env = signed_env(p, self.widths, self.signed_words)
+            if evaluate(e_pi, env) < 0:
+                return True
+        return False

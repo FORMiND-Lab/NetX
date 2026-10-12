@@ -1,0 +1,634 @@
+"""Stateful workspace over one netlist, driven by atomic operations.
+
+A Session owns: the parsed netlist, a persistent counterexample-enriched
+sample bank, truncated-rewrite polynomial cache, and the pool of committed
+(solved) PO expressions.  Every public method is an atomic operation with
+JSON-serializable arguments and results; expressions cross the boundary as
+text (netx.api.exprparse syntax).
+
+Nothing here decides *strategy* — ordering, Shannon splitting, signed-view
+enumeration, refinement loops all belong to the caller (the agent).
+"""
+
+from __future__ import annotations
+
+import hashlib
+import random
+import time
+
+from ..circuit.netlist import Word
+from ..circuit.sim import sim_words
+from ..expr.ast import Expr, cost, evaluate, to_string, variables
+from ..expr.simplify import simplify
+from ..expr.share import shared_cost
+from ..poly.extract import ExtractFail, WordVars, poly_extract
+from ..poly.rewrite import RewriteBlowup, backward_rewrite
+from ..regress.interp import word_interpolate
+from ..regress.lcf import lcf_comparator, lcf_ctrl_quadratic, lcf_fit
+from ..regress.sr import SRProblem, _search_predicate, symbolic_regression
+from ..verify.cec import check_expr, signed_env
+from .exprparse import parse_expr
+
+BANK0 = 96
+
+
+class OpError(ValueError):
+    """Raised for caller mistakes (unknown PO, bad expression, ...)."""
+
+
+class Session:
+    def __init__(self, path: str, seed: int = 0):
+        from ..flow.runner import load_netlist
+        self.path = path
+        self.nl = load_netlist(path)
+        self.seed = seed
+        self.rng = random.Random(seed)
+        self.widths = {w.name: w.width for w in self.nl.in_words}
+        self.bank: list[dict[str, int]] = [
+            {nm: self.rng.getrandbits(w) for nm, w in self.widths.items()}
+            for _ in range(BANK0)]
+        # po name -> {"expr": Expr, "signed": [in words], "signed_out": bool,
+        #             "status": "verified"|"presumed"}
+        self.solved: dict[str, dict] = {}
+        self.polys: dict[tuple[str, int], object] = {}
+        self.stats = {"abc_cec": 0, "sim_batches": 0, "fit_calls": 0,
+                      "rewrites": 0}
+        self.t0 = time.time()
+
+    # ------------------------------------------------------------------ util
+    def _po(self, name: str) -> Word:
+        for w in self.nl.out_words:
+            if w.name == name:
+                return w
+        raise OpError(f"unknown PO {name!r}; POs: "
+                      f"{[w.name for w in self.nl.out_words]}")
+
+    def _parse(self, s: str) -> Expr:
+        try:
+            return parse_expr(s)
+        except ValueError as e:
+            raise OpError(f"bad expression {s!r}: {e}") from e
+
+    def _check_vars(self, e: Expr, po: str) -> None:
+        known = set(self.widths) | set(self.solved)
+        bad = variables(e) - known
+        if bad:
+            raise OpError(f"unknown variables {sorted(bad)}; usable: input "
+                          f"words {sorted(self.widths)} and committed POs "
+                          f"{sorted(self.solved)}")
+        if po in variables(e):
+            raise OpError(f"expression for {po} may not reference itself")
+
+    def _pi_expr(self, e: Expr) -> Expr:
+        from ..flow.wolfex import _substitute_po_vars
+        return _substitute_po_vars(
+            e, {n: d["expr"] for n, d in self.solved.items()})
+
+    def _support(self, po: Word) -> list[Word]:
+        sup = self.nl.support_pis(po.bits)
+        return [w for w in self.nl.in_words if sup & set(w.bits)]
+
+    def _fixed_norm(self, fixed: dict | None) -> dict[str, int]:
+        fixed = dict(fixed or {})
+        for nm, v in fixed.items():
+            if nm not in self.widths:
+                raise OpError(f"fixed: unknown input word {nm!r}")
+            fixed[nm] = int(v) & ((1 << self.widths[nm]) - 1)
+        return fixed
+
+    def _sim_po(self, po: Word, envs: list[dict[str, int]]) -> list[int]:
+        self.stats["sim_batches"] += 1
+        ins = {nm: [e[nm] for e in envs] for nm in self.widths}
+        mask = (1 << po.width) - 1
+        return [v & mask for v in sim_words(self.nl, ins)[po.name]]
+
+    def _full_envs(self, fixed: dict[str, int], n: int,
+                   small_bits: int | None = None,
+                   seed=None) -> list[dict[str, int]]:
+        rng = random.Random(seed) if seed is not None else self.rng
+        envs = []
+        base = self.bank if small_bits is None else []
+        for b in base[:n]:
+            envs.append(dict(b, **fixed))
+        while len(envs) < n:
+            e = {nm: rng.getrandbits(min(w, small_bits) if small_bits else w)
+                 for nm, w in self.widths.items()}
+            e.update(fixed)
+            envs.append(e)
+        return envs
+
+    def _viewed(self, env: dict[str, int], signed: set[str],
+                use_solved: bool, exclude: set[str]) -> dict[str, int]:
+        """Signed-adjusted env, extended with committed PO word values."""
+        v = signed_env(env, self.widths, signed)
+        if not use_solved:
+            return v
+        for n, d in self.solved.items():
+            if n in exclude or (self._deps(n) & exclude):
+                continue
+            w = self._po(n)
+            val = evaluate(self._pi_expr(d["expr"]), v) & ((1 << w.width) - 1)
+            if w.width > 1 and d["signed_out"] and val >> (w.width - 1):
+                val -= 1 << w.width
+            v[n] = val
+        return v
+
+    def _deps(self, name: str) -> set[str]:
+        seen: set[str] = set()
+        stack = [name]
+        while stack:
+            n = stack.pop()
+            if n not in self.solved:
+                continue
+            for v in variables(self.solved[n]["expr"]) - set(self.widths):
+                if v not in seen:
+                    seen.add(v)
+                    stack.append(v)
+        return seen
+
+    @staticmethod
+    def _expr_out(e: Expr) -> dict:
+        return {"expr": to_string(e), "cost": cost(e),
+                "vars": sorted(variables(e))}
+
+    # ------------------------------------------------------------- inspect
+    def overview(self) -> dict:
+        """Netlist summary: input/output words, cone sizes, solve status."""
+        outs = []
+        for w in self.nl.out_words:
+            nets, gates = self.nl.fanin_cone(w.bits)
+            outs.append({
+                "name": w.name, "width": w.width, "cone_gates": len(gates),
+                "support": [x.name for x in self._support(w)],
+                "solved": w.name in self.solved})
+        return {"case": self.nl.name, "path": self.path,
+                "gates": len(self.nl.gates),
+                "in_words": [{"name": w.name, "width": w.width}
+                             for w in self.nl.in_words],
+                "out_words": outs}
+
+    # ------------------------------------------------------------ simulate
+    def simulate(self, po: str, n: int = 8, fixed: dict | None = None,
+                 small_bits: int | None = None, seed: int | None = None,
+                 signed: list[str] | None = None,
+                 vectors: list[dict] | None = None) -> dict:
+        """Sample the PO on random inputs (optionally with some input words
+        fixed, or drawn small).  Returns support-word inputs and the raw and
+        signed readings of the output.  `vectors` instead evaluates exactly
+        the given input assignments (unlisted words default to 0, then
+        `fixed` applies on top) — the directed-probe mode."""
+        w = self._po(po)
+        fixed = self._fixed_norm(fixed)
+        if vectors is not None:
+            if not vectors or len(vectors) > 256:
+                raise OpError("vectors: give 1..256 assignments")
+            envs = []
+            for v in vectors:
+                v = self._fixed_norm(v)
+                e = {nm: 0 for nm in self.widths}
+                e.update(v)
+                e.update(fixed)
+                envs.append(e)
+        else:
+            n = max(1, min(int(n), 256))
+            envs = self._full_envs(fixed, n, small_bits, seed)
+        outs = self._sim_po(w, envs)
+        sup = [x.name for x in self._support(w)]
+        signed = set(signed or [])
+        rows = []
+        for e, o in zip(envs, outs):
+            v = signed_env(e, self.widths, signed)
+            row = {"in": {nm: v[nm] for nm in sup}, "out": o}
+            if w.width > 1 and o >> (w.width - 1):
+                row["out_signed"] = o - (1 << w.width)
+            rows.append(row)
+        return {"po": po, "samples": rows}
+
+    def sim_signature(self, po: str, fixed: dict | None = None,
+                      n: int = 48) -> dict:
+        """Output signature on the shared sample bank under a partial input
+        assignment — two Shannon cofactors with equal signatures are (very
+        likely) the same function; a constant signature names the constant."""
+        w = self._po(po)
+        fixed = self._fixed_norm(fixed)
+        envs = [dict(b, **fixed) for b in self.bank[:n]]
+        outs = self._sim_po(w, envs)
+        const = outs[0] if all(o == outs[0] for o in outs) else None
+        h = hashlib.sha1(repr(outs).encode()).hexdigest()[:16]
+        return {"po": po, "signature": h, "constant": const}
+
+    # ------------------------------------------- polynomial rewriting ops
+    def rewrite(self, po: str, k: int = 8, budget: int = 150_000) -> dict:
+        """Truncated backward polynomial rewriting of the low k bits of the
+        PO (mod 2^k).  Stores the polynomial for extract(); reports size."""
+        w = self._po(po)
+        k = min(int(k), w.width)
+        self.stats["rewrites"] += 1
+        try:
+            P = backward_rewrite(self.nl, w.bits[:k], mod_bits=k,
+                                 max_terms=int(budget))
+        except RewriteBlowup as e:
+            return {"ok": False, "error": f"blowup: {e}",
+                    "hint": "try smaller k, or use fits/search instead"}
+        self.polys[(po, k)] = P
+        return {"ok": True, "po": po, "k": k, "n_terms": len(P.t),
+                "exact": k == w.width}
+
+    def extract(self, po: str, k: int, fixed: dict | None = None,
+                names: list[str] | None = None) -> dict:
+        """Word-level expression from a stored rewrite polynomial (run
+        rewrite() first).  `fixed` cofactors control words inside the
+        polynomial; `names` restricts the candidate word set."""
+        P = self.polys.get((po, k))
+        if P is None:
+            raise OpError(f"no stored polynomial for ({po}, k={k}); "
+                          f"call rewrite first")
+        fixed = self._fixed_norm(fixed)
+        assign = {}
+        for nm, val in fixed.items():
+            w = next(w for w in self.nl.in_words if w.name == nm)
+            for i, b in enumerate(w.bits):
+                assign[b] = (val >> i) & 1
+        Pc = P.assign(assign) if assign else P
+        words = [WordVars(w.name, w.bits) for w in self.nl.in_words
+                 if (names is None or w.name in names) and w.name not in fixed]
+        try:
+            e = poly_extract(Pc, words)
+        except ExtractFail as ex:
+            return {"ok": False, "error": f"extract failed: {ex}"}
+        e = simplify(e)
+        sg = sorted(w.name for w in words if w.signed)
+        out = {"ok": True, **self._expr_out(e), "signed_views": sg}
+        if k < self._po(po).width:
+            out["note"] = (f"fits only mod 2^{k}; constants above bit {k-1} "
+                           f"are unconstrained — verify with check()")
+        return out
+
+    # ------------------------------------------------------------- fitting
+    def interpolate(self, po: str, names: list[str] | None = None,
+                    fixed: dict | None = None,
+                    signed: list[str] | None = None) -> dict:
+        """Exact sparse polynomial interpolation of the PO as a word function
+        of `names` (small-magnitude sampling; deterministic).  Unlisted,
+        unfixed input words get fresh random values, so success implies the
+        function ignores them."""
+        w = self._po(po)
+        fixed = self._fixed_norm(fixed)
+        names = names or [x.name for x in self._support(w)
+                          if x.name not in fixed]
+        for nm in names:
+            if nm not in self.widths:
+                raise OpError(f"names: unknown input word {nm!r}")
+        mod = 1 << w.width if w.width > 1 else None
+        rng = random.Random(f"{self.seed}:{po}:interp")
+
+        def fun(envs: list[dict[str, int]]) -> list[int]:
+            full = []
+            for e in envs:
+                f = {nm: e.get(nm, rng.getrandbits(self.widths[nm]))
+                     for nm in self.widths}
+                f.update(fixed)
+                full.append(f)
+            return self._sim_po(w, full)
+
+        self.stats["fit_calls"] += 1
+        e = word_interpolate(fun, names, self.widths, mod, rng,
+                             signed_views=set(signed or []))
+        if e is None:
+            return {"ok": False, "error": "no sparse polynomial fit",
+                    "hint": "not polynomial in these words (mux/compare "
+                            "inside?), or the PO is too narrow for wrap-free "
+                            "sampling — try fit_linear (solves mod 2^width), "
+                            "fixing 1-bit controls, search(), or signed "
+                            "views"}
+        return {"ok": True, **self._expr_out(simplify(e))}
+
+    def fit_linear(self, po: str, fixed: dict | None = None,
+                   signed: list[str] | None = None,
+                   ctrl_deg: int = 0) -> dict:
+        """Linear/quadratic coefficient fitting over the support words on
+        small-magnitude samples (exact over Z).  ctrl_deg>0 additionally
+        tries per-lane 1-bit control guards (sel ? a*b : ...)."""
+        w = self._po(po)
+        if w.width == 1:
+            raise OpError("fit_linear needs a multi-bit PO; use "
+                          "fit_comparator or search_predicate for 1-bit")
+        fixed = self._fixed_norm(fixed)
+        signed_v = set(signed or [])
+        sup = [x.name for x in self._support(w) if x.name not in fixed]
+        mod = 1 << w.width
+        rng = random.Random(f"{self.seed}:{po}:lcf")
+        multi = [nm for nm in sup if self.widths[nm] > 1]
+        ctrls = [nm for nm in sup if self.widths[nm] == 1]
+        n = 1 + len(sup) + len(sup) * (len(sup) + 1) // 2 + 8
+        base = 1 + len(multi) + len(multi) * (len(multi) + 1) // 2
+        n_cq = base * (1 + len(ctrls) + (len(ctrls) * (len(ctrls) - 1) // 2
+                                         if ctrl_deg >= 2 else 0)) + 24
+
+        def small_raw(nm: str) -> int:
+            wd = self.widths[nm]
+            v = rng.getrandbits(min(wd, 6))
+            if nm in signed_v and wd > 1 and rng.random() < 0.5:
+                return (-v) % (1 << wd)
+            return v
+
+        pats = [dict({nm: small_raw(nm) for nm in self.widths}, **fixed)
+                for _ in range(max(2 * n, (3 * n_cq) // 2))]
+        outs = self._sim_po(w, pats)
+        samples = [({nm: signed_env(p, self.widths, signed_v)[nm]
+                     for nm in sup}, t) for p, t in zip(pats, outs)]
+        self.stats["fit_calls"] += 1
+        e = lcf_fit(samples, sup, mod)
+        if e is None and ctrl_deg and ctrls:
+            e = lcf_ctrl_quadratic(samples, multi, ctrls, mod,
+                                   ctrl_deg=min(ctrl_deg, 2))
+        if e is None:
+            return {"ok": False, "error": "no linear/quadratic fit",
+                    "hint": "wrong signed view, or non-polynomial structure; "
+                            "try signed=[...], ctrl_deg=1/2, or search()"}
+        return {"ok": True, **self._expr_out(simplify(e))}
+
+    def fit_comparator(self, po: str, fixed: dict | None = None,
+                       signed: list[str] | None = None) -> dict:
+        """Comparator boundary search for a 1-bit PO: finds linear-form
+        thresholds (a·x + c >= 0 style) by exact binary search."""
+        w = self._po(po)
+        if w.width != 1:
+            raise OpError("fit_comparator is for 1-bit POs")
+        fixed = self._fixed_norm(fixed)
+        sup = [x.name for x in self._support(w) if x.name not in fixed]
+        rng = random.Random(f"{self.seed}:{po}:cmp")
+        ctx = {nm: rng.getrandbits(wd) for nm, wd in self.widths.items()}
+
+        def batch_fn(envs: list[dict[str, int]]) -> list[int]:
+            fulls = []
+            for e in envs:
+                full = {nm: e.get(nm, ctx[nm]) for nm in self.widths}
+                full.update(fixed)
+                fulls.append(full)
+            return self._sim_po(w, fulls)
+
+        self.stats["fit_calls"] += 1
+        e = lcf_comparator(self.nl, w, sup, self.widths,
+                           lambda env: batch_fn([env])[0], rng,
+                           signed_views=set(signed or []), batch_fn=batch_fn)
+        if e is None:
+            return {"ok": False, "error": "no comparator boundary found",
+                    "hint": "try signed views or search_predicate"}
+        return {"ok": True, **self._expr_out(simplify(e))}
+
+    # ------------------------------------------------------------- search
+    def _samples_viewed(self, w: Word, fixed: dict[str, int],
+                        signed: set[str], use_solved: bool,
+                        n: int) -> list[tuple[dict[str, int], int]]:
+        envs = [dict(b, **fixed) for b in self.bank[:n]]
+        outs = self._sim_po(w, envs)
+        excl = {w.name} | {n2 for n2 in self.solved
+                           if w.name in self._deps(n2)}
+        return [(self._viewed(e, signed, use_solved, excl), y)
+                for e, y in zip(envs, outs)]
+
+    def search_predicate(self, po: str, fixed: dict | None = None,
+                         signed: list[str] | None = None,
+                         timeout: float = 10.0,
+                         use_solved: bool = True) -> dict:
+        """Fast predicate search for a 1-bit PO over support words and
+        committed PO words (comparisons, equalities, mod tests)."""
+        w = self._po(po)
+        if w.width != 1:
+            raise OpError("search_predicate is for 1-bit POs")
+        fixed = self._fixed_norm(fixed)
+        signed_v = set(signed or [])
+        samples = self._samples_viewed(w, fixed, signed_v, use_solved,
+                                       len(self.bank))
+        sup = [x.name for x in self._support(w) if x.name not in fixed]
+        cands = sup + [n for n in self.solved
+                       if use_solved and n in samples[0][0]
+                       and self._po(n).width > 1]
+        hints = tuple(sorted({self.widths.get(nm) or self._po(nm).width
+                              for nm in cands} - {1}))
+        prob = SRProblem(cands, samples, None, hints)
+        self.stats["fit_calls"] += 1
+        e = _search_predicate(prob, time.time() + float(timeout))
+        if e is None:
+            return {"ok": False, "error": "no predicate found",
+                    "hint": "try fit_comparator (exact thresholds), other "
+                            "signed views, or commit more POs first"}
+        return {"ok": True, **self._expr_out(simplify(e))}
+
+    def search(self, po: str, fixed: dict | None = None,
+               signed: list[str] | None = None, timeout: float = 30.0,
+               use_solved: bool = True) -> dict:
+        """Full symbolic-regression search (arith skeletons, affine/shift
+        fits, nested 1-bit mux splits, small-word value splits, predicates)
+        against bank samples.  No refinement — verify with check() and, on a
+        cex, simply call again (the cex lands in the bank)."""
+        w = self._po(po)
+        fixed = self._fixed_norm(fixed)
+        signed_v = set(signed or [])
+        samples = self._samples_viewed(w, fixed, signed_v, use_solved,
+                                       len(self.bank))
+        sup = [x.name for x in self._support(w) if x.name not in fixed]
+        pool = sup + [n for n in self.solved
+                      if use_solved and n in samples[0][0]]
+        one_bit = [nm for nm in pool if
+                   (self.widths.get(nm) or self._po(nm).width) == 1]
+        small = [(nm, wd) for nm in pool
+                 if 2 <= (wd := self.widths.get(nm) or self._po(nm).width) <= 3]
+        mod = (1 << w.width) if w.width > 1 else None
+        hints = tuple(sorted({self.widths.get(nm) or self._po(nm).width
+                              for nm in pool} - {1}))
+        prob = SRProblem(pool, samples, mod, hints)
+        self.stats["fit_calls"] += 1
+        e = symbolic_regression(prob, one_bit_vars=one_bit,
+                                timeout=float(timeout), small_vars=small)
+        if e is None:
+            return {"ok": False, "error": "search exhausted its budget",
+                    "hint": "raise timeout, fix controls to shrink the "
+                            "space, or decompose via sim_signature splits"}
+        return {"ok": True, **self._expr_out(simplify(e))}
+
+    # ------------------------------------------------------------- verify
+    def try_expr(self, po: str, expr: str, n: int = 512,
+                 signed: list[str] | None = None,
+                 fixed: dict | None = None) -> dict:
+        """Cheap simulation check of a candidate (mod 2^width of the PO).
+        Much faster than check(); use it to screen guesses.  May reference
+        committed PO names as variables."""
+        w = self._po(po)
+        e = self._parse(expr)
+        self._check_vars(e, po)
+        fixed = self._fixed_norm(fixed)
+        signed_v = set(signed or [])
+        e_pi = self._pi_expr(e)
+        envs = self._full_envs(fixed, max(32, min(int(n), 4096)))
+        # include small-magnitude probes: wrap bugs hide in random data
+        rng = random.Random(f"{self.seed}:{po}:try")
+        for _ in range(len(envs) // 4):
+            p = {nm: rng.getrandbits(min(wd, 5))
+                 for nm, wd in self.widths.items()}
+            p.update(fixed)
+            envs.append(p)
+        outs = self._sim_po(w, envs)
+        mask = (1 << w.width) - 1
+        bad = 0
+        first = None
+        sup = [x.name for x in self._support(w)]
+        for p, want in zip(envs, outs):
+            v = signed_env(p, self.widths, signed_v)
+            got = evaluate(e_pi, v) & mask
+            if got != want:
+                bad += 1
+                if first is None:
+                    first = {"in": {nm: v[nm] for nm in sup},
+                             "want": want, "got": got}
+        out = {"po": po, "n": len(envs), "mismatches": bad,
+               "cost": cost(e)}
+        if first:
+            out["first_cex"] = first
+        return out
+
+    def check(self, po: str, expr: str,
+              signed: list[str] | None = None,
+              abc_timeout: float = 30.0) -> dict:
+        """Full CEC (simulation + yosys/abc) of a candidate against the PO.
+        On a counterexample, it is added to the sample bank so later fits
+        and searches see it."""
+        w = self._po(po)
+        e = self._parse(expr)
+        self._check_vars(e, po)
+        signed_v = set(signed or []) & set(self.widths)
+        self.stats["abc_cec"] += 1
+        res = check_expr(self.nl, w, self._pi_expr(e),
+                         signed_inputs=signed_v, rng=self.rng,
+                         abc_timeout=float(abc_timeout))
+        if res.status in ("equiv", "presumed"):
+            verdicts = getattr(self, "_verdicts", None)
+            if verdicts is None:
+                verdicts = self._verdicts = {}
+            verdicts[(po, to_string(e))] = \
+                "verified" if res.status == "equiv" else "presumed"
+        out = {"po": po, "status": res.status, "cost": cost(e)}
+        if res.cex is not None:
+            out["cex"] = res.cex
+            self.bank.append(res.cex)
+            for _ in range(4):          # jittered neighbors of the cex
+                p = dict(res.cex)
+                for nm in self.widths:
+                    if self.rng.random() < 0.3:
+                        p[nm] = (p[nm] + self.rng.randint(-2, 2)) \
+                            % (1 << self.widths[nm])
+                self.bank.append(p)
+        return out
+
+    def commit(self, po: str, expr: str,
+               signed: list[str] | None = None,
+               status: str = "", abc_timeout: float = 30.0) -> dict:
+        """Verify (unless `status` carries a prior check verdict for this
+        exact expression) and register the PO as solved.  Committed POs
+        become variables for later fits/searches and share cost."""
+        w = self._po(po)
+        e_raw = self._parse(expr)
+        e = simplify(e_raw)
+        self._check_vars(e, po)
+        signed_v = set(signed or []) & set(self.widths)
+        # `status` is only a shortcut: it is honored iff this session's own
+        # check() recorded a passing verdict for this exact (po, expr)
+        verdicts = getattr(self, "_verdicts", {})
+        recorded = verdicts.get((po, to_string(e_raw))) or \
+            verdicts.get((po, to_string(e)))
+        if status in ("verified", "presumed", "equiv") and recorded:
+            status = recorded
+        else:
+            res = self.check(po, to_string(e), sorted(signed_v),
+                             abc_timeout)
+            if res["status"] not in ("equiv", "presumed"):
+                return {"ok": False, "error": "candidate not equivalent",
+                        **res}
+            status = "verified" if res["status"] == "equiv" else "presumed"
+        signed_out = self._reports_signed(e, signed_v)
+        self.solved[po] = {"expr": e, "signed": sorted(signed_v),
+                           "signed_out": signed_out, "status": status}
+        return {"ok": True, "po": po, "status": status, "cost": cost(e),
+                "signed_out": signed_out,
+                "shared_cost": self._shared_cost()}
+
+    def uncommit(self, po: str) -> dict:
+        """Drop a committed PO (e.g. to retry for a cheaper form)."""
+        dropped = self.solved.pop(po, None)
+        users = [n for n in self.solved
+                 if po in variables(self.solved[n]["expr"])]
+        if users:
+            # keep the pool sound: inline the dropped expr into users
+            for n in users:
+                from ..flow.wolfex import _substitute_po_vars
+                self.solved[n]["expr"] = _substitute_po_vars(
+                    self.solved[n]["expr"], {po: dropped["expr"]})
+        return {"ok": dropped is not None, "inlined_into": users}
+
+    def _reports_signed(self, e: Expr, signed_v: set[str]) -> bool:
+        e_pi = self._pi_expr(e)
+        all_signed = signed_v | {nm for n, d in self.solved.items()
+                                 for nm in d["signed"]}
+        for _ in range(64):
+            p = {nm: self.rng.getrandbits(wd)
+                 for nm, wd in self.widths.items()}
+            if evaluate(e_pi, signed_env(p, self.widths, all_signed)) < 0:
+                return True
+        return False
+
+    def _shared_cost(self) -> int:
+        if not self.solved:
+            return 0
+        return shared_cost({n: d["expr"] for n, d in self.solved.items()})
+
+    # ------------------------------------------------------- e-graph et al
+    def simplify_expr(self, expr: str) -> dict:
+        """Rule-based algebraic simplification (constant folding, factoring,
+        mux/compare identities); returns the expression and its cost."""
+        e = self._parse(expr)
+        return self._expr_out(simplify(e))
+
+    def egraph(self, exprs: dict | None = None) -> dict:
+        """Equality-saturation minimization (egglog + shared-cost ILP
+        extraction).  Default: jointly minimize all committed POs and update
+        them.  With `exprs` ({name: expr_text}): minimize those, no state
+        change."""
+        from ..expr.eggopt import egg_minimize
+        po_widths = {w.name: w.width for w in self.nl.out_words}
+        widths_all = dict(self.widths) | po_widths
+        bools = {n for n, wd in widths_all.items() if wd == 1}
+        if exprs is not None:
+            parsed = {n: self._parse(s) for n, s in exprs.items()}
+            new = egg_minimize(parsed, bools, widths_all)
+            return {"before": shared_cost(parsed), "after": shared_cost(new),
+                    "exprs": {n: self._expr_out(e) for n, e in new.items()}}
+        if not self.solved:
+            raise OpError("nothing committed yet")
+        cur = {n: d["expr"] for n, d in self.solved.items()}
+        new = egg_minimize(cur, bools, widths_all)
+        for n, e in new.items():
+            self.solved[n]["expr"] = e
+        return {"before": shared_cost(cur), "after": self._shared_cost(),
+                "exprs": {n: self._expr_out(e) for n, e in new.items()}}
+
+    # ------------------------------------------------------------- status
+    def status(self) -> dict:
+        """Solve progress: per-PO expression/cost/status, shared total cost
+        (the contest metric), op-usage stats, elapsed time."""
+        pos = []
+        for w in self.nl.out_words:
+            d = self.solved.get(w.name)
+            pos.append({"po": w.name, "width": w.width,
+                        "solved": d is not None,
+                        **({"expr": to_string(d["expr"]),
+                            "cost": cost(d["expr"]),
+                            "status": d["status"],
+                            "signed": d["signed"],
+                            "signed_out": d["signed_out"]} if d else {})})
+        return {"case": self.nl.name, "pos": pos,
+                "all_solved": all(p["solved"] for p in pos),
+                "shared_cost": self._shared_cost(),
+                "bank_size": len(self.bank),
+                "stats": dict(self.stats),
+                "elapsed_s": round(time.time() - self.t0, 1)}

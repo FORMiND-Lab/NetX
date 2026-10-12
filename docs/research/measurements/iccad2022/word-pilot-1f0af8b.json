@@ -1,0 +1,47 @@
+{
+  "schema": "netx.iccad2022.pilot.v1",
+  "code_revision": "1f0af8b",
+  "rows": [
+    {
+      "case": "test24",
+      "proven": true,
+      "valid": true,
+      "timed_out": true,
+      "candidate_seconds": 126.68074750900269,
+      "online_seconds": 300.0130670070648,
+      "final_proof_seconds": 27.754856688901782,
+      "preparation_seconds": 1.9543916308321059,
+      "total_seconds": 330.30834579467773,
+      "first_online_proof": null,
+      "fingerprint": "cfbbbdcdbf6b8efec46a4f551a02d46496b342ebba5314b3715ed5e889714f9a",
+      "code_sha256": "1474b862a7f5bff59bee2a7b79b3e5aacb3db66780cecfcc05b13c7c232f634a",
+      "source_sha256": "fc4dfc4f4d8710c1e6d3ce02d9dbc58f1c8b717deedf0be22c7850b20fa63545",
+      "evaluation_sha256": "943107d151a6a3013eee95add523586d981aeafde6fa9b056680a45832735bdc",
+      "evaluation_completed_epoch": 1790134638.0466514,
+      "evaluation": "results/ir/iccad2022-word-1f0af8b/rff0937a5464a2685/relation/r0/cfbbbdcdbf6b8efe/evaluation.json"
+    },
+    {
+      "case": "test28",
+      "proven": true,
+      "valid": true,
+      "timed_out": false,
+      "candidate_seconds": 90.87580680847168,
+      "online_seconds": 128.52986359596252,
+      "final_proof_seconds": 6.0998313329182565,
+      "preparation_seconds": 0.9598196840379387,
+      "total_seconds": 135.6994833946228,
+      "first_online_proof": 126.29657864570618,
+      "fingerprint": "acfddcc9ded3e596784bce13fb1b9409ab616068fd0f770e1d908ae811b3e1a1",
+      "code_sha256": "1474b862a7f5bff59bee2a7b79b3e5aacb3db66780cecfcc05b13c7c232f634a",
+      "source_sha256": "23c0eba7dc6bb6ce137bc3162252c083c60443628cacbd8ff9bbd18b44110b8f",
+      "evaluation_sha256": "9a5e1308113a0ef4aed3d48bb008d528f184c8f562864656bb6bb1efb07a1f10",
+      "evaluation_completed_epoch": 1790134444.431219,
+      "evaluation": "results/ir/iccad2022-word-1f0af8b/r3be9068eb410fdb4/relation/r0/acfddcc9ded3e596/evaluation.json"
+    }
+  ],
+  "limits": [
+    "Two previously unproved cases selected during development; not a complete new 30-case result.",
+    "One fresh isolated MCP episode per circuit, 300s online and 300s final proof.",
+    "WolFEx paper reports timeout for both; hardware and proof acceptance differ."
+  ]
+}

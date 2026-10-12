@@ -43,24 +43,53 @@ def _corner_values(width: int) -> list[int]:
     return [v & m for v in vs]
 
 
+def signed_env(p: dict[str, int], widths: dict[str, int],
+               signed_inputs: set[str]) -> dict[str, int]:
+    """Reinterpret raw (unsigned) word values as signed where marked."""
+    env = dict(p)
+    for nm in signed_inputs:
+        w = widths.get(nm, 1)
+        if w > 1 and (env[nm] >> (w - 1)) & 1:
+            env[nm] -= 1 << w
+    return env
+
+
 def sim_refute(nl: Netlist, po: Word, expr: Expr, signed_out: bool,
                rng: random.Random, n_random: int = 2048,
+               signed_inputs: set[str] | None = None,
                extra: list[dict[str, int]] | None = None) -> dict[str, int] | None:
-    """Random+corner word-level simulation; returns a cex input dict or None."""
+    """Random+corner word-level simulation; returns a cex input dict (raw
+    unsigned values) or None."""
+    signed_inputs = signed_inputs or set()
     names = [w.name for w in nl.in_words]
     widths = {w.name: w.width for w in nl.in_words}
     pats: list[dict[str, int]] = list(extra or [])
     corner_pool = {nm: _corner_values(widths[nm]) for nm in names}
-    for _ in range(64):
-        pats.append({nm: rng.choice(corner_pool[nm]) for nm in names})
+    # full cartesian product of corner values for small input counts:
+    # catches truncation/sign boundary bugs that random sampling misses
+    n_cart = 1
+    for nm in names:
+        n_cart *= len(corner_pool[nm])
+        if n_cart > 8192:
+            break
+    if n_cart <= 8192:
+        import itertools
+        for combo in itertools.product(*(corner_pool[nm] for nm in names)):
+            pats.append(dict(zip(names, combo)))
+    else:
+        for _ in range(512):
+            pats.append({nm: rng.choice(corner_pool[nm]) for nm in names})
+    # random + small-magnitude random
     for _ in range(n_random):
         pats.append({nm: rng.getrandbits(widths[nm]) for nm in names})
+    for _ in range(n_random // 4):
+        pats.append({nm: rng.getrandbits(min(6, widths[nm])) for nm in names})
     in_vals = {nm: [p[nm] for p in pats] for nm in names}
     out = sim_words(nl, in_vals)[po.name]
     mask = (1 << po.width) - 1
     for i, p in enumerate(pats):
         want = out[i]
-        got = evaluate(expr, p) & mask
+        got = evaluate(expr, signed_env(p, widths, signed_inputs)) & mask
         if got != want:
             return p
     return None
@@ -152,11 +181,12 @@ def _parse_cex(text: str, in_words: list[Word]) -> dict[str, int] | None:
 def check_expr(nl: Netlist, po: Word, expr: Expr, signed_out: bool = False,
                signed_inputs: set[str] | None = None,
                rng: random.Random | None = None,
-               sim_patterns: int = 2048,
+               sim_patterns: int = 1 << 14,
                abc_timeout: float = 60.0,
                workdir: str | None = None) -> CecResult:
     rng = rng or random.Random(12345)
-    cex = sim_refute(nl, po, expr, signed_out, rng, n_random=sim_patterns)
+    cex = sim_refute(nl, po, expr, signed_out, rng, n_random=sim_patterns,
+                     signed_inputs=signed_inputs)
     if cex is not None:
         return CecResult("cex", cex, "simulation")
     tmp = workdir or tempfile.mkdtemp(prefix="netxcec_")
@@ -170,9 +200,10 @@ def check_expr(nl: Netlist, po: Word, expr: Expr, signed_out: bool = False,
         f.write(expr_to_verilog("top", nl.in_words,
                                 {po.name: (expr, po.width, signed_out)},
                                 signed_inputs))
+    yosys_timeout = max(180.0, abc_timeout)
     try:
-        _to_aig(v1, a1, "top", abc_timeout)
-        _to_aig(v2, a2, "top", abc_timeout)
+        _to_aig(v1, a1, "top", yosys_timeout)
+        _to_aig(v2, a2, "top", yosys_timeout)
     except subprocess.SubprocessError as e:
         return CecResult("error", None, f"yosys: {e}")
     status, out = _abc_cec(a1, a2, abc_timeout)
@@ -180,6 +211,7 @@ def check_expr(nl: Netlist, po: Word, expr: Expr, signed_out: bool = False,
         cex = _parse_cex(out, nl.in_words)
         if cex is None:
             # cex parse failed; hunt harder in simulation space
-            cex = sim_refute(nl, po, expr, signed_out, rng, n_random=1 << 15)
+            cex = sim_refute(nl, po, expr, signed_out, rng, n_random=1 << 15,
+                             signed_inputs=signed_inputs)
         return CecResult("cex", cex, "abc")
     return CecResult(status, None, out[-200:] if status == "error" else "abc")

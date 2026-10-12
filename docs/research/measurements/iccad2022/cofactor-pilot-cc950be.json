@@ -1,0 +1,48 @@
+{
+  "schema": "netx.iccad2022.pilot.v1",
+  "code_revision": "cc950be",
+  "rows": [
+    {
+      "case": "test07",
+      "proven": true,
+      "valid": true,
+      "timed_out": true,
+      "candidate_seconds": 42.31105399131775,
+      "online_seconds": 300.0117607116699,
+      "final_proof_seconds": 13.243018178967759,
+      "preparation_seconds": 0.32624005107209086,
+      "total_seconds": 313.673109292984,
+      "first_online_proof": null,
+      "fingerprint": "75166ef3882b2e8cc580a92639549cd3687879ae66ee793a080a4a08701bc7f0",
+      "code_sha256": "6a6132fecc8a6b8bc53893394daf2e590fffc018d7672714dc51274d56f0257f",
+      "source_sha256": "52fc439bce0e112e7a82ab0bdfe2c6399eeedcd7681bb7a4ae4c2c034de0bc55",
+      "evaluation_sha256": "82619b12dc236e250649272f83db9e179d0120c4679444c47ba1f7911f63dc28",
+      "evaluation_completed_epoch": 1790135843.8631053,
+      "evaluation": "results/ir/iccad2022-cofactor-pilot/rc7c32cba95bef4bd/relation/r0/75166ef3882b2e8c/evaluation.json"
+    },
+    {
+      "case": "test15",
+      "proven": true,
+      "valid": true,
+      "timed_out": true,
+      "candidate_seconds": 93.96080279350281,
+      "online_seconds": 300.01453137397766,
+      "final_proof_seconds": 63.584708355832845,
+      "preparation_seconds": 0.40312859881669283,
+      "total_seconds": 364.19436478614807,
+      "first_online_proof": null,
+      "fingerprint": "da9dfc27a0d9c2d116707321ff24c36bd9c96558b43bdada6df7c438569919c6",
+      "code_sha256": "6a6132fecc8a6b8bc53893394daf2e590fffc018d7672714dc51274d56f0257f",
+      "source_sha256": "2e01c3142a14d9efc5fb38e75fc1614ab6cc9bd61166666f912fea122cac253b",
+      "evaluation_sha256": "cef46315b02ecca6b0404ca59293528d2f314c8df0c4290c3560ac50f7ee8678",
+      "evaluation_completed_epoch": 1790135894.3069565,
+      "evaluation": "results/ir/iccad2022-cofactor-pilot/rbe16852408dc9a61/relation/r0/da9dfc27a0d9c2d1/evaluation.json"
+    }
+  ],
+  "limits": [
+    "Two development cases, not a new complete 30-case result.",
+    "Fresh isolated MCP episodes, 300s online and 300s final proof.",
+    "Both online sessions exhausted their budget; proof succeeded independently afterward.",
+    "Runtime includes preparation, entire online episode and independent evaluation."
+  ]
+}

@@ -1,0 +1,147 @@
+"""Atomic-operation registry: the single source of truth consumed by the CLI
+(netx.api.cli), the MCP server (netx.mcp_server) and the built-in Anthropic
+tool-use loop (netx.agent.loop).
+
+Two layers (the hourglass):
+  * kernel ops — the ~10 semantic primitives that touch the engine
+    (observe / restrict / abstract / verify / rewrite / bind);
+  * derived ops — reusable tactics composed *only* from kernel ops
+    (netx.api.macros).  They add capability, not semantics.
+Every op is tagged `kind` so the boundary is explicit.
+"""
+
+from __future__ import annotations
+
+import inspect
+
+from . import macros
+from .session import OpError, Session
+
+_S = {"str": {"type": "string"}, "int": {"type": "integer"},
+      "num": {"type": "number"}, "bool": {"type": "boolean"},
+      "dict": {"type": "object"},
+      "strs": {"type": "array", "items": {"type": "string"}},
+      "dicts": {"type": "array", "items": {"type": "object"}}}
+
+# op name -> (method name, {arg: schema-key}, required args)
+_DEFS: dict[str, tuple[str, dict[str, str], list[str]]] = {
+    "overview": ("overview", {}, []),
+    "status": ("status", {}, []),
+    "simulate": ("simulate", {"po": "str", "n": "int", "fixed": "dict",
+                              "small_bits": "int", "seed": "int",
+                              "signed": "strs", "vectors": "dicts"}, ["po"]),
+    "sim_signature": ("sim_signature", {"po": "str", "fixed": "dict",
+                                        "n": "int"}, ["po"]),
+    "rewrite": ("rewrite", {"po": "str", "k": "int", "budget": "int"},
+                ["po"]),
+    "extract": ("extract", {"po": "str", "k": "int", "fixed": "dict",
+                            "names": "strs"}, ["po", "k"]),
+    "interpolate": ("interpolate", {"po": "str", "names": "strs",
+                                    "fixed": "dict", "signed": "strs"},
+                    ["po"]),
+    "fit_linear": ("fit_linear", {"po": "str", "fixed": "dict",
+                                  "signed": "strs", "ctrl_deg": "int"},
+                   ["po"]),
+    "fit_comparator": ("fit_comparator", {"po": "str", "fixed": "dict",
+                                          "signed": "strs"}, ["po"]),
+    "search_predicate": ("search_predicate",
+                         {"po": "str", "fixed": "dict", "signed": "strs",
+                          "timeout": "num", "use_solved": "bool"}, ["po"]),
+    "search": ("search", {"po": "str", "fixed": "dict", "signed": "strs",
+                          "timeout": "num", "use_solved": "bool"}, ["po"]),
+    "try_expr": ("try_expr", {"po": "str", "expr": "str", "n": "int",
+                              "signed": "strs", "fixed": "dict"},
+                 ["po", "expr"]),
+    "check": ("check", {"po": "str", "expr": "str", "signed": "strs",
+                        "abc_timeout": "num"}, ["po", "expr"]),
+    "commit": ("commit", {"po": "str", "expr": "str", "signed": "strs",
+                          "status": "str", "abc_timeout": "num"},
+               ["po", "expr"]),
+    "uncommit": ("uncommit", {"po": "str"}, ["po"]),
+    "simplify_expr": ("simplify_expr", {"expr": "str"}, ["expr"]),
+    "egraph": ("egraph", {"exprs": "dict"}, []),
+}
+
+# semantic role of each kernel op (for the paper's taxonomy)
+_ROLE = {
+    "overview": "inspect", "status": "inspect",
+    "simulate": "observe", "sim_signature": "observe",
+    "rewrite": "abstract", "extract": "abstract", "interpolate": "abstract",
+    "fit_linear": "abstract", "fit_comparator": "abstract",
+    "search_predicate": "abstract", "search": "abstract",
+    "try_expr": "verify", "check": "verify",
+    "commit": "bind", "uncommit": "bind",
+    "simplify_expr": "rewrite", "egraph": "rewrite",
+}
+
+# derived ops: name -> (macro function, {arg: schema-key}, required args)
+_MACROS: dict[str, tuple] = {
+    "probe_affine": (macros.probe_affine,
+                     {"po": "str", "fixed": "dict", "words": "strs",
+                      "signed": "bool", "carry": "bool", "n_check": "int"},
+                     ["po"]),
+    "relevant_controls": (macros.relevant_controls,
+                          {"po": "str", "fixed": "dict"}, ["po"]),
+    "decompile": (macros.decompile,
+                  {"po": "str", "ctrls": "strs", "words": "strs",
+                   "signed": "bool", "carry": "bool", "max_ctrls": "int",
+                   "n_screen": "int"}, ["po"]),
+    "residual": (macros.residual,
+                 {"po": "str", "expr": "str", "n": "int", "signed": "strs"},
+                 ["po", "expr"]),
+}
+
+
+def _doc_method(method: str) -> str:
+    d = inspect.getdoc(getattr(Session, method)) or ""
+    return " ".join(d.split())
+
+
+def _doc_fn(fn) -> str:
+    d = inspect.getdoc(fn) or ""
+    return " ".join(d.split())
+
+
+def op_schemas() -> list[dict]:
+    """Anthropic/MCP-style tool descriptors for every op, kernel + derived."""
+    out = []
+    for name, (method, args, req) in _DEFS.items():
+        props = {a: dict(_S[k]) for a, k in args.items()}
+        out.append({"name": name, "kind": "kernel", "role": _ROLE[name],
+                    "description": _doc_method(method),
+                    "input_schema": {"type": "object", "properties": props,
+                                     "required": req}})
+    for name, (fn, args, req) in _MACROS.items():
+        props = {a: dict(_S[k]) for a, k in args.items()}
+        out.append({"name": name, "kind": "derived", "role": "compose",
+                    "description": _doc_fn(fn),
+                    "input_schema": {"type": "object", "properties": props,
+                                     "required": req}})
+    return out
+
+
+OPS = {name: method for name, (method, _a, _r) in _DEFS.items()}
+OPS.update({name: name for name in _MACROS})
+
+
+def run_op(session: Session, op: str, args: dict) -> dict:
+    if op in _DEFS:
+        method, arg_schema, req = _DEFS[op]
+        _validate(op, args, arg_schema, req)
+        return getattr(session, method)(**args)
+    if op in _MACROS:
+        fn, arg_schema, req = _MACROS[op]
+        _validate(op, args, arg_schema, req)
+        return fn(session, **args)
+    raise OpError(f"unknown op {op!r}; ops: "
+                  f"{sorted(list(_DEFS) + list(_MACROS))}")
+
+
+def _validate(op: str, args: dict, arg_schema: dict, req: list) -> None:
+    bad = set(args) - set(arg_schema)
+    if bad:
+        raise OpError(f"{op}: unknown args {sorted(bad)}; "
+                      f"accepted: {sorted(arg_schema)}")
+    missing = [a for a in req if a not in args]
+    if missing:
+        raise OpError(f"{op}: missing required args {missing}")
