@@ -21,6 +21,15 @@ LOG_BYTES = 8 * 1024**2
 WORK_BYTES = 8 * 1024**3
 
 
+# Yosys SAT/ABC see bit-level circuits; Bitwuzla and Yices keep bit-vector terms.
+WORD_ENGINES = {"smtbmc bitwuzla", "smtbmc yices"}
+ENGINES = {"smtbmc z3", "abc pdr"} | WORD_ENGINES
+
+
+class CutNotProved(Exception):
+    pass
+
+
 class UnsupportedDesign(ValueError):
     """A checker limitation cannot refute an otherwise synthesizable candidate."""
 
@@ -1047,6 +1056,33 @@ def named_state_hints(work, mapping):
     return pairs
 
 
+def state_bit(module, name):
+    """Bit of a named signal (``name`` or ``name[i]``) in a normalized module."""
+    wire = module["netnames"].get(name)
+    if wire and len(wire["bits"]) == 1:
+        return wire["bits"][0]
+    match = re.fullmatch(r"(.*)\[(\d+)\]", name)
+    if match and match[1] in module["netnames"]:
+        bits = module["netnames"][match[1]]["bits"]
+        return bits[int(match[2])] if int(match[2]) < len(bits) else None
+    return None
+
+
+def name_pair_hints(work, name_pairs):
+    """Proposed (original name, candidate name) state pairs as assertion indices."""
+    gold = json.loads((work / "gold.json").read_text())["modules"]["gold"]
+    gate = json.loads((work / "gate.json").read_text())["modules"]["gate"]
+    indices = [{b: i for i, b in enumerate(b for c in m["cells"].values() if c["type"] in STATE
+                                           for b in c["connections"]["Q"])} for m in (gold, gate)]
+    pairs = []
+    for left, right in name_pairs:
+        a = indices[0].get(state_bit(gold, left))
+        b = indices[1].get(state_bit(gate, right))
+        if a is not None and b is not None:
+            pairs.append([a, b])
+    return pairs
+
+
 def check_rtl(
     original,
     candidate,
@@ -1062,6 +1098,8 @@ def check_rtl(
     engine="smtbmc z3",
     input_constraints=None,
     named_state_map=None,
+    arith_cuts=None,
+    name_pairs=None,
 ):
     work = Path(work).resolve()
     work.mkdir(parents=True, exist_ok=True)
@@ -1069,7 +1107,7 @@ def check_rtl(
     remaining = lambda: max(0.01, timeout - (time.monotonic() - start))
     result = {"status": "error"}
     try:
-        if engine not in {"smtbmc z3", "abc pdr"}:
+        if engine not in ENGINES:
             raise ValueError("unsupported sequential proof engine")
         if state_map is not None and (
             state_map.get("input_sha256") != file_digest(original)
@@ -1078,6 +1116,15 @@ def check_rtl(
             raise ValueError(
                 "auxiliary state mapping belongs to different or edited inputs"
             )
+        if arith_cuts:
+            from .arith import substitute_cuts
+            original, records = substitute_cuts(original, work / "arith", arith_cuts, top=original_top,
+                                                cells=cells, timeout=remaining())
+            result["arith_cuts"] = records
+            if original is None:
+                # A false or unproven cut only rejects the proposed decomposition.
+                raise CutNotProved("arithmetic cut not proved")
+            original_top, cells = "original", None
         gold, gold_path, _ = normalize(
             original, work, "gold", top=original_top, cells=cells, timeout=remaining(), reset_hint=reset_hint, allow_undef=allow_undef
         )
@@ -1116,14 +1163,44 @@ def check_rtl(
                 pairs=named_state_hints(work,named_state_map)
                 if pairs:
                     state_map={'pairs':pairs}
-        if gold["clock"] is None:
-            if legal:
-                inputs = [p for p in gold['ports'] if p['direction'] == 'input']
-                lines = ['module constrained(' + ','.join(identifier(p['name']) for p in inputs) + ',trigger);']
-                lines += [f"input [{p['width']-1}:0] {identifier(p['name'])};" for p in inputs]
-                lines += ['output trigger; wire raw_trigger;', 'miter dut(' + ','.join(f".{identifier('in_'+p['name'])}({identifier(p['name'])})" for p in inputs) + ',.trigger(raw_trigger));',
-                          'assign trigger = raw_trigger && (' + ' && '.join(legal) + ');', 'endmodule']
-                (work / 'constrained.sv').write_text('\n'.join(lines) + '\n')
+        if name_pairs and state_map is None and gold["clock"]:
+            # Proposed correspondences become assertions, never assumptions.
+            pairs = name_pair_hints(work, name_pairs)
+            if pairs:
+                state_map = {"pairs": pairs}
+        if gold["clock"] is None and engine not in WORD_ENGINES and legal:
+            inputs = [p for p in gold['ports'] if p['direction'] == 'input']
+            lines = ['module constrained(' + ','.join(identifier(p['name']) for p in inputs) + ',trigger);']
+            lines += [f"input [{p['width']-1}:0] {identifier(p['name'])};" for p in inputs]
+            lines += ['output trigger; wire raw_trigger;', 'miter dut(' + ','.join(f".{identifier('in_'+p['name'])}({identifier(p['name'])})" for p in inputs) + ',.trigger(raw_trigger));',
+                      'assign trigger = raw_trigger && (' + ' && '.join(legal) + ');', 'endmodule']
+            (work / 'constrained.sv').write_text('\n'.join(lines) + '\n')
+        if gold["clock"] is None and engine in WORD_ENGINES:
+            # Word-level SMT keeps $add/$mul terms, so identical operators on
+            # both sides are shared instead of bit-blasted into separate CNF.
+            inputs = [p for p in gold['ports'] if p['direction'] == 'input']
+            outputs = [p for p in gold['ports'] if p['direction'] == 'output']
+            decl = lambda p: f"[{p['width'] - 1}:0] {identifier(p['name'])}"
+            text = ["module miter(" + ", ".join(identifier(p["name"]) for p in inputs) + ");"]
+            text += ["input " + decl(p) + ";" for p in inputs]
+            for side in ("gold", "gate"):
+                text += [f"wire [{p['width'] - 1}:0] {side}_out_{i};" for i, p in enumerate(outputs)]
+                connections = [f".{identifier(p['name'])}({identifier(p['name'])})" for p in inputs]
+                connections += [f".{identifier(p['name'])}({side}_out_{i})" for i, p in enumerate(outputs)]
+                text += [f"{side} {side}_dut(" + ", ".join(connections) + ");"]
+            text += ['always @* assume(' + expr + ');' for expr in legal]
+            text += ["always @* assert(" + " && ".join(f"(gold_out_{i} == gate_out_{i})" for i in range(len(outputs))) + ");",
+                     "endmodule"]
+            (work / "miter.sv").write_text("\n".join(text) + "\n")
+            config = ("[options]\nmode prove\ndepth 2\n" + f"timeout {max(1, math.ceil(remaining()))}\n"
+                      f"[engines]\n{engine}\n[script]\nread_verilog -formal -sv -icells gold.v gate.v miter.sv\n"
+                      "prep -top miter -flatten\n[files]\ngold.v\ngate.v\nmiter.sv\n")
+            status, proof_dir, _ = prove(work, config, remaining, "proof")
+            result.update(status={"PASS": "equiv", "FAIL": "different"}.get(status, "unknown"), reason=status,
+                          engine=engine, timed_out=status == "TIMEOUT", proof_directory=str(proof_dir),
+                          scope="all outputs for every allowed input",
+                          counterexamples=[str(p) for p in sorted(proof_dir.rglob("trace.vcd"))] if status == "FAIL" else [])
+        elif gold["clock"] is None:
             selected = 'constrained' if legal else 'miter'
             script = (
                 f"read_verilog -formal -sv -icells {json.dumps(str(gold_path))} {json.dumps(str(gate_path))}\n"
@@ -1259,6 +1336,8 @@ def check_rtl(
         result.update(status="unknown", reason="timeout", timed_out=True)
     except OSError as exc:
         result.update(status="error", reason=str(exc), error_kind="tool_error")
+    except CutNotProved as exc:
+        result.update(status="unknown", reason=str(exc))
     except UnsupportedDesign as exc:
         result.update(status="error", reason=str(exc), error_kind="unsupported_feature")
     except (ValueError, KeyError) as exc:

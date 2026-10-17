@@ -22,6 +22,14 @@ def main():
     publish.add_argument("sample", type=Path)
     publish.add_argument("episode", type=Path)
     publish.add_argument("--destination", type=Path, default=Path("data/benchmarks/hard"))
+    reference = commands.add_parser("reference-check", help="evaluator-only check of candidates against the reference RTL")
+    reference.add_argument("target", type=Path, help="a sample directory with CANDIDATE, or a run directory")
+    reference.add_argument("candidate", type=Path, nargs="?")
+    reference.add_argument("--timeout", type=float, default=300)
+    reference.add_argument("--engine", default="smtbmc bitwuzla")
+    reference.add_argument("--workers", type=int, default=4)
+    reference.add_argument("--circuits", nargs="+", help="restrict a run check to these circuits")
+    reference.add_argument("--state-map", type=Path, help="model-proposed netlist->candidate named_state_map.json")
     recovery = commands.add_parser("recover", help="isolated whole-DUT recovery")
     recovery.add_argument("samples", nargs="+", type=Path)
     recovery.add_argument("--output", required=True, type=Path)
@@ -35,6 +43,16 @@ def main():
     tool_mode.add_argument("--netx-tools", dest="netx", action="store_true", help="NetX diagnostic; cannot establish hard-screen difficulty")
     recovery.set_defaults(netx=False)
     args = parser.parse_args()
+    if args.command == "reference-check":
+        import json
+        from .reference_check import check, check_run
+        if args.candidate:
+            print(json.dumps(check(args.target.resolve(), args.candidate.resolve(), timeout=args.timeout, engine=args.engine,
+                                   candidate_map=args.state_map), indent=2))
+        else:
+            print(check_run(args.target.resolve(), timeout=args.timeout, engine=args.engine, workers=args.workers,
+                            circuits=args.circuits))
+        return
     if args.command == 'hard-results':
         from .hard import write_results
         print(write_results(args.run.resolve()))

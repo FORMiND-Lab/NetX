@@ -219,6 +219,31 @@ def test_sequential_recovery_finds_temporal_mutations(tmp_path, mutation):
     assert not result["success"]
 
 
+@pytest.mark.parametrize("mutation", [None, "reset", "priority"])
+def test_reference_check_proves_rewrites_and_refutes_mutations(tmp_path, mutation):
+    import re
+    from exp.reference_check import check
+    source = make_source(tmp_path, RECOVERY_RTL)
+    sample = build(recovery_recipe(tmp_path), source, tmp_path / "data", prepare_only=True)
+    ports = json.loads((sample / "evaluator/mapping.json").read_text())["ports"]
+    text = RECOVERY_RTL.replace("module dut", "module recovered").replace("result + a", "a + result")
+    text = text.replace("assign nonzero = |result;", "assign nonzero = result != 8'd0;")
+    if mutation == "reset":
+        text = text.replace("if (rst) result <= 0", "if (rst) result <= 1")
+    elif mutation == "priority":
+        text = text.replace("else if (cancel) result <= 0;\n    else if (enable) result <= a + result;",
+                            "else if (enable) result <= a + result;\n    else if (cancel) result <= 0;")
+    text = re.sub(r"\b(" + "|".join(ports) + r")\b", lambda m: ports[m[0]], text)
+    candidate = tmp_path / "candidate.sv"
+    candidate.write_text(text)
+    result = check(sample, candidate, timeout=60, counterexample=tmp_path / "cex.vcd")
+    if mutation is None:
+        # The prepared sample has no gold proof, so the verdict names its scope.
+        assert result["status"] == "equiv_reference_only"
+    else:
+        assert result["status"] == "different" and (tmp_path / "cex.vcd").is_file()
+
+
 def test_recovery_rejects_omitted_outputs_and_unknown_bits(tmp_path):
     source = make_source(tmp_path, RECOVERY_RTL)
     path = recovery_recipe(tmp_path)

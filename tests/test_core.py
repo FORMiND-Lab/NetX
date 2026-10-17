@@ -3,6 +3,7 @@
 import os
 import random
 import subprocess
+from pathlib import Path
 
 import pytest
 
@@ -110,3 +111,29 @@ def test_cec_good_and_bad():
     assert check_expr(nl, w, good).status == "equiv"
     r = check_expr(nl, w, bad)
     assert r.status == "cex" and r.cex is not None
+
+
+def test_arith_cut_proves_mapped_multiplier_and_rejects_false_cuts(tmp_path):
+    from netx.verify.arith import binary
+    from netx.verify.sequential import EDA, check_rtl
+    if binary("arisca") is None:
+        pytest.skip("Arisca not available (set NETX_ARISCA)")
+    # SCA success depends on the mapped structure; this Booth/ABC mapping is
+    # one that Arisca proves in well under a second.
+    lib = Path(__file__).resolve().parents[1] / "benchmarks/dataset/lib"
+    (tmp_path / "m.v").write_text("module m(input [15:0] a, b, output [31:0] y); assign y = a * b; endmodule\n")
+    subprocess.run([str(EDA / "yosys"), "-q", "-p",
+                    f"read_verilog m.v; hierarchy -top m; booth; techmap; opt; abc -liberty {lib / 'primitive.lib'}; "
+                    "opt_clean; rename -top original; write_verilog -noattr netlist.v"], cwd=tmp_path, check=True)
+    (tmp_path / "candidate.sv").write_text("module recovered(input [15:0] a, b, output [31:0] y); assign y = a * b; endmodule\n")
+    cut = {"operands": [[f"a[{i}]" for i in range(16)], [f"b[{i}]" for i in range(16)]],
+           "output": [f"y[{i}]" for i in range(32)], "spec": "[16]*[16]"}
+    check = lambda name, cuts: check_rtl(tmp_path / "netlist.v", tmp_path / "candidate.sv", tmp_path / name,
+                                         original_top="original", cells=lib / "primitive_cells.v", timeout=60, arith_cuts=cuts)
+    proved = check("proved", [cut])
+    assert proved["status"] == "equiv" and proved["arith_cuts"][0]["status"] == "equiv"
+    # A false or malformed cut rejects only the decomposition, never the RTL.
+    false = check("false", [dict(cut, spec="[16]+[16]")])
+    assert false["status"] == "unknown" and false["arith_cuts"][0]["status"] == "different"
+    unknown_net = check("unknown-net", [dict(cut, output=["missing"] + cut["output"][1:])])
+    assert unknown_net["status"] == "unknown" and unknown_net["arith_cuts"][0]["status"] == "error"
