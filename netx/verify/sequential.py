@@ -17,8 +17,7 @@ import time
 
 EDA = Path("/opt/oss-cad-suite/bin")
 STATE = {"$dff", "$dffe", "$adff", "$adffe", "$sdff", "$sdffe", "$sdffce"}
-LOG_BYTES = 8 * 1024**2
-WORK_BYTES = 8 * 1024**3
+LOG_BYTES = 1024**2
 
 
 # Yosys SAT/ABC see bit-level circuits; Bitwuzla and Yices keep bit-vector terms.
@@ -42,21 +41,8 @@ def write_log(path, output):
     Path(path).write_bytes(data)
 
 
-def work_bytes(work):
-    total = 0
-    for path in Path(work).rglob('*'):
-        try:
-            if path.is_file() and not path.is_symlink():
-                total += path.stat().st_size
-        except FileNotFoundError:
-            pass
-    return total
-
-
 def execute(argv, work, timeout, env=None):
     """The deadline owns the tool session, including separate solver groups."""
-    if work_bytes(work) > WORK_BYTES:
-        raise OSError('verification workspace exceeded 8 GiB; no further tool work started')
     env = dict(env or os.environ)
     env["PATH"] = str(EDA) + os.pathsep + env.get("PATH", "")
     process = subprocess.Popen(
@@ -92,7 +78,6 @@ def execute(argv, work, timeout, env=None):
     reader = threading.Thread(target=drain, daemon=True)
     reader.start()
     deadline = time.monotonic() + max(0.01, timeout)
-    storage_exceeded = False
     try:
         while True:
             try:
@@ -103,8 +88,7 @@ def execute(argv, work, timeout, env=None):
                 # Descendants may retain stdout after the launcher exits.
                 raise subprocess.TimeoutExpired(argv, timeout)
             except subprocess.TimeoutExpired:
-                storage_exceeded = work_bytes(work) > WORK_BYTES
-                if time.monotonic() >= deadline or storage_exceeded:
+                if time.monotonic() >= deadline:
                     raise
     except subprocess.TimeoutExpired:
         # SBY creates a separate process group for each solver. Killing only
@@ -134,11 +118,7 @@ def execute(argv, work, timeout, env=None):
         process.wait()
         reader.join(timeout=1)
         output = captured_output()
-        if storage_exceeded:
-            raise OSError('verification workspace exceeded 8 GiB; stopped as a tool resource error')
         raise subprocess.TimeoutExpired(argv, timeout, output=output)
-    if work_bytes(work) > WORK_BYTES:
-        raise OSError('verification workspace exceeded 8 GiB; completed tool output retained for diagnosis')
     return subprocess.CompletedProcess(argv, process.returncode, captured_output())
 
 
@@ -279,7 +259,14 @@ def normalize(path, work, name, *, top=None, cells=None, timeout=60, anonymize=F
     )
     # Behavioral candidates may express queues as writable arrays. Expand RAM
     # as well as ROM, preserving write priority and initialization in the state.
-    script += "proc\nflatten\nmemory_map\nopt_clean\nopt_dff\ndelete t:$scopeinfo\ncheck -assert\n"
+    script += "proc\nflatten\nmemory_map\nopt_clean\nopt_dff\ndelete t:$scopeinfo\n"
+    if allow_undef:
+        # Non-power-of-two memories leave unused read-mux inputs undriven,
+        # even when the RTL guards every out-of-range address. Represent
+        # those holes as X so the existing export makes them arbitrary;
+        # never choose zero for them or assume the address guard is valid.
+        script += "opt_expr -keepdc -undriven\n"
+    script += "check -assert\n"
     graph = work / (name + ".json")
     script += f"rename -top {name}\nwrite_json {q(graph)}\n"
     command = work / (name + ".ys")
@@ -1105,7 +1092,7 @@ def check_rtl(
     work.mkdir(parents=True, exist_ok=True)
     start = time.monotonic()
     remaining = lambda: max(0.01, timeout - (time.monotonic() - start))
-    result = {"status": "error"}
+    result = {"status": "error", "proof_started": False}
     try:
         if engine not in ENGINES:
             raise ValueError("unsupported sequential proof engine")
@@ -1195,6 +1182,7 @@ def check_rtl(
             config = ("[options]\nmode prove\ndepth 2\n" + f"timeout {max(1, math.ceil(remaining()))}\n"
                       f"[engines]\n{engine}\n[script]\nread_verilog -formal -sv -icells gold.v gate.v miter.sv\n"
                       "prep -top miter -flatten\n[files]\ngold.v\ngate.v\nmiter.sv\n")
+            result["proof_started"] = True
             status, proof_dir, _ = prove(work, config, remaining, "proof")
             result.update(status={"PASS": "equiv", "FAIL": "different"}.get(status, "unknown"), reason=status,
                           engine=engine, timed_out=status == "TIMEOUT", proof_directory=str(proof_dir),
@@ -1210,6 +1198,7 @@ def check_rtl(
                 + f"sat -set-assumes -prove trigger 0 -show-inputs -show-outputs -dump_json cex.json {selected}\n"
             )
             (work / "check.ys").write_text(script)
+            result["proof_started"] = True
             run = execute([str(EDA / "yosys"), "-s", "check.ys"], work, remaining())
             write_log(work / "yosys.log", run.stdout)
             if run.returncode:
@@ -1291,6 +1280,7 @@ def check_rtl(
                 )
                 + "miter.sv\n"
             )
+            result["proof_started"] = True
             status, proof_dir, depth = prove(work, config, remaining, "proof")
             output_only = not hints
             result["state_hint_status"] = status if hints else None

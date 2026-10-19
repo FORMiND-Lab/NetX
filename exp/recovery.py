@@ -1,6 +1,6 @@
 """Whole-DUT recovery with isolated tools and host-timestamped submissions."""
 
-from concurrent.futures import ThreadPoolExecutor
+from concurrent.futures import ThreadPoolExecutor, as_completed
 from datetime import datetime, timezone
 import json
 import hashlib
@@ -16,10 +16,11 @@ import threading
 import time
 
 from benchmarks.dataset.builder import DatasetError, sha256, write_json
-from benchmarks.dataset.recovery import check_candidate, validate_recovery
+from benchmarks.dataset.recovery import recovery_input
 from .model_proxy import BudgetProxy
 from .namespace_bridge import forward
-from .storage import CHECK_BYTES, STREAM_BYTES, clean_completed, experiment_root, require_space, tree_bytes
+from .hard import HARD_SECONDS, PROTOCOL
+from .storage import STREAM_BYTES, clean_completed, experiment_root, prune_recovery_work, require_space
 
 ROOT = Path(__file__).resolve().parents[1]
 MODEL = "gpt-6-astra"
@@ -39,19 +40,19 @@ include shell, Python, Yosys/ABC and Icarus. For a local reset-based proof use
 python3 /runtime/check.py candidate.sv check-name (60 seconds per call); this
 helper has no reference RTL or hidden state map. An unknown/timeout is not proof.
 You may write your own analysis scripts, copy and modify the common checker,
-change its timeout, and tune the generic tools. All online work counts against
-the recovery deadline. NetX is not part of the generic-tools baseline.
+change its timeout, and tune the generic tools. NetX is not part of the
+generic-tools baseline.
 Python dependencies are available with /python-runtime/bin/python3.12.
 For a combinational contract, preserve all outputs for every allowed input
 without adding state or latency.
 Submit EVERY complete candidate immediately with:
 python3 /runtime/submit.py candidate.sv
-The host records submission time and immutable contents. The public checker also
-submits before checking. Submit even when an online proof is unknown. Keep working
-on other approaches while time remains if no functionally abstract correct result
-has been found. Do not wait until the deadline to submit an earlier complete result.
-You have {seconds} seconds for recovery and tool work; independent final verification
-runs afterward. Write explanation.txt identifying the functional operations,
+The host only records immutable contents; it returns no verdict and gives no
+feedback on any submission. Judge candidates solely by your own checks against
+netlist.v. The public checker also submits before checking. Submit even when an
+online proof is unknown. Keep improving until your own checks prove a
+functionally abstract candidate equivalent to the netlist.
+Write explanation.txt identifying the functional operations,
 state updates, control priorities and any residual low-level implementation.
 If you derive a state correspondence for the common checker, save the proposed
 mapping as named_state_map.json so independent verification can replay it. The
@@ -73,12 +74,22 @@ interpretation and any remaining gate cones before each candidate submission.
 
 
 class Submissions:
-    def __init__(self, output, row, started):
+    def __init__(self, output, row, started, evaluate=None):
         self.output, self.row, self.started = output, row, started
-        self.lock = threading.Lock()
+        self.lock = threading.RLock()
+        self.evaluate = evaluate
+        self.pool = ThreadPoolExecutor(max_workers=4) if evaluate else None
+        self.ready = threading.Event()
         row["candidates"] = []
 
-    def capture(self, rtl, explanation=""):
+    def save(self, **updates):
+        with self.lock:
+            self.row.update(updates)
+            temporary = self.output/'episode.tmp'
+            write_json(temporary, self.row)
+            temporary.replace(self.output/'episode.json')
+
+    def capture(self, rtl, explanation="", state_map=None):
         data = rtl.encode()
         digest = hashlib.sha256(data).hexdigest()
         with self.lock:
@@ -86,16 +97,61 @@ class Submissions:
                 if item["sha256"] == digest:
                     return item
             elapsed = time.monotonic() - self.started
-            if elapsed > self.row["budget_seconds"] + 1:
-                return {"error": "submission after recovery deadline"}
+            if elapsed > self.row["budget_seconds"]:
+                return {"error": "submissions are closed"}
             directory = self.output / "candidates"
             directory.mkdir(exist_ok=True)
             (directory / (digest + ".sv")).write_bytes(data)
             (directory / (digest + ".txt")).write_text(explanation)
-            item = {"sha256": digest, "submitted_seconds": elapsed}
+            item = {"sha256": digest, "submitted_seconds": elapsed,
+                    "submitted_utc": datetime.now(timezone.utc).isoformat(), 'status': 'submitted'}
+            if isinstance(state_map, dict):
+                write_json(directory/(digest+'.json'), state_map)
             self.row["candidates"].append(item)
-            write_json(self.output / "episode.json", self.row)
+            self.save()
+            if self.pool:
+                self.pool.submit(self._evaluate, item, state_map)
             return item
+
+    def _evaluate(self, item, state_map):
+        def phase(name):
+            with self.lock:
+                item[name+'_seconds'] = time.monotonic()-self.started
+                item[name+'_utc'] = datetime.now(timezone.utc).isoformat()
+                self.save()
+        with self.lock:
+            if time.monotonic()-self.started >= self.row['budget_seconds']:
+                item['status'] = 'not_started_at_cutoff'
+                self.save()
+                return
+            item['status'] = 'checking'
+            phase('validation_started')
+        digest = item['sha256']
+        try:
+            result = self.evaluate(self.output/'candidates'/(digest+'.sv'), self.output/'evaluation'/digest,
+                                   state_map=state_map, on_phase=phase)
+        except Exception as exc:
+            result = {'success': False, 'status': 'checker_error', 'reason': str(exc),
+                      'error_type': type(exc).__name__}
+            if isinstance(exc, (TypeError, AttributeError, KeyError)):
+                self.save(confirmed_code_bug=type(exc).__name__+': '+str(exc))
+        phase('validation_ended')
+        with self.lock:
+            item['status'] = result['status']
+            item['evaluation'] = {k: result[k] for k in ('success','status','reason','error_type') if k in result}
+            if result.get('success'):
+                item['answer_ready_seconds'] = time.monotonic()-self.started
+                item['answer_ready_utc'] = datetime.now(timezone.utc).isoformat()
+                if 'answer_ready_seconds' not in self.row:
+                    self.row.update(answer_ready_seconds=item['answer_ready_seconds'],
+                                    answer_ready_utc=item['answer_ready_utc'], accepted_sha256=digest,
+                                    accepted_submitted_seconds=item['submitted_seconds'])
+                self.ready.set()
+            self.save()
+
+    def finish(self):
+        if self.pool:
+            self.pool.shutdown(wait=True)
 
 
 def isolated_command(work: Path, state: Path, relay: Path, argv: list[str]) -> list[str]:
@@ -147,6 +203,28 @@ def stop(process):
     process.wait()
 
 
+def drain_stream(source, target, limit):
+    """Keep draining after the retained-log cap so logging never stops a run."""
+    total = retained = 0
+    while data := source.read1(65536):
+        total += len(data)
+        keep = data[:max(0, limit - retained)]
+        if keep:
+            target.write(keep)
+            target.flush()
+            retained += len(keep)
+    return {"total_bytes": total, "retained_bytes": retained, "truncated": total > retained}
+
+
+def codex_arguments(prompt, base_url, directory, *, model=MODEL, executable='/agent/bin/codex', sandbox='danger-full-access'):
+    provider = '{name="Recovery",base_url=' + json.dumps(base_url) + ',wire_api="responses",requires_openai_auth=false}'
+    return [executable, '--no-daemon', '-a', 'never', 'exec', '--ignore-user-config', '--ephemeral',
+            '--json', '--skip-git-repo-check', '--color', 'never', '--sandbox', sandbox, '-m', model,
+            '-c', 'model_provider="pilot"', '-c', 'model_providers.pilot='+provider,
+            '-c', 'model_reasoning_effort="high"', '-c', 'web_search="disabled"',
+            '-c', 'features.multi_agent=false', '-C', directory, prompt]
+
+
 def isolation_preflight(output: Path) -> dict:
     """Fail before model requests if the host cannot enforce the input boundary."""
     with tempfile.TemporaryDirectory(prefix="netx-recovery-preflight-") as directory:
@@ -173,18 +251,12 @@ def isolation_preflight(output: Path) -> dict:
     return report
 
 
-def episode(sample: Path, output: Path, *, model=MODEL, seconds=1800, netx=False, final_seconds=1800):
+def episode(sample: Path, output: Path, *, model=MODEL, seconds=HARD_SECONDS, netx=False, final_seconds=300, service_attempts=3, model_slots=None):
     if output.exists():
         raise DatasetError(f"episode exists; no implicit retry: {output}")
     storage_root = experiment_root(output.parent)
     require_space(storage_root)
-    build = json.loads((sample / "evaluator/build.json").read_text())
-    if build["status"] != "qualified":
-        raise DatasetError("only reference-proved inputs can enter the recovery pilot")
-    validate_recovery(sample)
-    recipe = json.loads((sample / "evaluator/recipe.json").read_text())
-    if recipe["recovery"].get("require_functional_test") and build.get("functional_test", {}).get("status") != "PASS":
-        raise DatasetError("independent functional tests must pass before recovery")
+    recovery_input(sample)
     output.mkdir(parents=True)
     stage = tempfile.TemporaryDirectory(prefix="netx-recovery-")
     stage_root = Path(stage.name)
@@ -206,11 +278,36 @@ def episode(sample: Path, output: Path, *, model=MODEL, seconds=1800, netx=False
         subprocess.run(["git", "add", "."], cwd=toolroot, check=True)
         subprocess.run(["git", "-c", "user.name=NetX", "-c", "user.email=local@netx", "commit", "-qm", "Isolated tool input"], cwd=toolroot, check=True)
     hashes = {name: sha256(work / name) for name in ("netlist.v", "cells.v", "contract.json")}
-    prompt = PROMPT.replace('{seconds}', str(seconds)) + (NETX_PROMPT if netx else "")
+    prompt = PROMPT + (NETX_PROMPT if netx else "")
     (output / "prompt.txt").write_text(prompt)
-    # The wall deadline is the experimental budget. The proxy's high limits
-    # are nonbinding, while its missing-usage checks remain active.
-    proxy = BudgetProxy(output / "requests.jsonl", calls=1000000, output_tokens=None, retries=2, trust_env=False)
+    source_diff = subprocess.check_output(["git", "diff", "HEAD", "--", "exp", "benchmarks", "netx"], cwd=ROOT)
+    if model_slots:
+        model_slots.acquire()
+    slot_held = model_slots is not None
+    def release_slot():
+        nonlocal slot_held
+        if slot_held:
+            model_slots.release()
+            slot_held = False
+    started = time.monotonic()
+    row = {"sample": sample.name, "sample_path": str(sample.resolve()),
+           "runner_pid": os.getpid(),
+           "model": model, "effort": "high", "budget_seconds": seconds, "protocol": PROTOCOL,
+           "deadline_disclosed": False, "tools": "netx" if netx else "generic",
+           "feedback_policy": "submission-sha256-only",
+           "prompt_sha256": hashlib.sha256(prompt.encode()).hexdigest(),
+           "verification_budget_seconds": 300, "attempts": [], "input_hashes": hashes,
+           "started_utc": datetime.now(timezone.utc).isoformat(),
+           "git_revision": subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=ROOT, text=True).strip(),
+           "working_tree_dirty": bool(source_diff),
+           "working_tree_diff_sha256": hashlib.sha256(source_diff).hexdigest(),
+           "codex_version": subprocess.check_output(["codex", "--version"], text=True).strip(),
+           "isolation_profile": "opaque-staging-piped-stdio"}
+    from .reference_check import screen_candidate
+    submissions = Submissions(output, row, started,
+                              evaluate=lambda candidate, destination, **kw: screen_candidate(sample, candidate, destination, **kw))
+    submissions.save()
+    proxy = None
 
     class Upstream(socketserver.BaseRequestHandler):
         def handle(self):
@@ -223,174 +320,190 @@ def episode(sample: Path, output: Path, *, model=MODEL, seconds=1800, netx=False
     class UnixServer(socketserver.ThreadingMixIn, socketserver.UnixStreamServer):
         daemon_threads = True
 
-    provider = '{name="SequentialPilot",base_url="http://127.0.0.1:8787/v1",wire_api="responses",requires_openai_auth=false}'
-    argv = ["/usr/bin/python3", "/runtime/bridge.py", "/agent/bin/codex", "--no-daemon", "-a", "never",
-            "exec", "--ignore-user-config", "--ephemeral", "--json", "--skip-git-repo-check", "--color", "never",
-            "--sandbox", "danger-full-access", "-m", model, "-c", 'model_provider="pilot"',
-            "-c", "model_providers.pilot=" + provider, "-c", 'model_reasoning_effort="high"',
-            "-c", 'web_search="disabled"', "-c", 'features.multi_agent=false', "-C", "/work", prompt]
-    started = time.monotonic()
-    row = {"sample": sample.name, "model": model, "effort": "high", "budget_seconds": seconds,
-           "tools": "netx" if netx else "generic", "final_budget_seconds": final_seconds,
-           "http_retry_limit": 2, "http_retry_scope": "502/503/504 before model output; within episode wall budget",
-           "http_trust_environment": False,
-           "isolation_profile": "opaque-staging-piped-stdio",
-           "started_utc": datetime.now(timezone.utc).isoformat(), "input_hashes": hashes,
-           "git_revision": subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=ROOT, text=True).strip(),
-           "codex_version": subprocess.check_output(["codex", "--version"], text=True).strip()}
-    submissions = Submissions(output, row, started)
-    write_json(output / "episode.json", row)
     class Submit(socketserver.StreamRequestHandler):
         def handle(self):
             self.request.settimeout(10)
             try:
                 body = self.rfile.readline(32 * 1024 * 1024 + 1)
-                if len(body) > 32 * 1024 * 1024 or not body.endswith(b"\n"):
+                if len(body)>32 * 1024 * 1024 or not body.endswith(b"\n"):
                     raise ValueError("submission too large or incomplete")
                 body = json.loads(body)
-                result = submissions.capture(body["rtl"], body.get("explanation", ""))
+                # The host's verdicts come from the hidden reference RTL; recovery
+                # must never observe them, so a submission is only acknowledged.
+                item = submissions.capture(body["rtl"], body.get("explanation", ""), body.get("state_map"))
+                reply = {k: item[k] for k in ('sha256', 'error') if k in item}
             except (ValueError, KeyError, TypeError) as exc:
-                result = {"error": str(exc)}
-            self.wfile.write(json.dumps(result).encode() + b"\n")
-    reason = None
+                reply = {"error": str(exc)}
+            self.wfile.write(json.dumps(reply).encode()+b"\n")
+
+    reason, api_failures, model_end = None, 0, 0
     with tempfile.TemporaryDirectory(prefix="netx-recovery-relay-") as directory:
         relay = Path(directory)
-        server = UnixServer(str(relay / "api.sock"), Upstream)
-        thread = threading.Thread(target=server.serve_forever, daemon=True)
-        thread.start()
-        submit_server = UnixServer(str(relay / "submit.sock"), Submit)
-        threading.Thread(target=submit_server.serve_forever, daemon=True).start()
+        server = UnixServer(str(relay/"api.sock"), Upstream)
+        submit_server = UnixServer(str(relay/"submit.sock"), Submit)
+        for listener in (server, submit_server):
+            threading.Thread(target=listener.serve_forever, daemon=True).start()
         try:
-            command = isolated_command(work, stage_root / "state", relay, argv)
-            with (output / "events.jsonl").open("wb") as stdout, (output / "stderr.log").open("wb") as stderr:
-                # Pipes keep semantic host output paths out of /proc/*/fd.
-                process = subprocess.Popen(command, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
-                                           stdin=subprocess.DEVNULL, start_new_session=True)
-                def drain(source, target):
-                    written = 0
-                    while data := source.read1(65536):
-                        if written + len(data) > STREAM_BYTES:
-                            proxy.stop_reason = 'recording_size_limit'
-                            proxy.stop.set()
-                            return
-                        target.write(data); target.flush()
-                        written += len(data)
-                readers = [threading.Thread(target=drain, args=(source, target), daemon=True)
-                           for source, target in ((process.stdout, stdout), (process.stderr, stderr))]
-                for reader in readers:
-                    reader.start()
+            while time.monotonic()-started < seconds:
+                index = len(row['attempts'])+1
+                attempt = {'index': index, 'started_seconds': time.monotonic()-started,
+                           'started_utc': datetime.now(timezone.utc).isoformat()}
+                row['attempts'].append(attempt)
+                submissions.save()
+                suffix = '' if index == 1 else '-'+str(index)
+                proxy = BudgetProxy(output/('requests'+suffix+'.jsonl'), calls=1000000,
+                                    output_tokens=None, retries=0, trust_env=False)
+                continuation = ''
+                if index>1:
+                    continuation = '\nContinue from your existing working files after the transport interruption. Judge correctness only by your own checks against netlist.v.'
+                argv = ["/usr/bin/python3", "/runtime/bridge.py",
+                        *codex_arguments(prompt+continuation, "http://127.0.0.1:8787/v1", "/work", model=model)]
+                command = isolated_command(work, stage_root/("state"+suffix), relay, argv)
+                attempt_reason = None
+                streams = {}
                 try:
-                    next_storage_check = started + 15
-                    while process.poll() is None:
-                        if time.monotonic() >= next_storage_check:
-                            try:
-                                require_space(storage_root)
-                                if tree_bytes(work) > CHECK_BYTES:
-                                    raise OSError('recovery workspace exceeded 8 GiB')
-                            except OSError:
-                                reason = 'storage_limit'
-                                proxy.cancelled.set()
-                                break
-                            next_storage_check = time.monotonic() + 15
-                        if proxy.stop.is_set() or time.monotonic() - started >= seconds:
-                            reason = proxy.stop_reason or "recovery_timeout"
-                            if reason == 'recovery_timeout':
-                                proxy.deadline_reached.set()
-                            proxy.cancelled.set()
-                            break
-                        proxy.stop.wait(.25)
+                    with (output/('events'+suffix+'.jsonl')).open('wb') as stdout, (output/('stderr'+suffix+'.log')).open('wb') as stderr:
+                        process = subprocess.Popen(command, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+                                                   stdin=subprocess.DEVNULL, start_new_session=True)
+                        def drain(source, target):
+                            streams[Path(target.name).name] = drain_stream(source, target, STREAM_BYTES)
+                        readers = [threading.Thread(target=drain, args=(s,t), daemon=True)
+                                   for s,t in ((process.stdout,stdout),(process.stderr,stderr))]
+                        for reader in readers:
+                            reader.start()
+                        try:
+                            while process.poll() is None:
+                                if time.monotonic()-started >= seconds:
+                                    attempt_reason = 'recovery_timeout'
+                                    proxy.deadline_reached.set()
+                                    proxy.cancelled.set()
+                                    break
+                                if proxy.stop.is_set():
+                                    attempt_reason = proxy.stop_reason or 'transport_error'
+                                    proxy.cancelled.set()
+                                    break
+                                proxy.stop.wait(.1)
+                        finally:
+                            stop(process)
+                            if attempt_reason in {'answer_ready','recovery_timeout'}:
+                                release_slot()
+                            for reader in readers:
+                                reader.join(timeout=10)
+                    model_end = time.monotonic()-started
+                    if (work/'candidate.sv').is_file():
+                        proposal = None
+                        try:
+                            if (work/'named_state_map.json').is_file():
+                                proposal = json.loads((work/'named_state_map.json').read_text())
+                        except ValueError:
+                            pass
+                        submissions.capture((work/'candidate.sv').read_text(),
+                                            (work/'explanation.txt').read_text() if (work/'explanation.txt').exists() else "",
+                                            proposal)
                 finally:
-                    stop(process)
-                    for reader in readers:
-                        reader.join(timeout=10)
-            row["exit_code"] = process.returncode
-            # Capture final text at process exit, before shutdown and final proof.
-            if (work / "candidate.sv").is_file():
-                submissions.capture((work / "candidate.sv").read_text(),
-                                    (work / "explanation.txt").read_text() if (work / "explanation.txt").is_file() else "")
-            row["recovery_seconds"] = time.monotonic() - started
+                    proxy.close()
+                attempt.update(ended_seconds=time.monotonic()-started,
+                               ended_utc=datetime.now(timezone.utc).isoformat(), exit_code=process.returncode,
+                               termination=attempt_reason or ('completed' if process.returncode==0 else 'model_process_error'),
+                               stream_capture=streams, **proxy.usage())
+                submissions.save(model_ended_seconds=model_end)
+                reason = attempt['termination']
+                if reason in {'answer_ready', 'recovery_timeout'}:
+                    break
+                if not attempt['model_calls']:
+                    break
+                if reason.startswith('provider_') or reason=='transport_error':
+                    api_failures += 1
+                    if api_failures>=service_attempts:
+                        reason = 'api_retries_exhausted'
+                        break
+                    # Same clock, same working files, including the retry wait.
+                    delay = min(max(2**(api_failures-1), attempt.get('retry_after_seconds',0)),
+                                max(0, seconds-(time.monotonic()-started)))
+                    attempt['retry_wait_seconds'] = delay
+                    submissions.save()
+                    time.sleep(delay)
+                    continue
+                # Normal model completion never causes a host-verdict-driven
+                # restart, reminder, or other feedback into the recovery context.
+                break
+            if time.monotonic()-started >= seconds and not submissions.ready.is_set():
+                reason = 'recovery_timeout'
         finally:
-            proxy.close()
-            server.shutdown(); server.server_close()
-            submit_server.shutdown(); submit_server.server_close()
-    row.update(termination=reason or ("completed" if row["exit_code"] == 0 else "infrastructure_error"),
-               **proxy.usage())
-    if netx:
-        subprocess.run(["git", "add", "."], cwd=toolroot, check=True)
-        subprocess.run(["git", "-c", "user.name=NetX", "-c", "user.email=local@netx", "commit", "--allow-empty", "-qm", "Tool changes at recovery end"], cwd=toolroot, check=True)
-        subprocess.run(["git", "bundle", "create", str((output / "netx.bundle").resolve()), "--all"], cwd=toolroot, check=True)
-    shutil.copytree(work, output / "work")
+            for listener in (server, submit_server):
+                listener.shutdown()
+                listener.server_close()
+            release_slot()
+    # Already-started checks finish; queued checks cannot start after cutoff.
+    submissions.finish()
+    ended = time.monotonic()-started
+    if submissions.ready.is_set():
+        reason = 'answer_ready' if row['answer_ready_seconds']<=seconds else 'recovery_timeout'
+    attempts = row['attempts']
+    submissions.save(
+        termination=reason or 'model_finished_without_answer',
+        recovery_seconds=model_end, seconds=row.get('answer_ready_seconds', ended),
+        flow_ended_seconds=ended, ended_utc=datetime.now(timezone.utc).isoformat(),
+        final_seconds=max(0, ended-model_end),
+        model_calls=sum(a['model_calls'] for a in attempts),
+        input_tokens=sum(a['input_tokens'] for a in attempts),
+        output_tokens=sum(a['output_tokens'] for a in attempts),
+        usage_complete=all(a['usage_complete'] for a in attempts),
+        service_healthy=all(a['service_healthy'] for a in attempts),
+        api_failures=sum(a.get('service_errors',0) or int((a.get('stop_reason') or '').startswith('provider_')
+                         or a.get('stop_reason')=='transport_error') for a in attempts),
+        exit_code=attempts[-1]['exit_code'] if attempts else None,
+        stream_capture=attempts[-1]['stream_capture'] if attempts else {},
+        inputs_unchanged=all(sha256(work/name)==value for name,value in hashes.items()),
+        evaluation={'success':submissions.ready.is_set(), 'status':reason or 'no_qualified_answer'})
+    prune_recovery_work(work)
+    shutil.copytree(work, output/'work', symlinks=True)
     stage.cleanup()
-    work = output / "work"
-    row["inputs_unchanged"] = all(sha256(work / name) == value for name, value in hashes.items())
-    row["evaluation"] = {"success": False, "status": "no_candidate"}
-    write_json(output / "episode.json", row)
-    # A service-failed episode cannot establish recovery difficulty. Release
-    # its worker for the bounded retry instead of spending the final-proof budget.
-    if row['termination'] not in {'completed','recovery_timeout'} or not row['service_healthy']:
-        row.update(evaluation={'success':False,'status':'excluded_episode'},final_seconds=0,
-                   seconds=time.monotonic()-started)
-        write_json(output/'episode.json',row)
-        return row
-    final_started = time.monotonic()
-    if row["inputs_unchanged"]:
-        for item in reversed(row["candidates"]):
-            remaining = final_seconds - (time.monotonic() - final_started)
-            if remaining <= 0:
-                row["evaluation"] = {"success": False, "status": "final_budget_exhausted"}
-                break
-            digest = item["sha256"]
-            # A final-work mapping is merely an untrusted proof proposal. Use it
-            # only for the identical candidate, and prove its base and closure.
-            proposed_map = None
-            if ((work/'named_state_map.json').is_file() and (work/'candidate.sv').is_file()
-                    and sha256(work/'candidate.sv') == digest):
-                try:
-                    value=json.loads((work/'named_state_map.json').read_text())
-                    if isinstance(value,dict):proposed_map=value
-                except (ValueError,OSError):
-                    pass
-            row["evaluation"] = check_candidate(sample, output / "candidates" / (digest + ".sv"),
-                                                 output / "evaluation" / digest, timeout=remaining, skip_rejected=True,
-                                                 named_state_map=proposed_map, allow_undef=True)
-            if row['evaluation']['status'] == 'abstraction_review_required':
-                # A proved behavioral candidate now needs coordinator review.
-                # Earlier submissions remain available if that review rejects it.
-                break
-    row["final_seconds"] = time.monotonic() - final_started
-    row["seconds"] = time.monotonic() - started
-    write_json(output / "episode.json", row)
     return row
 
 
-def run(samples: list[Path], output: Path, *, model=MODEL, workers=1, seconds=1800, netx=False, final_seconds=1800,
-        service_attempts=3):
+def run(samples: list[Path], output: Path, *, model=MODEL, workers=1, seconds=HARD_SECONDS, netx=False,
+        final_seconds=300, service_attempts=3, publish_hard=False):
     storage_root = experiment_root(output)
     clean_completed(storage_root)
     require_space(storage_root)
-    if not isolation_preflight(output / "isolation.json")["ok"]:
-        raise DatasetError(f"input isolation unavailable; no model requests sent; see {output / 'isolation.json'}")
+    if not isolation_preflight(output/"isolation.json")['ok']:
+        raise DatasetError("input isolation unavailable; no model requests sent")
+    model_slots = threading.Semaphore(workers)
     def one(sample):
-        for attempt in range(service_attempts):
-            target = output / sample.name if attempt == 0 else output / f'retry-{attempt+1}' / sample.name
+        from .hard import decision, publish
+        # One fresh replay after a service-failed flow; both clocks and all
+        # failed durations remain separate in the existing episode records.
+        for replay in range(2):
+            target = output/sample.name if replay==0 else output/'service-retry'/sample.name
             if (target/'episode.json').is_file():
                 row = json.loads((target/'episode.json').read_text())
-                if 'termination' not in row:
-                    print(sample.name, 'existing attempt still running', flush=True)
-                    return row
             else:
-                row = episode(sample, target, model=model, seconds=seconds, netx=netx, final_seconds=final_seconds)
-            print(sample.name, row['termination'], row.get('evaluation',{}).get('status'), flush=True)
-            retryable = row['termination'].startswith('provider_') or row['termination'] == 'transport_error'
-            if row['termination'] in {'completed','recovery_timeout'} and not row.get('service_healthy', True):
-                retryable = True
-            if not retryable or attempt + 1 == service_attempts:
-                return row
-            # Restart with an empty context and the original inputs. Do not let
-            # a peak-hour service interruption stop the remaining design pool.
-            print(sample.name, f'service retry {attempt+2}/{service_attempts} after cooldown', flush=True)
-            time.sleep(60)
-    with ThreadPoolExecutor(max_workers=workers) as pool:
-        rows = list(pool.map(one, samples))
+                row = episode(sample, target, model=model, seconds=seconds, netx=netx,
+                              final_seconds=final_seconds, service_attempts=service_attempts, model_slots=model_slots)
+            clean_completed(storage_root)
+            verdict = decision(sample,target) if (target/'episode.json').is_file() else {'status':'not_run'}
+            if verdict['status']!='service_failure':
+                break
+            print(sample.name, 'service_failure; fresh replay' if replay==0 else 'service_failure; moving on', flush=True)
+        if publish_hard:
+            from .storage import verification_lock
+            destination=ROOT/'data/benchmarks/hard'
+            if decision(sample,target)['status']=='hard':
+                with verification_lock(destination,wait=True):
+                    existing={p.read_text().split('// END CONTRACT\n',1)[-1] for p in destination.glob('*/*/netlist.v')}
+                    if (sample/'agent/netlist.v').read_text() not in existing:
+                        publish(sample,target,destination)
+        print(sample.name, row.get('termination', 'running'), row.get('answer_ready_seconds'), flush=True)
+        return row
+    rows=[]
+    # Completed model slots move to the next mother while checks finish.
+    with ThreadPoolExecutor(max_workers=2*workers) as pool:
+        for future in as_completed([pool.submit(one,sample) for sample in samples]):
+            rows.append(future.result())
     clean_completed(storage_root)
+    # Source cost elaboration can hold the interpreter for a long time. Keep
+    # it outside live recovery/verification callbacks in this process.
+    from .hard import write_results
+    write_results(storage_root)
     return rows

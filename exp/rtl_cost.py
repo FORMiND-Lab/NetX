@@ -28,7 +28,9 @@ _UNARY = {
     "BitwiseAnd": "reduce&", "BitwiseOr": "reduce|", "BitwiseXor": "reduce^",
     "BitwiseNand": "reduce~&", "BitwiseNor": "reduce~|", "BitwiseXnor": "reduce~^",
 }
-_FREE_EXPRESSIONS = {"NamedValue", "IntegerLiteral", "UnbasedUnsizedIntegerLiteral",
+# A static hierarchical reference is wiring, just like a local named value;
+# selections and operations on that value are visited and priced separately.
+_FREE_EXPRESSIONS = {"NamedValue", "HierarchicalValue", "IntegerLiteral", "UnbasedUnsizedIntegerLiteral",
                      "EmptyArgument", "Conversion"}
 _FREE_STATEMENTS = {"List", "Block", "ExpressionStatement", "Empty", "Return",
                     "VariableDeclaration"}

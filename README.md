@@ -51,11 +51,3 @@ This data path does not turn the PoC's state-cut recovery into full sequential r
 ```bash
 .venv/bin/python -m pytest -q --basetemp /tmp/netx-tests
 ```
-
-## History
-
-The experiment harness (`exp/`), its tests and the full study history up to
-2026-10-12 are on branch `ir-before-cleanup-20261012`. The earlier IR
-implementation is on `codex/ir-before-poc-20260929`. Raw run data of those
-studies was moved out of the repository to `../netx-archive-20261012/`; the
-retained reports link to paths there under `results/`.

@@ -224,9 +224,9 @@ def build_recovery(recipe: dict, source_root: Path, output_root: Path, *, prepar
         # $print cell has no hardware output; the error/status logic stays.
         # Parameter derivation may rename the top to $paramod; restore its public recipe name.
         script = (source_command(recipe, source_root) + f"\nhierarchy -check -top {top}\nrename -top {top}\n"
-                  "proc\nflatten\nmemory_map\nbmuxmap\ndemuxmap\nwrite_json elaborated.json\nopt -nosdff -nodffe\nwreduce\nbwmuxmap\nopt_clean -purge\ndelete t:$scopeinfo t:$print\ncheck -assert -nolatches\n"
+                  "proc\nflatten\nopt -nosdff -nodffe\nmemory_share\nopt_mem\nmemory_map\nbmuxmap\ndemuxmap\nopt -nosdff -nodffe\nwrite_json elaborated.json\nwreduce\nbwmuxmap\nopt_clean -purge\ndelete t:$scopeinfo t:$print\ncheck -assert -nolatches\n"
                   "write_json source.json\nwrite_verilog -noattr reference.v\n")
-        yosys(evaluator, "elaborate", script)
+        yosys(evaluator, "elaborate", script, r.get('elaboration_timeout_seconds', 300))
         source_graph = json.loads((evaluator / "source.json").read_text())
         raw = source_graph['modules'][top]
         # proc can create dead write-address/data temporaries with X resets
@@ -438,17 +438,18 @@ def cover_recovery(sample: Path, *, timeout=60, depth=64) -> dict:
     return report
 
 
-def check_candidate(sample: Path, candidate: Path, output: Path, *, timeout=600, state_map=None, allow_undef=True, engine="smtbmc z3", named_state_map=None, skip_rejected=False) -> dict:
-    from exp.storage import verification_lock, prune_verification
+def check_candidate(sample: Path, candidate: Path, output: Path, *, timeout=600, state_map=None, allow_undef=True, engine="smtbmc z3", named_state_map=None, skip_rejected=False, against_reference=False) -> dict:
+    from exp.storage import LOG_BYTES, verification_lock, prune_verification
     with verification_lock(output,wait=True):
         result=_check_candidate(sample,candidate,output,timeout=timeout,state_map=state_map,allow_undef=allow_undef,
-                                engine=engine,named_state_map=named_state_map,skip_rejected=skip_rejected)
-    result['storage']={'removed_intermediate_bytes':prune_verification(output),'log_limit_bytes':8*1024**2}
+                                engine=engine,named_state_map=named_state_map,skip_rejected=skip_rejected,
+                                against_reference=against_reference)
+    result['storage']={'removed_intermediate_bytes':prune_verification(output),'log_limit_bytes':LOG_BYTES}
     write_json(output/'result.json',result)
     return result
 
 
-def _check_candidate(sample: Path, candidate: Path, output: Path, *, timeout=600, state_map=None, allow_undef=True, engine="smtbmc z3", named_state_map=None, skip_rejected=False) -> dict:
+def _check_candidate(sample: Path, candidate: Path, output: Path, *, timeout=600, state_map=None, allow_undef=True, engine="smtbmc z3", named_state_map=None, skip_rejected=False, against_reference=False) -> dict:
     started = time.monotonic()
     if (sample / "evaluator/build.json").exists():
         validate_recovery(sample)
@@ -470,6 +471,11 @@ def _check_candidate(sample: Path, candidate: Path, output: Path, *, timeout=600
                                     allow_undef=allow_undef, timeout=min(60, timeout), sequential=contract["clock"] is not None)
         if skip_rejected and screen['status']=='rejected':
             formal = {'status':'not_run','reason':'candidate already fails functional abstraction'}
+        elif against_reference:
+            from exp.reference_check import check
+            formal = check(sample, snapshot, timeout=max(.01, timeout - (time.monotonic() - started)),
+                           engine=engine, counterexample=output / "counterexample.vcd",
+                           candidate_map=named_state_map, failure_log=output / "verification.log")
         else:
             formal = check_rtl(sample / "agent/netlist.v", snapshot, output / "formal",
                                original_top="original", cells=sample / "agent/cells.v", timeout=max(.01, timeout - (time.monotonic() - started)),
@@ -478,6 +484,8 @@ def _check_candidate(sample: Path, candidate: Path, output: Path, *, timeout=600
     result = {"candidate_sha256": sha256(snapshot), "input_sha256": sha256(sample / "agent/netlist.v"),
               "cells_sha256": sha256(sample / "agent/cells.v"), "contract_sha256": sha256(sample / "agent/contract.json"),
               "recipe_sha256": sha256(sample / "evaluator/recipe.json"),
+              "verification_target": "reference_rtl" if against_reference else "netlist",
+              "reference_sha256": sha256(sample / "evaluator/reference.v"),
               "seconds": time.monotonic() - started,
               "formal": formal, "abstraction": screen, "success": False,
               "status": "abstraction_review_required" if formal["status"] == "equiv" and screen["status"] == "review_required" else "not_accepted"}
@@ -488,8 +496,8 @@ def _check_candidate(sample: Path, candidate: Path, output: Path, *, timeout=600
 def qualify_reference(sample: Path, *, timeout=1800) -> dict:
     """Propose synthesis-derived register correspondences; prove, never assume them.
 
-    This preparation aid is evaluator-only. Recovery candidates use the common
-    public checker, without source names or synthesis correspondences.
+    This preparation aid is evaluator-only. Its proved state correspondence
+    can also be used as a hint for reference-RTL candidate verification.
     """
     started = time.monotonic()
     evaluator = sample / "evaluator"
@@ -630,6 +638,8 @@ def review_candidate(sample: Path, evaluation: Path, evidence: list[str], review
         if result[key] != sha256(sample / name):
             raise DatasetError("semantic contract changed after checking")
     checklist = json.loads((sample / "evaluator/recipe.json").read_text())["recovery"]["abstraction"]
+    if result.get("verification_target") == "reference_rtl" and result.get("reference_sha256") != sha256(sample / "evaluator/reference.v"):
+        raise DatasetError("reference RTL changed after checking")
     if result["formal"]["status"] != "equiv" or result["abstraction"]["status"] != "review_required":
         raise DatasetError("only proved, nonstructural candidates can pass semantic review")
     if not reviewer.strip() or len(evidence) != len(checklist) or not all(x.strip() for x in evidence):
@@ -647,6 +657,19 @@ def validate_recovery(sample: Path) -> dict:
         if key not in record or record[key] != sha256(sample / name):
             raise DatasetError(f"missing or changed recovery artifact: {name}")
     return {"valid": True, "id": sample.name, "status": record["status"], "proof": record["proof"]}
+
+
+def recovery_input(sample: Path) -> dict:
+    """Require a built, tested input; a netlist proof is optional in this screen."""
+    validate_recovery(sample)
+    record = json.loads((sample / "evaluator/build.json").read_text())
+    if record["status"] not in {"prepared", "qualified", "proof_timeout", "proof_error"}:
+        raise DatasetError("input preparation failed: " + record["status"])
+    recipe = json.loads((sample / "evaluator/recipe.json").read_text())
+    if (recipe["recovery"].get("require_functional_test")
+            and record.get("functional_test", {}).get("status") != "PASS"):
+        raise DatasetError("independent functional tests must pass before recovery")
+    return record
 
 
 def qualify_prepared(sample: Path, *, timeout=1800) -> dict:

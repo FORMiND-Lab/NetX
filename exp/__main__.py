@@ -4,6 +4,7 @@ import argparse
 from pathlib import Path
 
 from .recovery import MODEL, isolation_preflight, run
+from .hard import HARD_SECONDS
 from benchmarks.dataset.builder import DatasetError
 
 
@@ -18,6 +19,7 @@ def main():
     clean.add_argument('run', type=Path)
     results = commands.add_parser('hard-results', help='write the compact recovery time/cost table')
     results.add_argument('run', type=Path)
+    results.add_argument('--prune-invalid', action='store_true', help='withdraw hard exports whose recorded runs are excluded')
     publish = commands.add_parser("publish-hard", help="export a proved, empirically hard case")
     publish.add_argument("sample", type=Path)
     publish.add_argument("episode", type=Path)
@@ -35,9 +37,10 @@ def main():
     recovery.add_argument("--output", required=True, type=Path)
     recovery.add_argument("--model", default=MODEL)
     recovery.add_argument("--workers", type=int, default=1)
-    recovery.add_argument("--seconds", type=int, default=1800)
-    recovery.add_argument("--final-seconds", type=int, default=1800)
+    recovery.add_argument("--seconds", type=int, default=HARD_SECONDS, help="host-only recovery cutoff; never disclosed to the model")
+    recovery.add_argument("--final-seconds", type=int, choices=[300], default=300, help="each live reference-RTL check gets 300 seconds")
     recovery.add_argument("--service-attempts", type=int, default=3)
+    recovery.add_argument("--publish-hard", action="store_true", help="publish qualifying cases after each completed flow")
     tool_mode = recovery.add_mutually_exclusive_group()
     tool_mode.add_argument("--generic-tools", dest="netx", action="store_false", help="hard-screen baseline (default)")
     tool_mode.add_argument("--netx-tools", dest="netx", action="store_true", help="NetX diagnostic; cannot establish hard-screen difficulty")
@@ -55,7 +58,7 @@ def main():
         return
     if args.command == 'hard-results':
         from .hard import write_results
-        print(write_results(args.run.resolve()))
+        print(write_results(args.run.resolve(), prune_invalid=args.prune_invalid))
         return
     if args.command == 'clean':
         import json
@@ -72,12 +75,12 @@ def main():
         return
     if args.command == "preflight":
         raise SystemExit(0 if isolation_preflight(args.output)["ok"] else 2)
-    if args.workers < 1 or args.seconds < 1 or args.service_attempts < 1:
-        parser.error("workers, seconds and service-attempts must be positive")
+    if args.workers < 1 or args.seconds < 1 or args.final_seconds < 1 or not 1 <= args.service_attempts <= 3:
+        parser.error("workers, seconds and final-seconds must be positive; service-attempts must be 1..3")
     try:
         run([p.resolve() for p in args.samples], args.output.resolve(), model=args.model,
             workers=args.workers, seconds=args.seconds, netx=args.netx, final_seconds=args.final_seconds,
-            service_attempts=args.service_attempts)
+            service_attempts=args.service_attempts, publish_hard=args.publish_hard)
     except DatasetError as exc:
         parser.exit(2, str(exc) + "\n")
 

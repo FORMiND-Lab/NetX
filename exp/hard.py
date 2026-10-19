@@ -2,64 +2,130 @@
 import csv
 import hashlib
 import json
+import os
 from pathlib import Path
-import re
 import shutil
 
 from benchmarks.dataset.builder import DatasetError, sha256
-from benchmarks.dataset.recovery import validate_recovery
+from benchmarks.dataset.recovery import recovery_input
 
 HARD_SECONDS = 1800
+PROTOCOL = "wall-clock-1800-blind-reference-screen-v3"
+
+
+def reference_feedback_run(episode, row):
+    if row.get('protocol') == 'wall-clock-1800-live-reference-screen-v2':
+        return True
+    prompt = Path(episode)/'prompt.txt'
+    text = prompt.read_text() if prompt.is_file() else ''
+    return 'submit.py --status' in text or 'Previous checks:' in text
+
+
+def current_protocol(row):
+    return (row.get('budget_seconds') == HARD_SECONDS and row.get('protocol') == PROTOCOL
+            and row.get('deadline_disclosed') is False)
+
+
+def recovery_running(episode, row):
+    """Resolve unfinished records against the owning CLI, without editing them."""
+    processes = ([Path('/proc')/str(row['runner_pid'])] if row.get('runner_pid') else Path('/proc').iterdir())
+    for process in processes:
+        try:
+            args = (process/'cmdline').read_bytes().decode().split('\0')
+            if 'recover' not in args or '--output' not in args or 'exp' not in args:
+                continue
+            output = Path(args[args.index('--output')+1])
+            if not output.is_absolute():
+                output = (process/'cwd').resolve()/output
+            if Path(episode).resolve().is_relative_to(output.resolve()):
+                return True
+        except (OSError, ValueError, IndexError, UnicodeError):
+            continue
+    return False
 
 
 def decision(sample, episode):
-    build = validate_recovery(sample)
-    row = json.loads((episode / 'episode.json').read_text())
-    if build['status'] != 'qualified':
-        return {'status': 'excluded', 'reason': 'gold not proved'}
-    if (row.get('model') != 'gpt-6-astra' or row.get('effort') != 'high' or row.get('tools') != 'generic'
-            or row.get('budget_seconds', 0) != HARD_SECONDS or not row.get('inputs_unchanged') or row.get('protocol_valid') is False
-            or not row.get('service_healthy', row.get('usage_complete')) or not row.get('model_calls')
-            or row.get('termination') not in {'completed', 'recovery_timeout'}):
-        return {'status': 'excluded', 'reason': 'invalid protocol or service/infrastructure failure'}
+    row = json.loads((episode/'episode.json').read_text())
+    if reference_feedback_run(episode, row):
+        return {'status': 'invalid', 'reason': 'reference verification feedback was exposed to recovery'}
+    try:
+        recovery_input(sample)
+    except DatasetError as exc:
+        return {'status': 'excluded', 'reason': str(exc)}
+    if not current_protocol(row):
+        return {'status': 'historical', 'reason': 'no retrospective reconstruction of answer readiness'}
+    if row.get('confirmed_code_bug'):
+        return {'status': 'excluded', 'reason': row['confirmed_code_bug']}
+    for item in row.get('candidates', []):
+        result_path = episode/'evaluation'/item['sha256']/'result.json'
+        if not result_path.is_file():
+            continue
+        formal = json.loads(result_path.read_text()).get('formal', {})
+        reason = formal.get('reason', '')
+        # memory_map leaves undefined read-mux inputs for non-power-of-two
+        # arrays, including correctly guarded reads. The old check -assert
+        # ran before representing these inputs as undefined values.
+        if (formal.get('error_kind') == 'invalid_design' and '$memory' in reason
+                and '$rdmux[' in reason and 'is used but has no driver' in reason):
+            return {'status':'excluded', 'reason':'confirmed checker bug: mapped RAM read holes rejected before undefined-value handling; requires a fresh run'}
+    if (row.get('model')!='gpt-6-astra' or row.get('effort')!='high' or row.get('tools')!='generic'
+            or row.get('protocol_valid') is False):
+        return {'status': 'excluded', 'reason': 'outside the configured recovery protocol'}
+    unfinished = 'ended_utc' not in row
+    if not unfinished and not row.get('model_calls'):
+        return {'status': 'not_run', 'reason': 'no model request was made'}
+    if row.get('inputs_unchanged') is False or (not unfinished and not row.get('inputs_unchanged')):
+        return {'status': 'excluded', 'reason': 'recovery input changed'}
     for name, digest in row['input_hashes'].items():
-        if sha256(sample / 'agent' / name) != digest:
+        if sha256(sample/'agent'/name)!=digest:
             raise DatasetError('episode input does not match prepared input')
-    accepted, unresolved = [], []
+    accepted=[]
+    from .reference_check import screening_verdict
     for item in row['candidates']:
-        digest, when = item['sha256'], item['submitted_seconds']
-        if sha256(episode / 'candidates' / (digest + '.sv')) != digest:
+        digest=item['sha256']
+        if sha256(episode/'candidates'/(digest+'.sv'))!=digest:
             raise DatasetError('submitted candidate changed')
-        result_path = episode / 'evaluation' / digest / 'result.json'
-        if not result_path.exists():
-            unresolved.append(when)
+        result_path=episode/'evaluation'/digest/'result.json'
+        if not result_path.is_file():
             continue
-        result = json.loads(result_path.read_text())
-        if (result['candidate_sha256'] != digest or result['input_sha256'] != row['input_hashes']['netlist.v']
-                or sha256(result_path.parent / 'candidate.sv') != digest):
+        result=json.loads(result_path.read_text())
+        if result.get('candidate_sha256')!=digest or result.get('reference_sha256')!=sha256(sample/'evaluator/reference.v'):
             raise DatasetError('evaluation belongs to different inputs')
-        for key, path in [('cells_sha256', 'agent/cells.v'), ('contract_sha256', 'agent/contract.json'),
-                          ('recipe_sha256', 'evaluator/recipe.json')]:
-            if result[key] != sha256(sample / path):
-                raise DatasetError('evaluation contract changed')
-        formal, abstraction = result['formal'], result['abstraction']
-        if result.get('success') and formal['status'] == 'equiv' and result.get('review', {}).get('candidate_sha256') == digest:
-            accepted.append(when)
-        elif abstraction['status'] == 'rejected' or formal['status'] == 'different':
-            continue
-        elif formal['status'] == 'error' and formal.get('error_kind') == 'invalid_design':
-            continue
-        else:
-            unresolved.append(when)
-    first = min(accepted, default=None)
-    if first is not None and first <= HARD_SECONDS:
-        return {'status': 'easy', 'first_accepted_seconds': first}
-    if any(t <= HARD_SECONDS for t in unresolved):
-        return {'status': 'unresolved', 'reason': 'early candidate correctness or abstraction not settled',
-                'first_accepted_seconds': first}
-    if row['recovery_seconds'] < HARD_SECONDS:
-        return {'status': 'excluded', 'reason': 'recovery ended before the difficulty threshold'}
-    return {'status': 'hard', 'first_accepted_seconds': first}
+        mode=screening_verdict(result.get('formal',{}))
+        if (result.get('success') and mode!='not_passed'
+                and result.get('abstraction',{}).get('status')=='accepted'):
+            ready=item.get('answer_ready_seconds')
+            start=item.get('verification_started_seconds')
+            end=item.get('verification_ended_seconds')
+            audit_end=item.get('abstraction_ended_seconds')
+            if None in (ready,start,end,audit_end) or not item['submitted_seconds']<=start<=end<=ready or audit_end>ready:
+                return {'status':'excluded','reason':'confirmed timing-record bug: invalid answer readiness'}
+            accepted.append((ready,item['submitted_seconds'],digest,mode))
+    first=min(accepted,default=None)
+    timing=({'first_qualified_seconds':first[0], 'first_accepted_seconds':first[1],
+             'accepted_sha256':first[2], 'validation_mode':first[3]} if first else {})
+    if first and first[0]<=HARD_SECONDS:
+        if unfinished:
+            # A persisted live acceptance has its original timestamps even
+            # when the host later exits before writing the final episode row.
+            if row.get('feedback_policy') != 'submission-sha256-only':
+                return {'status':'interrupted','reason':'unfinished record lacks the blind-submission contract'}
+            return {'status':'easy','reason':'reassessed from recorded live answer readiness; host record unfinished',**timing}
+        return {'status':'easy',**timing}
+    if unfinished:
+        if recovery_running(episode, row):
+            return {'status':'running'}
+        return {'status':'interrupted','reason':'recovery process exited without final timing; requires a fresh run'}
+    review_service_failure=any(c.get('evaluation',{}).get('service_error') for c in row['candidates'])
+    for item in row['candidates']:
+        result_path=episode/'evaluation'/item['sha256']/'result.json'
+        if result_path.is_file():
+            review_service_failure |= bool(json.loads(result_path.read_text()).get('abstraction',{}).get('service_error'))
+    if row.get('api_failures') or row.get('termination')=='api_retries_exhausted' or review_service_failure:
+        return {'status':'service_failure','reason':'service error prevented a timely answer; requires a fresh run',**timing}
+    reason=('answer became ready after the wall deadline' if first else
+            'no qualified, validated answer by the wall deadline')
+    return {'status':'hard','reason':reason,**timing}
 
 
 def publish(sample, episode, destination):
@@ -104,104 +170,140 @@ def publish(sample, episode, destination):
     return target
 
 
-def write_results(run, output=None):
-    """One compact table from existing build and episode evidence."""
-    from .rtl_cost import file_cost
-    run = Path(run)
-    output = Path(output) if output else run/'results.csv'
-    published = {}
-    data = Path(__file__).resolve().parents[1]/'data/benchmarks/hard'
-    for path in data.glob('*/*/netlist.v'):
-        body = path.read_text().split('// END CONTRACT\n', 1)[-1]
-        published[hashlib.sha256(body.encode()).hexdigest()] = str(path.parent.relative_to(data))
-    episodes = {}
-    for path in (run/'recovery').rglob('episode.json'):
-        row = json.loads(path.read_text())
-        if row.get('tools') == 'generic' and row.get('budget_seconds', 0) >= HARD_SECONDS:
-            episodes.setdefault(row['sample'], []).append((path.parent, row))
-    rows = []
-    for path in sorted((run/'dataset').glob('*/evaluator/build.json')):
-        sample = path.parent.parent
-        build = json.loads(path.read_text())
-        row = {'circuit': published.get(build.get('input_sha256'), sample.name),
-               'recovery_seconds': '', 'submit_seconds': '',
-               'cost': '', 'original_cost': '', 'notes': build['status']}
-        reason=build.get('reason') or build.get('proof',{}).get('reason')
-        if reason and build['status'] not in {'qualified','prepared','building'}:
-            row['notes']+=': '+re.sub(r'\s+',' ',str(reason))[:160]
-        reference = path.parent/'reference.v'
-        if reference.exists():
-            try:
-                row['original_cost'] = file_cost(reference)['cost']
-            except (ValueError, TypeError) as exc:
-                row['notes'] += '; original cost: ' + str(exc).splitlines()[0][:120]
-        trials = sorted(episodes.get(sample.name, []), key=lambda item: item[1].get('started_utc', ''))
-        historical = [(p,r) for p,r in trials if r.get('budget_seconds') != HARD_SECONDS]
-        current = [(p,r) for p,r in trials if r.get('budget_seconds') == HARD_SECONDS]
-        if current:
-            trials = current
-        valid = [(p,r) for p,r in trials if r.get('termination') in {'completed','recovery_timeout'}
-                 and r.get('service_healthy', False) and r.get('protocol_valid') is not False]
-        failed_times=[round(r.get('recovery_seconds',0),3) for _,r in trials
-                      if r.get('termination') and not r.get('service_healthy',False)]
-        if valid:
-            episode, trial = valid[0]
-            verdict = decision(sample, episode)
-            row['notes'] = verdict['status'] + (': '+verdict['reason'] if verdict.get('reason') else '')
-            if trial.get('budget_seconds') != HARD_SECONDS:
-                row['notes'] += f"; historical {trial.get('budget_seconds')}s budget, outside current cohort"
-            row['recovery_seconds'] = round(trial['recovery_seconds'],3)
-            if verdict.get('first_accepted_seconds') is not None:
-                row['submit_seconds'] = round(verdict['first_accepted_seconds'],3)
-                row['notes'] += '; submit time is the earliest verified upper bound'
-            accepted=[]
-            for candidate in trial.get('candidates',[]):
-                evaluation=episode/'evaluation'/candidate['sha256']/'result.json'
-                if evaluation.is_file() and json.loads(evaluation.read_text()).get('success'):
-                    accepted.append(candidate)
-            selected=(min(accepted,key=lambda c:c['submitted_seconds'])['sha256'] if accepted else
-                      trial['candidates'][-1]['sha256'] if trial.get('candidates') else None)
-            if accepted and row['submit_seconds']=='':
-                row['submit_seconds']=round(min(c['submitted_seconds'] for c in accepted),3)
-                row['notes']+='; verified submission upper bound'
-            if selected:
-                try:
-                    row['cost'] = file_cost(episode/'candidates'/(selected+'.sv'))['cost']
-                    result_path=episode/'evaluation'/selected/'result.json'
-                    evaluated=json.loads(result_path.read_text()) if result_path.exists() else {}
-                    if not evaluated.get('success'):
-                        row['notes'] += '; cost is for an unaccepted candidate (unresolved or rejected)'
-                        if evaluated.get('abstraction',{}).get('status')=='rejected':
-                            row['notes'] += '; abstraction rejected: '+evaluated['abstraction'].get('reason','')[:150]
-                except (ValueError, TypeError) as exc:
-                    row['notes'] += '; cost: '+str(exc).splitlines()[0][:120]
-        elif trials:
-            row['notes'] = trials[-1][1].get('termination', 'running')
-            if failed_times:row['recovery_seconds']=round(sum(failed_times),3)
-        if failed_times:
-            row['notes'] += '; API failed attempt seconds: '+', '.join(map(str,failed_times))
-        if current:
-            for directory, old in historical:
-                detail = f"; historical {old.get('budget_seconds')}s: recovery={old.get('recovery_seconds',0):.3f}s"
-                accepted_old=[]
-                for item in old.get('candidates',[]):
-                    evaluation=directory/'evaluation'/item['sha256']/'result.json'
-                    if evaluation.is_file() and json.loads(evaluation.read_text()).get('success'):
-                        accepted_old.append(item)
-                if accepted_old:
-                    first=min(accepted_old,key=lambda c:c['submitted_seconds'])
-                    detail+=f", submit={first['submitted_seconds']:.3f}s"
-                    try:
-                        detail+=f", cost={file_cost(directory/'candidates'/(first['sha256']+'.sv'))['cost']}"
-                    except (ValueError,TypeError):
-                        detail+=", cost=unavailable"
-                row['notes']+=detail+' (outside current cohort)'
+def prune_invalid_exports(destination, ineligible, eligible):
+    """Withdraw only owned exports whose recorded runs are now excluded."""
+    from .storage import verification_lock
+    table = destination/'sources.csv'
+    if not table.is_file():
+        return set()
+    removed = set()
+    with verification_lock(destination, wait=True):
+        with table.open(newline='') as stream:
+            rows = list(csv.DictReader(stream))
+        for row in rows:
+            target = destination/row['circuit']
+            netlist = target/'netlist.v'
+            digest = hashlib.sha256(netlist.read_text().split('// END CONTRACT\n',1)[-1].encode()).hexdigest()
+            if digest not in ineligible-eligible:
+                continue
+            if {p.name for p in target.iterdir()} != {'netlist.v','rtl.v'}:
+                raise DatasetError('refusing to remove an export with unrecognized files')
+            netlist.unlink()
+            (target/'rtl.v').unlink()
+            target.rmdir()
+            removed.add(row['circuit'])
+        if removed:
+            temporary = table.with_suffix('.tmp')
+            with temporary.open('w', newline='') as stream:
+                writer = csv.DictWriter(stream, fieldnames=['circuit','dataset','module'])
+                writer.writeheader()
+                writer.writerows(row for row in rows if row['circuit'] not in removed)
+            temporary.replace(table)
+    return removed
 
-        rows.append(row)
-    output.parent.mkdir(parents=True, exist_ok=True)
-    with output.open('w', newline='') as stream:
-        writer = csv.DictWriter(stream, fieldnames=['circuit','recovery_seconds','submit_seconds',
-                                'cost','original_cost','notes'])
+
+def write_results(run, output=None, *, prune_invalid=False):
+    """One row per actual flow; internal retries never reset its clock."""
+    from .rtl_cost import file_cost
+    from .reference_check import screening_verdict
+    run=Path(run)
+    output=Path(output) if output else run/'results.csv'
+    data=Path(__file__).resolve().parents[1]/'data/benchmarks/hard'
+    published={hashlib.sha256(p.read_text().split('// END CONTRACT\n',1)[-1].encode()).hexdigest():
+               str(p.parent.relative_to(data)) for p in data.glob('*/*/netlist.v')}
+    costs={}
+    def cost(path):
+        key=str(path)
+        if key not in costs:
+            try:
+                costs[key]=file_cost(path)['cost']
+            except (ValueError,TypeError,OSError):
+                costs[key]=''
+        return costs[key]
+    records=[]
+    ineligible, eligible = set(), set()
+    for path in (run/'recovery').rglob('episode.json'):
+        try:
+            trial=json.loads(path.read_text())
+        except (OSError,ValueError):
+            continue
+        if reference_feedback_run(path.parent, trial) or trial.get('protocol_valid') is False:
+            continue
+        if trial.get('tools')!='generic':
+            continue
+        sample=Path(trial['sample_path']) if trial.get('sample_path') else run/'dataset'/trial['sample']
+        if not (sample/'evaluator/build.json').is_file():
+            continue
+        build=json.loads((sample/'evaluator/build.json').read_text())
+        verdict=decision(sample,path.parent)
+        if verdict['status']=='excluded':
+            ineligible.add(build.get('input_sha256'))
+        elif verdict['status']=='hard':
+            eligible.add(build.get('input_sha256'))
+        note=verdict['status']
+        if verdict.get('reason'):
+            note+=': '+verdict['reason']
+        note+='; episode='+str(path.parent.relative_to(run))
+        if not current_protocol(trial):
+            note+='; historical protocol='+str(trial.get('protocol',trial.get('budget_seconds')))
+        actual=trial.get('answer_ready_seconds',trial.get('flow_ended_seconds',trial.get('seconds','')))
+        if actual=='' and 'recovery_seconds' in trial:
+            actual=trial['recovery_seconds']
+            note+='; model time only; full workflow timing unavailable'
+        record={'circuit':published.get(build.get('input_sha256'),sample.name),
+                'recovery_seconds':round(actual,3) if isinstance(actual,(int,float)) else '',
+                'submit_seconds':round(verdict['first_accepted_seconds'],3) if 'first_accepted_seconds' in verdict else '',
+                'cost':'','original_cost':cost(sample/'evaluator/reference.v'),'notes':note}
+        if current_protocol(trial):
+            if trial.get('model_ended_seconds') is not None:
+                record['notes']+=f"; model_end={trial['model_ended_seconds']:.3f}s"
+            if 'answer_ready_seconds' in trial:
+                record['notes']+=f"; answer_ready={trial['answer_ready_seconds']:.3f}s"
+            for attempt in trial.get('attempts',[]):
+                start,end=attempt['started_seconds'],attempt.get('ended_seconds')
+                if end is not None:
+                    record['notes']+=(f"; attempt{attempt['index']}={start:.3f}..{end:.3f}s "
+                                      f"({attempt.get('termination')}; {end-start:.3f}s)")
+                    if attempt.get('stop_reason'):
+                        record['notes']+='; API='+attempt['stop_reason']
+            if trial.get('usage_complete') is False:
+                record['notes']+='; token usage incomplete'
+        selected=verdict.get('accepted_sha256')
+        if not selected and trial.get('candidates'):
+            selected=trial['candidates'][-1]['sha256']
+        if selected:
+            candidate=path.parent/'candidates'/(selected+'.sv')
+            record['cost']=cost(candidate)
+            evaluation=path.parent/'evaluation'/selected/'result.json'
+            result=json.loads(evaluation.read_text()) if evaluation.is_file() else {}
+            formal=result.get('formal',{})
+            mode=screening_verdict(formal)
+            label=('正式等价' if mode=='proved_equivalent' else
+                   '300秒无反例、未证明等价' if mode=='no_counterexample_300s_unproved' else
+                   '已被反例否定' if formal.get('status')=='different' else
+                   '检查错误/候选解析失败' if formal.get('status')=='error' else
+                   '验证未通过' if formal else '未验证')
+            record['notes']+='; '+label
+            if formal.get('timed_out'):
+                record['notes']+='; 验证超时'+('（求解尚未开始）' if not formal.get('proof_started') else '')
+            abstraction=result.get('abstraction',{})
+            if abstraction:
+                record['notes']+='; 功能抽象='+abstraction.get('status','unknown')
+                if any(word in str(abstraction.get('reason','')).lower() for word in ('timed out','timeout')):
+                    record['notes']+='（超时）'
+            if not verdict.get('accepted_sha256'):
+                record['notes']+='; 未合格候选cost'
+        records.append((sample.name,trial.get('started_utc',''),record))
+    if prune_invalid:
+        removed = prune_invalid_exports(data, ineligible, eligible)
+        for name, _, record in records:
+            if record['circuit'] in removed:
+                record['circuit'] = name
+    output.parent.mkdir(parents=True,exist_ok=True)
+    temporary=output.with_name(f'.{output.name}.{os.getpid()}.tmp')
+    with temporary.open('w',newline='') as stream:
+        writer=csv.DictWriter(stream,fieldnames=['circuit','recovery_seconds','submit_seconds','cost','original_cost','notes'])
         writer.writeheader()
-        writer.writerows(rows)
+        writer.writerows(row for _,_,row in sorted(records,key=lambda x:(x[0],x[1])))
+    temporary.replace(output)
     return output

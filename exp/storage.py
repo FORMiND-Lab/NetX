@@ -6,10 +6,10 @@ import os
 from pathlib import Path
 import shutil
 
-LOG_BYTES = 8 * 1024**2
+LOG_BYTES = 1024**2
 STREAM_BYTES = 128 * 1024**2
-CHECK_BYTES = 8 * 1024**3
-RUN_BYTES = 32 * 1024**3
+# Admission checks apply between cases, never to an active recovery or proof.
+RUN_BYTES = 50 * 1024**3
 FREE_BYTES = 10 * 1024**3
 
 
@@ -26,7 +26,12 @@ def tree_bytes(root):
 
 def experiment_root(path):
     path=Path(path).resolve()
-    return next((p for p in (path,*path.parents) if (p/'dataset').is_dir()),path)
+    for parent in (path, *path.parents):
+        if parent.name == 'recovery':
+            return parent.parent
+        if (parent/'dataset').is_dir():
+            return parent
+    return path
 
 
 def compact_log(path, limit=LOG_BYTES):
@@ -70,6 +75,28 @@ def prune_verification(root):
         return _prune_verification(root) if acquired else 0
 
 
+def prune_recovery_work(root):
+    """Prune an owned workspace only after its recovery process has exited."""
+    root = Path(root)
+    if not root.is_dir():
+        return 0
+    before = tree_bytes(root)
+    # Retain candidate/state proposals, custom tool scripts, verdicts and CEXs.
+    # Netlists, simulation binaries and graph dumps are rebuildable from the
+    # recorded input reference and these scripts.
+    names = {'candidate.sv', 'explanation.txt', 'named_state_map.json', 'state_map.json', 'result.json'}
+    suffixes = {'.py', '.sh', '.ys', '.c', '.h', '.vcd', '.yw'}
+    for path in root.rglob('*'):
+        if path.is_symlink():
+            path.unlink()
+        elif path.is_file() and path.name not in names and path.suffix not in suffixes:
+            path.unlink()
+    for path in sorted(root.rglob('*'), key=lambda p: len(p.parts), reverse=True):
+        if path.is_dir() and not any(path.iterdir()):
+            path.rmdir()
+    return before - tree_bytes(root)
+
+
 def _prune_verification(root):
     """Call only after the checker exits; scripts, statuses and traces survive.
 
@@ -107,8 +134,13 @@ def _prune_verification(root):
 
 def clean_completed(run):
     """Clean terminal cases only, using existing results instead of a ledger."""
-    with verification_lock(run, wait=True):
-        return _clean_completed(run)
+    with verification_lock(run) as acquired:
+        if acquired:
+            return _clean_completed(run)
+    # Another launcher owns cleanup. Admission still checks actual retention
+    # and free space; it must not wait for unrelated terminal-case work.
+    return {'removed_bytes': 0, 'retained_bytes': tree_bytes(run),
+            'log_limit_bytes': LOG_BYTES, 'run_limit_bytes': RUN_BYTES}
 
 
 def _clean_completed(run):
@@ -148,14 +180,14 @@ def _clean_completed(run):
         for evaluation in (episode/'evaluation').glob('*'):
             if evaluation.is_dir():
                 removed += prune_verification(evaluation)
-        # Only recognize the shared checker's generated directories in model
-        # work. Preserve all custom analysis scripts, graphs and candidate files.
+        # These are exclusive model workspaces; the episode has ended.
         for script in (episode/'work').rglob('gold.ys'):
             if (script.parent/'gate.ys').exists() and (script.parent/'result.json').exists():
                 removed += prune_verification(script.parent)
         for script in (episode/'work').rglob('left.ys'):
             if (script.parent/'right.ys').is_file() and (script.parent/'step.ys').is_file():
                 removed += prune_verification(script.parent)
+        removed += prune_recovery_work(episode/'work')
         for p in episode.glob('*.log'):
             removed += compact_log(p)
     return {'removed_bytes':removed,'retained_bytes':tree_bytes(run),
@@ -166,4 +198,4 @@ def require_space(run):
     run=Path(run)
     run.mkdir(parents=True,exist_ok=True)
     if tree_bytes(run)>RUN_BYTES or shutil.disk_usage(run).free<FREE_BYTES:
-        raise OSError('experiment storage limit reached (32 GiB retained or less than 10 GiB free); no new run started')
+        raise OSError(f'experiment storage limit reached ({RUN_BYTES/1024**3:g} GiB retained or less than 10 GiB free); no new run started')

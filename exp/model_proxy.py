@@ -42,13 +42,18 @@ class BudgetProxy:
         self.clients = set()
         self.complete_usage = True
         self.service_healthy = True
+        self.service_errors = 0
+        self.retry_after_seconds = 0
+        self.cancel_reason = None
         self.stop = threading.Event()
         self.cancelled = threading.Event()
         self.deadline_reached = threading.Event()
         self.stop_reason: str | None = None
         self.lock = threading.Lock()
         self.server = ThreadingHTTPServer(("127.0.0.1", 0), self._handler())
-        self.server.daemon_threads = True
+        # server_close must join request handlers: they write terminal usage
+        # and cancellation evidence before the episode reads service health.
+        self.server.daemon_threads = False
         self.thread = threading.Thread(target=self.server.serve_forever, daemon=True)
         self.thread.start()
 
@@ -80,15 +85,17 @@ class BudgetProxy:
     def _record(self, row: dict) -> None:
         with self.lock:
             self.completed += 1
-            deadline_interruption = (self.deadline_reached.is_set() and self.cancelled.is_set()
-                                     and row.get('http_status') == 200 and not row.get('upstream_errors')
+            deadline_interruption = ((self.deadline_reached.is_set() or self.cancel_reason=='answer_ready') and self.cancelled.is_set()
+                                     and row.get('http_status') in (None, 200) and not row.get('upstream_errors')
                                      and not row.get('stream_error'))
             if not row.get('usage') and deadline_interruption:
-                row['interrupted_at_recovery_deadline'] = True
-            if (row.get('upstream_errors') or row.get('stream_error') or row.get('http_status') != 200
+                row['host_cancel_reason'] = 'recovery_timeout' if self.deadline_reached.is_set() else 'answer_ready'
+                row['interrupted_at_recovery_deadline'] = self.deadline_reached.is_set()
+            if (row.get('upstream_errors') or row.get('stream_error') or (row.get('http_status') != 200 and not deadline_interruption)
                     or (not row.get('usage') and not deadline_interruption)
                     or (row.get('error') and not deadline_interruption)):
                 self.service_healthy = False
+                self.service_errors += 1
             if row.get("retried"):
                 # A rejected attempt has no terminal token accounting. A later
                 # successful response does not make that missing usage zero.
@@ -196,6 +203,7 @@ class BudgetProxy:
                                                 delay = max(delay, parsedate_to_datetime(retry_after).timestamp() - time.time())
                                             except (TypeError, ValueError, OverflowError):
                                                 delay = float("inf")
+                                    owner.retry_after_seconds = (1800 if delay==float('inf') else delay) if retry_after else 0
                                     # Retry only rejected HTTP requests, before
                                     # any model output reaches the CLI. Never
                                     # replay a partially delivered SSE stream.
@@ -296,5 +304,7 @@ class BudgetProxy:
             "output_tokens": self.output_tokens,
             "usage_complete": self.complete_usage and self.completed == self.calls,
             "service_healthy": self.service_healthy and self.completed == self.calls,
+            "service_errors": self.service_errors,
             "stop_reason": self.stop_reason,
+            "retry_after_seconds": self.retry_after_seconds,
         }

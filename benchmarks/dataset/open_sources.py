@@ -701,6 +701,44 @@ endmodule
         family=name.split('_',1)[1];root=acquire(cache,'polyphony')
         source,validation=polyphony_chstone(root,family)
         top={'dfadd':'DFADD','mips':'MIPS','motion':'Motion','gsm':'GSM','dfmul':'DFMUL','blowfish':'Blowfish','chenidct':'ChenIDctBlock'}[family]+'_0'
+        if family in {'gsm', 'blowfish'}:
+            # Give the HLS local memories the same deterministic boundary
+            # convention as the NW fixture: out-of-range reads return zero
+            # and writes are ignored. Power-of-two, read-only zero padding
+            # prevents memory_map from producing undriven read-mux leaves.
+            path = source/(top+'.v')
+            rtl = path.read_text()
+            declarations = list(re.finditer(r'reg signed \[31:0\] (\w+) \[0:(\d+)-1\];', rtl))
+            for declaration in declarations:
+                array, length = declaration[1], int(declaration[2])
+                size = 1 << (length-1).bit_length()
+                if size == length:
+                    continue
+                access = rf'\b{array}\[([^\[\]\n]+)\]'
+                def read(match):
+                    return f'(($unsigned({match[1]}) < {length}) ? {array}[{match[1]}] : 32\'sd0)'
+                # Protect write statements before replacing read expressions;
+                # begin/end preserves the surrounding if/else association.
+                writes = []
+                def write(match):
+                    index, operator, value = match[1], match[2], re.sub(access, read, match[3])
+                    writes.append(f'begin if ($unsigned({index}) < {length}) {array}[{index}] {operator} {value}; end ')
+                    return f'__HLS_WRITE_{len(writes)-1}__'
+                rtl = re.sub(access+r'\s*(<=|=(?!=))\s*([^;]+);', write, rtl)
+                rtl = re.sub(access, read, rtl)
+                for index, statement in enumerate(writes):
+                    rtl = rtl.replace(f'__HLS_WRITE_{index}__', statement)
+                padding = f'initial begin for (integer pad_{array}={length}; pad_{array}<{size}; pad_{array}=pad_{array}+1) {array}[pad_{array}]=0; end'
+                rtl = rtl.replace(declaration[0], f'reg signed [31:0] {array} [0:{size}-1];\n  {padding}')
+            path.write_text(rtl)
+            for command in ([str(EDA/'iverilog'), '-g2012', '-s', 'test', '-I', str(source), '-o', 'simulation', 'kernel.v', 'test.v'],
+                            [str(EDA/'vvp'), 'simulation']):
+                run = execute(command, source, 120)
+                with (source/'hls.log').open('a') as log:
+                    log.write(run.stdout)
+                if run.returncode or (command[0] == str(EDA/'vvp') and ('finish' not in run.stdout or 'ASSERTION FAILED' in run.stdout.upper())):
+                    raise DatasetError(f'{family} deterministic-memory functional test failed: '+run.stdout[-2000:])
+            validation = {**validation, 'memory_model': 'out-of-range reads zero; writes ignored; read-only zero padding'}
         descriptions={
             'dfmul':['Express binary64 significand multiplication and exponent/sign combination.',
                      'Express normalization, rounding, subnormals and special values.',
@@ -731,6 +769,7 @@ endmodule
             'formal':{'clock':'clk','reset':'rst','reset_active':1,'expected':'equivalent','proof_timeout_seconds':1800},
             'recovery':{'family':'chstone_'+family,'origin':'real','axis':'state','variant':'core','pair_kind':'independent_design',
                         'seed':97173,'initial_state':'zero_uninitialized','require_functional_test':True,'mapping':'simple',
+                        **({'elaboration_timeout_seconds': 900} if family == 'blowfish' else {}),
                         'category':{'dfadd':'floating_point','dfmul':'floating_point','blowfish':'block_cipher','chenidct':'image_transform','mips':'instruction_execution','motion':'video_decoding','gsm':'speech_processing'}[family],
                         'abstraction':descriptions[family]}}, {'kind':'polyphony','validation':validation}
     if name=='svpwm':

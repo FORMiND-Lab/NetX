@@ -43,11 +43,14 @@ def parser() -> argparse.ArgumentParser:
 
     validate = commands.add_parser("validate", help="validate a materialized sample")
     validate.add_argument("sample", type=Path)
-    candidate = commands.add_parser("check-recovery", help="check sequential candidate equivalence and screen abstraction")
+    candidate = commands.add_parser("check-recovery", help="compare candidate with reference RTL and screen abstraction")
     candidate.add_argument("sample", type=Path)
     candidate.add_argument("candidate", type=Path)
     candidate.add_argument("--output", type=Path, required=True)
-    candidate.add_argument("--timeout", type=int, default=600)
+    candidate.add_argument("--timeout", type=int, default=300)
+    candidate.add_argument("--engine", default="smtbmc bitwuzla")
+    candidate.add_argument("--screening", action="store_true", help="use the live screening verifier and independent semantic review")
+    candidate.add_argument("--state-map", type=Path, help="candidate-proposed netlist-to-RTL register correspondence")
     qualify = commands.add_parser("qualify-recovery", help="prove a prepared recovery sample once")
     qualify.add_argument("sample", type=Path)
     qualify.add_argument("--timeout", type=int, default=1800)
@@ -66,6 +69,10 @@ def parser() -> argparse.ArgumentParser:
     broad.add_argument('--output-root', type=Path, required=True)
     broad.add_argument('--families', nargs='+')
     broad.add_argument('--prepare-only', action='store_true')
+    for command in (pilot, calibration, broad):
+        command.set_defaults(prepare_only=True)
+        command.add_argument('--prove-netlist', dest='prepare_only', action='store_false',
+                             help='optionally prove reference RTL against the synthesized netlist')
     return result
 
 
@@ -120,9 +127,15 @@ def main(argv: list[str] | None = None) -> int:
             return 0
         if args.command == "check-recovery":
             from .recovery import check_candidate
-            report = check_candidate(args.sample, args.candidate, args.output, timeout=args.timeout)
+            mapping = json.loads(args.state_map.read_text()) if args.state_map else None
+            if args.screening:
+                from exp.reference_check import screen_candidate
+                report = screen_candidate(args.sample.resolve(),args.candidate.resolve(),args.output.resolve(),state_map=mapping)
+            else:
+                report = check_candidate(args.sample, args.candidate, args.output, timeout=args.timeout,
+                                         engine=args.engine, named_state_map=mapping, against_reference=True)
             print(json.dumps(report, indent=2, sort_keys=True))
-            return 0 if report["formal"]["status"] == "equiv" else 2
+            return 0 if (report.get('success') if args.screening else report['formal']['status']=='equiv') else 2
         if (args.sample / "agent/contract.json").exists():
             from .recovery import validate_recovery
             report = validate_recovery(args.sample)
