@@ -11,3 +11,6 @@ data
 .ruff_cache/
 refer/poc/
 refer/
+# Tests and agent instructions stay local and are not synced.
+/tests/
+/AGENTS.md
