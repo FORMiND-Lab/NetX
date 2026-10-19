@@ -6,6 +6,7 @@ import json
 import hashlib
 import os
 from pathlib import Path
+import re
 import shutil
 import signal
 import socket
@@ -154,6 +155,18 @@ class Submissions:
             self.pool.shutdown(wait=True)
 
 
+def mirror(source: Path, target: Path) -> Path:
+    """Hard-link a read-only tree into the stage so bind sources reveal no host path.
+
+    bwrap records each bind source in /proc/self/mountinfo. The editable NetX
+    install and its dist-info only name the repository; the sandbox never needs them.
+    """
+    if not target.exists():
+        shutil.copytree(source, target, symlinks=True, copy_function=os.link,
+                        ignore=shutil.ignore_patterns("__editable__*", "netx-*.dist-info", "__pycache__"))
+    return target
+
+
 def isolated_command(work: Path, state: Path, relay: Path, argv: list[str]) -> list[str]:
     # The EDA distribution also ships a nonfunctional bwrap shell stub.
     # Use the user's installed runtime, which the preflight actually tests.
@@ -161,7 +174,8 @@ def isolated_command(work: Path, state: Path, relay: Path, argv: list[str]) -> l
     bwrap, codex = shutil.which("bwrap", path=search_path), shutil.which("codex")
     if not bwrap or not codex:
         raise DatasetError("recovery requires bubblewrap and Codex CLI")
-    package = Path(codex).resolve().parents[1]
+    stage = work.parent
+    package = mirror(Path(codex).resolve().parents[1], stage / "mirror-agent")
     state.mkdir(parents=True, exist_ok=True)
     args = [bwrap, "--die-with-parent", "--new-session", "--unshare-all"]
     for name in ("/usr", "/bin", "/lib", "/lib64", "/opt/oss-cad-suite"):
@@ -180,8 +194,8 @@ def isolated_command(work: Path, state: Path, relay: Path, argv: list[str]) -> l
         if frozen.is_file():
             source = frozen
         args += ["--ro-bind", str(source), "/runtime/" + target]
-    python_root = (ROOT / ".venv/bin/python").resolve().parents[1]
-    site = next((ROOT / ".venv/lib").glob("python*/site-packages"))
+    python_root = mirror((ROOT / ".venv/bin/python").resolve().parents[1], stage / "mirror-python")
+    site = mirror(next((ROOT / ".venv/lib").glob("python*/site-packages")), stage / "mirror-deps")
     args += ["--ro-bind", str(python_root), "/python-runtime", "--ro-bind", str(site), "/python-deps"]
     netx = (work.parent / 'tools').is_dir()
     if netx:
@@ -194,13 +208,55 @@ def isolated_command(work: Path, state: Path, relay: Path, argv: list[str]) -> l
     return args
 
 
-def stop(process):
+def descendants(pid):
+    """Host pids below pid; bwrap --new-session moves the sandbox out of our process group."""
+    found, todo = [], [pid]
+    while todo:
+        for task in Path(f"/proc/{todo.pop()}/task").glob("*"):
+            try:
+                children = [int(c) for c in (task / "children").read_text().split()]
+            except (OSError, ValueError):
+                continue
+            found += children
+            todo += children
+    return found
+
+
+def stop(process, grace=5):
+    """Let Codex finish its session file, then kill whatever remains."""
     if process.poll() is None:
+        for pid in descendants(process.pid):
+            try:
+                os.kill(pid, signal.SIGTERM)
+            except ProcessLookupError:
+                pass
         try:
-            os.killpg(process.pid, signal.SIGKILL)
-        except ProcessLookupError:
+            process.wait(timeout=grace)
+        except subprocess.TimeoutExpired:
             pass
+    try:
+        os.killpg(process.pid, signal.SIGKILL)
+    except ProcessLookupError:
+        pass
     process.wait()
+
+
+ROLLOUT = re.compile(r"rollout-[0-9T:-]+?-([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})(?:_[0-9a-f-]+)?\.jsonl")
+
+
+def persist_sessions(codex_home, destination):
+    """Copy every rollout segment of a finished Codex home; one record per thread."""
+    threads = {}
+    for path in sorted(Path(codex_home).glob("sessions/**/rollout-*.jsonl")):
+        match = ROLLOUT.fullmatch(path.name)
+        if not match:
+            continue
+        destination.mkdir(parents=True, exist_ok=True)
+        shutil.copyfile(path, destination / path.name)
+        thread = threads.setdefault(match.group(1), {"thread_id": match.group(1), "files": [], "bytes": 0})
+        thread["files"].append(path.name)
+        thread["bytes"] += path.stat().st_size
+    return list(threads.values())
 
 
 def drain_stream(source, target, limit):
@@ -216,13 +272,20 @@ def drain_stream(source, target, limit):
     return {"total_bytes": total, "retained_bytes": retained, "truncated": total > retained}
 
 
-def codex_arguments(prompt, base_url, directory, *, model=MODEL, executable='/agent/bin/codex', sandbox='danger-full-access'):
+def codex_arguments(prompt, base_url, directory, *, model=MODEL, executable='/agent/bin/codex', sandbox='danger-full-access', overrides=()):
+    # Sessions persist so each formal run can be reviewed; memories stay off so
+    # persistence adds no background model requests or cross-run state. An
+    # empty Codex home would otherwise fetch the plugin marketplace and offer
+    # app tools, so those are off as well.
     provider = '{name="Recovery",base_url=' + json.dumps(base_url) + ',wire_api="responses",requires_openai_auth=false}'
-    return [executable, '--no-daemon', '-a', 'never', 'exec', '--ignore-user-config', '--ephemeral',
+    extra = [arg for key, value in overrides for arg in ('-c', f'{key}={value}')]
+    features = [arg for name in ('multi_agent', 'memories', 'plugins', 'remote_plugin', 'apps')
+                for arg in ('-c', f'features.{name}=false')]
+    return [executable, '--no-daemon', '-a', 'never', 'exec', '--ignore-user-config',
             '--json', '--skip-git-repo-check', '--color', 'never', '--sandbox', sandbox, '-m', model,
             '-c', 'model_provider="pilot"', '-c', 'model_providers.pilot='+provider,
             '-c', 'model_reasoning_effort="high"', '-c', 'web_search="disabled"',
-            '-c', 'features.multi_agent=false', '-C', directory, prompt]
+            *features, *extra, '-C', directory, prompt]
 
 
 def isolation_preflight(output: Path) -> dict:
@@ -384,12 +447,14 @@ def episode(sample: Path, output: Path, *, model=MODEL, seconds=HARD_SECONDS, ne
                                     break
                                 proxy.stop.wait(.1)
                         finally:
+                            # The model is cut off here; the stop grace only
+                            # lets Codex close its session file.
+                            model_end = time.monotonic()-started
                             stop(process)
                             if attempt_reason in {'answer_ready','recovery_timeout'}:
                                 release_slot()
                             for reader in readers:
                                 reader.join(timeout=10)
-                    model_end = time.monotonic()-started
                     if (work/'candidate.sv').is_file():
                         proposal = None
                         try:
@@ -402,6 +467,8 @@ def episode(sample: Path, output: Path, *, model=MODEL, seconds=HARD_SECONDS, ne
                                             proposal)
                 finally:
                     proxy.close()
+                    attempt['sessions'] = {'directory': f'sessions/attempt-{index}',
+                                           'threads': persist_sessions(stage_root/("state"+suffix), output/'sessions'/f'attempt-{index}')}
                 attempt.update(ended_seconds=time.monotonic()-started,
                                ended_utc=datetime.now(timezone.utc).isoformat(), exit_code=process.returncode,
                                termination=attempt_reason or ('completed' if process.returncode==0 else 'model_process_error'),

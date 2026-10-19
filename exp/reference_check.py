@@ -12,6 +12,7 @@ is used for answer readiness.
 
 import csv
 import json
+import os
 import re
 import shutil
 import subprocess
@@ -102,7 +103,7 @@ def screening_verdict(formal):
 def review_abstraction(sample, candidate, output, screen, *, timeout=300):
     """Independent model review against the already frozen family checklist."""
     from .model_proxy import BudgetProxy
-    from .recovery import codex_arguments, MODEL
+    from .recovery import codex_arguments, persist_sessions, MODEL
     from netx.verify.sequential import execute, write_log
     if screen['status'] != 'review_required':
         return screen
@@ -120,15 +121,24 @@ def review_abstraction(sample, candidate, output, screen, *, timeout=300):
         'Give exactly one decision with concrete source evidence for each frozen checklist item, in order.'
     )
     proxy = BudgetProxy(output/'requests.jsonl', calls=1000000, output_tokens=None, retries=2, trust_env=False)
+    sessions = []
     try:
         with tempfile.TemporaryDirectory(prefix='netx-semantic-review-') as directory:
-            root = Path(directory)
+            # The reviewer gets its own empty Codex home: host instructions,
+            # skills and memories must not influence the judge, and the
+            # reference RTL it reads must not enter host memories.
+            root, home = Path(directory)/'work', Path(directory)/'codex'
+            root.mkdir()
+            home.mkdir()
             shutil.copyfile(candidate, root/'candidate.sv')
             shutil.copyfile(sample/'evaluator/reference.v', root/'reference.sv')
             (root/'checks.json').write_text(json.dumps({'checks': checks, 'screen': screen}))
             argv = codex_arguments(prompt, proxy.url, str(root), model=MODEL,
                                    executable=shutil.which('codex'), sandbox='read-only')
-            completed = execute(argv, root, timeout)
+            try:
+                completed = execute(argv, root, timeout, env={**os.environ, 'CODEX_HOME': str(home)})
+            finally:
+                sessions = persist_sessions(home, output/'sessions')
             write_log(output/'review.log', completed.stdout)
             replies = []
             for line in completed.stdout.splitlines():
@@ -149,12 +159,12 @@ def review_abstraction(sample, candidate, output, screen, *, timeout=300):
                            or not c['evidence'].strip() for c in evidence)):
                 raise ValueError('semantic reviewer did not address every frozen criterion')
             return {'status': 'accepted' if all(c['accepted'] for c in evidence) else 'rejected',
-                    'reviewer': MODEL + '/high', 'checklist': checks, 'checks': evidence}
+                    'reviewer': MODEL + '/high', 'checklist': checks, 'checks': evidence, 'sessions': sessions}
     except (ValueError, OSError, subprocess.TimeoutExpired) as exc:
         service = proxy.stop_reason
         if isinstance(exc, subprocess.TimeoutExpired) and service=='transport_error':
             service = None  # Closing the reviewer at its own limit is not an API outage.
-        return {'status': 'error', 'reason': str(exc), 'service_error': service}
+        return {'status': 'error', 'reason': str(exc), 'service_error': service, 'sessions': sessions}
     finally:
         proxy.close()
 

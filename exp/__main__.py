@@ -15,6 +15,14 @@ def main():
     preflight.add_argument("--output", type=Path, required=True)
     report = commands.add_parser("report", help="summarize retained pilot evidence")
     report.add_argument("run", type=Path)
+    screen = commands.add_parser("screen", help="evaluator-only live screen (formal + abstraction review) of one candidate")
+    screen.add_argument("sample", type=Path)
+    screen.add_argument("candidate", type=Path)
+    screen.add_argument("--output", type=Path, required=True)
+    screen.add_argument("--state-map", type=Path, help="model-proposed netlist->candidate named_state_map.json")
+    sessions = commands.add_parser("sessions", help="list retained Codex sessions; --register adds them to the Codex App")
+    sessions.add_argument("run", type=Path)
+    sessions.add_argument("--register", action="store_true", help="copy into the host Codex home and index via app-server")
     clean = commands.add_parser('clean', help='prune completed verification intermediates and bound retained logs')
     clean.add_argument('run', type=Path)
     results = commands.add_parser('hard-results', help='write the compact recovery time/cost table')
@@ -72,6 +80,22 @@ def main():
     if args.command == "report":
         from .report import write_report
         print(write_report(args.run.resolve()))
+        return
+    if args.command == "screen":
+        import json
+        from .reference_check import screen_candidate
+        if args.output.exists():
+            parser.exit(2, f"screen output exists: {args.output}\n")
+        state_map = json.loads(args.state_map.read_text()) if args.state_map else None
+        result = screen_candidate(args.sample.resolve(), args.candidate.resolve(), args.output.resolve(), state_map=state_map)
+        print(json.dumps({k: result[k] for k in ('status', 'screening_verdict', 'success')} |
+                         {'formal': result['formal'].get('status'), 'abstraction': result['abstraction'].get('status')}))
+        return
+    if args.command == "sessions":
+        import json
+        from .sessions import sessions
+        for row in sessions(args.run.resolve(), register_threads=args.register):
+            print(json.dumps(row))
         return
     if args.command == "preflight":
         raise SystemExit(0 if isolation_preflight(args.output)["ok"] else 2)
