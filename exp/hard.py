@@ -10,10 +10,12 @@ from benchmarks.dataset.builder import DatasetError, sha256
 from benchmarks.dataset.recovery import recovery_input
 
 HARD_SECONDS = 1800
-PROTOCOL = "wall-clock-1800-blind-reference-screen-v4"
+PROTOCOL = "wall-clock-1800-blind-reference-screen-v5"
 # v4 adds falsification lanes, a cached reference model and a shared public
-# checker. Decisions only reuse recorded verdicts, so v3 runs keep their labels.
-DECIDED_PROTOCOLS = {"wall-clock-1800-blind-reference-screen-v3", PROTOCOL}
+# checker; v5 keeps uninitialized flops whose D is constant (opt_dff -keepdc).
+# Decisions only reuse recorded verdicts, so earlier runs keep their labels.
+DECIDED_PROTOCOLS = {"wall-clock-1800-blind-reference-screen-v3",
+                     "wall-clock-1800-blind-reference-screen-v4", PROTOCOL}
 
 
 def reference_feedback_run(episode, row):

@@ -308,7 +308,10 @@ def normalize(path, work, name, *, top=None, cells=None, timeout=60, anonymize=F
     )
     # Behavioral candidates may express queues as writable arrays. Expand RAM
     # as well as ROM, preserving write priority and initialization in the state.
-    script += "proc\nflatten\nmemory_map\nopt_clean\nopt_dff\ndelete t:$scopeinfo\n"
+    # -keepdc: a flop without an initial value must not become a constant
+    # because its D is; that would choose its initial value for one side of
+    # the comparison instead of leaving it unspecified.
+    script += "proc\nflatten\nmemory_map\nopt_clean\nopt_dff -keepdc\ndelete t:$scopeinfo\n"
     if allow_undef:
         # Non-power-of-two memories leave unused read-mux inputs undriven,
         # even when the RTL guards every out-of-range address. Represent
@@ -1111,10 +1114,11 @@ def step_model(path, work, name, *, top, cells=None, remaining):
 
     Bit-level enables are extracted before equivalent replicated state is
     merged, so the state list is the one a state correspondence must cover.
+    -keepdc keeps uninitialized flops whose D is constant, as normalize does.
     """
     script = (f'read_verilog -sv {json.dumps(str(Path(cells).resolve()))}\n' if cells else '')
     script += (f'read_verilog -sv {json.dumps(str(Path(path).resolve()))}\nhierarchy -check -top {top}\n'
-               'proc\nflatten\nmemory_map\nopt -nosdff -nodffe\ndffunmap\ntechmap\nopt_dff\nopt_merge\ndffunmap\nopt_clean\n'
+               'proc\nflatten\nmemory_map\nopt -nosdff -nodffe -keepdc\ndffunmap\ntechmap\nopt_dff -keepdc\nopt_merge\ndffunmap\nopt_clean\n'
                f'delete t:$scopeinfo\ncheck -assert -nolatches\nwrite_json {name}.json\n')
     (work / (name + '.ys')).write_text(script)
     run = execute([str(EDA/'yosys'), '-Q', '-T', '-s', name + '.ys'], work, remaining())
