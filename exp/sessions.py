@@ -17,7 +17,8 @@ import subprocess
 
 from .recovery import ROLLOUT
 
-CODEX_HOME = Path(os.environ.get("CODEX_HOME", str(Path.home() / ".codex")))
+def codex_home():
+    return Path(os.environ.get("CODEX_HOME", str(Path.home() / ".codex")))
 
 
 def digest(path):
@@ -51,7 +52,7 @@ def discover(run):
 def host_copy(path):
     """Target in the Codex home, dated from the rollout file name."""
     day = path.name.split("-", 4)
-    return CODEX_HOME / "sessions" / day[1] / day[2] / day[3][:2] / path.name
+    return codex_home() / "sessions" / day[1] / day[2] / day[3][:2] / path.name
 
 
 class AppServer:
@@ -110,24 +111,55 @@ def register(run, threads):
     try:
         section = section_id(server, f"NetX {Path(run).resolve().name}")
         for thread in threads:
-            server.call("thread/read", {"threadId": thread["thread_id"]})
-            server.call("thread/name/set", {"threadId": thread["thread_id"],
-                                            "name": f"NetX {thread['owner']} {thread['label']}"})
-            server.call("thread/memoryMode/set", {"threadId": thread["thread_id"], "mode": "disabled"})
-            server.call("thread/section/move", {"threadId": thread["thread_id"], "sectionId": section})
-            thread["registered"] = True
+            try:
+                server.call("thread/read", {"threadId": thread["thread_id"]})
+                server.call("thread/name/set", {"threadId": thread["thread_id"],
+                                                "name": f"NetX {thread['owner']} {thread['label']}"})
+                server.call("thread/memoryMode/set", {"threadId": thread["thread_id"], "mode": "disabled"})
+                server.call("thread/section/move", {"threadId": thread["thread_id"], "sectionId": section})
+                thread["registered"] = True
+            except RuntimeError as exc:
+                # A thread already open in the App keeps its writer; it stays indexed.
+                thread["registered"] = False
+                thread["error"] = str(exc)
     finally:
         server.close()
 
 
+def write_index(run, rows):
+    """The run's one list of Codex links; regenerated whenever sessions are listed."""
+    lines = [f"# Codex sessions: {Path(run).resolve().name}", "",
+             "Open a link in the Codex App, or ask Codex to open the thread id.", "",
+             "| Episode | Session | Link | Thread id | In Codex home |", "|---|---|---|---|---|"]
+    lines += [f"| {r['owner']} | {r['label']} | [open]({r['link']}) | `{r['thread_id']}` | {'yes' if r['in_codex_home'] else 'no'} |"
+              for r in rows]
+    path = Path(run) / "sessions.md"
+    path.write_text("\n".join(lines) + "\n")
+    return path
+
+
 def sessions(run, *, register_threads=False):
     threads = discover(run)
-    if register_threads:
+    if register_threads and threads:
         register(run, threads)
     rows = []
     for thread in threads:
         copied = all(host_copy(p).is_file() and digest(host_copy(p)) == digest(p) for p in thread["files"])
         rows.append({"thread_id": thread["thread_id"], "owner": thread["owner"], "label": thread["label"],
                      "link": f"codex://threads/{thread['thread_id']}", "files": len(thread["files"]),
-                     "in_codex_home": copied})
+                     "in_codex_home": copied} | ({"error": thread["error"]} if "error" in thread else {}))
+    if rows:
+        write_index(run, rows)
     return rows
+
+
+def publish(run):
+    """Register a finished run's sessions with the Codex App; never fails the run."""
+    try:
+        rows = sessions(run, register_threads=True)
+        if rows:
+            print("Codex sessions:", Path(run) / "sessions.md", flush=True)
+        return rows
+    except (OSError, RuntimeError, ValueError, subprocess.SubprocessError) as exc:
+        print("Codex session registration failed:", exc, flush=True)
+        return []

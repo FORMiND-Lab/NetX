@@ -21,7 +21,7 @@ import time
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
-from netx.verify.sequential import check_rtl
+from netx.verify.sequential import screen_rtl
 
 ENGINE = "smtbmc bitwuzla"
 
@@ -41,7 +41,6 @@ def name_pairs(sample, candidate_map):
 
 def check(sample, candidate, *, timeout=300, engine=ENGINE, counterexample=None, candidate_map=None, failure_log=None):
     from benchmarks.dataset.recovery import validate_recovery
-    from netx.verify.sequential import write_log
     started=time.monotonic()
     sample, candidate=Path(sample),Path(candidate)
     contract=json.loads((sample/'agent/contract.json').read_text())
@@ -51,42 +50,13 @@ def check(sample, candidate, *, timeout=300, engine=ENGINE, counterexample=None,
         return {'status':'equiv','reason':'identical validated RTL (reflexivity)',
                 'seconds':time.monotonic()-started,'proof_started':True,'timed_out':False,
                 'engine':'RTL identity','gold':gold,'counterexample':'','error_kind':None}
-    engines=list(dict.fromkeys([engine,'smtbmc yices','abc pdr']))
-    attempted=[]
-    trace_path=''
-    with tempfile.TemporaryDirectory(prefix='netx-reference-') as directory:
-        for selected in engines:
-            remaining=timeout-(time.monotonic()-started)
-            if remaining<=0:
-                break
-            work=Path(directory)/str(len(attempted))
-            formal=check_rtl(reference,candidate,work,original_top='recovered',timeout=remaining,
-                             reset_hint=contract['reset'],allow_undef=True,engine=selected,
-                             input_constraints=contract.get('input_constraints'),
-                             name_pairs=name_pairs(sample,candidate_map))
-            attempted.append({'engine':selected,'status':formal['status'],'seconds':formal['seconds'],
-                              'proof_started':formal.get('proof_started',False)})
-            traces=formal.get('counterexamples') or ([formal['counterexample']] if formal.get('counterexample') else [])
-            if counterexample and formal['status']=='different' and traces:
-                target=Path(counterexample).with_suffix(Path(traces[0]).suffix)
-                target.parent.mkdir(parents=True,exist_ok=True)
-                shutil.copyfile(traces[0],target)
-                trace_path=str(target)
-            if failure_log and formal['status']!='equiv':
-                proof=Path(formal.get('proof_directory',work))
-                logs=sorted(proof.glob('**/logfile.txt')) or sorted(work.glob('*.log'))
-                if logs:
-                    Path(failure_log).parent.mkdir(parents=True,exist_ok=True)
-                    write_log(failure_log,logs[-1].read_text(errors='replace'))
-            if formal['status']!='unknown' or formal.get('timed_out'):
-                break
-    if not attempted:
-        return {'status':'error','reason':'no verification time available','seconds':time.monotonic()-started,
-                'proof_started':False,'error_kind':'not_started','timed_out':False}
-    return {'status':formal['status'],'reason':str(formal.get('reason',''))[:300],
-            'seconds':time.monotonic()-started,'error_kind':formal.get('error_kind'),
-            'timed_out':formal.get('timed_out',False),'proof_started':any(a['proof_started'] for a in attempted),
-            'engine':attempted[-1]['engine'],'attempts':attempted,'gold':gold,'counterexample':trace_path}
+    # The reference model is the same for every candidate of a sample; its
+    # normalization is cached next to the sample's other evaluator evidence.
+    formal=screen_rtl(reference,candidate,contract=contract,timeout=timeout,original_top='recovered',
+                      engines=list(dict.fromkeys([engine,'smtbmc yices','abc pdr'])),
+                      name_pairs=name_pairs(sample,candidate_map),original_cache=sample/'evaluator/check-cache',
+                      counterexample=counterexample,failure_log=failure_log)
+    return formal|{'gold':gold}
 
 
 def screening_verdict(formal):
@@ -103,8 +73,6 @@ def screening_verdict(formal):
 def review_abstraction(sample, candidate, output, screen, *, timeout=300):
     """Independent model review against the already frozen family checklist."""
     from .model_proxy import BudgetProxy
-    from .recovery import codex_arguments, persist_sessions, MODEL
-    from netx.verify.sequential import execute, write_log
     if screen['status'] != 'review_required':
         return screen
     output.mkdir(parents=True, exist_ok=True)
@@ -123,43 +91,14 @@ def review_abstraction(sample, candidate, output, screen, *, timeout=300):
     proxy = BudgetProxy(output/'requests.jsonl', calls=1000000, output_tokens=None, retries=2, trust_env=False)
     sessions = []
     try:
-        with tempfile.TemporaryDirectory(prefix='netx-semantic-review-') as directory:
-            # The reviewer gets its own empty Codex home: host instructions,
-            # skills and memories must not influence the judge, and the
-            # reference RTL it reads must not enter host memories.
-            root, home = Path(directory)/'work', Path(directory)/'codex'
-            root.mkdir()
-            home.mkdir()
-            shutil.copyfile(candidate, root/'candidate.sv')
-            shutil.copyfile(sample/'evaluator/reference.v', root/'reference.sv')
-            (root/'checks.json').write_text(json.dumps({'checks': checks, 'screen': screen}))
-            argv = codex_arguments(prompt, proxy.url, str(root), model=MODEL,
-                                   executable=shutil.which('codex'), sandbox='read-only')
+        # One retry when the reviewer answers without a usable decision; a
+        # timeout is not retried. Checklist, prompt and model never change.
+        for attempt in range(2):
             try:
-                completed = execute(argv, root, timeout, env={**os.environ, 'CODEX_HOME': str(home)})
-            finally:
-                sessions = persist_sessions(home, output/'sessions')
-            write_log(output/'review.log', completed.stdout)
-            replies = []
-            for line in completed.stdout.splitlines():
-                try:
-                    item = json.loads(line).get('item', {})
-                    if item.get('type') == 'agent_message':
-                        replies.append(item['text'])
-                except (ValueError, KeyError):
-                    continue
-            if completed.returncode or not replies:
-                raise ValueError('semantic reviewer did not return a decision')
-            verdict = json.loads(replies[-1].strip().removeprefix('```json').removeprefix('```').removesuffix('```'))
-            if not isinstance(verdict, dict):
-                raise ValueError('semantic reviewer returned an invalid decision')
-            evidence = verdict.get('checks')
-            if (not isinstance(evidence, list) or len(evidence) != len(checks)
-                    or any(not isinstance(c, dict) or type(c.get('accepted')) is not bool or not isinstance(c.get('evidence'), str)
-                           or not c['evidence'].strip() for c in evidence)):
-                raise ValueError('semantic reviewer did not address every frozen criterion')
-            return {'status': 'accepted' if all(c['accepted'] for c in evidence) else 'rejected',
-                    'reviewer': MODEL + '/high', 'checklist': checks, 'checks': evidence, 'sessions': sessions}
+                return review_once(sample, candidate, output, screen, checks, prompt, proxy, timeout, sessions, attempt)
+            except ValueError:
+                if attempt:
+                    raise
     except (ValueError, OSError, subprocess.TimeoutExpired) as exc:
         service = proxy.stop_reason
         if isinstance(exc, subprocess.TimeoutExpired) and service=='transport_error':
@@ -167,6 +106,70 @@ def review_abstraction(sample, candidate, output, screen, *, timeout=300):
         return {'status': 'error', 'reason': str(exc), 'service_error': service, 'sessions': sessions}
     finally:
         proxy.close()
+
+
+def gold_check(sample, *, timeout=300):
+    """Evaluator-only: screen the anonymous netlist against its own reference RTL.
+
+    Samples whose reference-to-netlist proof timed out are only as good as the
+    screen says; a falsification lane refuting this pair means the reference
+    is not the netlist's behavior, and candidates must not be judged by it.
+    """
+    sample = Path(sample)
+    contract = json.loads((sample/'agent/contract.json').read_text())
+    return screen_rtl(sample/'agent/netlist.v', sample/'evaluator/reference.v', contract=contract, timeout=timeout,
+                      original_top='original', cells=sample/'agent/cells.v')
+
+
+def decision_json(text):
+    """The reviewer's JSON object, tolerating prose or code fences around it."""
+    start, end = text.find('{'), text.rfind('}')
+    if start < 0 or end < start:
+        raise ValueError('semantic reviewer returned no JSON decision')
+    return json.loads(text[start:end+1])
+
+
+def review_once(sample, candidate, output, screen, checks, prompt, proxy, timeout, sessions, attempt):
+    from .recovery import codex_arguments, persist_sessions, MODEL as model
+    from netx.verify.sequential import execute, write_log
+    with tempfile.TemporaryDirectory(prefix='netx-semantic-review-') as directory:
+        # The reviewer gets its own empty Codex home: host instructions,
+        # skills and memories must not influence the judge, and the
+        # reference RTL it reads must not enter host memories.
+        root, home = Path(directory)/'work', Path(directory)/'codex'
+        root.mkdir()
+        home.mkdir()
+        shutil.copyfile(candidate, root/'candidate.sv')
+        shutil.copyfile(sample/'evaluator/reference.v', root/'reference.sv')
+        (root/'checks.json').write_text(json.dumps({'checks': checks, 'screen': screen}))
+        argv = codex_arguments(prompt, proxy.url, str(root), model=model,
+                               executable=shutil.which('codex'), sandbox='read-only')
+        try:
+            completed = execute(argv, root, timeout, env={**os.environ, 'CODEX_HOME': str(home)})
+        finally:
+            sessions += persist_sessions(home, output/'sessions')
+        write_log(output/(f'review-{attempt+1}.log' if attempt else 'review.log'), completed.stdout)
+        replies = []
+        for line in completed.stdout.splitlines():
+            try:
+                item = json.loads(line).get('item', {})
+                if item.get('type') == 'agent_message':
+                    replies.append(item['text'])
+            except (ValueError, KeyError):
+                continue
+        if completed.returncode or not replies:
+            raise ValueError('semantic reviewer did not return a decision')
+        verdict = decision_json(replies[-1])
+        if not isinstance(verdict, dict):
+            raise ValueError('semantic reviewer returned an invalid decision')
+        evidence = verdict.get('checks')
+        if (not isinstance(evidence, list) or len(evidence) != len(checks)
+                or any(not isinstance(c, dict) or type(c.get('accepted')) is not bool or not isinstance(c.get('evidence'), str)
+                       or not c['evidence'].strip() for c in evidence)):
+            raise ValueError('semantic reviewer did not address every frozen criterion')
+        return {'status': 'accepted' if all(c['accepted'] for c in evidence) else 'rejected',
+                'reviewer': model + '/high', 'checklist': checks, 'checks': evidence, 'sessions': sessions,
+                'attempts': attempt + 1}
 
 
 def screen_candidate(sample, candidate, output, *, state_map=None, on_phase=lambda *_: None):
@@ -183,11 +186,11 @@ def screen_candidate(sample, candidate, output, *, state_map=None, on_phase=lamb
 
     def semantic():
         on_phase('abstraction_started')
-        begun = time.monotonic()
+        # The static screen and the reviewer each have their own budget; a slow
+        # candidate normalization no longer eats into the review.
         screen = abstraction_screen(snapshot, output/'abstraction', reset_hint=contract['reset'],
-                                    allow_undef=True, sequential=contract['clock'] is not None)
-        result = review_abstraction(sample, snapshot, output/'semantic', screen,
-                                    timeout=max(.01, 300-(time.monotonic()-begun)))
+                                    allow_undef=True, sequential=contract['clock'] is not None, timeout=120)
+        result = review_abstraction(sample, snapshot, output/'semantic', screen, timeout=300)
         on_phase('abstraction_ended')
         return result
 

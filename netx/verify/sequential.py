@@ -2,13 +2,16 @@
 
 from collections import Counter
 import copy
+import functools
 import hashlib
+import itertools
 import json
 import math
 import os
 from pathlib import Path
 import re
 import random
+import shutil
 import signal
 import subprocess
 import tempfile
@@ -41,8 +44,15 @@ def write_log(path, output):
     Path(path).write_bytes(data)
 
 
-def execute(argv, work, timeout, env=None):
-    """The deadline owns the tool session, including separate solver groups."""
+class Cancelled(subprocess.TimeoutExpired):
+    """Another lane already decided the check; this tool run was stopped early."""
+
+
+def execute(argv, work, timeout, env=None, cancel=None):
+    """The deadline owns the tool session, including separate solver groups.
+
+    A set `cancel` event stops the session like a timeout and raises Cancelled.
+    """
     env = dict(env or os.environ)
     env["PATH"] = str(EDA) + os.pathsep + env.get("PATH", "")
     process = subprocess.Popen(
@@ -78,17 +88,18 @@ def execute(argv, work, timeout, env=None):
     reader = threading.Thread(target=drain, daemon=True)
     reader.start()
     deadline = time.monotonic() + max(0.01, timeout)
+    poll = 0.2 if cancel is not None else 10
     try:
         while True:
             try:
-                process.wait(timeout=max(.01, min(10, deadline-time.monotonic())))
-                reader.join(timeout=max(.01, min(10, deadline-time.monotonic())))
+                process.wait(timeout=max(.01, min(poll, deadline-time.monotonic())))
+                reader.join(timeout=max(.01, min(poll, deadline-time.monotonic())))
                 if not reader.is_alive():
                     break
                 # Descendants may retain stdout after the launcher exits.
                 raise subprocess.TimeoutExpired(argv, timeout)
             except subprocess.TimeoutExpired:
-                if time.monotonic() >= deadline:
+                if time.monotonic() >= deadline or (cancel is not None and cancel.is_set()):
                     raise
     except subprocess.TimeoutExpired:
         # SBY creates a separate process group for each solver. Killing only
@@ -118,6 +129,8 @@ def execute(argv, work, timeout, env=None):
         process.wait()
         reader.join(timeout=1)
         output = captured_output()
+        if cancel is not None and cancel.is_set() and time.monotonic() < deadline:
+            raise Cancelled(argv, timeout, output=output)
         raise subprocess.TimeoutExpired(argv, timeout, output=output)
     return subprocess.CompletedProcess(argv, process.returncode, captured_output())
 
@@ -241,11 +254,47 @@ def describe(module, top, reset_hint=None, allow_undef=False):
     }
 
 
-def normalize(path, work, name, *, top=None, cells=None, timeout=60, anonymize=False, reset_hint=None, allow_undef=False):
+@functools.lru_cache(maxsize=1)
+def tool_identity():
+    """Yosys version and this checker's source: either change invalidates a cached model."""
+    version = subprocess.run([str(EDA / "yosys"), "-V"], capture_output=True, text=True).stdout.strip()
+    return version + ":" + hashlib.sha256(Path(__file__).read_bytes()).hexdigest()
+
+
+def normalize(path, work, name, *, top=None, cells=None, timeout=60, anonymize=False, reset_hint=None,
+              allow_undef=False, cache=None):
+    """Normalize one side into work/<name>.json and .v.
+
+    With `cache`, a design normalized before under identical inputs, options,
+    Yosys version and checker source is copied instead of recomputed; the
+    reference side of every candidate check is the same and can take minutes.
+    """
     path, work = Path(path).resolve(), Path(work).resolve()
     if path == work / (name + ".v"):
         raise ValueError("normalization must not overwrite an input")
     work.mkdir(parents=True, exist_ok=True)
+    if cache is not None:
+        key = hashlib.sha256(json.dumps([file_digest(path), cells and file_digest(cells), name, top, anonymize,
+                                         reset_hint, allow_undef, tool_identity()]).encode()).hexdigest()
+        entry = Path(cache) / key
+        if (entry / "contract.json").is_file():
+            for suffix in (".json", ".v"):
+                shutil.copyfile(entry / (name + suffix), work / (name + suffix))
+            cached = json.loads((entry / "contract.json").read_text())
+            write_log(work / (name + ".log"), f"normalized model reused from cache {key}\n")
+            return cached["contract"], work / (name + ".v"), cached["renames"]
+        contract, model, renames = normalize(path, work, name, top=top, cells=cells, timeout=timeout,
+                                             anonymize=anonymize, reset_hint=reset_hint, allow_undef=allow_undef)
+        Path(cache).mkdir(parents=True, exist_ok=True)
+        staging = Path(tempfile.mkdtemp(prefix=key + ".", dir=cache))
+        for suffix in (".json", ".v"):
+            shutil.copyfile(work / (name + suffix), staging / (name + suffix))
+        (staging / "contract.json").write_text(json.dumps({"contract": contract, "renames": renames}))
+        try:
+            os.rename(staging, entry)  # atomic; a concurrent writer may have won
+        except OSError:
+            shutil.rmtree(staging, ignore_errors=True)
+        return contract, model, renames
     deadline = time.monotonic() + timeout
     remaining = lambda: max(0.01, deadline - time.monotonic())
     q = lambda p: json.dumps(str(p))
@@ -549,7 +598,7 @@ def state_hints(work, contract, remaining, supplied=None):
     copies of the same circuit. Hints strengthen the induction assertion, never
     its assumptions. Non-unique sample signatures are not matched.
     """
-    widths = {}
+    widths, graphs = {}, {}
     for side in ("gold", "gate"):
         graph = json.loads((work / (side + ".json")).read_text())
         module = graph["modules"][side]
@@ -562,6 +611,11 @@ def state_hints(work, contract, remaining, supplied=None):
         if not bits or "_netx_state" in module["ports"]:
             return [], None
         widths[side] = len(bits)
+        graphs[side] = (graph, module, bits)
+    # Without a supplied map, wide state is never paired; skip the exports.
+    if supplied is None and max(widths.values()) > 256:
+        return [], None
+    for side, (graph, module, bits) in graphs.items():
         module["ports"]["_netx_state"] = {"direction": "output", "bits": bits}
         module["netnames"]["_netx_state"] = {
             "hide_name": 0,
@@ -594,8 +648,6 @@ def state_hints(work, contract, remaining, supplied=None):
         ) != len(pairs):
             raise ValueError("auxiliary state mapping must not duplicate bits")
         return pairs, widths
-    if max(widths.values()) > 256:
-        return [], None
     inputs = [p for p in contract["ports"] if p["direction"] == "input"]
     # Choose a concrete trace only for proposing equalities. This simulation
     # stub is never included in SBY: the proof retains independent $anyseq
@@ -675,7 +727,306 @@ def state_hints(work, contract, remaining, supplied=None):
     return pairs, widths
 
 
-def prove(work, config, remaining, prefix):
+CLOCK_PINS = {"$dff": {"CLK"}, "$dffe": {"CLK"}, "$adff": {"CLK"}, "$adffe": {"CLK"}, "$sdff": {"CLK"},
+              "$sdffe": {"CLK"}, "$sdffce": {"CLK"}, "$dffsr": {"CLK"}, "$dffsre": {"CLK"}, "$aldff": {"CLK"},
+              "$aldffe": {"CLK"}, "$mem_v2": {"RD_CLK", "WR_CLK"}, "$memrd": {"CLK"}, "$memrd_v2": {"CLK"},
+              "$memwr": {"CLK"}, "$memwr_v2": {"CLK"}, "$print": {"TRG"}, "$check": {"TRG"}}
+
+
+def clock_as_data(path, work, *, top, clock, cells=None, timeout=300):
+    """Whether the clock reaches anything other than a flip-flop or memory clock pin.
+
+    Logic that reads the clock value has no single cycle meaning: the formal
+    model treats it as a free value per step while event-driven simulation
+    races at the edge, so verdicts on such designs are not trustworthy.
+    """
+    work = Path(work)
+    work.mkdir(parents=True, exist_ok=True)
+    script = (("read_verilog -sv " + json.dumps(str(Path(cells).resolve())) + "\n" if cells else "")
+              + f"read_verilog -sv {json.dumps(str(Path(path).resolve()))}\n"
+              f"hierarchy -check -top {top}\nproc\nflatten\nopt_clean\nwrite_json clock.json\n")
+    (work / "clock.ys").write_text(script)
+    run = execute([str(EDA / "yosys"), "-Q", "-T", "-s", "clock.ys"], work, timeout)
+    write_log(work / "clock.log", run.stdout)
+    if run.returncode:
+        raise ValueError(run.stdout[-3000:])
+    module = json.loads((work / "clock.json").read_text())["modules"][top]
+    bits = set(module["ports"][clock]["bits"])
+    for cell in module["cells"].values():
+        for pin, connected in cell["connections"].items():
+            if bits & set(connected) and pin not in CLOCK_PINS.get(cell["type"], ()):
+                return True
+    return any(p["direction"] == "output" and bits & set(p["bits"]) for p in module["ports"].values())
+
+
+COSIM_PROFILES = ("uniform", "held", "single-reset")
+
+
+def stimulus(contract, cycles, seed, profile):
+    """Per-cycle input values: reset in cycle 0, legal values for constrained ports."""
+    clock = contract.get("clock")
+    reset = contract.get("reset") or {}
+    legal = {c["port"]: c["values"] for c in contract.get("input_constraints") or []}
+    inputs = [p for p in contract["ports"] if p["direction"] == "input" and p["name"] != clock]
+    rng = random.Random(f"{seed}:{profile}")
+    held, rows = {}, []
+    for cycle in range(cycles):
+        row = []
+        for p in inputs:
+            width = p["width"]
+            if reset and p["name"] == reset["name"]:
+                active = cycle == 0 or (profile == "uniform" and rng.random() < 1 / 64)
+                value = reset["active"] if active else 1 - reset["active"]
+            elif p["name"] in legal:
+                value = rng.choice(legal[p["name"]])
+            elif profile == "held" and width <= 4 and held.get(p["name"], (0, 0))[0] > 0:
+                count, value = held[p["name"]]
+                held[p["name"]] = (count - 1, value)
+            elif profile == "held":
+                value = rng.choice((0, (1 << width) - 1, 1, rng.getrandbits(width)))
+                if width <= 4:
+                    held[p["name"]] = (rng.randrange(16), value)
+            else:
+                value = rng.getrandbits(width)
+            row.append(value)
+        rows.append(row)
+    return inputs, rows
+
+
+def cosimulate(reference, candidate, work, *, contract, cycles=2000, seed=0, profile="uniform",
+               reference_top="recovered", candidate_top="recovered", cells=None, timeout=300,
+               normalized=False, cancel=None):
+    """Two-state random co-simulation from reset; can refute, never prove.
+
+    Source mode (the audit witness) flattens both designs and sets undefined
+    initial values, parameters, constants and undriven nets to zero, which is
+    the contract's initial-state policy; a difference on a don't-care output
+    there still needs a formal replay. Normalized mode simulates the checker's
+    own JSON graphs (`normalize` output, $anyseq already in place): $anyseq
+    reads 0 and uninitialized state starts at 0, one concrete choice inside the
+    formal semantics, so a difference there is a counterexample of the miter.
+
+    Outputs are compared before every clock edge after the reset cycle, and
+    only on bits that are 0/1 on both sides. Profiles: "uniform" redraws every
+    input each cycle and pulses reset now and then; "held" keeps narrow
+    controls for random runs and favors extreme values; "single-reset" asserts
+    reset only in cycle 0. Build products are removed afterwards; the seed,
+    profile and cycle count reproduce a run.
+    """
+    work = Path(work).resolve()
+    work.mkdir(parents=True, exist_ok=True)
+    started = time.monotonic()
+    remaining = lambda: max(0.01, timeout - (time.monotonic() - started))
+    if contract.get("output_masks"):
+        raise ValueError("output masks are not supported by co-simulation")
+    for side, path, top in (("gold", reference, reference_top), ("gate", candidate, candidate_top)):
+        if normalized:
+            # The checker's JSON graph, not its Verilog: re-reading Yosys-written
+            # Verilog and writing it again collides auto-generated names.
+            script = (f"read_json {json.dumps(str(Path(path).resolve()))}\nhierarchy -top {top}\n"
+                      "setundef -zero -init -params\n")
+        else:
+            # memory -nomap keeps arrays compact; Verilog export of raw $memrd
+            # ports with logic enables is not supported.
+            script = (("read_verilog -sv " + json.dumps(str(Path(cells).resolve())) + "\n" if cells else "")
+                      + f"read_verilog -sv {json.dumps(str(Path(path).resolve()))}\n"
+                      f"hierarchy -check -top {top}\nproc\nflatten\nmemory -nomap\nopt_clean\n"
+                      "setundef -zero -undriven -init -params\n")
+        # Inputs are often Yosys-written Verilog; a fresh prefix keeps new
+        # auto-generated names from colliding with names already in the file.
+        script += ((f"rename {top} {side}\n" if top != side else "")
+                   + f"write_verilog -noattr -renameprefix netx_cosim {side}-sim.v\n")
+        (work / f"{side}-sim.ys").write_text(script)
+        run = execute([str(EDA / "yosys"), "-Q", "-T", "-s", f"{side}-sim.ys"], work, remaining(), cancel=cancel)
+        write_log(work / f"{side}-sim.log", run.stdout)
+        if run.returncode:
+            raise ValueError(run.stdout[-3000:])
+    clock = contract.get("clock")
+    inputs, rows = stimulus(contract, cycles, seed, profile)
+    outputs = [p for p in contract["ports"] if p["direction"] == "output"]
+    total = sum(p["width"] for p in inputs) or 1
+    # One hex word per cycle; the first input occupies the most significant bits.
+    with (work / "stimulus.hex").open("w") as stream:
+        for row in rows:
+            word = 0
+            for p, value in zip(inputs, row):
+                word = (word << p["width"]) | value
+            stream.write(f"{word:x}\n")
+    name = lambda n: identifier(n)
+    lines = ["module tb;", "integer i, cycle;", f"reg [{total - 1}:0] stimulus [0:{cycles - 1}];"]
+    lines += [f"reg [{p['width'] - 1}:0] {name(p['name'])};" for p in inputs]
+    lines += [f"reg {name(clock)};"] if clock else []
+    for side in ("gold", "gate"):
+        lines += [f"wire [{p['width'] - 1}:0] {side}_{p['name']};" for p in outputs]
+        connections = [f".{name(p['name'])}({name(p['name'])})" for p in inputs]
+        connections += [f".{name(clock)}({name(clock)})"] if clock else []
+        connections += [f".{name(p['name'])}({side}_{p['name']})" for p in outputs]
+        lines += [f"{side} {side}_dut(" + ", ".join(connections) + ");"]
+    compare = []
+    for p in outputs:
+        g, c = f"gold_{p['name']}", f"gate_{p['name']}"
+        compare += [f"for (i = 0; i < {p['width']}; i = i + 1) "
+                    f"if (({g}[i] === 1'b0 || {g}[i] === 1'b1) && ({c}[i] === 1'b0 || {c}[i] === 1'b1) && {g}[i] !== {c}[i]) "
+                    f"begin $display(\"MISMATCH %0d {p['name']} %0d\", cycle, i); $finish; end"]
+    assign = ("{" + ", ".join(name(p["name"]) for p in inputs) + "} = stimulus[cycle];") if inputs else ""
+    # A rerun with +dump records inputs and both sides' outputs as the counterexample.
+    lines += ['initial if ($test$plusargs("dump")) begin $dumpfile("trace.vcd"); $dumpvars(1, tb); end']
+    lines += ['initial begin', '$readmemh("stimulus.hex", stimulus);',
+              f"for (cycle = 0; cycle < {cycles}; cycle = cycle + 1) begin"]
+    lines += ([f"{name(clock)} = 0;", assign, "#5;", "if (cycle > 0) begin", *compare, "end", f"{name(clock)} = 1; #5;"]
+              if clock else [assign, "#1;", *compare])
+    lines += ["end", f"$display(\"DONE {cycles}\");", "$finish;", "end", "endmodule"]
+    if normalized:
+        lines += ["module \\$anyseq #(parameter WIDTH=1)(output wire [WIDTH-1:0] Y); assign Y = 0; endmodule"]
+    (work / "cosim-tb.sv").write_text("\n".join(lines) + "\n")
+    try:
+        build = execute([str(EDA / "iverilog"), "-g2012", "-s", "tb", "-o", "cosim.vvp",
+                         "gold-sim.v", "gate-sim.v", "cosim-tb.sv"], work, remaining(), cancel=cancel)
+        write_log(work / "cosim-build.log", build.stdout)
+        if build.returncode:
+            raise ValueError(build.stdout[-3000:])
+        sim = execute([str(EDA / "vvp"), "-n", "cosim.vvp"], work, remaining(), cancel=cancel)
+        write_log(work / "cosim.log", sim.stdout)
+        if "MISMATCH" in sim.stdout:
+            execute([str(EDA / "vvp"), "-n", "cosim.vvp", "+dump"], work, remaining(), cancel=cancel)
+    finally:
+        for product in ("cosim.vvp", "gold-sim.v", "gate-sim.v", "stimulus.hex", "cosim-tb.sv"):
+            (work / product).unlink(missing_ok=True)
+    found = re.search(r"^MISMATCH (\d+) (\S+) (\d+)$", sim.stdout, re.M)
+    result = {"profile": profile, "seed": seed, "cycles": cycles, "seconds": time.monotonic() - started}
+    if found:
+        trace = work / "trace.vcd"
+        return result | {"status": "different", "cycle": int(found.group(1)), "port": found.group(2),
+                         "bit": int(found.group(3)), "counterexamples": [str(trace)] if trace.is_file() else []}
+    if f"DONE {cycles}" not in sim.stdout:
+        raise ValueError("co-simulation did not complete: " + sim.stdout[-2000:])
+    return result | {"status": "no_mismatch"}
+
+
+SBY_STEP = re.compile(r"engine_\d+(?:\.basecase)?: .*Checking assertions in step (\d+)")
+
+
+def bmc_progress(work):
+    """How far the base cases of every SBY run in `work` got without a failure.
+
+    A timeout leaves no verdict, so this is the only record of how much
+    bounded checking an unproved candidate actually received.
+    """
+    runs = []
+    for log in sorted(Path(work).glob("proof*-*/logfile.txt")):
+        text = log.read_text(errors="replace")
+        steps = [int(m.group(1)) for m in SBY_STEP.finditer(text)]
+        passed = ("basecase: Status returned by engine for basecase: pass" in text
+                  or "engine_0: Status returned by engine: pass" in text)
+        phase = ("finished" if (log.parent / "status").exists() else
+                 "induction" if passed else "basecase" if re.search(r"engine_0(\.basecase)?: starting", text) else "model")
+        # A step is checked once the next one starts or the base case passes.
+        checked = (max(steps) + 1) if passed else max(steps, default=0)
+        runs.append({"run": log.parent.name, "phase": phase, "steps_checked": checked})
+    return {"steps_checked": max((r["steps_checked"] for r in runs), default=0), "runs": runs}
+
+
+class Falsification:
+    """Refutation lanes that run beside the proof from its first second.
+
+    Every lane checks the output-only miter: the BMC lane runs it directly and
+    the co-simulation lane executes the same normalized models with one
+    concrete choice of each $anyseq and uninitialized value. A difference from
+    either is therefore a counterexample of the checked obligation; neither
+    can prove equivalence. State hints never enter a lane.
+    """
+
+    def __init__(self):
+        self.found = threading.Event()  # a lane refuted the candidate
+        self.done = threading.Event()   # the check is decided; lanes stop
+        self.results = {}
+        self.threads = []
+
+    def lane(self, name, function):
+        def body():
+            try:
+                result = function()
+            except Cancelled:
+                result = {"status": "cancelled"}
+            except subprocess.TimeoutExpired:
+                result = {"status": "timeout"}
+            except (OSError, ValueError, KeyError) as exc:
+                result = {"status": "error", "reason": str(exc)[-500:]}
+            self.results[name] = result
+            if result.get("status") == "different":
+                self.found.set()
+                self.done.set()
+        thread = threading.Thread(target=body, daemon=True)
+        thread.start()
+        self.threads.append(thread)
+
+    def finish(self):
+        self.done.set()
+        for thread in self.threads:
+            thread.join()
+        return self.results
+
+
+def settle(result, status, lanes):
+    """Fold lane outcomes into the proof verdict; a lane can only refute."""
+    outcome = lanes.finish()
+    result["falsification"] = outcome
+    refuted = next((name for name, r in outcome.items() if r.get("status") == "different"), None)
+    if refuted is None:
+        return
+    if status == "PASS":
+        result.update(status="error", error_kind="checker_conflict",
+                      reason=f"proof passed but the {refuted} lane found a difference")
+        return
+    result.update(status="different", reason=f"refuted by the {refuted} lane", timed_out=False,
+                  refuted_by=refuted, counterexamples=outcome[refuted].get("counterexamples", []))
+
+
+def cosim_lane(work, gold_graph, gate_graph, contract, remaining, cancel, cycles=4000):
+    """Co-simulate the normalized models with fresh seeds until the deadline.
+
+    Profiles rotate per run; the first difference wins. Differences in
+    sequential designs can need a full transaction of thousands of cycles, so
+    the lane keeps sampling instead of stopping after a fixed few runs.
+    """
+    runs = []
+    for index in itertools.count():
+        if cancel.is_set() or remaining() < 1:
+            break
+        profile = COSIM_PROFILES[index % len(COSIM_PROFILES)]
+        try:
+            run = cosimulate(gold_graph, gate_graph, work / f"cosim-{index}", contract=contract, cycles=cycles,
+                             seed=11 + index, profile=profile, reference_top="gold", candidate_top="gate",
+                             timeout=remaining(), normalized=True, cancel=cancel)
+        except subprocess.TimeoutExpired:
+            # The deadline or another lane's verdict; earlier runs still count.
+            break
+        runs.append(run)
+        if run["status"] == "different":
+            return run | {"cycles_checked": sum(r["cycles"] for r in runs[:-1]) + run["cycle"], "runs": len(runs)}
+    return {"status": "no_mismatch", "cycles_checked": sum(r["cycles"] for r in runs), "runs": len(runs)}
+
+
+def bmc_lane(work, config, remaining, cancel):
+    """Output-only bounded model checking as deep as the deadline allows."""
+    options = re.sub(r"(?m)^mode prove$", "mode bmc", config)
+    options = re.sub(r"(?m)^depth \d+$", "depth 100000", options)
+    options = re.sub(r"(?m)^timeout \d+$", f"timeout {max(1, math.ceil(remaining()))}", options)
+    (work / "proof-bmc.sby").write_text(options)
+    try:
+        run = execute([str(EDA / "sby"), "-f", "-d", str(work / "proof-bmc"), str(work / "proof-bmc.sby")],
+                      work, remaining(), cancel=cancel)
+        write_log(work / "proof-bmc.log", run.stdout)
+    except subprocess.TimeoutExpired as exc:
+        write_log(work / "proof-bmc.log", exc.output)
+    status_file = work / "proof-bmc/status"
+    status = status_file.read_text().split()[0] if status_file.exists() else "UNKNOWN"
+    steps = next((r["steps_checked"] for r in bmc_progress(work)["runs"] if r["run"] == "proof-bmc"), 0)
+    return {"status": "different" if status == "FAIL" else "no_mismatch", "steps_checked": steps,
+            "counterexamples": [str(p) for p in sorted((work / "proof-bmc").rglob("trace.vcd"))] if status == "FAIL" else []}
+
+
+def prove(work, config, remaining, prefix, cancel=None):
     """Search for a short complete induction proof within one shared deadline.
 
     Depth is a search parameter, not the scope of a successful prove result.
@@ -695,11 +1046,12 @@ def prove(work, config, remaining, prefix):
                 [str(EDA / "sby"), "-f", "-d", str(proof_dir), str(path)],
                 work,
                 remaining(),
+                cancel=cancel,
             )
             write_log(work / f"{prefix}-{depth}.log", run.stdout)
         except subprocess.TimeoutExpired as exc:
             write_log(work / f"{prefix}-{depth}.log", exc.output)
-            return "TIMEOUT", proof_dir, depth
+            return ("CANCELLED" if isinstance(exc, Cancelled) else "TIMEOUT"), proof_dir, depth
         status_file = proof_dir / "status"
         status = status_file.read_text().split()[0] if status_file.exists() else "ERROR"
         if status != "UNKNOWN":
@@ -750,7 +1102,7 @@ def synchronous_relation_base(models, right_bits, candidate_constants, work, res
     return result.returncode == 0 and 'SAT proof finished - no model found: SUCCESS!' in result.stdout
 
 
-def initialized_bijection(original, candidate, work, mapping, *, cells, clock, remaining, reset_hint=None):
+def initialized_bijection(original, candidate, work, mapping, *, cells, clock, remaining, reset_hint=None, step_seconds=20):
     """Prove a state correspondence from initialization or common async reset.
 
     The supplied names only propose a bijection. Both graphs are regenerated,
@@ -987,8 +1339,8 @@ def initialized_bijection(original, candidate, work, mapping, *, cells, clock, r
         return {'status':'unknown','reason':'step CEC preparation failed'}
     try:
         cec = execute([str(EDA/'yosys-abc'), '-c',
-                       f'cec -T {max(1,min(20,math.ceil(remaining())))} left-step.blif right-step.blif'],
-                      work,min(25,remaining()))
+                       f'cec -T {max(1,min(step_seconds,math.ceil(remaining())))} left-step.blif right-step.blif'],
+                      work,min(step_seconds+5,remaining()))
         write_log(work/'cec.log',cec.stdout)
         passed = cec.returncode == 0 and 'Networks are equivalent' in cec.stdout
     except subprocess.TimeoutExpired as exc:
@@ -1087,12 +1439,19 @@ def check_rtl(
     named_state_map=None,
     arith_cuts=None,
     name_pairs=None,
+    original_cache=None,
+    bijection_seconds=20,
 ):
     work = Path(work).resolve()
     work.mkdir(parents=True, exist_ok=True)
     start = time.monotonic()
     remaining = lambda: max(0.01, timeout - (time.monotonic() - start))
-    result = {"status": "error", "proof_started": False}
+    result = {"status": "error", "proof_started": False, "phases": {}}
+    lanes = None
+    def phase(name):
+        # Records where the shared deadline went; an error names its stage.
+        result["stage"] = name
+        result["phases"][name] = round(time.monotonic() - start, 3)
     try:
         if engine not in ENGINES:
             raise ValueError("unsupported sequential proof engine")
@@ -1112,9 +1471,12 @@ def check_rtl(
                 # A false or unproven cut only rejects the proposed decomposition.
                 raise CutNotProved("arithmetic cut not proved")
             original_top, cells = "original", None
+        phase("normalize-gold")
         gold, gold_path, _ = normalize(
-            original, work, "gold", top=original_top, cells=cells, timeout=remaining(), reset_hint=reset_hint, allow_undef=allow_undef
+            original, work, "gold", top=original_top, cells=cells, timeout=remaining(), reset_hint=reset_hint,
+            allow_undef=allow_undef, cache=original_cache
         )
+        phase("normalize-gate")
         gate, gate_path, _ = normalize(
             candidate, work, "gate", top=candidate_top, timeout=remaining(), reset_hint=reset_hint, allow_undef=allow_undef
         )
@@ -1139,9 +1501,10 @@ def check_rtl(
             )
         result.update(original_cells=gold["cells"], candidate_cells=gate["cells"])
         if named_state_map is not None and gold['clock']:
+            phase("bijection")
             result['initialized_bijection'] = initialized_bijection(original, candidate, work/'bijection', named_state_map,
                                                                    cells=cells, clock=gold['clock'], remaining=remaining,
-                                                                   reset_hint=reset_hint)
+                                                                   reset_hint=reset_hint, step_seconds=bijection_seconds)
             if result['initialized_bijection']['status'] == 'equiv':
                 result.update(status='equiv', seconds=time.monotonic()-start, scope=result['initialized_bijection']['scope'])
                 (work/'result.json').write_text(json.dumps(result, indent=2))
@@ -1182,12 +1545,18 @@ def check_rtl(
             config = ("[options]\nmode prove\ndepth 2\n" + f"timeout {max(1, math.ceil(remaining()))}\n"
                       f"[engines]\n{engine}\n[script]\nread_verilog -formal -sv -icells gold.v gate.v miter.sv\n"
                       "prep -top miter -flatten\n[files]\ngold.v\ngate.v\nmiter.sv\n")
+            phase("proof")
             result["proof_started"] = True
-            status, proof_dir, _ = prove(work, config, remaining, "proof")
+            lanes = Falsification()
+            contract = {"ports": gold["ports"], "clock": None, "reset": None, "input_constraints": input_constraints}
+            lanes.lane("cosim", lambda: cosim_lane(work, work / "gold.json", work / "gate.json", contract, remaining, lanes.done))
+            status, proof_dir, _ = prove(work, config, remaining, "proof", cancel=lanes.found)
+            result["bmc"] = bmc_progress(work)
             result.update(status={"PASS": "equiv", "FAIL": "different"}.get(status, "unknown"), reason=status,
                           engine=engine, timed_out=status == "TIMEOUT", proof_directory=str(proof_dir),
                           scope="all outputs for every allowed input",
                           counterexamples=[str(p) for p in sorted(proof_dir.rglob("trace.vcd"))] if status == "FAIL" else [])
+            settle(result, status, lanes)
         elif gold["clock"] is None:
             selected = 'constrained' if legal else 'miter'
             script = (
@@ -1198,6 +1567,7 @@ def check_rtl(
                 + f"sat -set-assumes -prove trigger 0 -show-inputs -show-outputs -dump_json cex.json {selected}\n"
             )
             (work / "check.ys").write_text(script)
+            phase("proof")
             result["proof_started"] = True
             run = execute([str(EDA / "yosys"), "-s", "check.ys"], work, remaining())
             write_log(work / "yosys.log", run.stdout)
@@ -1211,6 +1581,7 @@ def check_rtl(
             else:
                 result.update(status="unknown", reason="no complete SAT result")
         else:
+            phase("hints")
             hints, state_widths = (
                 state_hints(work, gold, remaining, state_map)
                 if state_map is not None
@@ -1280,24 +1651,30 @@ def check_rtl(
                 )
                 + "miter.sv\n"
             )
+            # A false auxiliary equality is not a functional defect, so only the
+            # output-only miter may refute; the lanes check it from the start.
+            plain = [line for line in text if "assert(gold_state[" not in line]
+            (work / "miter-output.sv").write_text("\n".join(plain) + "\n")
+            output_config = config.replace("\nmiter.sv\n", "\nmiter.sv miter-output.sv\n") if hints else config
+            phase("proof")
             result["proof_started"] = True
-            status, proof_dir, depth = prove(work, config, remaining, "proof")
+            lanes = Falsification()
+            contract = {"ports": gold["ports"], "clock": gold["clock"], "reset": gold["reset"],
+                        "input_constraints": input_constraints}
+            lanes.lane("cosim", lambda: cosim_lane(work, work / "gold.json", work / "gate.json", contract, remaining, lanes.done))
+            lanes.lane("bmc", lambda: bmc_lane(work, output_config, remaining, lanes.done))
+            status, proof_dir, depth = prove(work, config, remaining, "proof", cancel=lanes.found)
             output_only = not hints
             result["state_hint_status"] = status if hints else None
-            if hints and status != "PASS" and remaining() > 1:
-                # A false auxiliary equality is not a functional defect. Only
-                # an output-only proof may refute the design in this case.
-                plain = [line for line in text if "assert(gold_state[" not in line]
-                (work / "miter-output.sv").write_text("\n".join(plain) + "\n")
-                output_config = config.replace(
-                    "\nmiter.sv\n", "\nmiter.sv miter-output.sv\n"
-                )
+            if hints and status not in ("PASS", "CANCELLED") and remaining() > 1:
+                phase("proof-output")
                 status, proof_dir, depth = prove(
-                    work, output_config, remaining, "proof-output"
+                    work, output_config, remaining, "proof-output", cancel=lanes.found
                 )
                 output_only = True
             result["proof_directory"] = str(proof_dir)
             result["induction_depth"] = depth
+            result["bmc"] = bmc_progress(work)
             result["engine"] = engine
             result["timed_out"] = status == "TIMEOUT"
             result["status"] = {
@@ -1321,6 +1698,7 @@ def check_rtl(
                 if result["status"] == "different"
                 else []
             )
+            settle(result, status, lanes)
     except subprocess.TimeoutExpired as exc:
         write_log(work / "timeout.log", exc.output)
         result.update(status="unknown", reason="timeout", timed_out=True)
@@ -1332,6 +1710,69 @@ def check_rtl(
         result.update(status="error", reason=str(exc), error_kind="unsupported_feature")
     except (ValueError, KeyError) as exc:
         result.update(status="error", reason=str(exc), error_kind="invalid_design")
+    if lanes is not None and "falsification" not in result:
+        result["falsification"] = lanes.finish()
     result["seconds"] = time.monotonic() - start
     (work / "result.json").write_text(json.dumps(result, indent=2))
     return result
+
+
+SCREEN_ENGINES = ("smtbmc bitwuzla", "smtbmc yices", "abc pdr")
+
+
+def screen_rtl(original, candidate, *, contract, timeout=300, original_top="original", cells=None,
+               engines=SCREEN_ENGINES, name_pairs=None, named_state_map=None, original_cache=None,
+               bijection_seconds=20, counterexample=None, failure_log=None):
+    """One live screen shared by the evaluator and the agent-side checker.
+
+    Engines run in order inside one deadline and the next one starts only
+    after a non-timeout unknown. Each attempt keeps its strength fields; the
+    first counterexample trace and the deciding log can be copied out.
+    """
+    started = time.monotonic()
+    attempted, trace_path, formal = [], "", None
+    with tempfile.TemporaryDirectory(prefix="netx-screen-") as directory:
+        for selected in engines:
+            remaining = timeout - (time.monotonic() - started)
+            if remaining <= 0:
+                break
+            work = Path(directory) / str(len(attempted))
+            formal = check_rtl(original, candidate, work, original_top=original_top, cells=cells, timeout=remaining,
+                               reset_hint=contract.get("reset"), allow_undef=True, engine=selected,
+                               input_constraints=contract.get("input_constraints"), name_pairs=name_pairs,
+                               named_state_map=named_state_map, original_cache=original_cache,
+                               bijection_seconds=bijection_seconds)
+            # Strength of an unproved verdict: where the deadline went, how many
+            # base-case steps and simulated cycles found no difference.
+            attempted.append({"engine": selected, "status": formal["status"], "seconds": formal["seconds"],
+                              "proof_started": formal.get("proof_started", False),
+                              **{k: formal[k] for k in ("stage", "phases", "bmc", "induction_depth", "state_hint_status",
+                                                        "falsification", "refuted_by") if k in formal},
+                              "state_hints": len(formal.get("state_hints") or [])})
+            traces = formal.get("counterexamples") or ([formal["counterexample"]] if formal.get("counterexample") else [])
+            if counterexample and formal["status"] == "different" and traces:
+                target = Path(counterexample).with_suffix(Path(traces[0]).suffix)
+                target.parent.mkdir(parents=True, exist_ok=True)
+                shutil.copyfile(traces[0], target)
+                trace_path = str(target)
+            if failure_log and formal["status"] != "equiv":
+                # Keep the deciding log: the final proof run, else the log of the
+                # stage that failed or timed out (not the alphabetically last one).
+                proof = Path(formal.get("proof_directory", work))
+                stage = {"normalize-gold": "gold", "normalize-gate": "gate"}.get(formal.get("stage"))
+                named = [work / n for n in ("timeout.log", f"{stage}-export.log", f"{stage}.log")] if stage else []
+                found = next((p for p in named if p.is_file()), None)
+                logs = sorted(proof.glob("**/logfile.txt")) or ([found] if found else sorted(work.glob("*.log")))
+                if logs:
+                    Path(failure_log).parent.mkdir(parents=True, exist_ok=True)
+                    write_log(failure_log, logs[-1].read_text(errors="replace"))
+            if formal["status"] != "unknown" or formal.get("timed_out"):
+                break
+    if not attempted:
+        return {"status": "error", "reason": "no verification time available", "seconds": time.monotonic() - started,
+                "proof_started": False, "error_kind": "not_started", "timed_out": False}
+    return {"status": formal["status"], "reason": str(formal.get("reason", "")),
+            "seconds": time.monotonic() - started, "error_kind": formal.get("error_kind"),
+            "timed_out": formal.get("timed_out", False), "proof_started": any(a["proof_started"] for a in attempted),
+            "engine": attempted[-1]["engine"], "attempts": attempted, "counterexample": trace_path,
+            "scope": formal.get("scope")}

@@ -9,12 +9,14 @@ from __future__ import annotations
 
 from collections import Counter
 import copy
+import functools
 import json
 from pathlib import Path
 import random
 import re
 import shutil
 import subprocess
+import tempfile
 import time
 
 from .builder import (
@@ -669,7 +671,23 @@ def recovery_input(sample: Path) -> dict:
     if (recipe["recovery"].get("require_functional_test")
             and record.get("functional_test", {}).get("status") != "PASS"):
         raise DatasetError("independent functional tests must pass before recovery")
+    if reference_clock_as_data(sample):
+        raise DatasetError("reference RTL uses the clock as data; its cycle semantics are ambiguous")
     return record
+
+
+@functools.lru_cache(maxsize=None)
+def _clock_as_data(reference: Path, digest: str, clock: str) -> bool:
+    from netx.verify.sequential import clock_as_data
+    with tempfile.TemporaryDirectory(prefix="netx-clock-") as directory:
+        return clock_as_data(reference, Path(directory), top="recovered", clock=clock)
+
+
+def reference_clock_as_data(sample: Path) -> bool:
+    """Excluded from evaluation: verdicts depend on how the clock value is modeled."""
+    clock = json.loads((sample / "agent/contract.json").read_text()).get("clock")
+    reference = sample / "evaluator/reference.v"
+    return bool(clock) and _clock_as_data(reference.resolve(), sha256(reference), clock)
 
 
 def qualify_prepared(sample: Path, *, timeout=1800) -> dict:

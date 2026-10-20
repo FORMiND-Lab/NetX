@@ -37,9 +37,10 @@ Do not merely translate or copy gates: express word operations, register updates
 control conditions and, where appropriate, compact lookup tables. Different
 algorithms or state encodings are allowed if sequentially equivalent. No reference
 RTL, source lookup, other cases, or external network is available. Generic tools
-include shell, Python, Yosys/ABC and Icarus. For a local reset-based proof use
-python3 /runtime/check.py candidate.sv check-name (60 seconds per call); this
-helper has no reference RTL or hidden state map. An unknown/timeout is not proof.
+include shell, Python, Yosys/ABC and Icarus. For a local reset-based check use
+python3 /runtime/check.py candidate.sv check-name [--timeout SECONDS] [--state-map
+named_state_map.json] (60 seconds by default, at most 300); this helper has no
+reference RTL or hidden state map. An unknown/timeout is not proof.
 You may write your own analysis scripts, copy and modify the common checker,
 change its timeout, and tune the generic tools. NetX is not part of the
 generic-tools baseline.
@@ -546,8 +547,13 @@ def run(samples: list[Path], output: Path, *, model=MODEL, workers=1, seconds=HA
             if (target/'episode.json').is_file():
                 row = json.loads((target/'episode.json').read_text())
             else:
-                row = episode(sample, target, model=model, seconds=seconds, netx=netx,
-                              final_seconds=final_seconds, service_attempts=service_attempts, model_slots=model_slots)
+                try:
+                    row = episode(sample, target, model=model, seconds=seconds, netx=netx,
+                                  final_seconds=final_seconds, service_attempts=service_attempts, model_slots=model_slots)
+                except DatasetError as exc:
+                    # Excluded inputs (e.g. clock used as data) never start a model run.
+                    print(sample.name, 'excluded:', exc, flush=True)
+                    return {'sample': sample.name, 'termination': 'excluded', 'reason': str(exc)}
             clean_completed(storage_root)
             verdict = decision(sample,target) if (target/'episode.json').is_file() else {'status':'not_run'}
             if verdict['status']!='service_failure':
@@ -572,5 +578,7 @@ def run(samples: list[Path], output: Path, *, model=MODEL, workers=1, seconds=HA
     # Source cost elaboration can hold the interpreter for a long time. Keep
     # it outside live recovery/verification callbacks in this process.
     from .hard import write_results
+    from .sessions import publish as publish_sessions
     write_results(storage_root)
+    publish_sessions(output)
     return rows

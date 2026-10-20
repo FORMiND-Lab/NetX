@@ -20,6 +20,17 @@ def main():
     screen.add_argument("candidate", type=Path)
     screen.add_argument("--output", type=Path, required=True)
     screen.add_argument("--state-map", type=Path, help="model-proposed netlist->candidate named_state_map.json")
+    audit = commands.add_parser("screen-audit", help="mutation audit of the live formal screen; no model calls")
+    audit.add_argument("sources", nargs="+", type=Path, help="earlier runs whose screened candidates are the bases")
+    audit.add_argument("--output", type=Path, required=True)
+    audit.add_argument("--mutate-samples", nargs="+", default=[], help="also mutate no-counterexample passes of these samples")
+    audit.add_argument("--mutants", type=int, default=6)
+    audit.add_argument("--seed", type=int, default=0)
+    audit.add_argument("--cycles", type=int, default=2000, help="co-simulation cycles per witness profile")
+    audit.add_argument("--workers", type=int, default=48)
+    gold = commands.add_parser("gold-check", help="evaluator-only screen of a sample's netlist against its reference RTL")
+    gold.add_argument("samples", nargs="+", type=Path)
+    gold.add_argument("--timeout", type=float, default=300)
     sessions = commands.add_parser("sessions", help="list retained Codex sessions; --register adds them to the Codex App")
     sessions.add_argument("run", type=Path)
     sessions.add_argument("--register", action="store_true", help="copy into the host Codex home and index via app-server")
@@ -88,8 +99,26 @@ def main():
             parser.exit(2, f"screen output exists: {args.output}\n")
         state_map = json.loads(args.state_map.read_text()) if args.state_map else None
         result = screen_candidate(args.sample.resolve(), args.candidate.resolve(), args.output.resolve(), state_map=state_map)
+        from .sessions import publish
+        publish(args.output.resolve())
         print(json.dumps({k: result[k] for k in ('status', 'screening_verdict', 'success')} |
                          {'formal': result['formal'].get('status'), 'abstraction': result['abstraction'].get('status')}))
+        return
+    if args.command == "screen-audit":
+        import json
+        from .audit import audit
+        if args.output.exists():
+            parser.exit(2, f"audit output exists: {args.output}\n")
+        print(json.dumps(audit([s.resolve() for s in args.sources], args.output.resolve(), mutate_samples=set(args.mutate_samples),
+                               count=args.mutants, seed=args.seed, cycles=args.cycles, workers=args.workers), indent=2))
+        return
+    if args.command == "gold-check":
+        import json
+        from .reference_check import gold_check
+        for sample in args.samples:
+            result = gold_check(sample.resolve(), timeout=args.timeout)
+            print(json.dumps({"sample": sample.name, **{k: result.get(k) for k in ("status", "reason", "seconds", "timed_out")},
+                              "attempts": result.get("attempts")}))
         return
     if args.command == "sessions":
         import json

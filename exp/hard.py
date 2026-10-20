@@ -10,7 +10,10 @@ from benchmarks.dataset.builder import DatasetError, sha256
 from benchmarks.dataset.recovery import recovery_input
 
 HARD_SECONDS = 1800
-PROTOCOL = "wall-clock-1800-blind-reference-screen-v3"
+PROTOCOL = "wall-clock-1800-blind-reference-screen-v4"
+# v4 adds falsification lanes, a cached reference model and a shared public
+# checker. Decisions only reuse recorded verdicts, so v3 runs keep their labels.
+DECIDED_PROTOCOLS = {"wall-clock-1800-blind-reference-screen-v3", PROTOCOL}
 
 
 def reference_feedback_run(episode, row):
@@ -22,7 +25,7 @@ def reference_feedback_run(episode, row):
 
 
 def current_protocol(row):
-    return (row.get('budget_seconds') == HARD_SECONDS and row.get('protocol') == PROTOCOL
+    return (row.get('budget_seconds') == HARD_SECONDS and row.get('protocol') in DECIDED_PROTOCOLS
             and row.get('deadline_disclosed') is False)
 
 
