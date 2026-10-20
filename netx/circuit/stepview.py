@@ -6,6 +6,12 @@ indices are the ones a named_state_map.json uses. Each state bit becomes a
 next-state function; ports keep their contract names and the clock is not an
 input. Checks on this view hold for every current state, not only reachable
 ones; they never replace the reset-based equivalence check.
+
+An asynchronously reset flop's reset is folded into its next state, which is
+its value after the next clock edge. Outputs read the stored state, so while
+such a reset is asserted the view differs from the flop, which already shows
+its reset value; the state table names each async reset net and the D net
+before folding.
 """
 
 from __future__ import annotations
@@ -117,9 +123,13 @@ def load_step_view(netlist: Path, cells: Path | None, contract: dict, timeout: f
         name = q_net if plain else state_name(q_net, taken)
         nl.in_words.append(Word(name, [net(pins["Q"])], True))
         nxt = net(pins["D"])
+        reset_info = {}
         if cell["type"] in ASYNC_RESET:
             op, invert = ASYNC_RESET[cell["type"]]
             reset = net(pins["R"])
+            # $_DFF_<clock><reset polarity><reset value>_
+            reset_info = {"async_reset": {"net": nl.net_names[reset], "active": int(cell["type"][7] == "P"),
+                                          "value": int(cell["type"][8]), "d": nl.net_names[nxt]}}
             if invert:
                 inverted = nl.new_net()
                 nl.add_gate("not", inverted, (reset,))
@@ -131,7 +141,7 @@ def load_step_view(netlist: Path, cells: Path | None, contract: dict, timeout: f
         init = next((w.get("attributes", {}).get("init") for w in module["netnames"].values()
                      if w["bits"] == [pins["Q"]] and w.get("attributes", {}).get("init")), None)
         table.append({"index": index, "q": name, "kind": cell["type"], "init": init}
-                     | ({"net": q_net} if q_net != name else {}))
+                     | ({"net": q_net} if q_net != name else {}) | reset_info)
     nl.pis = [b for w in nl.in_words for b in w.bits]
     nl.pos = [b for w in nl.out_words for b in w.bits]
     return nl, table
