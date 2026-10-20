@@ -13,6 +13,7 @@ def main():
     commands = parser.add_subparsers(dest="command", required=True)
     preflight = commands.add_parser("preflight", help="test isolation without model requests")
     preflight.add_argument("--output", type=Path, required=True)
+    preflight.add_argument("--netx-mcp", dest="netx", action="store_true", help="also start the NetX MCP server in the sandbox")
     report = commands.add_parser("report", help="summarize retained pilot evidence")
     report.add_argument("run", type=Path)
     screen = commands.add_parser("screen", help="evaluator-only live screen (formal + abstraction review) of one candidate")
@@ -62,7 +63,7 @@ def main():
     recovery.add_argument("--publish-hard", action="store_true", help="publish qualifying cases after each completed flow")
     tool_mode = recovery.add_mutually_exclusive_group()
     tool_mode.add_argument("--generic-tools", dest="netx", action="store_false", help="hard-screen baseline (default)")
-    tool_mode.add_argument("--netx-tools", dest="netx", action="store_true", help="NetX diagnostic; cannot establish hard-screen difficulty")
+    tool_mode.add_argument("--netx-mcp", dest="netx", action="store_true", help="generic tools plus the NetX MCP server; cannot establish hard-screen difficulty")
     recovery.set_defaults(netx=False)
     args = parser.parse_args()
     if args.command == "reference-check":
@@ -127,7 +128,7 @@ def main():
             print(json.dumps(row))
         return
     if args.command == "preflight":
-        raise SystemExit(0 if isolation_preflight(args.output)["ok"] else 2)
+        raise SystemExit(0 if isolation_preflight(args.output, netx=args.netx)["ok"] else 2)
     if args.workers < 1 or args.seconds < 1 or args.final_seconds < 1 or not 1 <= args.service_attempts <= 3:
         parser.error("workers, seconds and final-seconds must be positive; service-attempts must be 1..3")
     try:

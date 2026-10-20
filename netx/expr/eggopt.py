@@ -13,7 +13,7 @@ from __future__ import annotations
 import json
 import random
 
-from .ast import (Add, Cmp, Const, Eq, Expr, Ite, Mod2k, Mul, Ne, Neg, Pow,
+from .ast import (BITWISE, Add, Cmp, Const, Eq, Expr, Ite, Mod2k, Mul, Ne, Neg, Pow,
                   Shl, Shr, Sub, Var, cost, evaluate)
 from .share import shared_cost
 
@@ -135,6 +135,8 @@ def to_sexpr(e: Expr) -> str:
         return f"(EModK {to_sexpr(e.a)} {e.k})"
     if isinstance(e, Pow):
         return f"(EPowK {to_sexpr(e.a)} {e.k})"
+    if isinstance(e, BITWISE):
+        raise ValueError("e-graph optimization does not support bitwise, slice or concatenation nodes")
     raise TypeError(e)
 
 

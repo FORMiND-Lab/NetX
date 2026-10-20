@@ -1102,6 +1102,29 @@ def synchronous_relation_base(models, right_bits, candidate_constants, work, res
     return result.returncode == 0 and 'SAT proof finished - no model found: SUCCESS!' in result.stdout
 
 
+STEP_STATES = ('$_DFF_P_', '$_DFF_PN0_', '$_DFF_PN1_', '$_DFF_PP0_', '$_DFF_PP1_')
+STEP_CELLS = set(STEP_STATES) | {'$_NOT_', '$_AND_', '$_OR_', '$_XOR_', '$_XNOR_', '$_MUX_'}
+
+
+def step_model(path, work, name, *, top, cells=None, remaining):
+    """Bit-level step graph of one side; its state order indexes named_state_map.json.
+
+    Bit-level enables are extracted before equivalent replicated state is
+    merged, so the state list is the one a state correspondence must cover.
+    """
+    script = (f'read_verilog -sv {json.dumps(str(Path(cells).resolve()))}\n' if cells else '')
+    script += (f'read_verilog -sv {json.dumps(str(Path(path).resolve()))}\nhierarchy -check -top {top}\n'
+               'proc\nflatten\nmemory_map\nopt -nosdff -nodffe\ndffunmap\ntechmap\nopt_dff\nopt_merge\ndffunmap\nopt_clean\n'
+               f'delete t:$scopeinfo\ncheck -assert -nolatches\nwrite_json {name}.json\n')
+    (work / (name + '.ys')).write_text(script)
+    run = execute([str(EDA/'yosys'), '-Q', '-T', '-s', name + '.ys'], work, remaining())
+    write_log(work / (name + '.log'), run.stdout)
+    if run.returncode:
+        raise ValueError('step normalization failed: ' + run.stdout[-2000:])
+    module = json.loads((work/(name+'.json')).read_text())['modules'][top]
+    return module, [c for c in module['cells'].values() if c['type'] in STEP_STATES]
+
+
 def initialized_bijection(original, candidate, work, mapping, *, cells, clock, remaining, reset_hint=None, step_seconds=20):
     """Prove a state correspondence from initialization or common async reset.
 
@@ -1115,26 +1138,15 @@ def initialized_bijection(original, candidate, work, mapping, *, cells, clock, r
     """
     work.mkdir(parents=True, exist_ok=True)
     models = []
-    # Extract bit-level enables before merging equivalent replicated state.
-    # The checked base/step relation still covers every retained output bit.
     for name, path, top, library in [('left', original, 'original', cells), ('right', candidate, 'recovered', None)]:
-        script = (f'read_verilog -sv {json.dumps(str(Path(library).resolve()))}\n' if library else '')
-        script += (f'read_verilog -sv {json.dumps(str(Path(path).resolve()))}\nhierarchy -check -top {top}\n'
-                   'proc\nflatten\nmemory_map\nopt -nosdff -nodffe\ndffunmap\ntechmap\nopt_dff\nopt_merge\ndffunmap\nopt_clean\n'
-                   f'delete t:$scopeinfo\ncheck -assert -nolatches\nwrite_json {name}.json\n')
-        (work / (name + '.ys')).write_text(script)
-        run = execute([str(EDA/'yosys'), '-Q', '-T', '-s', name + '.ys'], work, remaining())
-        write_log(work / (name + '.log'), run.stdout)
-        if run.returncode:
+        try:
+            module, states = step_model(path, work, name, top=top, cells=library, remaining=remaining)
+        except ValueError:
             return {'status': 'unknown', 'reason': 'step normalization failed'}
-        module = json.loads((work/(name+'.json')).read_text())['modules'][top]
         if any(b in ('x', 'z') for p in module['ports'].values() for b in p['bits']):
             return {'status': 'unknown', 'reason': 'undefined primary port requires the general checker'}
-        state_types = {'$_DFF_P_', '$_DFF_PN0_', '$_DFF_PN1_', '$_DFF_PP0_', '$_DFF_PP1_'}
-        allowed = state_types | {'$_NOT_', '$_AND_', '$_OR_', '$_XOR_', '$_XNOR_', '$_MUX_'}
-        if any(c['type'] not in allowed for c in module['cells'].values()):
+        if any(c['type'] not in STEP_CELLS for c in module['cells'].values()):
             return {'status': 'unknown', 'reason': 'step graph contains unsupported logic'}
-        states = [c for c in module['cells'].values() if c['type'] in state_types]
         if not states or any(c['connections']['C'] != module['ports'][clock]['bits'] for c in states):
             return {'status': 'unknown', 'reason': 'state clocks do not match the public rising-edge clock'}
         initial = {}
@@ -1294,7 +1306,7 @@ def initialized_bijection(original, candidate, work, mapping, *, cells, clock, r
                             vector[i] = choices[undefined_offset]
                             undefined_offset += 1
         next_bits = {c['connections']['Q'][0]: c['connections']['D'][0] for c in states}
-        module['cells'] = {k:c for k,c in module['cells'].items() if c['type'] not in state_types}
+        module['cells'] = {k:c for k,c in module['cells'].items() if c["type"] not in STEP_STATES}
         constants = ({**{left_bits[i]:b for i,b in enumerate(right_bits) if not isinstance(b,int)}, **left_aliases}
                      if name=='left' else {**candidate_constants, **candidate_aliases})
         for c in module['cells'].values():

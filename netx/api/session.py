@@ -13,6 +13,9 @@ enumeration, refinement loops all belong to the caller (the agent).
 from __future__ import annotations
 
 import hashlib
+import json
+import re
+from pathlib import Path
 import random
 import time
 
@@ -36,36 +39,65 @@ class OpError(ValueError):
     """Raised for caller mistakes (unknown PO, bad expression, ...)."""
 
 
+def _some(names, limit=12) -> str:
+    """A short listing; step views have thousands of state words."""
+    names = sorted(names)
+    head = ", ".join(names[:limit])
+    return f"[{head}{', ...' if len(names) > limit else ''}] ({len(names)} total)"
+
+
 class Session:
     def __init__(self, path: str, seed: int = 0):
         from ..flow.runner import load_netlist
         self.path = path
-        self.nl = load_netlist(path)
         self.seed = seed
         self.rng = random.Random(seed)
+        self.states: list[dict] = []
+        self.contract: dict = {}
+        cells = Path(path).with_name("cells.v")
+        if path.endswith(".v") and cells.is_file():
+            # A cell-library netlist (the recovery input): its arbitrary-state
+            # step view, with state bits as inputs and `<q>.next` outputs.
+            from ..circuit.stepview import load_step_view, read_contract
+            self.contract = read_contract(Path(path))
+            base, self.states = load_step_view(Path(path), cells, self.contract)
+        else:
+            base = load_netlist(path)
+        self.base = base
+        self.words: dict[str, Word] = {}      # defined words over base nets
+        self.focus_spec: dict = {}
+        self.legal = {c["port"]: c["values"] for c in self.contract.get("input_constraints") or []}
+        self.stats = {"abc_cec": 0, "sim_batches": 0, "fit_calls": 0,
+                      "rewrites": 0}
+        self.t0 = time.time()
+        self._view(base)
+
+    def _view(self, nl) -> None:
+        """Make `nl` the netlist every op works on; facts are per view."""
+        self.nl = nl
         self.widths = {w.name: w.width for w in self.nl.in_words}
-        self.bank: list[dict[str, int]] = [
-            {nm: self.rng.getrandbits(w) for nm, w in self.widths.items()}
-            for _ in range(BANK0)]
+        self.bank: list[dict[str, int]] = [self._draw(self.rng) for _ in range(BANK0)]
         # po name -> {"expr": Expr, "signed": [in words], "signed_out": bool,
         #             "status": "verified"|"presumed"}
         self.solved: dict[str, dict] = {}
         self.polys: dict[tuple[str, int], object] = {}
-        self.stats = {"abc_cec": 0, "sim_batches": 0, "fit_calls": 0,
-                      "rewrites": 0}
-        self.t0 = time.time()
+
+    def _draw(self, rng, small_bits: int | None = None) -> dict[str, int]:
+        """One random input assignment; constrained ports draw legal values."""
+        return {nm: rng.choice(self.legal[nm]) if nm in self.legal
+                else rng.getrandbits(min(w, small_bits) if small_bits else w)
+                for nm, w in self.widths.items()}
 
     # ------------------------------------------------------------------ util
     def _po(self, name: str) -> Word:
         for w in self.nl.out_words:
             if w.name == name:
                 return w
-        raise OpError(f"unknown PO {name!r}; POs: "
-                      f"{[w.name for w in self.nl.out_words]}")
+        raise OpError(f"unknown PO {name!r}; POs: {_some(w.name for w in self.nl.out_words)}")
 
     def _parse(self, s: str) -> Expr:
         try:
-            return parse_expr(s)
+            return parse_expr(s, self.widths | {w.name: w.width for w in self.nl.out_words})
         except ValueError as e:
             raise OpError(f"bad expression {s!r}: {e}") from e
 
@@ -73,9 +105,9 @@ class Session:
         known = set(self.widths) | set(self.solved)
         bad = variables(e) - known
         if bad:
-            raise OpError(f"unknown variables {sorted(bad)}; usable: input "
-                          f"words {sorted(self.widths)} and committed POs "
-                          f"{sorted(self.solved)}")
+            raise OpError(f"unknown variables {_some(bad)}; usable: input "
+                          f"words {_some(self.widths)} and committed POs "
+                          f"{_some(self.solved)}")
         if po in variables(e):
             raise OpError(f"expression for {po} may not reference itself")
 
@@ -111,8 +143,7 @@ class Session:
         for b in base[:n]:
             envs.append(dict(b, **fixed))
         while len(envs) < n:
-            e = {nm: rng.getrandbits(min(w, small_bits) if small_bits else w)
-                 for nm, w in self.widths.items()}
+            e = self._draw(rng, small_bits)
             e.update(fixed)
             envs.append(e)
         return envs
@@ -153,7 +184,19 @@ class Session:
 
     # ------------------------------------------------------------- inspect
     def overview(self) -> dict:
-        """Netlist summary: input/output words, cone sizes, solve status."""
+        """Netlist summary: input/output words, cone sizes, solve status.
+
+        Large views (step views list every state bit as a word) report counts
+        and the port words only; use `state`, `define`, `cone` and `focus`.
+        """
+        if len(self.nl.out_words) > 64:
+            states = {t["q"] for t in self.states}
+            ports = [w for w in self.nl.in_words + self.nl.out_words if w.name.removesuffix(".next") not in states]
+            return {"case": self.nl.name, "path": self.path, "gates": len(self.nl.gates),
+                    "in_words": len(self.nl.in_words), "out_words": len(self.nl.out_words),
+                    "state_bits": len(self.states), "defined_words": sorted(self.words),
+                    "focus": self.focus_spec or None,
+                    "ports": [{"name": w.name, "width": w.width, "input": w.is_input} for w in ports]}
         outs = []
         for w in self.nl.out_words:
             nets, gates = self.nl.fanin_cone(w.bits)
@@ -165,7 +208,158 @@ class Session:
                 "gates": len(self.nl.gates),
                 "in_words": [{"name": w.name, "width": w.width}
                              for w in self.nl.in_words],
-                "out_words": outs}
+                "out_words": outs, "state_bits": len(self.states),
+                "defined_words": sorted(self.words), "focus": self.focus_spec or None}
+
+    # ------------------------------------------------------ sequential views
+    def _net(self, name: str) -> int:
+        """A base net by name: a wire, `port[i]`, a state bit or `<q>.next`."""
+        ids = getattr(self, "_net_ids", None)
+        if ids is None:
+            ids = {n: i for i, n in self.base.net_names.items()}
+            for w in self.base.in_words + self.base.out_words:
+                for i, b in enumerate(w.bits):
+                    ids.setdefault(w.name if w.width == 1 else f"{w.name}[{i}]", b)
+            self._net_ids = ids
+        if name not in ids:
+            raise OpError(f"unknown net {name!r}")
+        return ids[name]
+
+    def _word(self, name: str) -> Word:
+        if name in self.words:
+            return self.words[name]
+        for w in self.base.in_words + self.base.out_words:
+            if w.name == name:
+                return w
+        raise OpError(f"unknown word {name!r}; define it first or use a port, state bit or `<q>.next`")
+
+    def state(self, offset: int = 0, limit: int = 50) -> dict:
+        """State bits in checker order (the index of named_state_map.json)."""
+        return {"total": len(self.states), "states": self.states[offset:offset + limit]}
+
+    def define(self, name: str, bits: list[str]) -> dict:
+        """Name an ordered word (LSB first) over any nets of the base view.
+
+        Bits are wire names, `port[i]`, state bits (their Q net) or `<q>.next`.
+        A defined word can be a cut or a target of `focus`.
+        """
+        if not re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]*", name) or name in self.base.net_names.values():
+            raise OpError("word names must be identifiers that do not shadow a net")
+        nets = [self._net(b) for b in bits]
+        if not nets or len(set(nets)) != len(nets):
+            raise OpError("a word needs distinct bits")
+        self.words[name] = Word(name, nets, True)
+        return {"word": name, "width": len(nets)}
+
+    def cone(self, word: str, depth: int = 4, max_terms: int = 400) -> dict:
+        """Bit expressions of a word's fanin, stopping at inputs, defined
+        words and `depth` two-input gates (inverters are free); deeper
+        logic shows as the net name it drives."""
+        target = self._word(word)
+        driver = self.base.driver_map()
+        labels = {}
+        for w in list(self.words.values()) + self.base.in_words:
+            for i, b in enumerate(w.bits):
+                labels.setdefault(b, w.name if w.width == 1 else f"{w.name}[{i}]")
+        names = self.base.net_names
+        budget = [max_terms]
+
+        def show(net: int, d: int) -> str:
+            if net == self.base.const0:
+                return "0"
+            if net == self.base.const1:
+                return "1"
+            if net in labels and d < depth:
+                return labels[net]
+            g = driver.get(net)
+            if g is None or d == 0 or budget[0] <= 0:
+                return labels.get(net) or names.get(net, f"#{net}")
+            budget[0] -= 1
+            args = [show(i, d if g.kind in ("not", "buf") else d - 1) for i in g.ins]
+            op = {"and": " & ", "or": " | ", "xor": " ^ "}.get(g.kind)
+            if g.kind == "not":
+                return f"~{args[0]}"
+            if g.kind == "buf":
+                return args[0]
+            if op:
+                return "(" + op.join(args) + ")"
+            inner = {"nand": " & ", "nor": " | ", "xnor": " ^ "}[g.kind]
+            return "~(" + inner.join(args) + ")"
+
+        bits = []
+        for i, b in enumerate(target.bits):
+            bits.append({"bit": i, "expr": show(b, depth)})
+            if budget[0] <= 0:
+                break
+        own = {b for b in target.bits if labels.get(b, "").split("[")[0] == word}
+        support = sorted({labels[b] for b in self.base.fanin_cone(target.bits, set(labels) - own)[0]
+                          if b in labels and b not in own})
+        return {"word": word, "width": target.width, "bits": bits, "complete": len(bits) == target.width,
+                "support": support[:200], "support_total": len(support)}
+
+    def focus(self, targets: list[str] | None = None, cuts: list[str] | None = None) -> dict:
+        """Work on the cone of `targets` with `cuts` as free inputs.
+
+        Every op then runs on this view. A check here holds for all values of
+        the cut words, a sound over-approximation of the reachable ones; a
+        counterexample may therefore be unreachable in the full design.
+        Without targets the base view returns. Commits belong to one view.
+        """
+        if not targets:
+            self.focus_spec = {}
+            self._view(self.base)
+            return {"focus": None, "gates": len(self.nl.gates)}
+        try:
+            view = self.base.cut([self._word(t) for t in targets], [self._word(c) for c in cuts or []],
+                                 name=self.base.name)
+        except ValueError as exc:
+            raise OpError(str(exc)) from exc
+        self.focus_spec = {"targets": list(targets), "cuts": list(cuts or [])}
+        self._view(view)
+        return {"focus": self.focus_spec, "gates": len(view.gates),
+                "inputs": [{"name": w.name, "width": w.width} for w in view.in_words][:100],
+                "inputs_total": len(view.in_words)}
+
+    def state_map(self, assign: dict, path: str | None = None) -> dict:
+        """named_state_map.json for the checker from state bits or defined
+        words to candidate register names (`reg` or `reg[i]`, LSB first for
+        words). Every state bit must be assigned; writes `path` if given."""
+        index = {t["q"]: t["index"] for t in self.states}
+        names = {self._net(n): n for n in index}
+        mapping = {}
+        for key, target in assign.items():
+            if key in index:
+                mapping[str(index[key])] = target
+                continue
+            word = self._word(key)
+            for i, b in enumerate(word.bits):
+                if b not in names:
+                    raise OpError(f"{key}[{i}] is not a state bit")
+                mapping[str(index[names[b]])] = f"{target}[{i}]"
+        missing = len(self.states) - len(mapping)
+        if missing:
+            raise OpError(f"{missing} of {len(self.states)} state bits are unassigned")
+        if path:
+            Path(path).write_text(json.dumps(mapping, indent=1))
+        return {"assigned": len(mapping), "path": path}
+
+    def check_candidate(self, candidate: str = "candidate.sv", timeout: float = 60,
+                        state_map: str | None = None) -> dict:
+        """The same reset-based screen as /runtime/check.py against this
+        netlist, without submitting. Unknown or timeout is not a proof."""
+        from ..verify.sequential import screen_rtl
+        if not 0 < timeout <= 300:
+            raise OpError("timeout must be in (0, 300]")
+        cells = Path(self.path).with_name("cells.v")
+        result = screen_rtl(Path(self.path), Path(candidate), contract=self.contract, timeout=timeout,
+                            original_top="original", cells=cells if cells.is_file() else None,
+                            named_state_map=json.loads(Path(state_map).read_text()) if state_map else None,
+                            original_cache=Path("/tmp/netx-check-cache"), bijection_seconds=timeout / 2)
+        last = (result.get("attempts") or [{}])[-1]
+        return {k: result.get(k) for k in ("status", "reason", "seconds", "timed_out", "scope")} | {
+            "bmc_steps": last.get("bmc", {}).get("steps_checked"),
+            "falsification": {k: {f: v.get(f) for f in ("status", "cycles_checked", "steps_checked", "cycle", "port")}
+                              for k, v in (last.get("falsification") or {}).items()}}
 
     # ------------------------------------------------------------ simulate
     def simulate(self, po: str, n: int = 8, fixed: dict | None = None,
@@ -501,7 +695,7 @@ class Session:
         self.stats["abc_cec"] += 1
         res = check_expr(self.nl, w, self._pi_expr(e),
                          signed_inputs=signed_v, rng=self.rng,
-                         abc_timeout=float(abc_timeout))
+                         abc_timeout=float(abc_timeout), legal=self.legal)
         if res.status in ("equiv", "presumed"):
             verdicts = getattr(self, "_verdicts", None)
             if verdicts is None:
@@ -511,6 +705,8 @@ class Session:
         out = {"po": po, "status": res.status, "cost": cost(e)}
         if res.cex is not None:
             out["cex"] = res.cex
+            if self.focus_spec.get("cuts"):
+                out["may_be_unreachable"] = True
             self.bank.append(res.cex)
             for _ in range(4):          # jittered neighbors of the cex
                 p = dict(res.cex)

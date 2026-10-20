@@ -12,6 +12,8 @@ Unary minus on a constant is free (folded into the constant).
 from __future__ import annotations
 
 from dataclasses import dataclass
+import hashlib
+import re
 
 
 class Expr:
@@ -114,6 +116,47 @@ class Mod2k(Expr):
     signed: bool = False
 
 
+@dataclass(frozen=True)
+class BitAnd(Expr):
+    a: Expr
+    b: Expr
+
+
+@dataclass(frozen=True)
+class BitOr(Expr):
+    a: Expr
+    b: Expr
+
+
+@dataclass(frozen=True)
+class BitXor(Expr):
+    a: Expr
+    b: Expr
+
+
+@dataclass(frozen=True)
+class BitNot(Expr):
+    """~a over unbounded two's complement (-a - 1); truncation commutes with it."""
+    a: Expr
+
+
+@dataclass(frozen=True)
+class Slice(Expr):
+    """Bits hi..lo of the exact value of `a` (Verilog a[hi:lo])."""
+    a: Expr
+    hi: int
+    lo: int
+
+
+@dataclass(frozen=True)
+class Concat(Expr):
+    """{p0, p1, ...}: each part truncated to its explicit width, p0 most significant."""
+    parts: tuple  # ((Expr, width), ...)
+
+
+BITWISE = (BitAnd, BitOr, BitXor, BitNot, Slice, Concat)
+
+
 def evaluate(e: Expr, env: dict[str, int]) -> int:
     if isinstance(e, Var):
         return env[e.name]
@@ -147,7 +190,31 @@ def evaluate(e: Expr, env: dict[str, int]) -> int:
         if e.signed and e.k > 0 and v >> (e.k - 1):
             v -= 1 << e.k
         return v
+    if isinstance(e, BitAnd):
+        return evaluate(e.a, env) & evaluate(e.b, env)
+    if isinstance(e, BitOr):
+        return evaluate(e.a, env) | evaluate(e.b, env)
+    if isinstance(e, BitXor):
+        return evaluate(e.a, env) ^ evaluate(e.b, env)
+    if isinstance(e, BitNot):
+        return ~evaluate(e.a, env)
+    if isinstance(e, Slice):
+        return (evaluate(e.a, env) >> e.lo) & ((1 << (e.hi - e.lo + 1)) - 1)
+    if isinstance(e, Concat):
+        v = 0
+        for part, width in e.parts:
+            v = (v << width) | (evaluate(part, env) & ((1 << width) - 1))
+        return v
     raise TypeError(e)
+
+
+def width(e: Expr) -> int | None:
+    """Self-determined width when the node fixes one (slice, concat), else None."""
+    if isinstance(e, Slice):
+        return e.hi - e.lo + 1
+    if isinstance(e, Concat):
+        return sum(w for _p, w in e.parts)
+    return None
 
 
 def cost(e: Expr) -> int:
@@ -170,6 +237,12 @@ def cost(e: Expr) -> int:
         return 1 + cost(e.c) + cost(e.t) + cost(e.f)
     if isinstance(e, Mod2k):
         return cost(e.a)          # narrow intermediate wire: free
+    if isinstance(e, (BitAnd, BitOr, BitXor)):
+        return 1 + cost(e.a) + cost(e.b)
+    if isinstance(e, (BitNot, Slice)):
+        return 1 + cost(e.a)
+    if isinstance(e, Concat):
+        return sum(cost(p) for p, _w in e.parts)   # wiring, not an operator
     raise TypeError(e)
 
 
@@ -179,11 +252,15 @@ def variables(e: Expr) -> set[str]:
     if isinstance(e, Const):
         return set()
     out: set[str] = set()
-    for f in e.__dataclass_fields__:
-        v = getattr(e, f)
-        if isinstance(v, Expr):
-            out |= variables(v)
+    for child in children(e):
+        out |= variables(child)
     return out
+
+
+def children(e: Expr) -> list[Expr]:
+    if isinstance(e, Concat):
+        return [p for p, _w in e.parts]
+    return [getattr(e, f) for f in e.__dataclass_fields__ if isinstance(getattr(e, f), Expr)]
 
 
 def _fmt(e: Expr) -> str:
@@ -217,11 +294,44 @@ def _fmt(e: Expr) -> str:
         if e.signed:
             return f"smod2k({_fmt(e.a)}, {e.k})"
         return f"({_fmt(e.a)} %% 2^{e.k})"
+    if isinstance(e, BitAnd):
+        return f"({_fmt(e.a)} & {_fmt(e.b)})"
+    if isinstance(e, BitOr):
+        return f"({_fmt(e.a)} | {_fmt(e.b)})"
+    if isinstance(e, BitXor):
+        return f"({_fmt(e.a)} ^ {_fmt(e.b)})"
+    if isinstance(e, BitNot):
+        return f"(~{_fmt(e.a)})"
+    if isinstance(e, Slice):
+        inner = _fmt(e.a)
+        inner = inner if isinstance(e.a, Var) or inner[:1] in "({" else f"({inner})"
+        return f"{inner}[{e.hi}:{e.lo}]" if e.hi != e.lo else f"{inner}[{e.hi}]"
+    if isinstance(e, Concat):
+        # Parts print with their widths so the text parses back on its own.
+        def part(p, w):
+            if width(p) == w:
+                return _fmt(p)
+            if isinstance(p, Const) and p.val >= 0:
+                return f"{w}'d{p.val}"
+            return f"({_fmt(p)})[{w - 1}:0]"
+        return "{" + ", ".join(part(p, w) for p, w in e.parts) + "}"
     raise TypeError(e)
 
 
 def to_string(e: Expr) -> str:
     return _fmt(e)
+
+
+def verilog_name(name: str) -> str:
+    """A legal identifier for a word name, stable and unique per name.
+
+    Simple names are kept; others (state words such as `n12.next`) get a
+    hashed prefix, which internal `netx_` wires never use.
+    """
+    if re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]*", name) and not name.startswith("netx_"):
+        return name
+    digest = hashlib.sha1(name.encode()).hexdigest()[:8]
+    return f"netx_w{digest}_" + re.sub(r"\W", "_", name)
 
 
 def expr_to_verilog(module: str, in_words, out_exprs: dict[str, tuple[Expr, int, bool]],
@@ -241,46 +351,72 @@ def expr_to_verilog(module: str, in_words, out_exprs: dict[str, tuple[Expr, int,
             return True
         if isinstance(e, Mod2k) and e.signed:
             return False              # signed truncation breaks mod-equiv
-        if isinstance(e, (Add, Sub, Mul, Neg, Shl, Mod2k)):
-            return all(_pure_mod(getattr(e, f)) for f in e.__dataclass_fields__
-                       if isinstance(getattr(e, f), Expr))
+        if isinstance(e, (Add, Sub, Mul, Neg, Shl, Mod2k, BitAnd, BitOr, BitXor, BitNot)):
+            # Bitwise operators commute with truncation like ring operators do.
+            return all(_pure_mod(c) for c in children(e))
         if isinstance(e, Pow):
             return _pure_mod(e.a)
         return False
 
     def _max_modk(e: Expr) -> int:
-        k = e.k if isinstance(e, Mod2k) else 0
-        for f in getattr(e, "__dataclass_fields__", ()):
-            v = getattr(e, f)
-            if isinstance(v, Expr):
-                k = max(k, _max_modk(v))
+        k = e.k if isinstance(e, Mod2k) else (e.hi + 1 if isinstance(e, Slice) else width(e) or 0)
+        for v in children(e):
+            k = max(k, _max_modk(v))
         return k
 
     max_w = max(w for _e, w, _s in out_exprs.values())
+    words_w = max(max_w, max((w.width for w in in_words), default=1),
+                  max(_max_modk(e) for e, _w, _s in out_exprs.values()))
     if all(_pure_mod(e) for e, _w, _s in out_exprs.values()):
-        W = max(max_w, max((w.width for w in in_words), default=1),
-                max(_max_modk(e) for e, _w, _s in out_exprs.values())) + 1
+        W = words_w + 1
     else:
-        W = 128
+        # Exact values of comparisons, slices and >> need room for products of
+        # the widest words; a fixed 128 truncated wider inputs.
+        W = max(128, 2 * words_w + 2)
     signed_inputs = signed_inputs or set()
     lines = [f"module {module}("]
-    ports = [w.name for w in in_words] + list(out_exprs)
+    ports = [verilog_name(w.name) for w in in_words] + [verilog_name(n) for n in out_exprs]
     lines.append("  " + ", ".join(ports) + ");")
     for w in in_words:
         rng = f"[{w.width - 1}:0] " if w.width > 1 else ""
-        lines.append(f"  input {rng}{w.name};")
+        v = verilog_name(w.name)
+        lines.append(f"  input {rng}{v};")
         if w.name in signed_inputs:
-            lines.append(f"  wire signed [{W-1}:0] {w.name}$x = $signed({w.name});")
+            lines.append(f"  wire signed [{W-1}:0] {v}$x = $signed({v});")
         else:
-            lines.append(f"  wire signed [{W-1}:0] {w.name}$x = "
-                         f"{{{{{W - w.width}{{1'b0}}}}, {w.name}}};")
-    for name, (_e, width, _signed) in out_exprs.items():
-        rng = f"[{width - 1}:0] " if width > 1 else ""
-        lines.append(f"  output {rng}{name};")
+            lines.append(f"  wire signed [{W-1}:0] {v}$x = "
+                         f"{{{{{W - w.width}{{1'b0}}}}, {v}}};")
+    for name, (_e, out_width, _signed) in out_exprs.items():
+        rng = f"[{out_width - 1}:0] " if out_width > 1 else ""
+        lines.append(f"  output {rng}{verilog_name(name)};")
+
+    aux: list[str] = []
+    temporaries = [0]
+
+    def wire(text: str) -> str:
+        name = f"netx_t{temporaries[0]}"
+        temporaries[0] += 1
+        aux.append(f"  wire signed [{W-1}:0] {name} = {text};")
+        return name
 
     def fmt(e: Expr) -> str:
         if isinstance(e, Var):
-            return f"{e.name}$x"
+            return f"{verilog_name(e.name)}$x"
+        if isinstance(e, BitAnd):
+            return f"({fmt(e.a)} & {fmt(e.b)})"
+        if isinstance(e, BitOr):
+            return f"({fmt(e.a)} | {fmt(e.b)})"
+        if isinstance(e, BitXor):
+            return f"({fmt(e.a)} ^ {fmt(e.b)})"
+        if isinstance(e, BitNot):
+            return f"(~{fmt(e.a)})"
+        if isinstance(e, Slice):
+            bits = e.hi - e.lo + 1
+            return f"$signed({{{{{W - bits}{{1'b0}}}}, {wire(fmt(e.a))}[{e.hi}:{e.lo}]}})"
+        if isinstance(e, Concat):
+            total = sum(w for _p, w in e.parts)
+            parts = ", ".join(f"{wire(fmt(p))}[{w - 1}:0]" for p, w in e.parts)
+            return f"$signed({{{{{W - total}{{1'b0}}}}, {parts}}})"
         if isinstance(e, Const):
             return f"-{W}'sd{-e.val}" if e.val < 0 else f"{W}'sd{e.val}"
         if isinstance(e, Add):
@@ -319,8 +455,12 @@ def expr_to_verilog(module: str, in_words, out_exprs: dict[str, tuple[Expr, int,
             return low
         raise TypeError(e)
 
-    for name, (e, width, _s) in out_exprs.items():
-        lines.append(f"  wire signed [{W-1}:0] {name}$full = {fmt(e)};")
-        lines.append(f"  assign {name} = {name}$full[{width - 1}:0];")
+    for name, (e, out_width, _s) in out_exprs.items():
+        text = fmt(e)
+        lines += aux
+        aux.clear()
+        v = verilog_name(name)
+        lines.append(f"  wire signed [{W-1}:0] {v}$full = {text};")
+        lines.append(f"  assign {v} = {v}$full[{out_width - 1}:0];")
     lines.append("endmodule")
     return "\n".join(lines)

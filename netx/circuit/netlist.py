@@ -115,9 +115,12 @@ class Netlist:
                     order.append(driver[net])
         return order
 
-    def fanin_cone(self, roots: list[int]) -> tuple[set[int], list[Gate]]:
-        """Nets and gates in the transitive fanin of `roots` (gates topo-ordered)."""
-        driver = self.driver_map()
+    def fanin_cone(self, roots: list[int], stop: set[int] | frozenset = frozenset()) -> tuple[set[int], list[Gate]]:
+        """Nets and gates in the transitive fanin of `roots` (gates topo-ordered).
+
+        Nets in `stop` are leaves: their drivers are not entered.
+        """
+        driver = {n: g for n, g in self.driver_map().items() if n not in stop} if stop else self.driver_map()
         seen: set[int] = set()
         order: list[Gate] = []
         state: dict[int, int] = {}
@@ -141,6 +144,26 @@ class Netlist:
                     state[net] = 2
                     order.append(driver[net])
         return seen, order
+
+    def cut(self, targets: list[Word], cuts: list[Word], name: str | None = None) -> "Netlist":
+        """The cone of `targets` with every `cuts` bit as a free input.
+
+        Checks on the result hold for all values of the cut words, a sound
+        over-approximation of the reachable ones. Primary inputs the cone still
+        reaches stay inputs (whole words); targets become the outputs.
+        """
+        stop = {b for w in cuts for b in w.bits}
+        nets, gates = self.fanin_cone([b for w in targets for b in w.bits], stop)
+        reached = [w for w in self.in_words if set(w.bits) & nets and not set(w.bits) <= stop]
+        view = Netlist(name=name or self.name, n_nets=self.n_nets, net_names=dict(self.net_names),
+                       gates=list(gates), const0=self.const0, const1=self.const1)
+        view.in_words = [Word(w.name, list(w.bits), True) for w in cuts] + reached
+        view.out_words = [Word(w.name, list(w.bits), False) for w in targets]
+        view.pis = [b for w in view.in_words for b in w.bits]
+        view.pos = [b for w in view.out_words for b in w.bits]
+        if len(set(view.pis)) != len(view.pis):
+            raise ValueError("cut words overlap each other or a primary input word")
+        return view
 
     def support_pis(self, roots: list[int]) -> set[int]:
         nets, _ = self.fanin_cone(roots)

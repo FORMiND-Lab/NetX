@@ -6,7 +6,7 @@ fixed point (constant folding, negation folding into Sub, identity removal).
 
 from __future__ import annotations
 
-from .ast import (Add, Cmp, Const, Eq, Expr, Ite, Mod2k, Mul, Ne, Neg, Pow,
+from .ast import (BITWISE, Add, Cmp, Concat, Const, Eq, Expr, Ite, Mod2k, Mul, Ne, Neg, Pow, evaluate, variables,
                   Shl, Shr, Sub, Var, cost)
 
 
@@ -170,6 +170,14 @@ def _once(e: Expr) -> Expr:
                 v -= 1 << e.k
             return Const(v)
         return Mod2k(a, e.k, e.signed)
+    if isinstance(e, BITWISE):
+        # Children only; constants fold exactly through evaluate().
+        if isinstance(e, Concat):
+            rebuilt = Concat(tuple((_once(c), w) for c, w in e.parts))
+        else:
+            rebuilt = type(e)(*[_once(v) if isinstance(v, Expr) else v
+                                for v in (getattr(e, f) for f in e.__dataclass_fields__)])
+        return Const(evaluate(rebuilt, {})) if not variables(rebuilt) else rebuilt
     raise TypeError(e)
 
 

@@ -19,7 +19,7 @@ from dataclasses import dataclass, field
 
 from ..circuit.netlist import Netlist, Word
 from ..circuit.sim import sim_words
-from ..expr.ast import Expr, evaluate, expr_to_verilog, variables
+from ..expr.ast import Expr, evaluate, expr_to_verilog, variables, verilog_name
 
 YOSYS = os.environ.get("NETX_YOSYS", "yosys")
 ABC = os.environ.get("NETX_ABC", "yosys-abc")
@@ -57,10 +57,12 @@ def signed_env(p: dict[str, int], widths: dict[str, int],
 def sim_refute(nl: Netlist, po: Word, expr: Expr, signed_out: bool,
                rng: random.Random, n_random: int = 2048,
                signed_inputs: set[str] | None = None,
-               extra: list[dict[str, int]] | None = None) -> dict[str, int] | None:
+               extra: list[dict[str, int]] | None = None,
+               legal: dict[str, list[int]] | None = None) -> dict[str, int] | None:
     """Random+corner word-level simulation; returns a cex input dict (raw
-    unsigned values) or None."""
+    unsigned values) or None. Patterns outside `legal` values are skipped."""
     signed_inputs = signed_inputs or set()
+    legal = legal or {}
     names = [w.name for w in nl.in_words]
     widths = {w.name: w.width for w in nl.in_words}
     pats: list[dict[str, int]] = list(extra or [])
@@ -81,13 +83,15 @@ def sim_refute(nl: Netlist, po: Word, expr: Expr, signed_out: bool,
             pats.append({nm: rng.choice(corner_pool[nm]) for nm in names})
     # random + small-magnitude random
     for _ in range(n_random):
-        pats.append({nm: rng.getrandbits(widths[nm]) for nm in names})
+        pats.append({nm: rng.choice(legal[nm]) if nm in legal else rng.getrandbits(widths[nm]) for nm in names})
     for _ in range(n_random // 4):
         pats.append({nm: rng.getrandbits(min(6, widths[nm])) for nm in names})
     in_vals = {nm: [p[nm] for p in pats] for nm in names}
     out = sim_words(nl, in_vals)[po.name]
     mask = (1 << po.width) - 1
     for i, p in enumerate(pats):
+        if any(p[nm] not in values for nm, values in legal.items() if nm in p):
+            continue
         want = out[i]
         got = evaluate(expr, signed_env(p, widths, signed_inputs)) & mask
         if got != want:
@@ -101,17 +105,17 @@ def netlist_to_verilog(nl: Netlist, po_words: list[Word], module: str = "orig") 
     nets, cone = nl.fanin_cone(roots)
 
     def ref(net: int) -> str:
-        return f"n{net}"
+        return f"netx_n{net}"
 
     lines = [f"module {module}("]
-    ports = [w.name for w in nl.in_words] + [w.name for w in po_words]
+    ports = [verilog_name(w.name) for w in nl.in_words] + [verilog_name(w.name) for w in po_words]
     lines.append("  " + ", ".join(ports) + ");")
     for w in nl.in_words:
         rng_s = f"[{w.width - 1}:0] " if w.width > 1 else ""
-        lines.append(f"  input {rng_s}{w.name};")
+        lines.append(f"  input {rng_s}{verilog_name(w.name)};")
     for w in po_words:
         rng_s = f"[{w.width - 1}:0] " if w.width > 1 else ""
-        lines.append(f"  output {rng_s}{w.name};")
+        lines.append(f"  output {rng_s}{verilog_name(w.name)};")
     if nl.const0 in nets and nl.const0 is not None:
         lines.append(f"  wire {ref(nl.const0)} = 1'b0;")
     if nl.const1 in nets and nl.const1 is not None:
@@ -120,7 +124,7 @@ def netlist_to_verilog(nl: Netlist, po_words: list[Word], module: str = "orig") 
         for i, b in enumerate(w.bits):
             if b in nets:
                 sel = f"[{i}]" if w.width > 1 else ""
-                lines.append(f"  wire {ref(b)} = {w.name}{sel};")
+                lines.append(f"  wire {ref(b)} = {verilog_name(w.name)}{sel};")
     for g in cone:
         lines.append(f"  wire {ref(g.out)};")
     for g in cone:
@@ -131,7 +135,7 @@ def netlist_to_verilog(nl: Netlist, po_words: list[Word], module: str = "orig") 
         for i, b in enumerate(w.bits):
             sel = f"[{i}]" if w.width > 1 else ""
             src = ref(b) if (b in driven or b in nets) else "1'b0"
-            lines.append(f"  assign {w.name}{sel} = {src};")
+            lines.append(f"  assign {verilog_name(w.name)}{sel} = {src};")
     lines.append("endmodule")
     return "\n".join(lines)
 
@@ -167,15 +171,37 @@ def _parse_cex(text: str, in_words: list[Word]) -> dict[str, int] | None:
     if not m:
         return None
     vals: dict[str, dict[int, int]] = {w.name: {} for w in in_words}
+    original = {verilog_name(w.name): w.name for w in in_words}
     for name, bit in _CEX_BIT.findall(m.group(1)):
         m = re.match(r"^(.*)\[(\d+)\]$", name)
         base, idx = (m.group(1), int(m.group(2))) if m else (name, 0)
-        if base in vals:
-            vals[base][idx] = int(bit)
+        if original.get(base) in vals:
+            vals[original[base]][idx] = int(bit)
     if not any(vals.values()):
         return None
     return {w.name: sum(b << i for i, b in vals[w.name].items())
             for w in in_words}
+
+
+def _gated(text: str, in_words: list[Word], po: Word, legal: dict[str, list[int]]) -> str:
+    """Wrap a generated `top` so its output reads 0 outside the legal inputs.
+
+    Both sides get the same wrapper, so the miter only compares legal inputs.
+    """
+    if not legal:
+        return text
+    rng = lambda w: f"[{w.width - 1}:0] " if w.width > 1 else ""
+    names = [verilog_name(w.name) for w in in_words]
+    out = verilog_name(po.name)
+    lines = [text.replace("module top(", "module netx_inner(", 1), f"module top({', '.join(names + [out])});"]
+    lines += [f"  input {rng(w)}{n};" for w, n in zip(in_words, names)]
+    lines += [f"  output {rng(po)}{out};", f"  wire {rng(po)}netx_raw;",
+              "  netx_inner inner(" + ", ".join(f".{n}({n})" for n in names) + f", .{out}(netx_raw));"]
+    widths = {w.name: w.width for w in in_words}
+    cond = " && ".join("(" + " || ".join(f"{verilog_name(nm)} == {widths[nm]}'d{v}" for v in values) + ")"
+                       for nm, values in legal.items())
+    lines += [f"  assign {out} = ({cond}) ? netx_raw : {po.width}'d0;", "endmodule"]
+    return "\n".join(lines)
 
 
 def check_expr(nl: Netlist, po: Word, expr: Expr, signed_out: bool = False,
@@ -183,10 +209,13 @@ def check_expr(nl: Netlist, po: Word, expr: Expr, signed_out: bool = False,
                rng: random.Random | None = None,
                sim_patterns: int = 1 << 14,
                abc_timeout: float = 60.0,
-               workdir: str | None = None) -> CecResult:
+               workdir: str | None = None,
+               legal: dict[str, list[int]] | None = None) -> CecResult:
+    """Equivalence of one output word with `expr` for every legal input."""
     rng = rng or random.Random(12345)
+    legal = {nm: v for nm, v in (legal or {}).items() if nm in {w.name for w in nl.in_words}}
     cex = sim_refute(nl, po, expr, signed_out, rng, n_random=sim_patterns,
-                     signed_inputs=signed_inputs)
+                     signed_inputs=signed_inputs, legal=legal)
     if cex is not None:
         return CecResult("cex", cex, "simulation")
     tmp = workdir or tempfile.mkdtemp(prefix="netxcec_")
@@ -195,11 +224,11 @@ def check_expr(nl: Netlist, po: Word, expr: Expr, signed_out: bool = False,
     a1 = os.path.join(tmp, "orig.aig")
     a2 = os.path.join(tmp, "cand.aig")
     with open(v1, "w") as f:
-        f.write(netlist_to_verilog(nl, [po], "top"))
+        f.write(_gated(netlist_to_verilog(nl, [po], "top"), nl.in_words, po, legal))
     with open(v2, "w") as f:
-        f.write(expr_to_verilog("top", nl.in_words,
-                                {po.name: (expr, po.width, signed_out)},
-                                signed_inputs))
+        f.write(_gated(expr_to_verilog("top", nl.in_words,
+                                       {po.name: (expr, po.width, signed_out)},
+                                       signed_inputs), nl.in_words, po, legal))
     yosys_timeout = max(180.0, abc_timeout)
     try:
         _to_aig(v1, a1, "top", yosys_timeout)
@@ -212,6 +241,6 @@ def check_expr(nl: Netlist, po: Word, expr: Expr, signed_out: bool = False,
         if cex is None:
             # cex parse failed; hunt harder in simulation space
             cex = sim_refute(nl, po, expr, signed_out, rng, n_random=1 << 15,
-                             signed_inputs=signed_inputs)
+                             signed_inputs=signed_inputs, legal=legal)
         return CecResult("cex", cex, "abc")
     return CecResult(status, None, out[-200:] if status == "error" else "abc")

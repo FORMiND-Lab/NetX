@@ -1,29 +1,45 @@
 """Text syntax for word-level expressions (round-trips with ast.to_string).
 
-Grammar, loosest binding first:
-    ternary   := cmp '?' ternary ':' ternary
-    cmp       := shift (('<'|'<='|'>'|'>='|'=='|'!=') shift)?
+Grammar, loosest binding first (Verilog precedence for the bitwise levels):
+    ternary   := lor '?' ternary ':' ternary
+    lor, land := '||' and '&&' over 1-bit truth values (sugar for != 0)
+    bor, bxor, band := '|', '^', '&' bitwise
+    eq        := rel (('=='|'!=') rel)?
+    rel       := shift (('<'|'<='|'>'|'>=') shift)?
     shift     := add (('<<'|'>>') add)*        # >> needs a constant rhs
     add       := mul (('+'|'-') mul)*
-    mul       := unary (('*'|'%%') unary)*     # e %% 2^k == mod2k(e, k)
-    unary     := '-' unary | atom
-    atom      := INT | IDENT | '(' ternary ')' | 'mod2k' '(' ternary ',' INT ')'
+    mul       := power (('*'|'%%') power)*     # e %% 2^k == mod2k(e, k)
+    unary     := ('-'|'~'|'!') unary | postfix
+    postfix   := atom ('[' INT (':' INT)? ']')*
+    atom      := INT | SIZED | IDENT | '(' ternary ')' | 'mod2k' '(' ternary ',' INT ')'
+               | '{' part (',' part)* '}' | '{' INT '{' part (',' part)* '}' '}'
+Concatenation parts need a width: a slice, a sized literal (8'hff), another
+concatenation, or a word whose width the caller supplies.
 """
 
 from __future__ import annotations
 
 import re
 
-from ..expr.ast import (Add, Cmp, Const, Eq, Expr, Ite, Mod2k, Mul, Ne, Neg,
-                        Pow, Shl, Shr, Sub, Var)
+from ..expr.ast import (Add, BitAnd, BitNot, BitOr, BitXor, Cmp, Concat, Const, Eq, Expr, Ite, Mod2k, Mul,
+                        Ne, Neg, Pow, Shl, Shr, Slice, Sub, Var, width)
 
 _TOKEN = re.compile(
-    r"\s*(?:(?P<num>\d+)|(?P<id>[A-Za-z_$][\w$.]*)"
-    r"|(?P<op>\*\*|<<|>>|<=|>=|==|!=|%%|[-+*<>()?:,^]))")
+    r"\s*(?:(?P<sized>\d+'[bBhHdD][0-9a-fA-F_]+)|(?P<num>\d+)|(?P<id>[A-Za-z_$][\w$.]*)"
+    r"|(?P<op>\*\*|<<|>>|<=|>=|==|!=|&&|\|\||%%|[-+*<>()?:,^&|~!\[\]{}]))")
 
 
 class ParseError(ValueError):
     pass
+
+
+def _sized(token: str) -> tuple[int, int]:
+    size, rest = token.split("'")
+    base = {"b": 2, "h": 16, "d": 10}[rest[0].lower()]
+    value = int(rest[1:].replace("_", ""), base)
+    if value >> int(size):
+        raise ParseError(f"literal {token} does not fit its width")
+    return value, int(size)
 
 
 def _tokenize(s: str) -> list[str]:
@@ -34,15 +50,16 @@ def _tokenize(s: str) -> list[str]:
             if s[pos:].strip() == "":
                 break
             raise ParseError(f"bad token at: {s[pos:pos + 20]!r}")
-        toks.append(m.group("num") or m.group("id") or m.group("op"))
+        toks.append(m.group("sized") or m.group("num") or m.group("id") or m.group("op"))
         pos = m.end()
     return toks
 
 
 class _P:
-    def __init__(self, toks: list[str]):
+    def __init__(self, toks: list[str], widths: dict[str, int] | None = None):
         self.toks = toks
         self.i = 0
+        self.widths = widths or {}
 
     def peek(self) -> str | None:
         return self.toks[self.i] if self.i < len(self.toks) else None
@@ -55,7 +72,7 @@ class _P:
         return t
 
     def ternary(self) -> Expr:
-        c = self.cmp()
+        c = self.lor()
         if self.peek() == "?":
             self.take()
             t = self.ternary()
@@ -64,18 +81,45 @@ class _P:
             return Ite(c, t, f)
         return c
 
+    def _left(self, ops, sub, make) -> Expr:
+        a = sub()
+        while self.peek() in ops:
+            op = self.take()
+            a = make(op, a, sub())
+        return a
+
+    def lor(self) -> Expr:
+        return self._left(("||",), self.land, lambda _o, a, b: BitOr(Ne(a, Const(0)), Ne(b, Const(0))))
+
+    def land(self) -> Expr:
+        return self._left(("&&",), self.bor, lambda _o, a, b: BitAnd(Ne(a, Const(0)), Ne(b, Const(0))))
+
+    def bor(self) -> Expr:
+        return self._left(("|",), self.bxor, lambda _o, a, b: BitOr(a, b))
+
+    def bxor(self) -> Expr:
+        return self._left(("^",), self.band, lambda _o, a, b: BitXor(a, b))
+
+    def band(self) -> Expr:
+        return self._left(("&",), self.eq, lambda _o, a, b: BitAnd(a, b))
+
+    def eq(self) -> Expr:
+        a = self.cmp()
+        op = self.peek()
+        if op == "==":
+            self.take()
+            return Eq(a, self.cmp())
+        if op == "!=":
+            self.take()
+            return Ne(a, self.cmp())
+        return a
+
     def cmp(self) -> Expr:
         a = self.shift()
         op = self.peek()
         if op in ("<", "<=", ">", ">="):
             self.take()
             return Cmp(op, a, self.shift())
-        if op == "==":
-            self.take()
-            return Eq(a, self.shift())
-        if op == "!=":
-            self.take()
-            return Ne(a, self.shift())
         return a
 
     def shift(self) -> Expr:
@@ -128,7 +172,59 @@ class _P:
             self.take()
             e = self.unary()
             return Const(-e.val) if isinstance(e, Const) else Neg(e)
-        return self.atom()
+        if self.peek() == "~":
+            self.take()
+            return BitNot(self.unary())
+        if self.peek() == "!":
+            self.take()
+            return Eq(self.unary(), Const(0))
+        return self.postfix()
+
+    def postfix(self) -> Expr:
+        e = self.atom()
+        while self.peek() == "[":
+            self.take()
+            hi = int(self.take())
+            lo = hi
+            if self.peek() == ":":
+                self.take()
+                lo = int(self.take())
+            self.take("]")
+            if hi < lo:
+                raise ParseError("slices are [hi:lo] with hi >= lo")
+            e = Slice(e, hi, lo)
+        return e
+
+    def part(self) -> tuple[Expr, int]:
+        if self.peek() and "'" in self.peek():
+            value, size = _sized(self.take())
+            return Const(value), size
+        e = self.ternary()
+        if isinstance(e, Var) and e.name in self.widths:
+            # A whole word: store it as its full slice so the text round-trips.
+            return Slice(e, self.widths[e.name] - 1, 0), self.widths[e.name]
+        if width(e) is None:
+            raise ParseError("concatenation part needs a width: slice it, size the literal, or name a word")
+        return e, width(e)
+
+    def concat(self) -> Expr:
+        self.take("{")
+        if self.peek() and self.peek().isdigit() and self.toks[self.i + 1:self.i + 2] == ["{"]:
+            count = int(self.take())
+            self.take("{")
+            parts = [self.part()]
+            while self.peek() == ",":
+                self.take()
+                parts.append(self.part())
+            self.take("}")
+            self.take("}")
+            return Concat(tuple(parts) * count)
+        parts = [self.part()]
+        while self.peek() == ",":
+            self.take()
+            parts.append(self.part())
+        self.take("}")
+        return Concat(tuple(parts))
 
     def atom(self) -> Expr:
         t = self.peek()
@@ -147,6 +243,11 @@ class _P:
             k = int(self.take())
             self.take(")")
             return Mod2k(e, k, signed=(t == "smod2k"))
+        if t == "{":
+            return self.concat()
+        if "'" in t:
+            self.take()
+            return Const(_sized(t)[0])
         if t.isdigit():
             self.take()
             return Const(int(t))
@@ -156,8 +257,8 @@ class _P:
         raise ParseError(f"unexpected token {t!r}")
 
 
-def parse_expr(s: str) -> Expr:
-    p = _P(_tokenize(s))
+def parse_expr(s: str, widths: dict[str, int] | None = None) -> Expr:
+    p = _P(_tokenize(s), widths)
     e = p.ternary()
     if p.peek() is not None:
         raise ParseError(f"trailing tokens: {' '.join(p.toks[p.i:])}")

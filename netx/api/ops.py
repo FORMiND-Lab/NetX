@@ -60,6 +60,12 @@ _DEFS: dict[str, tuple[str, dict[str, str], list[str]]] = {
     "uncommit": ("uncommit", {"po": "str"}, ["po"]),
     "simplify_expr": ("simplify_expr", {"expr": "str"}, ["expr"]),
     "egraph": ("egraph", {"exprs": "dict"}, []),
+    "state": ("state", {"offset": "int", "limit": "int"}, []),
+    "define": ("define", {"name": "str", "bits": "strs"}, ["name", "bits"]),
+    "cone": ("cone", {"word": "str", "depth": "int", "max_terms": "int"}, ["word"]),
+    "focus": ("focus", {"targets": "strs", "cuts": "strs"}, []),
+    "state_map": ("state_map", {"assign": "dict", "path": "str"}, ["assign"]),
+    "check_candidate": ("check_candidate", {"candidate": "str", "timeout": "num", "state_map": "str"}, []),
 }
 
 # semantic role of each kernel op (for the paper's taxonomy)
@@ -72,6 +78,8 @@ _ROLE = {
     "try_expr": "verify", "check": "verify",
     "commit": "bind", "uncommit": "bind",
     "simplify_expr": "rewrite", "egraph": "rewrite",
+    "state": "inspect", "cone": "inspect", "define": "bind", "focus": "restrict",
+    "state_map": "bind", "check_candidate": "verify",
 }
 
 # derived ops: name -> (macro function, {arg: schema-key}, required args)

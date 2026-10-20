@@ -26,7 +26,7 @@ from .storage import STREAM_BYTES, clean_completed, experiment_root, prune_recov
 ROOT = Path(__file__).resolve().parents[1]
 MODEL = "gpt-6-astra"
 RUNTIME = {"bridge.py": ROOT / "exp/namespace_bridge.py", "check.py": ROOT / "exp/public_check.py",
-           "submit.py": ROOT / "exp/submit.py", "netx_view.py": ROOT / "exp/netx_view.py",
+           "submit.py": ROOT / "exp/submit.py",
            "formal.py": ROOT / "netx/verify/sequential.py", "storage.py": ROOT / "exp/storage.py"}
 PROMPT = """Recover a behaviorally abstract RTL implementation from the supplied anonymous
 gate-level circuit. Read contract.json. The only design input is
@@ -61,18 +61,27 @@ mapping as named_state_map.json so independent verification can replay it. The
 checker must prove this relation; supplying a mapping is not a proof by itself.
 """
 
-NETX_PROMPT = """
-NetX is available through `netx ops`, `netx -s SESSION load FILE`, and
-`netx -s SESSION OP 'JSON'`. Its editable source is /tools/netx. You may inspect
-and modify this local copy. Use /python-runtime/bin/python3.12 for its dependencies.
-Run `python3 /runtime/netx_view.py view` to derive view/diagnostic.v from the input.
-For sequential circuits this exposes anonymous state bits as q inputs/d outputs;
-it is only an arbitrary-state diagnostic view. Full acceptance always checks the
-original DUT after reset. Local NetX checks, including 'presumed', do not replace
-complete equivalence. For combinational circuits preserve all outputs for every
-input, without introducing latency. Write explanation.txt with your semantic
-interpretation and any remaining gate cones before each candidate submission.
+NETX_MCP_PROMPT = """
+This run adds the NetX MCP server (tools of server `netx`). load("netlist.v")
+builds an arbitrary-state step view: each flip-flop becomes a 1-bit input word
+named after its Q net and a `<q>.next` output word; ports keep their names and
+the clock is not an input. `state` lists flip-flops in the index order that
+named_state_map.json uses. `define` names an ordered word over any nets, `cone`
+shows a word's fanin as labeled bit expressions, and `focus(targets, cuts)` makes
+every other tool work on the cone of the targets with the cut words as free
+inputs. Expressions are Verilog-like over input words. A `check` on the step
+view holds for every current state, reachable or not; with cuts it holds for all
+cut values, and a counterexample there may be unreachable. `presumed` means
+simulation evidence only. No NetX result replaces the reset-based check of the
+whole design. `state_map` writes named_state_map.json from state bits or defined
+words to candidate register names; `check_candidate` runs the same check as
+/runtime/check.py without submitting. Submission rules are unchanged.
 """
+# The server runs inside the recovery sandbox from a read-only NetX copy; its
+# dependencies come from the same mirrored site-packages as the shell's Python.
+NETX_MCP = {"command": "/python-runtime/bin/python3.12", "args": ["-m", "netx.mcp_server"], "cwd": "/work",
+            "env": {"PYTHONPATH": "/netx-mcp:/python-deps", "PYTHONDONTWRITEBYTECODE": "1",
+                    "PATH": "/opt/oss-cad-suite/bin:/python-runtime/bin:/usr/bin:/bin"}}
 
 
 class Submissions:
@@ -189,8 +198,6 @@ def isolated_command(work: Path, state: Path, relay: Path, argv: list[str]) -> l
     for name in ("netlist.v", "contract.json", "cells.v"):
         args += ["--ro-bind", str(work / name), "/work/" + name]
     for target, source in RUNTIME.items():
-        if target == 'netx_view.py' and not (work.parent/'tools').is_dir():
-            continue
         frozen = work.parent / "runtime" / target
         if frozen.is_file():
             source = frozen
@@ -198,11 +205,10 @@ def isolated_command(work: Path, state: Path, relay: Path, argv: list[str]) -> l
     python_root = mirror((ROOT / ".venv/bin/python").resolve().parents[1], stage / "mirror-python")
     site = mirror(next((ROOT / ".venv/lib").glob("python*/site-packages")), stage / "mirror-deps")
     args += ["--ro-bind", str(python_root), "/python-runtime", "--ro-bind", str(site), "/python-deps"]
-    netx = (work.parent / 'tools').is_dir()
-    if netx:
-        args += ["--bind", str(work.parent / "tools"), "/tools"]
-    args += ["--clearenv", "--setenv", "PATH", ("/tools/bin:" if netx else "") + "/opt/oss-cad-suite/bin:/python-runtime/bin:/usr/bin:/bin",
-             "--setenv", "PYTHONPATH", ("/tools:" if netx else "") + "/python-deps",
+    if (stage / "netx-mcp").is_dir():
+        args += ["--ro-bind", str(stage / "netx-mcp"), "/netx-mcp"]
+    args += ["--clearenv", "--setenv", "PATH", "/opt/oss-cad-suite/bin:/python-runtime/bin:/usr/bin:/bin",
+             "--setenv", "PYTHONPATH", "/python-deps",
              "--setenv", "HOME", "/home/agent", "--setenv", "CODEX_HOME", "/codex",
              "--setenv", "PYTHONDONTWRITEBYTECODE", "1", "--setenv", "LANG", "C.UTF-8",
              "--chdir", "/work", *argv]
@@ -260,6 +266,44 @@ def persist_sessions(codex_home, destination):
     return list(threads.values())
 
 
+def netx_mcp_overrides():
+    """`-c` pairs that register the NetX server for one Codex run.
+
+    Codex passes only a few environment variables to MCP servers, so the
+    server environment is explicit. Under `-a never` a tool call needs an
+    approve mode per tool, and the tool timeout covers a 300 s check.
+    """
+    from netx.api.ops import op_schemas
+    tools = sorted(["load"] + [spec["name"] for spec in op_schemas()])
+    pairs = [(f"mcp_servers.netx.{key}", NETX_MCP[key]) for key in ("command", "args", "cwd")]
+    pairs += [(f"mcp_servers.netx.env.{key}", value) for key, value in NETX_MCP["env"].items()]
+    pairs += [("mcp_servers.netx.enabled", True), ("mcp_servers.netx.required", True),
+              ("mcp_servers.netx.startup_timeout_sec", 60), ("mcp_servers.netx.tool_timeout_sec", 330),
+              ("mcp_servers.netx.enabled_tools", tools)]
+    pairs += [(f"mcp_servers.netx.tools.{tool}.approval_mode", "approve") for tool in tools]
+    return [(key, json.dumps(value)) for key, value in pairs]
+
+
+def stage_netx(stage_root):
+    shutil.copytree(ROOT / "netx", stage_root / "netx-mcp/netx", ignore=shutil.ignore_patterns("__pycache__", "*.pyc"))
+
+
+def mcp_calls(events, truncated):
+    """Completed MCP tool calls per tool and status from the exec event stream."""
+    calls = {}
+    with Path(events).open(errors="replace") as stream:
+        for line in stream:
+            try:
+                event = json.loads(line)
+            except ValueError:
+                continue
+            item = event.get("item") or {}
+            if event.get("type") == "item.completed" and item.get("type") == "mcp_tool_call":
+                per_tool = calls.setdefault(item.get("tool", "?"), {})
+                per_tool[item.get("status", "?")] = per_tool.get(item.get("status", "?"), 0) + 1
+    return {"calls": calls, "complete": not truncated}
+
+
 def drain_stream(source, target, limit):
     """Keep draining after the retained-log cap so logging never stops a run."""
     total = retained = 0
@@ -289,14 +333,54 @@ def codex_arguments(prompt, base_url, directory, *, model=MODEL, executable='/ag
             *features, *extra, '-C', directory, prompt]
 
 
-def isolation_preflight(output: Path) -> dict:
-    """Fail before model requests if the host cannot enforce the input boundary."""
+# Preflight fixture: one flip-flop behind library cells, enough to build a step
+# view. The flop drives port q, so its state word is q_state.
+PREFLIGHT_NETLIST = """module original(input clk, rst, a, output q);
+wire d;
+AND2 g0(.A(a), .B(nr), .Y(d));
+NOT1 g1(.A(rst), .Y(nr));
+DFF ff(.C(clk), .D(d), .Q(q));
+endmodule
+"""
+PREFLIGHT_CELLS = """module AND2(input A, B, output Y); assign Y = A & B; endmodule
+module NOT1(input A, output Y); assign Y = ~A; endmodule
+module DFF(input C, D, output reg Q); always @(posedge C) Q <= D; endmodule
+"""
+PREFLIGHT_CONTRACT = {"clock": "clk", "candidate_top": "recovered", "input_constraints": [],
+                      "ports": [{"name": "a", "direction": "input", "width": 1},
+                                {"name": "q", "direction": "output", "width": 1}]}
+MCP_PROBE = """import asyncio, json
+from mcp import ClientSession, StdioServerParameters
+from mcp.client.stdio import stdio_client
+async def main():
+    server = json.loads(SERVER)
+    params = StdioServerParameters(command=server["command"], args=server["args"], cwd=server["cwd"], env=server["env"])
+    async with stdio_client(params) as (read, write):
+        async with ClientSession(read, write) as session:
+            await session.initialize()
+            tools = sorted(t.name for t in (await session.list_tools()).tools)
+            loaded = await session.call_tool("load", {"path": "netlist.v"})
+            cone = await session.call_tool("cone", {"word": "q_state.next"})
+            print(json.dumps({"tools": tools, "load": json.loads(loaded.content[0].text),
+                              "cone": json.loads(cone.content[0].text)}))
+asyncio.run(main())
+"""
+
+
+def isolation_preflight(output: Path, netx=False) -> dict:
+    """Fail before model requests if the host cannot enforce the input boundary.
+
+    With `netx`, also start the NetX MCP server as Codex would inside the
+    sandbox, list its tools, load a fixture step view, and let Codex parse
+    the same server overrides.
+    """
     with tempfile.TemporaryDirectory(prefix="netx-recovery-preflight-") as directory:
         root = Path(directory)
         work, relay = root / "work", root / "relay"
         work.mkdir(); relay.mkdir()
-        for name in ("netlist.v", "cells.v", "contract.json"):
-            (work / name).write_text("{}")
+        (work / "netlist.v").write_text(PREFLIGHT_NETLIST)
+        (work / "cells.v").write_text(PREFLIGHT_CELLS)
+        (work / "contract.json").write_text(json.dumps(PREFLIGHT_CONTRACT))
         secret = root / "evaluator-only"
         secret.write_text("must remain outside the recovery process")
         code = ("import pathlib,socket; "
@@ -309,7 +393,22 @@ def isolation_preflight(output: Path) -> dict:
             proc = subprocess.run(command, capture_output=True, text=True, timeout=10)
             report = {"ok": proc.returncode == 0, "exit_code": proc.returncode,
                       "stdout": proc.stdout, "stderr": proc.stderr, "model_requests": 0}
-        except (OSError, DatasetError, subprocess.TimeoutExpired) as exc:
+            if netx and report["ok"]:
+                stage_netx(root)
+                probe = f"SERVER = {json.dumps(json.dumps(NETX_MCP))}\n" + MCP_PROBE
+                proc = subprocess.run(isolated_command(work, root / "state", relay, ["/python-runtime/bin/python3.12", "-c", probe]),
+                                      capture_output=True, text=True, timeout=120)
+                server = json.loads(proc.stdout.splitlines()[-1]) if proc.returncode == 0 else {"stderr": proc.stderr[-4000:]}
+                listing = subprocess.run(isolated_command(work, root / "state", relay, [
+                    "/agent/bin/codex", "mcp", "list", "--json",
+                    *[arg for key, value in netx_mcp_overrides() for arg in ("-c", f"{key}={value}")]]),
+                    capture_output=True, text=True, timeout=60)
+                expected = sorted(json.loads(dict(netx_mcp_overrides())["mcp_servers.netx.enabled_tools"]))
+                report["netx_mcp"] = {"server": server, "codex_mcp_list": listing.stdout[-4000:] or listing.stderr[-4000:]}
+                report["ok"] = (server.get("tools") == expected and server.get("load", {}).get("state_bits") == 1
+                                and server.get("cone", {}).get("bits") == [{"bit": 0, "expr": "(a & ~rst)"}]
+                                and listing.returncode == 0 and '"netx"' in listing.stdout)
+        except (OSError, DatasetError, subprocess.TimeoutExpired, ValueError) as exc:
             report = {"ok": False, "reason": str(exc), "model_requests": 0}
     write_json(output, report)
     return report
@@ -328,21 +427,11 @@ def episode(sample: Path, output: Path, *, model=MODEL, seconds=HARD_SECONDS, ne
     shutil.copytree(sample / "agent", work)
     (stage_root / "runtime").mkdir()
     for target, source in RUNTIME.items():
-        if target == 'netx_view.py' and not netx:
-            continue
         shutil.copyfile(source, stage_root / "runtime" / target)
     if netx:
-        toolroot = stage_root / "tools"
-        shutil.copytree(ROOT / "netx", toolroot / "netx", ignore=shutil.ignore_patterns("__pycache__", "*.pyc"))
-        (toolroot / "bin").mkdir()
-        entry = toolroot / "bin/netx"
-        entry.write_text('#!/bin/sh\nexec /python-runtime/bin/python3.12 -m netx.api.cli "$@"\n')
-        entry.chmod(0o755)
-        subprocess.run(["git", "init", "-q", str(toolroot)], check=True)
-        subprocess.run(["git", "add", "."], cwd=toolroot, check=True)
-        subprocess.run(["git", "-c", "user.name=NetX", "-c", "user.email=local@netx", "commit", "-qm", "Isolated tool input"], cwd=toolroot, check=True)
+        stage_netx(stage_root)
     hashes = {name: sha256(work / name) for name in ("netlist.v", "cells.v", "contract.json")}
-    prompt = PROMPT + (NETX_PROMPT if netx else "")
+    prompt = PROMPT + (NETX_MCP_PROMPT if netx else "")
     (output / "prompt.txt").write_text(prompt)
     source_diff = subprocess.check_output(["git", "diff", "HEAD", "--", "exp", "benchmarks", "netx"], cwd=ROOT)
     if model_slots:
@@ -357,7 +446,7 @@ def episode(sample: Path, output: Path, *, model=MODEL, seconds=HARD_SECONDS, ne
     row = {"sample": sample.name, "sample_path": str(sample.resolve()),
            "runner_pid": os.getpid(),
            "model": model, "effort": "high", "budget_seconds": seconds, "protocol": PROTOCOL,
-           "deadline_disclosed": False, "tools": "netx" if netx else "generic",
+           "deadline_disclosed": False, "tools": "netx-mcp" if netx else "generic",
            "feedback_policy": "submission-sha256-only",
            "prompt_sha256": hashlib.sha256(prompt.encode()).hexdigest(),
            "verification_budget_seconds": 300, "attempts": [], "input_hashes": hashes,
@@ -421,7 +510,8 @@ def episode(sample: Path, output: Path, *, model=MODEL, seconds=HARD_SECONDS, ne
                 if index>1:
                     continuation = '\nContinue from your existing working files after the transport interruption. Judge correctness only by your own checks against netlist.v.'
                 argv = ["/usr/bin/python3", "/runtime/bridge.py",
-                        *codex_arguments(prompt+continuation, "http://127.0.0.1:8787/v1", "/work", model=model)]
+                        *codex_arguments(prompt+continuation, "http://127.0.0.1:8787/v1", "/work", model=model,
+                                         overrides=netx_mcp_overrides() if netx else ())]
                 command = isolated_command(work, stage_root/("state"+suffix), relay, argv)
                 attempt_reason = None
                 streams = {}
@@ -474,6 +564,9 @@ def episode(sample: Path, output: Path, *, model=MODEL, seconds=HARD_SECONDS, ne
                                ended_utc=datetime.now(timezone.utc).isoformat(), exit_code=process.returncode,
                                termination=attempt_reason or ('completed' if process.returncode==0 else 'model_process_error'),
                                stream_capture=streams, **proxy.usage())
+                if netx:
+                    attempt['mcp'] = mcp_calls(output/('events'+suffix+'.jsonl'),
+                                               streams.get('events'+suffix+'.jsonl', {}).get('truncated', True))
                 submissions.save(model_ended_seconds=model_end)
                 reason = attempt['termination']
                 if reason in {'answer_ready', 'recovery_timeout'}:
@@ -535,7 +628,7 @@ def run(samples: list[Path], output: Path, *, model=MODEL, workers=1, seconds=HA
     storage_root = experiment_root(output)
     clean_completed(storage_root)
     require_space(storage_root)
-    if not isolation_preflight(output/"isolation.json")['ok']:
+    if not isolation_preflight(output/"isolation.json", netx=netx)['ok']:
         raise DatasetError("input isolation unavailable; no model requests sent")
     model_slots = threading.Semaphore(workers)
     def one(sample):

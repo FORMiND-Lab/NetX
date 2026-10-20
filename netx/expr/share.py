@@ -11,8 +11,8 @@ syntactically different but identical-by-commutativity subtrees unify.
 
 from __future__ import annotations
 
-from .ast import (Add, Cmp, Const, Eq, Expr, Ite, Mod2k, Mul, Ne, Neg, Pow,
-                  Shl, Shr, Sub, Var, to_string)
+from .ast import (Add, BitAnd, BitNot, BitOr, BitXor, Cmp, Concat, Const, Eq, Expr, Ite, Mod2k, Mul, Ne, Neg,
+                  Pow, Shl, Shr, Slice, Sub, Var, to_string)
 
 
 def _flatten(e: Expr, cls) -> list[Expr]:
@@ -131,8 +131,10 @@ def _op_cost(e: Expr) -> int:
         return 0 if isinstance(e.a, Const) else 1
     if isinstance(e, Pow):
         return 1                         # single `**` operator
-    if isinstance(e, (Add, Sub, Mul, Shl, Shr, Cmp, Eq, Ne, Ite)):
+    if isinstance(e, (Add, Sub, Mul, Shl, Shr, Cmp, Eq, Ne, Ite, BitAnd, BitOr, BitXor, BitNot, Slice)):
         return 1
+    if isinstance(e, Concat):
+        return 0                         # wiring, as in ast.cost
     raise TypeError(e)
 
 
