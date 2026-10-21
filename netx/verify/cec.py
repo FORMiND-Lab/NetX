@@ -1,11 +1,13 @@
 """Combinational equivalence checking of a candidate word expression against
 one PO word of a gate-level netlist.
 
-Pipeline (WolFEx-style bounded CEC):
+Pipeline, each step a complete decision when it applies:
   1. word-level random + corner simulation  -> fast counterexamples
-  2. yosys+abc `cec` on two AIGs            -> proof / cex (bounded by timeout)
+  2. enumeration of every legal input when there are at most 2^24 -> proof / cex
+  3. SCA (Arisca, AMulet2) for polynomial expressions -> proof
+  4. yosys+abc `cec` on two AIGs            -> proof / cex (bounded by timeout)
 If abc times out without a counterexample, the result is reported as
-`presumed` equivalent (the contest/WolFEx policy).
+`presumed` equivalent (the contest/WolFEx policy); it is not a proof.
 """
 
 from __future__ import annotations
@@ -17,9 +19,13 @@ import subprocess
 import tempfile
 from dataclasses import dataclass, field
 
+import numpy as np
+
 from ..circuit.netlist import Netlist, Word
-from ..circuit.sim import sim_words
+from ..circuit.sim import sim_words, simulate
+from ..expr import ast
 from ..expr.ast import Expr, evaluate, expr_to_verilog, variables, verilog_name
+from . import sca
 
 YOSYS = os.environ.get("NETX_YOSYS", "yosys")
 ABC = os.environ.get("NETX_ABC", "yosys-abc")
@@ -204,6 +210,148 @@ def _gated(text: str, in_words: list[Word], po: Word, legal: dict[str, list[int]
     return "\n".join(lines)
 
 
+EXHAUSTIVE_CASES = 1 << 24
+_CHUNK = 1 << 16
+
+
+def _lane_bits(e: Expr, widths: dict[str, int]) -> int | None:
+    """b with |value| < 2^b at every node of `e`, or None when a node may
+    leave int64 and lanes could not evaluate `e` exactly."""
+    kids = [_lane_bits(c, widths) for c in ast.children(e)]
+    if None in kids:
+        return None
+    if isinstance(e, ast.Var):
+        b = widths[e.name]
+    elif isinstance(e, ast.Const):
+        b = abs(e.val).bit_length()
+    elif isinstance(e, (ast.Add, ast.Sub, ast.BitAnd, ast.BitOr, ast.BitXor)):
+        b = max(kids) + 1
+    elif isinstance(e, (ast.Neg, ast.Shr)):
+        b = kids[0]
+    elif isinstance(e, ast.BitNot):
+        b = kids[0] + 1
+    elif isinstance(e, ast.Mul):
+        b = sum(kids)
+    elif isinstance(e, ast.Pow):
+        b = kids[0] * e.k if e.k else 1
+    elif isinstance(e, ast.Shl):
+        b = kids[0] + (e.b.val if isinstance(e.b, ast.Const) else (1 << kids[1]) - 1)
+    elif isinstance(e, (ast.Cmp, ast.Eq, ast.Ne)):
+        b = 1
+    elif isinstance(e, ast.Ite):
+        b = max(kids[1:])
+    elif isinstance(e, ast.Mod2k):
+        b = e.k
+    elif isinstance(e, ast.Slice):
+        b = e.hi - e.lo + 1
+    elif isinstance(e, ast.Concat):
+        b = sum(w for _, w in e.parts)
+    else:
+        return None
+    return b if b <= 62 else None
+
+
+def _lanes(e: Expr, env: dict[str, np.ndarray]):
+    """`evaluate` on int64 arrays; exact when `_lane_bits` bounds `e`."""
+    f = lambda x: _lanes(x, env)
+    if isinstance(e, ast.Var):
+        return env[e.name]
+    if isinstance(e, ast.Const):
+        return np.int64(e.val)
+    if isinstance(e, ast.Add):
+        return f(e.a) + f(e.b)
+    if isinstance(e, ast.Sub):
+        return f(e.a) - f(e.b)
+    if isinstance(e, ast.Neg):
+        return -f(e.a)
+    if isinstance(e, ast.Mul):
+        return f(e.a) * f(e.b)
+    if isinstance(e, ast.Pow):
+        return f(e.a) ** e.k
+    if isinstance(e, ast.Shl):
+        return np.left_shift(f(e.a), f(e.b))
+    if isinstance(e, ast.Shr):
+        return f(e.a) >> e.k
+    if isinstance(e, ast.Cmp):
+        compare = {"<": np.less, "<=": np.less_equal, ">": np.greater, ">=": np.greater_equal}[e.op]
+        return compare(f(e.a), f(e.b)).astype(np.int64)
+    if isinstance(e, ast.Eq):
+        return (f(e.a) == f(e.b)).astype(np.int64)
+    if isinstance(e, ast.Ne):
+        return (f(e.a) != f(e.b)).astype(np.int64)
+    if isinstance(e, ast.Ite):
+        return np.where(f(e.c) != 0, f(e.t), f(e.f))
+    if isinstance(e, ast.Mod2k):
+        v = f(e.a) & np.int64((1 << e.k) - 1)
+        return v - (((v >> (e.k - 1)) & 1) << e.k) if e.signed and e.k > 0 else v
+    if isinstance(e, ast.BitAnd):
+        return f(e.a) & f(e.b)
+    if isinstance(e, ast.BitOr):
+        return f(e.a) | f(e.b)
+    if isinstance(e, ast.BitXor):
+        return f(e.a) ^ f(e.b)
+    if isinstance(e, ast.BitNot):
+        return ~f(e.a)
+    if isinstance(e, ast.Slice):
+        return (f(e.a) >> e.lo) & np.int64((1 << (e.hi - e.lo + 1)) - 1)
+    if isinstance(e, ast.Concat):
+        v = np.int64(0)
+        for part, w in e.parts:
+            v = (v << w) | (f(part) & np.int64((1 << w) - 1))
+        return v
+    raise TypeError(e)
+
+
+def _pack(bits: np.ndarray, lanes: int) -> np.ndarray:
+    """0/1 per pattern -> `simulate` lanes (pattern p is lane p//64, bit p%64
+    on this little-endian host)."""
+    packed = np.zeros(lanes * 8, dtype=np.uint8)
+    p = np.packbits(bits.astype(np.uint8), bitorder="little")
+    packed[:len(p)] = p
+    return packed.view(np.uint64)
+
+
+def _cases(in_words: list[Word], legal: dict[str, list[int]]) -> int:
+    count = 1
+    for w in in_words:
+        count *= len(legal[w.name]) if w.name in legal else 1 << w.width
+        if count > EXHAUSTIVE_CASES:
+            break
+    return count
+
+
+def _exhaustive(nl: Netlist, po: Word, expr: Expr, signed_inputs: set[str],
+                legal: dict[str, list[int]]) -> CecResult | None:
+    """Simulate every legal input once, 2^16 patterns at a time; None when
+    `expr` may leave int64."""
+    widths = {w.name: w.width for w in nl.in_words}
+    if _lane_bits(expr, widths) is None:
+        return None
+    radices = [len(legal[w.name]) if w.name in legal else 1 << w.width for w in nl.in_words]
+    total = _cases(nl.in_words, legal)
+    tables = {nm: np.array(values, dtype=np.int64) for nm, values in legal.items()}
+    for start in range(0, total, _CHUNK):
+        count = min(_CHUNK, total - start)
+        lanes = (count + 63) // 64
+        index, raw, pis = np.arange(start, start + count, dtype=np.int64), {}, {}
+        for w, radix in zip(nl.in_words, radices):
+            digit, index = index % radix, index // radix
+            raw[w.name] = tables[w.name][digit] if w.name in tables else digit
+            pis.update({b: _pack((raw[w.name] >> i) & 1, lanes) for i, b in enumerate(w.bits)})
+        values = simulate(nl, pis, lanes)
+        env = {nm: v - (((v >> (widths[nm] - 1)) & 1) << widths[nm]) if nm in signed_inputs and widths[nm] > 1 else v
+               for nm, v in raw.items()}
+        got = np.broadcast_to(_lanes(expr, env), (count,))
+        wrong = np.zeros(count, dtype=bool)
+        for i, b in enumerate(po.bits):
+            want = np.unpackbits(values[b].view(np.uint8), bitorder="little")[:count]
+            wrong |= ((got >> min(i, 63)) & 1).astype(np.uint8) != want
+        if wrong.any():
+            k = int(np.argmax(wrong))
+            return CecResult("cex", {nm: int(v[k]) for nm, v in raw.items()}, "exhaustive")
+    return CecResult("equiv", None, "exhaustive")
+
+
 def check_expr(nl: Netlist, po: Word, expr: Expr, signed_out: bool = False,
                signed_inputs: set[str] | None = None,
                rng: random.Random | None = None,
@@ -211,31 +359,25 @@ def check_expr(nl: Netlist, po: Word, expr: Expr, signed_out: bool = False,
                abc_timeout: float = 60.0,
                workdir: str | None = None,
                legal: dict[str, list[int]] | None = None) -> CecResult:
-    """Equivalence of one output word with `expr` for every legal input."""
+    """Equivalence of one output word with `expr` for every legal input.
+    `detail` names the deciding method: simulation, exhaustive, arisca,
+    amulet or abc."""
     rng = rng or random.Random(12345)
     legal = {nm: v for nm, v in (legal or {}).items() if nm in {w.name for w in nl.in_words}}
     cex = sim_refute(nl, po, expr, signed_out, rng, n_random=sim_patterns,
                      signed_inputs=signed_inputs, legal=legal)
     if cex is not None:
         return CecResult("cex", cex, "simulation")
-    tmp = workdir or tempfile.mkdtemp(prefix="netxcec_")
-    v1 = os.path.join(tmp, "orig.v")
-    v2 = os.path.join(tmp, "cand.v")
-    a1 = os.path.join(tmp, "orig.aig")
-    a2 = os.path.join(tmp, "cand.aig")
-    with open(v1, "w") as f:
-        f.write(_gated(netlist_to_verilog(nl, [po], "top"), nl.in_words, po, legal))
-    with open(v2, "w") as f:
-        f.write(_gated(expr_to_verilog("top", nl.in_words,
-                                       {po.name: (expr, po.width, signed_out)},
-                                       signed_inputs), nl.in_words, po, legal))
-    yosys_timeout = max(180.0, abc_timeout)
-    try:
-        _to_aig(v1, a1, "top", yosys_timeout)
-        _to_aig(v2, a2, "top", yosys_timeout)
-    except subprocess.SubprocessError as e:
-        return CecResult("error", None, f"yosys: {e}")
-    status, out = _abc_cec(a1, a2, abc_timeout)
+    if _cases(nl.in_words, legal) <= EXHAUSTIVE_CASES:
+        decided = _exhaustive(nl, po, expr, signed_inputs or set(), legal)
+        if decided is not None:
+            return decided
+    # A proof for every input also covers the legal ones.
+    proof = sca.prove(nl, po, expr, signed_inputs or set(), abc_timeout, workdir)
+    if proof:
+        return CecResult("equiv", None, proof)
+    candidate = expr_to_verilog("top", nl.in_words, {po.name: (expr, po.width, signed_out)}, signed_inputs)
+    status, out = _miter(nl, po, candidate, legal, abc_timeout, workdir)
     if status == "cex":
         cex = _parse_cex(out, nl.in_words)
         if cex is None:
@@ -244,3 +386,78 @@ def check_expr(nl: Netlist, po: Word, expr: Expr, signed_out: bool = False,
                              signed_inputs=signed_inputs, legal=legal)
         return CecResult("cex", cex, "abc")
     return CecResult(status, None, out[-200:] if status == "error" else "abc")
+
+
+def _miter(nl: Netlist, po: Word, candidate: str, legal: dict, abc_timeout: float,
+           workdir: str | None) -> tuple[str, str]:
+    """ABC cec of the PO cone against a candidate Verilog text whose `top`
+    has the same ports; both read 0 outside the legal inputs."""
+    return miter_texts(netlist_to_verilog(nl, [po], "top"), candidate, nl.in_words, po, legal, abc_timeout, workdir)
+
+
+def miter_texts(original: str, candidate: str, in_words: list[Word], po: Word, legal: dict,
+                abc_timeout: float, workdir: str | None) -> tuple[str, str]:
+    """ABC cec of two Verilog texts whose `top` has the ports `in_words` and
+    `po`; both read 0 outside the legal inputs."""
+    tmp = workdir or tempfile.mkdtemp(prefix="netxcec_")
+    v1 = os.path.join(tmp, "orig.v")
+    v2 = os.path.join(tmp, "cand.v")
+    a1 = os.path.join(tmp, "orig.aig")
+    a2 = os.path.join(tmp, "cand.aig")
+    with open(v1, "w") as f:
+        f.write(_gated(original, in_words, po, legal))
+    with open(v2, "w") as f:
+        f.write(_gated(candidate, in_words, po, legal))
+    yosys_timeout = max(180.0, abc_timeout)
+    try:
+        _to_aig(v1, a1, "top", yosys_timeout)
+        _to_aig(v2, a2, "top", yosys_timeout)
+    except subprocess.SubprocessError as e:
+        return "error", f"yosys: {e}"
+    return _abc_cec(a1, a2, abc_timeout)
+
+
+def check_expr_bound(nl: Netlist, po: Word, expr: Expr, bound: list[Word],
+                     signed_out: bool = False, signed_inputs: set[str] | None = None,
+                     rng: random.Random | None = None, sim_patterns: int = 1 << 12,
+                     abc_timeout: float = 60.0, workdir: str | None = None,
+                     legal: dict[str, list[int]] | None = None) -> CecResult:
+    """Equivalence of one output word with `expr`, whose variables may include
+    `bound` words: internal nets of `nl` (groups and replacements). Both
+    simulation and the miter take their values from `nl` itself, so the
+    verdict holds for every input exactly as on the netlist alone; a bound
+    word never makes a check an over-approximation the way a free cut does."""
+    rng = rng or random.Random(12345)
+    signed_inputs = signed_inputs or set()
+    widths = {w.name: w.width for w in nl.in_words}
+    legal = {nm: v for nm, v in (legal or {}).items() if nm in widths}
+    probe = Netlist(nl.name, nl.n_nets, nl.net_names, nl.gates, nl.pis, nl.pos, nl.in_words,
+                    [po] + [Word(w.name, w.bits, False) for w in bound], nl.const0, nl.const1)
+    patterns = [{nm: rng.choice(legal[nm]) if nm in legal else rng.getrandbits(wd) for nm, wd in widths.items()}
+                for _ in range(sim_patterns)]
+    values = sim_words(probe, {nm: [p[nm] for p in patterns] for nm in widths})
+    mask = (1 << po.width) - 1
+    for i, p in enumerate(patterns):
+        env = signed_env(p, widths, signed_inputs) | {w.name: values[w.name][i] for w in bound}
+        if evaluate(expr, env) & mask != values[po.name][i]:
+            return CecResult("cex", p, "simulation")
+    names = [verilog_name(w.name) for w in nl.in_words]
+    out = verilog_name(po.name)
+    span = lambda w: f"[{w.width - 1}:0] " if w.width > 1 else ""
+    links = [f".{n}({n})" for n in names] + [f".{verilog_name(w.name)}({verilog_name(w.name)})" for w in bound]
+    candidate = "\n".join([
+        netlist_to_verilog(nl, [Word(w.name, w.bits, False) for w in bound], "netx_bound"),
+        expr_to_verilog("netx_expr", nl.in_words + [Word(w.name, w.bits, True) for w in bound],
+                        {po.name: (expr, po.width, signed_out)}, signed_inputs),
+        f"module top({', '.join(names + [out])});",
+        *[f"  input {span(w)}{verilog_name(w.name)};" for w in nl.in_words],
+        f"  output {span(po)}{out};",
+        *[f"  wire {span(w)}{verilog_name(w.name)};" for w in bound],
+        f"  netx_bound bound({', '.join(links)});",
+        f"  netx_expr candidate({', '.join(links + [f'.{out}({out})'])});",
+        "endmodule"])
+    status, text = _miter(nl, po, candidate, legal, abc_timeout, workdir)
+    if status == "cex":
+        return CecResult("cex", _parse_cex(text, nl.in_words), "abc")
+    return CecResult(status, None, text[-200:] if status == "error" else "abc")
+

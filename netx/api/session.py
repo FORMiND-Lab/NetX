@@ -19,8 +19,11 @@ from pathlib import Path
 import random
 import time
 
-from ..circuit.netlist import Word
-from ..circuit.sim import sim_words
+import numpy as np
+
+from ..circuit.netlist import Netlist, Word
+from ..circuit.sim import pack_word_values, sim_words, simulate, unpack_word_values
+from ..expr import ast
 from ..expr.ast import Expr, cost, evaluate, to_string, variables
 from ..expr.simplify import simplify
 from ..expr.share import shared_cost
@@ -29,7 +32,7 @@ from ..poly.rewrite import RewriteBlowup, backward_rewrite
 from ..regress.interp import word_interpolate
 from ..regress.lcf import lcf_comparator, lcf_ctrl_quadratic, lcf_fit
 from ..regress.sr import SRProblem, _search_predicate, symbolic_regression
-from ..verify.cec import check_expr, signed_env
+from ..verify.cec import check_expr, check_expr_bound, signed_env
 from .exprparse import parse_expr
 
 BANK0 = 96
@@ -65,12 +68,21 @@ class Session:
             base = load_netlist(path)
         self.base = base
         self.words: dict[str, Word] = {}      # defined words over base nets
+        # Forward recovery: register groups and proved replacements, in the
+        # order they were made (the `words` of fold.json beside the netlist).
+        self.entries: dict[str, dict] = {}
+        self.fold_path = Path(path).with_name("fold.json") if path.endswith(".v") and cells.is_file() else None
         self.focus_spec: dict = {}
         self.legal = {c["port"]: c["values"] for c in self.contract.get("input_constraints") or []}
         self.stats = {"abc_cec": 0, "sim_batches": 0, "fit_calls": 0,
                       "rewrites": 0}
         self.t0 = time.time()
         self._view(base)
+        if self.fold_path and self.fold_path.is_file():
+            # Loaded without proof: a later local check treats these words as
+            # free cuts, and the host re-proves every entry in order.
+            for name, spec in json.loads(self.fold_path.read_text())["words"].items():
+                self._enter(name, spec)
 
     def _view(self, nl) -> None:
         """Make `nl` the netlist every op works on; facts are per view."""
@@ -95,14 +107,21 @@ class Session:
                 return w
         raise OpError(f"unknown PO {name!r}; POs: {_some(w.name for w in self.nl.out_words)}")
 
-    def _parse(self, s: str) -> Expr:
+    def _bound(self) -> dict[str, Word]:
+        """Groups and replacements usable as variables in the base view."""
+        return {n: self.words[n] for n in self.entries} if self.nl is self.base else {}
+
+    def _parse(self, s: str, widths: dict[str, int] | None = None) -> Expr:
+        if widths is None:
+            widths = self.widths | {w.name: w.width for w in self.nl.out_words} | \
+                {n: w.width for n, w in self._bound().items()}
         try:
-            return parse_expr(s, self.widths | {w.name: w.width for w in self.nl.out_words})
+            return parse_expr(s, widths)
         except ValueError as e:
             raise OpError(f"bad expression {s!r}: {e}") from e
 
     def _check_vars(self, e: Expr, po: str) -> None:
-        known = set(self.widths) | set(self.solved)
+        known = set(self.widths) | set(self.solved) | set(self._bound())
         bad = variables(e) - known
         if bad:
             raise OpError(f"unknown variables {_some(bad)}; usable: input "
@@ -196,7 +215,7 @@ class Session:
                     "in_words": len(self.nl.in_words), "out_words": len(self.nl.out_words),
                     "state_bits": len(self.states), "defined_words": sorted(self.words),
                     "focus": self.focus_spec or None,
-                    "ports": [{"name": w.name, "width": w.width, "input": w.is_input} for w in ports]}
+                    "ports": [{"name": w.name, "width": w.width, "input": w.is_input} for w in ports]} | self._entry_summary()
         outs = []
         for w in self.nl.out_words:
             nets, gates = self.nl.fanin_cone(w.bits)
@@ -209,7 +228,14 @@ class Session:
                 "in_words": [{"name": w.name, "width": w.width}
                              for w in self.nl.in_words],
                 "out_words": outs, "state_bits": len(self.states),
-                "defined_words": sorted(self.words), "focus": self.focus_spec or None}
+                "defined_words": sorted(self.words), "focus": self.focus_spec or None} | self._entry_summary()
+
+    def _entry_summary(self) -> dict:
+        if not self.entries:
+            return {}
+        return {"groups": sum("group" in e for e in self.entries.values()),
+                "replacements": sum("bits" in e for e in self.entries.values()),
+                "gates_needed": self._gates_needed()}
 
     # ------------------------------------------------------ sequential views
     def _net(self, name: str) -> int:
@@ -245,11 +271,392 @@ class Session:
         """
         if not re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]*", name) or name in self.base.net_names.values():
             raise OpError("word names must be identifiers that do not shadow a net")
+        if name in self.entries:
+            raise OpError(f"{name!r} is a group or replacement")
         nets = [self._net(b) for b in bits]
         if not nets or len(set(nets)) != len(nets):
             raise OpError("a word needs distinct bits")
         self.words[name] = Word(name, nets, True)
         return {"word": name, "width": len(nets)}
+
+    # ------------------------------------------------------ forward recovery
+    def _new_name(self, name: str) -> None:
+        ports = {w.name for w in self.base.in_words + self.base.out_words}
+        if (not re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]*", name) or name in self.base.net_names.values()
+                or name in ports or name in self.entries):
+            raise OpError(f"{name!r} must be a new identifier: not a net, port, state word, group or replacement")
+
+    def _enter(self, name: str, spec: dict) -> None:
+        """Register a group or replacement as a current word (no proof)."""
+        self._new_name(name)
+        if "group" in spec:
+            inputs = {w.name: w for w in self.base.in_words}
+            nets = [inputs[m].bits[0] for m in spec["group"]]
+        else:
+            nets = [self._net(b) for b in spec["bits"]]
+        self.words[name] = Word(name, nets, True)
+        self.entries[name] = spec
+
+    def _save(self) -> None:
+        if self.fold_path:
+            temporary = self.fold_path.with_suffix(".tmp")
+            temporary.write_text(json.dumps({"words": self.entries}, indent=1) + "\n")
+            temporary.replace(self.fold_path)
+
+    def _current_words(self) -> list[Word]:
+        """Input words not in a group, then groups and replacements in order."""
+        grouped = {m for e in self.entries.values() for m in e.get("group", [])}
+        return [w for w in self.base.in_words if w.name not in grouped] + [self.words[n] for n in self.entries]
+
+    def _replaced_nets(self) -> set[int]:
+        return {b for n, e in self.entries.items() if "bits" in e for b in self.words[n].bits}
+
+    def _gates_needed(self) -> int:
+        """Gates the design still needs once replaced nets are word-level."""
+        return len(self.base.fanin_cone(self.base.pos, self._replaced_nets())[1])
+
+    def _block(self, target: Word, expanded=frozenset(), uses=frozenset()):
+        """The block of `target`: its logic stopped at the current words,
+        which become the free inputs of the view. The logic of `expanded`
+        replacements is included instead of cut; `uses` adds current words
+        that an expression reads although the logic does not."""
+        entries = [self.words[n] for n in self.entries if n not in expanded]
+        seen, _ = self.base.fanin_cone(target.bits, {b for w in entries for b in w.bits})
+        cuts = [w for w in entries if set(w.bits) & seen]
+        named = {w.name for w in cuts}
+        cuts += [w for w in self._current_words() if w.name in uses and w.name not in named]
+        return self.base.cut([target], cuts, name=self.base.name)
+
+    def _widened(self, target: Word, e: Expr, signed: set[str], expanded: set[str]):
+        """The block of `target` through the logic of the `expanded`
+        replacements, and `e` with each expanded word replaced by its
+        definition (its expression modulo its width, through the other
+        expanded words). Signedness is made explicit, so the check has no
+        signed words."""
+        widths = {w.name: w.width for w in self._current_words()}
+        # An earlier expression may read an input bit that was grouped later.
+        members = {m: ast.Slice(ast.Var(g), i, i) for g, entry in self.entries.items()
+                   for i, m in enumerate(entry.get("group", []))}
+
+        def explicit(x, marked):
+            return ast.substitute(x, {v: ast.Mod2k(ast.Var(v), widths[v], True)
+                                      for v in variables(x) & set(marked) if widths[v] > 1})
+        memo: dict[str, Expr] = {}
+
+        def define(n):
+            if n not in memo:
+                inner = self._parse(self.entries[n]["expr"], widths | dict.fromkeys(members, 1))
+                inner = ast.substitute(explicit(inner, self.entries[n].get("signed", [])), members)
+                memo[n] = ast.Mod2k(ast.substitute(inner, {v: define(v) for v in variables(inner) & expanded}),
+                                    widths[n], False)
+            return memo[n]
+        wide = explicit(e, signed)
+        wide = ast.substitute(wide, {v: define(v) for v in variables(wide) & expanded})
+        return self._block(target, expanded, variables(wide)), wide
+
+    def _values(self, assignment: dict[str, int], names: list[str]) -> dict[str, int]:
+        """The current words `names` in the design when the input words and
+        groups in `assignment` take its values (other inputs 0)."""
+        current = {w.name: w for w in self._current_words()}
+        bit = {b: (v >> i) & 1 for n, v in assignment.items() for i, b in enumerate(current[n].bits)}
+        words = [Word(n, current[n].bits, False) for n in names]
+        base = self.base
+        probe = Netlist(base.name, base.n_nets, base.net_names, base.gates, base.pis,
+                        [b for w in words for b in w.bits], base.in_words, words, base.const0, base.const1)
+        out = sim_words(probe, {w.name: [sum(bit.get(b, 0) << i for i, b in enumerate(w.bits))] for w in base.in_words})
+        return {n: out[n][0] for n in names}
+
+    def group(self, name: str, words: list[str]) -> dict:
+        """Make one register word from 1-bit input words (state bits or 1-bit
+        ports), LSB first; a single word just names that bit. It becomes a
+        current word in place of its members: frontier and replace see it
+        whole, and expressions use it, not them."""
+        self._new_name(name)
+        inputs = {w.name: w for w in self.base.in_words}
+        grouped = {m for e in self.entries.values() for m in e.get("group", [])}
+        bad = [m for m in words if m not in inputs or inputs[m].width != 1 or m in grouped]
+        if not words or len(set(words)) != len(words) or bad:
+            raise OpError(f"a group needs distinct ungrouped 1-bit input words; not usable: {_some(bad)}")
+        self._enter(name, {"group": list(words)})
+        self._save()
+        return {"word": name, "width": len(words)}
+
+    def retract(self, names: list[str]) -> dict:
+        """Undo groups or replacements: remove `names` and every later entry
+        whose expression uses a removed word, directly or through another
+        removed one. The other entries stay proved: each held for every value
+        of the words that bounded it, so also once a removed word's nets are
+        driven by their own logic again."""
+        unknown = [n for n in names if n not in self.entries]
+        if not names or unknown:
+            raise OpError(f"not a group or replacement: {_some(unknown)}")
+        widths = {w.name: w.width for w in self.base.in_words} | {n: self.words[n].width for n in self.entries}
+        removed = set(names)
+        for n, e in self.entries.items():
+            # Entries are in proof order, so one pass covers chains of uses.
+            if n not in removed and "bits" in e and variables(self._parse(e["expr"], widths)) & removed:
+                removed.add(n)
+        order = [n for n in self.entries if n in removed]
+        for n in order:
+            del self.entries[n], self.words[n]
+        # A context word that is no longer a cut is part of the block anyway.
+        for e in self.entries.values():
+            if removed & set(e.get("context", [])):
+                e["context"] = [c for c in e["context"] if c not in removed]
+                if not e["context"]:
+                    del e["context"]
+        self._save()
+        return {"removed": order, "gates_needed": self._gates_needed()}
+
+    def replace(self, name: str, bits: list[str], expr: str, signed: list[str] | None = None,
+                abc_timeout: float = 60.0) -> dict:
+        """Replace a block by a word: prove that the nets `bits` (LSB first)
+        equal `expr` for every value of the current words that bound their
+        logic (input words, groups and earlier replacements), then make `name`
+        a current word. `expr` may use only those bounding words, so recovery
+        runs from inputs toward outputs and a replacement never depends on how
+        its nets are used later. When the block has a counterexample, it is
+        checked again through the logic of the replacements among its
+        bounding words, level by level, so an expression that holds only
+        because of how earlier replacements relate the bounding words is
+        accepted, with `context` naming the replacements whose logic the
+        proof used. A counterexample therefore occurs in the design: its
+        bounding-word values are computed from input and state words. The
+        proof enumerates every input when the block's words have at most 2^24
+        values, uses SCA (Arisca, AMulet2) when the expression is a
+        polynomial, and ABC otherwise, SCA and ABC each within `abc_timeout`
+        seconds; `proof` names the method. Only `equiv` replaces;
+        `undecided` found neither a proof nor a counterexample."""
+        if not 0 < abc_timeout <= 120:
+            raise OpError("abc_timeout must be in (0, 120]")
+        return self._replace(name, bits, expr, signed, abc_timeout)
+
+    def _replace(self, name, bits, expr, signed, abc_timeout, context=None) -> dict:
+        """`context` None searches for the replacements to widen through, as
+        replace does; a list checks through exactly those (R1 replays the
+        recorded context)."""
+        self._new_name(name)
+        nets = [self._net(b) for b in bits]
+        if not nets or len(set(nets)) != len(nets):
+            raise OpError("replace needs distinct nets")
+        driver = self.base.driver_map()
+        inputs = {b: (w.name, i) for w in self.base.in_words for i, b in enumerate(w.bits)}
+        owner = {b: n for n, e in self.entries.items() if "bits" in e for b in self.words[n].bits}
+        problems = []
+        for bit, n in zip(bits, nets):
+            if n in inputs:
+                problems.append(f"{bit} is bit {inputs[n][1]} of input word {inputs[n][0]}")
+            elif n in owner:
+                problems.append(f"{bit} is already replaced by {owner[n]}")
+            elif n not in driver:
+                problems.append(f"{bit} has no driving gate (a constant)")
+        if problems:
+            more = f"; ... ({len(problems)} bits)" if len(problems) > 6 else ""
+            raise OpError("replace needs gate-driven nets that are neither inputs nor replaced: " +
+                          "; ".join(problems[:6]) + more)
+        target = Word(name, nets, False)
+        try:
+            view = self._block(target)
+        except ValueError as exc:
+            raise OpError(str(exc)) from exc
+        bounding = {w.name: w.width for w in view.in_words}
+        e = self._parse(expr, bounding)
+        if variables(e) - set(bounding):
+            raise OpError(f"{_some(variables(e) - set(bounding))} do not bound these nets; "
+                          f"bounding words: {_some(bounding)}")
+        signed_v = set(signed or []) & set(bounding)
+        replacements = lambda v: {w.name for w in v.in_words if "bits" in self.entries.get(w.name, {})}
+
+        def check(v, x, marked):
+            self.stats["abc_cec"] += 1
+            legal = {k: values for k, values in self.legal.items() if k in {w.name for w in v.in_words}}
+            return check_expr(v, v.out_words[0], x, signed_inputs=marked, rng=self.rng,
+                              abc_timeout=float(abc_timeout), legal=legal)
+        expanded = set() if context is None else {c for c in context if "bits" in self.entries.get(c, {})}
+        wide, wide_e = self._widened(target, e, signed_v, expanded) if expanded else (view, e)
+        res = check(wide, wide_e, set() if expanded else signed_v)
+        # A counterexample may give the bounding words values they never take
+        # together; widening ends at input and state words, where it is real.
+        while context is None and res.status == "cex" and replacements(wide) - expanded:
+            expanded |= replacements(wide)
+            try:
+                wide, wide_e = self._widened(target, e, signed_v, expanded)
+            except ValueError as exc:
+                raise OpError(str(exc)) from exc
+            res = check(wide, wide_e, set())
+        if context is None and res.status == "equiv" and len(expanded) > 1 and res.detail != "abc":
+            # Keep only the definitions the proof needs; enumeration and SCA
+            # decide quickly, so each smaller context is tried once.
+            for word in sorted(expanded):
+                fewer = expanded - {word}
+                if not fewer:
+                    continue  # the block alone has a counterexample
+                smaller, smaller_e = self._widened(target, e, signed_v, fewer)
+                attempt = check(smaller, smaller_e, set())
+                if attempt.status == "equiv":
+                    expanded, wide, res = fewer, smaller, attempt
+        # No counterexample within the ABC budget is not a proof: undecided.
+        out = {"word": name, "status": "undecided" if res.status == "presumed" else res.status, "width": len(nets),
+               "inputs": sorted(bounding), "block_gates": len(view.gates)}
+        if expanded:
+            out |= {"context": sorted(expanded), "context_gates": len(wide.gates)}
+        if res.status == "equiv":
+            self._enter(name, {"bits": list(bits), "expr": expr} | ({"signed": sorted(signed_v)} if signed_v else {}) |
+                        ({"context": sorted(expanded)} if expanded else {}))
+            self._save()
+            return out | {"proof": res.detail, "gates_needed": self._gates_needed()}
+        if res.cex is not None:
+            # Bounded by input words and groups only, the counterexample is
+            # one the design produces; report it at the bounding words.
+            out["cex"] = res.cex if replacements(wide) else self._values(res.cex, sorted(bounding))
+        return out
+
+    def locate(self, expr: str, width: int, signed: list[str] | None = None, patterns: int = 2048,
+               limit: int = 3) -> dict:
+        """Find the nets that carry each bit of `expr`, an expression over the
+        current words: random simulation with the current words free, as
+        replace checks them. For bit i it lists unreplaced named nets equal to
+        that bit on every pattern, or to its complement (`inverted`), most
+        read first. `direct` / `complement` give one net per bit when every
+        bit has such a match. Simulation only: prove a match with replace."""
+        if not 0 < width <= 4096 or not 64 <= patterns <= 1 << 16:
+            raise OpError("width must be in 1..4096 and patterns in 64..65536")
+        current = {w.name: w for w in self._current_words()}
+        widths = {n: w.width for n, w in current.items()}
+        e = self._parse(expr, widths)
+        if variables(e) - set(widths):
+            raise OpError(f"unknown variables {_some(variables(e) - set(widths))}; usable: current words")
+        lanes, index, values = self._signatures(current, (patterns + 63) // 64)
+        env = {n: unpack_word_values(current[n], values, lanes * 64) for n in variables(e)}
+        signed_v = set(signed or []) & set(env)
+        mask = (1 << width) - 1
+        results = [evaluate(e, signed_env({n: env[n][p] for n in env}, widths, signed_v)) & mask
+                   for p in range(lanes * 64)]
+        bits = pack_word_values(Word("expr", list(range(width)), False), results, lanes)
+        ones = np.full(lanes, np.uint64(0xFFFFFFFFFFFFFFFF))
+        names, rows, constant = self.base.net_names, [], []
+        for i in range(width):
+            if not bits[i].any() or (bits[i] == ones).all():
+                constant.append(i)
+            found = [(n, False) for n in index.get(bits[i].tobytes(), [])] + \
+                    [(n, True) for n in index.get((bits[i] ^ ones).tobytes(), [])]
+            found.sort(key=lambda m: (-self._fanout[m[0]], names[m[0]]))
+            rows.append([{"net": names[n], "inverted": inv, "fanout": self._fanout[n]} for n, inv in found[:limit]])
+
+        def pick(inverted):
+            choice = [next((m["net"] for m in row if m["inverted"] == inverted), None) for row in rows]
+            return None if None in choice else choice
+        return {"width": width, "patterns": lanes * 64, "bits": [{"bit": i, "matches": r} for i, r in enumerate(rows)],
+                "missing": [i for i, r in enumerate(rows) if not r], "constant": constant,
+                "direct": pick(False), "complement": pick(True)}
+
+    def _signatures(self, current: dict[str, Word], lanes: int):
+        """Random values of the current words, and the unreplaced named nets
+        indexed by their simulated values (cached per entry state)."""
+        key = (json.dumps(self.entries), lanes)
+        if getattr(self, "_signature_key", None) == key:
+            return self._signature_cache
+        replaced = self._replaced_nets()
+        free = Netlist(name=self.base.name, n_nets=self.base.n_nets, net_names=self.base.net_names,
+                       gates=[g for g in self.base.gates if g.out not in replaced],
+                       const0=self.base.const0, const1=self.base.const1)
+        # Simulation follows the outputs' cones; logic that feeds only
+        # replaced nets is no longer part of the design and is not indexed.
+        free.pos = list(self.base.pos)
+        generator = np.random.default_rng(self.seed)
+        leaves = {}
+        for w in current.values():
+            if w.name in self.legal:
+                choice = [self.legal[w.name][k] for k in generator.integers(len(self.legal[w.name]), size=lanes * 64)]
+                leaves.update(pack_word_values(w, choice, lanes))
+            else:
+                leaves.update({b: generator.integers(0, 1 << 64, size=lanes, dtype=np.uint64) for b in w.bits})
+        values = simulate(free, leaves, lanes)
+        if not hasattr(self, "_fanout"):
+            self._fanout = {}
+            for g in self.base.gates:
+                for i in g.ins:
+                    self._fanout[i] = self._fanout.get(i, 0) + 1
+        index: dict[bytes, list[int]] = {}
+        driven = {g.out for g in free.gates}
+        for n, name in self.base.net_names.items():
+            if n in driven and n in values and self._net(name) == n:
+                self._fanout.setdefault(n, 0)
+                index.setdefault(values[n].tobytes(), []).append(n)
+        self._signature_key, self._signature_cache = key, (lanes, index, values)
+        return self._signature_cache
+
+    def frontier(self, limit: int = 20, max_gates: int = 400) -> dict:
+        """Candidate blocks for the next replacements, from the netlist alone.
+
+        Unreplaced nets whose logic, stopped at the current words, has at most
+        `max_gates` gates are grouped by the set of current words that bound
+        them. A block's outputs are its nets read outside it (or output bits),
+        ordered LSB first by the highest bit of a multi-bit bounding word they
+        reach; outputs sharing a position split into several candidate words
+        (`split`). `inputs` are the bounding words `replace` uses, so
+        focus([word], inputs) gives the fitters the same view.
+        """
+        current = self._current_words()
+        position, offset, start = {}, [], 0
+        for k, w in enumerate(current):
+            offset.append(start)
+            for i, b in enumerate(w.bits):
+                position[b] = (k, start + i)
+            start += w.width
+        order = self.base.topo_gates()
+        index = {g.out: i for i, g in enumerate(order)}
+        cone_gates, cone_words, cone_bits = {}, {}, {}
+        readers: dict[int, list[int]] = {}
+        for g in order:
+            for i in g.ins:
+                readers.setdefault(i, []).append(g.out)
+            if g.out in position:
+                continue
+            gates, words, reached = 1 << index[g.out], 0, 0
+            for i in g.ins:
+                if i in position:
+                    words |= 1 << position[i][0]
+                    reached |= 1 << position[i][1]
+                elif i in cone_gates:
+                    gates |= cone_gates[i]
+                    words |= cone_words[i]
+                    reached |= cone_bits[i]
+            cone_gates[g.out], cone_words[g.out], cone_bits[g.out] = gates, words, reached
+        needed, needed_gates = self.base.fanin_cone(self.base.pos, self._replaced_nets())
+        small = {n for n, gates in cone_gates.items() if gates.bit_count() <= max_gates and n in needed}
+        outputs = set(self.base.pos)
+        blocks: dict[int, list[int]] = {}
+        for n in small:
+            if n in outputs or any(r not in position and (r not in small or cone_words[r] != cone_words[n])
+                                   for r in readers.get(n, [])):
+                blocks.setdefault(cone_words[n], []).append(n)
+        names = self.base.net_names
+        unnamed, candidates = 0, []
+        for mask, nets in blocks.items():
+            inputs = [k for k in range(len(current)) if mask >> k & 1]
+            multi = [k for k in inputs if current[k].width > 1]
+
+            def column(n):
+                return max([((cone_bits[n] >> offset[k]) & ((1 << current[k].width) - 1)).bit_length() - 1
+                            for k in multi] or [-1])
+            named = [n for n in nets if n in names and self._net(names[n]) == n]
+            unnamed += len(nets) - len(named)
+            columns: dict[int, list[int]] = {}
+            for n in sorted(named, key=lambda n: (cone_gates[n].bit_count(), n)):
+                columns.setdefault(column(n), []).append(n)
+            depth = max((len(v) for v in columns.values()), default=0)
+            for j in range(depth):
+                bits = [columns[c][j] for c in sorted(columns) if len(columns[c]) > j]
+                gates = 0
+                for b in bits:
+                    gates |= cone_gates[b]
+                candidates.append({"bits": [names[b] for b in bits], "width": len(bits),
+                                   "inputs": [current[k].name for k in inputs], "gates": gates.bit_count(),
+                                   "split": depth > 1})
+        candidates.sort(key=lambda c: (c["width"] == 1, c["gates"]))
+        return {"candidates": candidates[:limit], "total": len(candidates), "unnamed_outputs": unnamed,
+                "current_words": len(current), "gates_needed": len(needed_gates)}
 
     def cone(self, word: str, depth: int = 4, max_terms: int = 400) -> dict:
         """Bit expressions of a word's fanin, stopping at inputs, defined
@@ -686,16 +1093,22 @@ class Session:
               signed: list[str] | None = None,
               abc_timeout: float = 30.0) -> dict:
         """Full CEC (simulation + yosys/abc) of a candidate against the PO.
-        On a counterexample, it is added to the sample bank so later fits
-        and searches see it."""
+        In the base view the expression may use groups and replacements; they
+        are bound to their nets, so the verdict is exact. On a counterexample,
+        it is added to the sample bank so later fits and searches see it."""
         w = self._po(po)
         e = self._parse(expr)
         self._check_vars(e, po)
         signed_v = set(signed or []) & set(self.widths)
         self.stats["abc_cec"] += 1
-        res = check_expr(self.nl, w, self._pi_expr(e),
-                         signed_inputs=signed_v, rng=self.rng,
-                         abc_timeout=float(abc_timeout), legal=self.legal)
+        bound = [self._bound()[n] for n in sorted(variables(e) & set(self._bound()))]
+        if bound:
+            res = check_expr_bound(self.nl, w, self._pi_expr(e), bound, signed_inputs=signed_v, rng=self.rng,
+                                   abc_timeout=float(abc_timeout), legal=self.legal)
+        else:
+            res = check_expr(self.nl, w, self._pi_expr(e),
+                             signed_inputs=signed_v, rng=self.rng,
+                             abc_timeout=float(abc_timeout), legal=self.legal)
         if res.status in ("equiv", "presumed"):
             verdicts = getattr(self, "_verdicts", None)
             if verdicts is None:

@@ -84,7 +84,7 @@ def prune_recovery_work(root):
     # Retain candidate/state proposals, custom tool scripts, verdicts and CEXs.
     # Netlists, simulation binaries and graph dumps are rebuildable from the
     # recorded input reference and these scripts.
-    names = {'candidate.sv', 'explanation.txt', 'named_state_map.json', 'state_map.json', 'result.json'}
+    names = {'candidate.sv', 'explanation.txt', 'named_state_map.json', 'state_map.json', 'result.json', 'fold.json'}
     suffixes = {'.py', '.sh', '.ys', '.c', '.h', '.vcd', '.yw'}
     for path in root.rglob('*'):
         if path.is_symlink():

@@ -66,6 +66,13 @@ _DEFS: dict[str, tuple[str, dict[str, str], list[str]]] = {
     "focus": ("focus", {"targets": "strs", "cuts": "strs"}, []),
     "state_map": ("state_map", {"assign": "dict", "path": "str"}, ["assign"]),
     "check_candidate": ("check_candidate", {"candidate": "str", "timeout": "num", "state_map": "str"}, []),
+    "group": ("group", {"name": "str", "words": "strs"}, ["name", "words"]),
+    "replace": ("replace", {"name": "str", "bits": "strs", "expr": "str", "signed": "strs",
+                            "abc_timeout": "num"}, ["name", "bits", "expr"]),
+    "frontier": ("frontier", {"limit": "int", "max_gates": "int"}, []),
+    "locate": ("locate", {"expr": "str", "width": "int", "signed": "strs", "patterns": "int", "limit": "int"},
+               ["expr", "width"]),
+    "retract": ("retract", {"names": "strs"}, ["names"]),
 }
 
 # semantic role of each kernel op (for the paper's taxonomy)
@@ -80,6 +87,7 @@ _ROLE = {
     "simplify_expr": "rewrite", "egraph": "rewrite",
     "state": "inspect", "cone": "inspect", "define": "bind", "focus": "restrict",
     "state_map": "bind", "check_candidate": "verify",
+    "group": "bind", "replace": "bind", "frontier": "inspect", "locate": "inspect", "retract": "bind",
 }
 
 # derived ops: name -> (macro function, {arg: schema-key}, required args)

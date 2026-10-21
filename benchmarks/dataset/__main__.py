@@ -51,6 +51,10 @@ def parser() -> argparse.ArgumentParser:
     candidate.add_argument("--engine", default="smtbmc bitwuzla")
     candidate.add_argument("--screening", action="store_true", help="use the live screening verifier and independent semantic review")
     candidate.add_argument("--state-map", type=Path, help="candidate-proposed netlist-to-RTL register correspondence")
+    netlist = commands.add_parser("netlist-input", help="anonymize a combinational gate-primitive netlist into a recovery sample")
+    netlist.add_argument("netlist", type=Path)
+    netlist.add_argument("--output", type=Path, required=True)
+    netlist.add_argument("--seed", type=int, default=97173)
     qualify = commands.add_parser("qualify-recovery", help="prove a prepared recovery sample once")
     qualify.add_argument("sample", type=Path)
     qualify.add_argument("--timeout", type=int, default=1800)
@@ -94,6 +98,10 @@ def main(argv: list[str] | None = None) -> int:
             rows = prepare_pilot(args.source_cache, args.output_root, args.families or FAMILIES,
                                  prepare_only=args.prepare_only)
             return 0 if all(r["status"] in {"prepared", "qualified"} for r in rows) else 2
+        if args.command == "netlist-input":
+            from .recovery import prepare_netlist_input
+            print(prepare_netlist_input(args.netlist, args.output, seed=args.seed))
+            return 0
         if args.command == "qualify-recovery":
             from .recovery import qualify_prepared
             report = qualify_prepared(args.sample.resolve(), timeout=args.timeout)

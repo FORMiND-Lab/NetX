@@ -147,10 +147,10 @@ def run_backend(argv, work, timeout, log):
 
 
 def prove_aig(aig, spec, signed, work, timeout, backend="auto"):
-    """Prove an AIG (inputs = operands in order, LSB first) against ``spec``."""
+    """Prove an AIG (inputs = operands in order, LSB first) against ``spec``,
+    any Arisca spec; AMulet is tried only for ``[n]*[n]``."""
     start = time.monotonic()
     remaining = lambda: max(0.01, timeout - (time.monotonic() - start))
-    widths, _ = spec_operands(spec)
     attempts = []
     product = re.fullmatch(r"\[(\d+)\]\*\[(\d+)\]", spec.replace(" ", ""))
     order = {"auto": ["arisca", "amulet"], "arisca": ["arisca"], "amulet": ["amulet"]}[backend]
@@ -170,7 +170,7 @@ def prove_aig(aig, spec, signed, work, timeout, backend="auto"):
                              "reason": reason or (residue.group(1)[:500] if residue else output[-300:] if status == "unknown" else "")})
         else:
             # AMulet assumes an n x n multiplier with a full 2n-bit product.
-            if not product or product.group(1) != product.group(2) or len(widths) != 2:
+            if not product or product.group(1) != product.group(2):
                 attempts.append({"backend": name, "status": "unsupported", "reason": "AMulet checks n x n products only"})
                 continue
             argv = [str(tool), "-verify", str(aig), "-no-counter-examples"] + (["-signed"] if signed else [])

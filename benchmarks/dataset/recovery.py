@@ -23,6 +23,7 @@ from .builder import (
     DatasetError, PACKAGE_DIR, PRIMITIVE_COMBINATIONAL_CELLS,
     PRIMITIVE_SEQUENTIAL_CELLS, preflight, sha256, write_json, ys_quote,
 )
+from netx.verify.cec import _abc_cec
 from netx.verify.sequential import STATE, check_rtl, execute, normalize, write_log
 
 
@@ -191,6 +192,27 @@ def validate_contract(recipe: dict) -> None:
         raise DatasetError("recovery.abstraction must be a nonempty list of semantic checks")
 
 
+def cell_library() -> str:
+    """The agent-visible ``cells.v`` models of the primitive.lib cells."""
+    library = (PACKAGE_DIR / "lib/primitive_cells.v").read_text()
+    # A wire's Yosys init attribute is not a portable simulation initializer.
+    # Encode it in the FF model so both Icarus and the formal reader preserve it.
+    library = re.sub(r"module (DFF_[A-Z0-9]+)\(", r"module \1 #(parameter INIT = 1'bx)(", library)
+    return re.sub(r"(module DFF_[\s\S]*?output reg Q\);)", r"\1\n  initial Q = INIT;", library)
+
+
+def recovery_contract(ports: dict, *, sequential: bool, reset_active=1, input_constraints=()) -> dict:
+    """The agent-visible contract over the anonymized ports of module ``original``."""
+    return {"schema": "netx.sequential-recovery.v1", "top": "original", "candidate_top": "recovered",
+            "clock": "clk" if sequential else None,
+            "reset": {"name": "rst", "active": reset_active} if sequential else None,
+            "ports": [{"name": n, "direction": p["direction"], "width": len(p["bits"])} for n, p in ports.items()],
+            "scope": ("All cycle-sampled outputs after an initial reset edge; repeated reset allowed." if sequential
+                      else "All outputs for every two-state input assignment satisfying the declared input constraints."),
+            "input_constraints": list(input_constraints), "output_masks": {},
+            "success": "Complete equivalence AND behavioral functional abstraction. Gate transcription is not recovery."}
+
+
 def build_recovery(recipe: dict, source_root: Path, output_root: Path, *, prepare_only=False) -> Path:
     validate_contract(recipe)
     sample = output_root.resolve() / recipe["id"]
@@ -316,12 +338,7 @@ def build_recovery(recipe: dict, source_root: Path, output_root: Path, *, prepar
         write_json(evaluator / "anonymous.json", anonymous)
         write_json(evaluator / "mapping.json", mapping)
         yosys(evaluator, "export", "read_json anonymous.json\nwrite_verilog -noattr -noexpr ../agent/netlist.v")
-        library = (PACKAGE_DIR / "lib/primitive_cells.v").read_text()
-        # A wire's Yosys init attribute is not a portable simulation initializer.
-        # Encode it in the FF model so both Icarus and the formal reader preserve it.
-        library = re.sub(r"module (DFF_[A-Z0-9]+)\(", r"module \1 #(parameter INIT = 1'bx)(", library)
-        library = re.sub(r"(module DFF_[\s\S]*?output reg Q\);)", r"\1\n  initial Q = INIT;", library)
-        (agent / "cells.v").write_text(library)
+        (agent / "cells.v").write_text(cell_library())
         # Keep the reference behavioral but rename only the external ports.
         rename = ["read_json source.json", f"cd {top}"]
         for i, old in enumerate(mapping["ports"]):
@@ -330,16 +347,10 @@ def build_recovery(recipe: dict, source_root: Path, output_root: Path, *, prepar
             rename.append(f"rename __recovery_port_{i} {new}")
         rename += ["rename -top recovered", "write_verilog -noattr reference.v"]
         yosys(evaluator, "reference", "\n".join(rename))
-        contract = {"schema": "netx.sequential-recovery.v1", "top": "original", "candidate_top": "recovered",
-                    "clock": "clk" if sequential else None,
-                    "reset": {"name": "rst", "active": f.get("reset_active", 1)} if sequential else None,
-                    "ports": [{"name": n, "direction": p["direction"], "width": len(p["bits"])}
-                              for n, p in anonymous["modules"]["original"]["ports"].items()],
-                    "scope": ("All cycle-sampled outputs after an initial reset edge; repeated reset allowed." if sequential
-                              else "All outputs for every two-state input assignment satisfying the declared input constraints."),
-                    "input_constraints": [{"port": mapping["ports"][c["port"]], "values": c["values"]}
-                                          for c in f.get("input_constraints", [])], "output_masks": {},
-                    "success": "Complete equivalence AND behavioral functional abstraction. Gate transcription is not recovery."}
+        contract = recovery_contract(anonymous["modules"]["original"]["ports"], sequential=sequential,
+                                     reset_active=f.get("reset_active", 1),
+                                     input_constraints=[{"port": mapping["ports"][c["port"]], "values": c["values"]}
+                                                        for c in f.get("input_constraints", [])])
         if r.get('initial_state') == 'zero_uninitialized':
             contract['initial_state_policy'] = 'Previously unspecified storage starts at zero; defined source initial values are preserved.'
         if r.get('memory_model'):
@@ -372,6 +383,64 @@ def build_recovery(recipe: dict, source_root: Path, output_root: Path, *, prepar
         report["seconds"] = time.monotonic() - started
         write_json(evaluator / "build.json", report)
     return sample
+
+
+# Yosys fine gates of a techmapped gate-primitive netlist; the library cells
+# have the same A, B, Y pins.
+FINE_GATE_CELLS = {"$_AND_": "AND2", "$_OR_": "OR2", "$_XOR_": "XOR2", "$_XNOR_": "XNOR2",
+                   "$_NOT_": "NOT", "$_BUF_": "BUF"}
+
+
+def prepare_netlist_input(netlist: Path, output: Path, *, seed=97173) -> Path:
+    """Anonymize one combinational gate-primitive netlist into a recovery sample.
+
+    Internal net and cell names of published netlists can name the operators
+    they came from, so only port directions and widths survive. The sample is
+    staged in a temporary directory and appears at ``output`` only after ABC
+    proves the prepared ``agent/`` netlist equivalent to the source.
+    """
+    netlist, output = netlist.resolve(), output.resolve()
+    if output.exists():
+        raise DatasetError(f"output exists; refusing to overwrite {output}")
+    with tempfile.TemporaryDirectory(prefix="netx-netlist-input-") as directory:
+        work = Path(directory)
+        agent = work / "sample/agent"
+        agent.mkdir(parents=True)
+        # proc turns any behavioral flip-flop or latch into a cell rejected below.
+        read = f"read_verilog {ys_quote(netlist)}\nhierarchy -auto-top\nproc\nflatten\n"
+        yosys(work, "read", read + "techmap\nopt_clean\nwrite_json gates.json")
+        graph = json.loads((work / "gates.json").read_text())
+        top = next(name for name, module in graph["modules"].items() if module.get("attributes", {}).get("top"))
+        cells = graph["modules"][top]["cells"].values()
+        if unexpected := {c["type"] for c in cells} - FINE_GATE_CELLS.keys():
+            raise DatasetError(f"only combinational gate primitives are supported; found {sorted(unexpected)}")
+        for cell in cells:
+            cell["type"] = FINE_GATE_CELLS[cell["type"]]
+        anonymous, mapping = anonymize(graph, top, None, None, seed)
+        write_json(work / "anonymous.json", anonymous)
+        yosys(work, "export", f"read_json anonymous.json\nwrite_verilog -noattr -noexpr {ys_quote(agent / 'netlist.v')}")
+        (agent / "cells.v").write_text(cell_library())
+        write_json(agent / "contract.json", recovery_contract(anonymous["modules"]["original"]["ports"], sequential=False))
+        # ABC matches the two AIGs by port name: rename the source ports through
+        # temporaries so a source port already named like a public one is safe.
+        rename = [f"rename {old} __recovery_port_{i}" for i, old in enumerate(mapping["ports"])]
+        rename += [f"rename __recovery_port_{i} {new}" for i, new in enumerate(mapping["ports"].values())]
+        started = time.monotonic()
+        yosys(work, "aig", "\n".join([
+            read + f"cd {top}", *rename, "cd ..", "techmap\naigmap\nwrite_aiger -symbols source.aig\ndesign -reset",
+            f"read_verilog {ys_quote(agent / 'netlist.v')} {ys_quote(agent / 'cells.v')}",
+            "hierarchy -top original\nflatten\ntechmap\naigmap\nwrite_aiger -symbols prepared.aig"]), 600)
+        status, text = _abc_cec(str(work / "source.aig"), str(work / "prepared.aig"), 600)
+        if status != "equiv":
+            raise DatasetError(f"prepared netlist is not proved equivalent to {netlist} ({status}): {text[-1800:]}")
+        write_json(work / "sample/evaluator/source.json",
+                   {"source": str(netlist), "source_sha256": sha256(netlist), "seed": seed, "mapping": mapping,
+                    "agent_sha256": {name: sha256(agent / name) for name in ("netlist.v", "cells.v", "contract.json")},
+                    "cec": {"status": status, "method": "yosys-abc cec of source and prepared AIGs",
+                            "seconds": time.monotonic() - started}})
+        output.parent.mkdir(parents=True, exist_ok=True)
+        shutil.move(work / "sample", output)
+    return output
 
 
 def abstraction_screen(candidate: Path, work: Path, reset_hint=None, allow_undef=False, timeout=60, sequential=True) -> dict:

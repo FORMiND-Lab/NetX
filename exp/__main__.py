@@ -61,6 +61,37 @@ def main():
     recovery.add_argument("--final-seconds", type=int, choices=[300], default=300, help="each live reference-RTL check gets 300 seconds")
     recovery.add_argument("--service-attempts", type=int, default=3)
     recovery.add_argument("--publish-hard", action="store_true", help="publish qualifying cases after each completed flow")
+    forward_controls = commands.add_parser("forward-controls", help="forward-replacement controls on the fixture; no model")
+    forward_controls.add_argument("--output", type=Path, required=True)
+    forward_tools = commands.add_parser("forward-tools", help="forward replacements by the fitters alone; no model")
+    forward_tools.add_argument("sample", type=Path)
+    forward_tools.add_argument("--output", type=Path, required=True)
+    forward_tools.add_argument("--seconds", type=int, default=1200, help="total fitting budget")
+    forward_recover = commands.add_parser("forward-recover", help="LLM forward replacement with NetX MCP from a fold.json")
+    forward_recover.add_argument("sample", type=Path)
+    forward_recover.add_argument("--start", type=Path, required=True, help="fold.json to continue from")
+    forward_recover.add_argument("--output", type=Path, required=True)
+    forward_recover.add_argument("--model", default=MODEL)
+    forward_recover.add_argument("--seconds", type=int, default=1800, help="host-only cutoff; never disclosed to the model")
+    forward_verify = commands.add_parser("forward-verify", help="R1 replay, R2 composed-design CEC and coverage of a fold.json")
+    forward_verify.add_argument("netlist", type=Path)
+    forward_verify.add_argument("fold", type=Path)
+    forward_verify.add_argument("--output", type=Path, required=True)
+    forward_verify.add_argument("--tool", type=Path, help="the tool pass's fold.json, to attribute entries")
+    forward_verify.add_argument("--episode", type=Path, help="episode directory whose replace calls are summarized")
+    forward_verify.add_argument("--tamper", help="negative control: complement this replacement's expression first")
+    forward_recheck = commands.add_parser("forward-recheck", help="retry an episode's refused replace calls as replace is now")
+    forward_recheck.add_argument("netlist", type=Path)
+    forward_recheck.add_argument("start", type=Path, help="the fold.json the episode started from")
+    forward_recheck.add_argument("episode", type=Path)
+    forward_recheck.add_argument("--output", type=Path, required=True)
+    forward_run = commands.add_parser("forward-run", help="tool pass, LLM recovery, verification and tamper control of samples")
+    forward_run.add_argument("samples", nargs="+", type=Path)
+    forward_run.add_argument("--output", type=Path, required=True)
+    forward_run.add_argument("--seconds", type=int, default=1800, help="host-only LLM cutoff; never disclosed to the model")
+    forward_run.add_argument("--tool-seconds", type=int, default=600)
+    forward_results = commands.add_parser("forward-results", help="rewrite results.json/.md of a forward-run output")
+    forward_results.add_argument("run", type=Path)
     tool_mode = recovery.add_mutually_exclusive_group()
     tool_mode.add_argument("--generic-tools", dest="netx", action="store_false", help="hard-screen baseline (default)")
     tool_mode.add_argument("--netx-mcp", dest="netx", action="store_true", help="generic tools plus the NetX MCP server; cannot establish hard-screen difficulty")
@@ -126,6 +157,44 @@ def main():
         from .sessions import sessions
         for row in sessions(args.run.resolve(), register_threads=args.register):
             print(json.dumps(row))
+        return
+    if args.command.startswith("forward-"):
+        import json
+        from . import forward
+        if args.command == "forward-results":
+            print(json.dumps(forward.results(args.run.resolve()), indent=1))
+            return
+        if args.output.exists():
+            parser.exit(2, f"output exists: {args.output}\n")
+        if args.command == "forward-run":
+            print(json.dumps(forward.run([s.resolve() for s in args.samples], args.output.resolve(), seconds=args.seconds,
+                                         tool_seconds=args.tool_seconds), indent=1))
+        elif args.command == "forward-controls":
+            print(json.dumps(forward.controls(args.output.resolve())))
+        elif args.command == "forward-tools":
+            print(json.dumps(forward.tool_pass(args.sample.resolve() / "agent/netlist.v", args.output.resolve(),
+                                               total_seconds=args.seconds)))
+        elif args.command == "forward-recheck":
+            args.output.mkdir(parents=True)
+            result = forward.recheck(args.netlist.resolve(), args.start.resolve(), args.episode.resolve())
+            (args.output / "recheck.json").write_text(json.dumps(result, indent=1) + "\n")
+            print(json.dumps([{k: r.get(k) for k in ("word", "status", "context", "skipped")} for r in result["calls"]]))
+        elif args.command == "forward-recover":
+            row = forward.recover(args.sample.resolve(), args.start.resolve(), args.output.resolve(),
+                                  seconds=args.seconds, model=args.model)
+            print(json.dumps({k: row.get(k) for k in ("termination", "seconds", "input_tokens", "output_tokens")}))
+        else:
+            args.output.mkdir(parents=True)
+            fold = args.fold.resolve()
+            if args.tamper:
+                spec = forward.tampered(json.loads(fold.read_text()), args.tamper)
+                fold = args.output.resolve() / "tampered-fold.json"
+                fold.write_text(json.dumps(spec, indent=1) + "\n")
+            result = forward.verify(args.netlist.resolve(), fold, tool_fold=args.tool and args.tool.resolve(),
+                                    episode=args.episode and args.episode.resolve())
+            (args.output / "verify.json").write_text(json.dumps(result, indent=1) + "\n")
+            print(json.dumps({k: result[k] for k in ("r1", "r2", "verdict", "operator_words")} |
+                             {"hidden": result["coverage"]["hidden"]}))
         return
     if args.command == "preflight":
         raise SystemExit(0 if isolation_preflight(args.output, netx=args.netx)["ok"] else 2)

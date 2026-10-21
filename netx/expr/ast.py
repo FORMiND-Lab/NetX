@@ -263,6 +263,16 @@ def children(e: Expr) -> list[Expr]:
     return [getattr(e, f) for f in e.__dataclass_fields__ if isinstance(getattr(e, f), Expr)]
 
 
+def substitute(e: Expr, values: dict[str, Expr]) -> Expr:
+    """`e` with each variable named in `values` replaced by its expression."""
+    if isinstance(e, Var):
+        return values.get(e.name, e)
+    if isinstance(e, Concat):
+        return Concat(tuple((substitute(p, values), w) for p, w in e.parts))
+    fields = {f: getattr(e, f) for f in e.__dataclass_fields__}
+    return type(e)(**{f: substitute(v, values) if isinstance(v, Expr) else v for f, v in fields.items()})
+
+
 def _fmt(e: Expr) -> str:
     if isinstance(e, Var):
         return e.name

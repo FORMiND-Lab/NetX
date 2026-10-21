@@ -414,24 +414,34 @@ def isolation_preflight(output: Path, netx=False) -> dict:
     return report
 
 
-def episode(sample: Path, output: Path, *, model=MODEL, seconds=HARD_SECONDS, netx=False, final_seconds=300, service_attempts=3, model_slots=None):
+def episode(sample: Path, output: Path, *, model=MODEL, seconds=HARD_SECONDS, netx=False, final_seconds=300, service_attempts=3, model_slots=None,
+            prompt=None, evaluate=None, protocol=PROTOCOL, seed_files=None, retry_seconds=1, input_check=recovery_input):
+    """One recovery flow. By default a whole-DUT recovery screened against the
+    reference RTL; another task supplies its prompt, `evaluate(candidate,
+    destination, state_map=, on_phase=)` for submissions, and `seed_files`
+    {name: path} copied writable into the workspace; `input_check(sample)`
+    rejects an input that is not the prepared one. After the k-th service
+    failure the flow waits retry_seconds * 2**(k-1) (or the provider's
+    Retry-After) on the same clock."""
     if output.exists():
         raise DatasetError(f"episode exists; no implicit retry: {output}")
     storage_root = experiment_root(output.parent)
     require_space(storage_root)
-    recovery_input(sample)
+    input_check(sample)
     output.mkdir(parents=True)
     stage = tempfile.TemporaryDirectory(prefix="netx-recovery-")
     stage_root = Path(stage.name)
     work = stage_root / "work"
     shutil.copytree(sample / "agent", work)
+    for name, source in (seed_files or {}).items():
+        shutil.copyfile(source, work / name)
     (stage_root / "runtime").mkdir()
     for target, source in RUNTIME.items():
         shutil.copyfile(source, stage_root / "runtime" / target)
     if netx:
         stage_netx(stage_root)
     hashes = {name: sha256(work / name) for name in ("netlist.v", "cells.v", "contract.json")}
-    prompt = PROMPT + (NETX_MCP_PROMPT if netx else "")
+    prompt = prompt or PROMPT + (NETX_MCP_PROMPT if netx else "")
     (output / "prompt.txt").write_text(prompt)
     source_diff = subprocess.check_output(["git", "diff", "HEAD", "--", "exp", "benchmarks", "netx"], cwd=ROOT)
     if model_slots:
@@ -445,7 +455,8 @@ def episode(sample: Path, output: Path, *, model=MODEL, seconds=HARD_SECONDS, ne
     started = time.monotonic()
     row = {"sample": sample.name, "sample_path": str(sample.resolve()),
            "runner_pid": os.getpid(),
-           "model": model, "effort": "high", "budget_seconds": seconds, "protocol": PROTOCOL,
+           "model": model, "effort": "high", "budget_seconds": seconds, "protocol": protocol,
+           "service_attempts": service_attempts, "retry_seconds": retry_seconds,
            "deadline_disclosed": False, "tools": "netx-mcp" if netx else "generic",
            "feedback_policy": "submission-sha256-only",
            "prompt_sha256": hashlib.sha256(prompt.encode()).hexdigest(),
@@ -456,9 +467,10 @@ def episode(sample: Path, output: Path, *, model=MODEL, seconds=HARD_SECONDS, ne
            "working_tree_diff_sha256": hashlib.sha256(source_diff).hexdigest(),
            "codex_version": subprocess.check_output(["codex", "--version"], text=True).strip(),
            "isolation_profile": "opaque-staging-piped-stdio"}
-    from .reference_check import screen_candidate
-    submissions = Submissions(output, row, started,
-                              evaluate=lambda candidate, destination, **kw: screen_candidate(sample, candidate, destination, **kw))
+    if evaluate is None:
+        from .reference_check import screen_candidate
+        evaluate = lambda candidate, destination, **kw: screen_candidate(sample, candidate, destination, **kw)
+    submissions = Submissions(output, row, started, evaluate=evaluate)
     submissions.save()
     proxy = None
 
@@ -579,7 +591,7 @@ def episode(sample: Path, output: Path, *, model=MODEL, seconds=HARD_SECONDS, ne
                         reason = 'api_retries_exhausted'
                         break
                     # Same clock, same working files, including the retry wait.
-                    delay = min(max(2**(api_failures-1), attempt.get('retry_after_seconds',0)),
+                    delay = min(max(retry_seconds * 2**(api_failures-1), attempt.get('retry_after_seconds',0)),
                                 max(0, seconds-(time.monotonic()-started)))
                     attempt['retry_wait_seconds'] = delay
                     submissions.save()
