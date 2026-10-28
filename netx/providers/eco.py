@@ -65,7 +65,14 @@ def invoke(task, directory, seed, state, operation, arguments):
             result['cec']='cex' if proof['status']=='refuted' else 'presumed'
     saved = {'bits': st.bits, 'joint_targets':st.joint_targets, 'patches': {str(k): {**v, 'patch': asdict(v['patch'])} for k,v in st.patches.items()}}
     if result.get('cec') == 'equiv':
-        saved['solution'] = result
+        # Full exports and proof diagnostics already live in the immutable
+        # evidence record. Do not duplicate multi-megabyte Verilog and gate
+        # audits in every subsequent session snapshot and worker response.
+        import hashlib
+        artifact=result.get('patch_v','')
+        saved['solution'] = {'cec':'equiv','artifact_sha256':hashlib.sha256(artifact.encode()).hexdigest(),
+                             'cost':result.get('patch_cost_audit',{}).get('cost'),
+                             'n_targets':result.get('n_targets')}
     elif 'solution' in state:
         saved['solution'] = state['solution']
     return result, saved

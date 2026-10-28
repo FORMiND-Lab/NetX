@@ -49,7 +49,11 @@ def run(request,directory,timeout):
                 return {'error':'OutputLimit','reason':'provider log limit exceeded; state not applied'}
             time.sleep(.02)
     kill_tree(p)  # reap any provider descendants after normal completion too
-    if not out.is_file() or out.stat().st_size>32*1024*1024:
-        return {'error':'ProviderFailure','reason':log.read_bytes()[-2000:].decode(errors='replace')}
+    if not out.is_file():
+        detail=log.read_bytes()[-2000:].decode(errors='replace')
+        return {'error':'ProviderFailure','reason':f'provider exited {p.returncode} without a response; '+detail}
+    size=out.stat().st_size
+    if size>32*1024*1024:
+        return {'error':'OutputLimit','reason':f'provider response is {size} bytes; limit is 33554432 bytes; state not applied'}
     try:return json.loads(out.read_text())
     except (ValueError,OSError) as exc:return {'error':'ProviderFailure','reason':str(exc)}

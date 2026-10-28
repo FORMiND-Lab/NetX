@@ -37,6 +37,10 @@ def run_case(root,suite,path,flow,timeout,proof_timeout=10.0):
             row.update(status='unknown',reason='opening exhausted budget');return name,row
         args={'flow':flow,'abc_timeout':min(proof_timeout,remaining/4),'egraph':False} if suite=='reverse' else {'budget_s':min(20.0,remaining/4)}
         result=app.call(dict(session_id=opened['session_id'],operation='recover' if suite=='reverse' else 'solve',arguments=args,timeout=remaining))
+        # MCP-sized responses may omit large artifacts. Score the immutable
+        # stored evidence, never interpret a transport preview as the artifact.
+        if result.get('result',{}).get('omitted'):
+            result=app.ledger.evidence(result['evidence_id'])
         row.update(status=result['status'],evidence_id=result['evidence_id'],reason=result.get('reason'),result=result['result'])
         app.export(opened['session_id'],root/f'{name}.evidence.json')
         if suite=='reverse' and result['status']=='proved' and result['result'].get('candidate_verilog'):

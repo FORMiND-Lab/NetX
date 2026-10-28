@@ -21,6 +21,9 @@ def test_selected_internal_targets_share_support_and_actual_patch_is_checked(tmp
     combined=call('combine',{})
     assert combined['status']=='proved',combined
     assert combined['result']['artifact_application']['status']=='proved'
+    _,_,snapshot=app.ledger.get(sid)
+    assert snapshot['solution']['artifact_sha256']==combined['result']['artifact_application']['artifact_sha256']
+    assert 'patch_v' not in snapshot['solution'] and 'patched_verilog' not in snapshot['solution']
     assert call('status',{})['result']['selected_joint_targets']==targets
     invalid=call('select_targets',{'g1_bits':[targets[0],targets[0]]})
     assert invalid['status']=='error'
