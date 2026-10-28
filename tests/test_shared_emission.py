@@ -1,0 +1,34 @@
+import itertools
+from netx.expr import ast
+from netx.circuit.netlist import Word
+from netx.circuit.aiger import parse_aiger
+from netx.circuit.sim import sim_words
+from netx.verify.cec import _to_aig
+from exp.rtl_cost import source_cost
+
+
+def check(tmp_path,specs,expected_cost=None):
+    words=[Word('a',[0,1,2],True),Word('b',[3,4,5],True)]
+    text=ast.expr_to_verilog('top',words,specs)
+    if expected_cost is not None:assert source_cost(text,top='top')['cost']==expected_cost
+    p=tmp_path/'candidate.v';p.write_text(text);aig=tmp_path/'candidate.aig';_to_aig(str(p),str(aig),'top',30)
+    envs=[{'a':a,'b':b} for a,b in itertools.product(range(8),repeat=2)]
+    outputs=sim_words(parse_aiger(str(aig)),{name:[e[name] for e in envs] for name in ('a','b')})
+    for name,(expr,width,_signed) in specs.items():
+        assert list(outputs[name])==[ast.evaluate(expr,e)&((1<<width)-1) for e in envs]
+    return text
+
+
+def test_shared_arithmetic_is_charged_once_across_outputs(tmp_path):
+    a,b=ast.Var('a'),ast.Var('b');product=ast.Mul(a,b)
+    specs={'p':(product,3,False),'y':(ast.Add(product,product),7,False),'z':(ast.Sub(product,a),7,False)}
+    check(tmp_path,specs,3) # multiply, add and subtract
+
+
+def test_signed_casts_and_predicates_keep_distinct_semantics(tmp_path):
+    a,b=ast.Var('a'),ast.Var('b')
+    signed=ast.Add(ast.Mod2k(a,3,True),b);unsigned=ast.Add(ast.Mod2k(a,3,False),b)
+    pred=ast.Cmp('<',signed,unsigned)
+    specs={'s':(signed,5,False),'u':(unsigned,5,False),
+           'p':(pred,1,False),'y':(ast.Ite(pred,signed,unsigned),5,False)}
+    check(tmp_path,specs,4) # distinct adds, one comparison, one conditional

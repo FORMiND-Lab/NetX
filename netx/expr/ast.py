@@ -411,7 +411,27 @@ def expr_to_verilog(module: str, in_words, out_exprs: dict[str, tuple[Expr, int,
         aux.append(f"  wire {'signed ' if signed else ''}[{bits-1}:0] {name} = {text};")
         return name
 
+    # Structural identity includes explicit width/signed casts. All emitted
+    # arithmetic operands already use W-bit signed values, so a shared W-bit
+    # intermediate preserves their existing contextual evaluation.
+    from collections import Counter
+    occurrences = Counter()
+    pending = [e for e, _width, _signed in out_exprs.values()]
+    while pending:
+        node = pending.pop()
+        occurrences[node] += 1
+        pending.extend(children(node))
+    shared = {}
+
     def fmt(e: Expr) -> str:
+        if e in shared:return shared[e]
+        text = fmt_node(e)
+        if occurrences[e] > 1 and not isinstance(e, (Var, Const)):
+            shared[e] = wire(text)
+            return shared[e]
+        return text
+
+    def fmt_node(e: Expr) -> str:
         if isinstance(e, Var):
             return f"{verilog_name(e.name)}$x"
         if isinstance(e, BitAnd):

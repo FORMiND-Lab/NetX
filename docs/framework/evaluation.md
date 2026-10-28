@@ -118,3 +118,10 @@ RTL emission uses native Verilog conditional truth testing. An explicit
 one chargeable comparison per conditional occurrence. Removing it is an export
 optimization; compare actual artifact audits, and retain earlier exports and
 scores under their original source versions.
+
+Actual RTL emission shares structurally identical subexpressions within and
+across outputs using explicit intermediate wires. Width and signed casts are
+part of structural identity. Shared intermediates retain the emission width;
+reusing a truncated output as though it were an exact intermediate is not
+permitted. Exported artifact proofs and independent source audits remain the
+acceptance criteria; expression DAG cost alone cannot establish a score.
