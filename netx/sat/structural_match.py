@@ -60,9 +60,13 @@ def verified_matches(
     forced_a: dict[int, bool] | None = None,
     forced_b: dict[int, bool] | None = None,
     pi_pairs: list[tuple[int, int]] | None = None,
+    eligible_a: set[int] | None = None,
 ) -> dict[int, tuple[int, bool]]:
     """{b_net: (a_net, inverted)} for every net_b signal PROVABLY equal (or,
     if `inverted`, complementary) to some net_a signal.
+
+    eligible_a restricts reusable representatives before signature indexing;
+    it does not constrain inputs or weaken the SAT equivalence query.
 
     `pi_pairs` (a_net_id, b_net_id) gives the shared-input correspondence; if
     omitted, it's inferred by matching net_a's and net_b's own PI words by
@@ -105,7 +109,8 @@ def verified_matches(
 
     a_by_sig: dict[tuple, int] = {}
     for n, a in av.items():
-        a_by_sig.setdefault(_sig(a), n)
+        if eligible_a is None or n in eligible_a:
+            a_by_sig.setdefault(_sig(a), n)
     candidates: dict[int, tuple[int, bool]] = {}
     for n, a in bv.items():
         s = _sig(a)

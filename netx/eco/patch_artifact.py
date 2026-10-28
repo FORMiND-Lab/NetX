@@ -12,7 +12,7 @@ from netx.circuit.netlist import Gate
 def logical(name):return name[1:].strip() if name.startswith('\\') else name
 
 
-def apply(g1,text):
+def apply(g1,text,*,return_mapping=False):
     patch=parse_verilog_netlist(text)
     if patch.name!='top_eco':raise ValueError('expected top_eco')
     ports=patch.in_words+patch.out_words
@@ -66,7 +66,7 @@ def apply(g1,text):
             if not todo[out] and out not in known:ready.append(out)
     if any(g.out not in known for g in gates) or any(b not in known for b in result.pos):
         raise ValueError('cyclic or undriven patch composition')
-    return result
+    return (result,mapping) if return_mapping else result
 
 
 def externalize(case,text,canonical_outputs=False):

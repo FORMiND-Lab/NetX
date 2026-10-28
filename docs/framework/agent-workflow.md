@@ -64,3 +64,13 @@ answer or an automatic correctness claim.
 on G1, R1 and R2 together. Use these directed observations to distinguish
 candidate explanations of the change; input samples never establish global
 equivalence. Every input is explicit, so missing values are not silently zero.
+
+ECO2021 export also attempts contextual resubstitution after patch-only logic
+optimization. Candidate internal gates are matched against stable original G1
+signals with shared-input SAT proofs. Every target and its original fanout are
+excluded before choosing reusable representatives. Only a lower audited cost
+and successful actual patched-design CEC permit adoption. Contextual matches
+need not be equivalent for arbitrary independent patch-port assignments; their
+scope is the original G1 input domain, and acceptance records that scope.
+Unknown or failed optimization retains the original patch; this is a heuristic,
+not a global patch-optimality certificate.
