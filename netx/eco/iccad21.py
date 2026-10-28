@@ -248,11 +248,9 @@ def _try_support(s, tname, forbid, budget_s):
             sup, opt = g, False
     if sup is None:
         return None
-    patch = _exact_patch(s, tname, sup)          # exact truth-table if enumerable
-    if patch is None or not s.verify(patch, 60.0)["ok"]:
-        patch = _realize_verified(s, tname, sup, 60.0)   # sim fallback
-        if patch is None:
-            return None
+    patch = _realize_verified(s, tname, sup, 60.0)
+    if patch is None:
+        return None
     return sup, opt, patch
 
 

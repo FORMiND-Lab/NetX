@@ -159,12 +159,12 @@ class Resynthesizer:
         idx = {n: i for i, n in enumerate(pool)}
         covers, t0, support = [], time.time(), []
         while time.time() - t0 < budget_s:
-            support = _set_cover(pool, self.weight, covers)
+            support, cover_optimal = _set_cover(pool, self.weight, covers, time_limit=min(10.0,max(0.001,budget_s-(time.time()-t0))))
             if support is None:
                 return None, False
             ok, cover, _ = self.validate(support, timeout_ms)
             if ok is True:
-                return support, True
+                return support, cover_optimal and feas is True
             if cover is None:
                 break
             c = {idx[n] for n in cover if n in idx}
@@ -200,6 +200,43 @@ class Resynthesizer:
             if self.validate(trial, timeout_ms)[0] is True:
                 sup = trial
         return sup
+
+    def exact_cubes(self, support, max_cubes=10000, budget_s=30.0):
+        """SAT-certified SOP over support; None means incomplete/invalid.
+
+        Each cube contains 0/1/None in support order. An offset query proves
+        the cube never forces a required zero to one; blocking the cube in an
+        onset solver skips all covered patterns at once. Final onset UNSAT
+        proves coverage. Unreachable and don't-care patterns may be assigned
+        either value. Budget checks are cooperative between SAT calls; the
+        application worker supplies the hard wall-clock deadline.
+        """
+        if max_cubes<1 or budget_s<=0:raise ValueError('positive cube and time budgets required')
+        if len(set(support))!=len(support):raise ValueError('duplicate support')
+        deadline=time.monotonic()+budget_s
+        enc=Tseitin();instance=self.care.instance(enc,'cubes')
+        if any(n not in instance.read for n in support):return None
+        literals=[instance.read[n] for n in support]
+        search,exclude=SatSolver(enc.cnf),SatSolver(enc.cnf)
+        cubes=[]
+        while time.monotonic()<deadline:
+            found=search.solve([instance.onset])
+            if found is False:return cubes
+            if found is not True or len(cubes)>=max_cubes:return None
+            assignment=[lit if search.value(lit) else -lit for lit in literals]
+            if exclude.solve([instance.offset]+assignment) is not False:return None
+            core=exclude.core()
+            keep=list(range(len(support))) if core is None else [i for i,a in enumerate(assignment) if a in core]
+            for index in list(keep):
+                if time.monotonic()>=deadline:return None
+                trial=[i for i in keep if i!=index]
+                verdict=exclude.solve([instance.offset]+[assignment[i] for i in trial])
+                if verdict is False:keep=trial
+                elif verdict is None:return None
+            cube=tuple(int(assignment[i]==literals[i]) if i in keep else None for i in range(len(support)))
+            cubes.append(cube)
+            search.add_clause([-assignment[i] for i in keep])
+        return None
 
     # ---- exact function (truth table over a validated support) -----------
     def exact_function(self, support, max_support: int | None = None,
@@ -496,7 +533,7 @@ class JointResynthesizer:
             remaining = budget_s - (time.time() - t0)
             if remaining <= 0:
                 break
-            support = _set_cover(pool, self.weight, covers)
+            support, cover_optimal = _set_cover(pool, self.weight, covers, time_limit=min(10.0,max(0.001,budget_s-(time.time()-t0))))
             if support is None:
                 return None, False
             # each validate() call has its OWN internal CEGIS loop with its own
@@ -505,7 +542,7 @@ class JointResynthesizer:
             # over (this was a real bug: a 180s outer budget once ran 1243s).
             ok, cover, _ = self.validate(support, timeout_ms, budget_s=remaining)
             if ok is True:
-                return support, True
+                return support, cover_optimal and feas is True
             if cover is None:
                 break
             c = {idx[n] for n in cover if n in idx}
@@ -589,9 +626,11 @@ class JointResynthesizer:
 
 def _set_cover(cands, weight, covers, time_limit=10.0):
     n = len(cands)
-    if not covers:
-        return []
     cost = np.array([weight(c) for c in cands], dtype=float)
+    if not np.isfinite(cost).all() or (cost<0).any():raise ValueError('support weights must be finite and nonnegative')
+    if not covers:
+        return [], True
+    if not n:return None, False
     rows = []
     for cov in covers:
         row = np.zeros(n)
@@ -601,7 +640,11 @@ def _set_cover(cands, weight, covers, time_limit=10.0):
     A = np.vstack(rows)
     cons = LinearConstraint(A, lb=np.ones(len(rows)), ub=np.full(len(rows), np.inf))
     res = milp(c=cost, constraints=[cons], integrality=np.ones(n),
-               bounds=Bounds(0, 1), options={"time_limit": time_limit})
+               bounds=Bounds(0, 1), options={"time_limit": time_limit,"mip_rel_gap":0.0})
     if res.x is None:
-        return None
-    return [cands[i] for i in range(n) if res.x[i] > 0.5]
+        return None, False
+    selected={i for i in range(n) if res.x[i]>0.5}
+    if any(not (selected & set(cover)) for cover in covers):return None, False
+    integral=np.isfinite(res.x).all() and np.allclose(res.x,np.rint(res.x),rtol=0,atol=1e-7)
+    optimal=bool(res.status==0 and res.success and integral and getattr(res,'mip_gap',None)==0.0)
+    return [cands[i] for i in sorted(selected)], optimal

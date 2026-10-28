@@ -247,3 +247,28 @@ when the finalization bottleneck was independently repaired and the fresh
 `cb683db` full matrix was running. Its parent exported all 95 evidence revisions;
 `intervention.json` records the operator stop. It is neither a completed
 contest-time run nor an algorithm failure, and is excluded from the new matrix.
+
+
+## SAT cube generation for ECO
+
+Exact single-target realization now generalizes SAT onset witnesses into cubes.
+Each cube is proved disjoint from the required-zero set, and final onset UNSAT
+proves complete required-one coverage. Unknowns and incomplete covers return
+no exact patch. Whole-design CEC and actual-patch application remain mandatory.
+A 32-input OR regression covers 2^31 positive assignments with 32 one-literal
+cubes; exhaustive small truth tables and care-set tests check correctness.
+
+In a separate 180-second diagnostic, test13 completed in 2.128 s with actual
+patch cost 94, and test14 in 148.087 s with cost 180. Both actual patches passed
+G1/R2 CEC. Test03 exhausted 180 s and remains unknown at that budget. These are
+not complete contest-time scores or controlled host-runtime comparisons. The
+exact diagnostic implementation is `964e34e1a16a6a920795e5f47ad2db3a84f7c9b4e743707e28d0da8c02071afa`;
+a source snapshot was reconstructed and hash-verified before subsequent edits.
+
+Support optimality reporting was separately repaired: a time-limited MILP
+incumbent may still provide a feasible support, but cannot establish optimality.
+The new flag requires solver success and a closed MIP gap; the requested gap is
+zero, and each cover call is bounded by remaining search time. This certifies
+support weight within the eligible candidate pool, not globally minimum patch
+cost. Old trajectories keep their original flags and must be interpreted with
+this caveat. Full regression after both changes: **123 passed, one skip**.

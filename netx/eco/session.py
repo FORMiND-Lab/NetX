@@ -11,8 +11,8 @@ The single-target flow (one patch net, the common ECO base case):
      wire/inverter → one 2-input gate → SOP over a candidate pool).
   4. `verify(patch)`   — splice the patch and CEC the result against golden.
 
-Cost = number of added gates (the contest objective); reusing an existing
-signal (a wire) is free.
+Patch.cost counts added gates as a diagnostic. ICCAD2017 uses support weights;
+ICCAD2021 uses a separate audit of the actual exported patch.
 """
 
 from __future__ import annotations
