@@ -28,6 +28,8 @@ already-computed signal instead.
 
 from __future__ import annotations
 
+import time
+
 import numpy as np
 
 from ..circuit.netlist import Netlist
@@ -61,12 +63,19 @@ def verified_matches(
     forced_b: dict[int, bool] | None = None,
     pi_pairs: list[tuple[int, int]] | None = None,
     eligible_a: set[int] | None = None,
+    eligible_b: set[int] | None = None,
+    deadline: float | None = None,
 ) -> dict[int, tuple[int, bool]]:
     """{b_net: (a_net, inverted)} for every net_b signal PROVABLY equal (or,
     if `inverted`, complementary) to some net_a signal.
 
     eligible_a restricts reusable representatives before signature indexing;
     it does not constrain inputs or weaken the SAT equivalence query.
+    eligible_b restricts the signals whose matches are requested. deadline is
+    an optional absolute monotonic deadline checked between phases and SAT
+    queries. It returns only already certified matches when exhausted; an
+    individual SAT solve is not interruptible here. Callers needing a hard
+    deadline must use the application process worker.
 
     `pi_pairs` (a_net_id, b_net_id) gives the shared-input correspondence; if
     omitted, it's inferred by matching net_a's and net_b's own PI words by
@@ -77,6 +86,11 @@ def verified_matches(
     steps, so the comparison reflects "netlist X with these nets held fixed"
     rather than the raw (possibly under-constrained) netlist.
     """
+    def expired():
+        return deadline is not None and time.monotonic() >= deadline
+
+    if expired() or eligible_b == set():
+        return {}
     pi_pairs = pi_pairs if pi_pairs is not None else _default_pi_pairs(net_a, net_b)
     if not pi_pairs:
         return {}
@@ -104,6 +118,9 @@ def verified_matches(
     av = simulate(net_a, {**stim_a, **fa}, lanes, forced=fa)
     bv = simulate(net_b, {**stim_b, **fb}, lanes, forced=fb)
 
+    if expired():
+        return {}
+
     def _sig(a):
         return tuple(int(x) for x in a)
 
@@ -113,6 +130,8 @@ def verified_matches(
             a_by_sig.setdefault(_sig(a), n)
     candidates: dict[int, tuple[int, bool]] = {}
     for n, a in bv.items():
+        if eligible_b is not None and n not in eligible_b:
+            continue
         s = _sig(a)
         if s in a_by_sig:
             candidates[n] = (a_by_sig[s], False)
@@ -120,7 +139,7 @@ def verified_matches(
             inv = tuple(x ^ _MASK64 for x in s)
             if inv in a_by_sig:
                 candidates[n] = (a_by_sig[inv], True)
-    if not candidates:
+    if not candidates or expired():
         return {}
 
     # SAT-verify every candidate over ONE shared-input miter instance.
@@ -143,9 +162,13 @@ def verified_matches(
         d = enc.cnf.new_var()               # d <-> (a XOR b)
         enc.cnf.gate_xor2(d, a_lit[a_net], b_lit[b_net])
         checks[b_net] = (d, inv, a_net)
+    if expired():
+        return {}
     solver = SatSolver(enc.cnf)
     verified: dict[int, tuple[int, bool]] = {}
     for b_net, (d, inv, a_net) in checks.items():
+        if expired():
+            break
         # inv=False: a==b -> d never true; inv=True: a==~b -> d never false
         probe = -d if inv else d
         if solver.solve([probe]) is False:

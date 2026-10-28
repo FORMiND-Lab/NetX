@@ -25,13 +25,20 @@ def optimize(case,text,timeout=30.):
         targets={g1names[logical(w.name)] for w in patch.out_words}
         unstable=_forward_reachable(case.g1,targets)
         eligible=set(case.g1.net_names)-unstable
-        matches=verified_matches(case.g1,composed,lanes=16,eligible_a=eligible)
+        drivers=patch.driver_map()
+        matching_deadline=started+timeout/2
+        matches=verified_matches(case.g1,composed,lanes=16,eligible_a=eligible,
+                                 eligible_b={mapping[bit] for bit in drivers},
+                                 deadline=matching_deadline)
         report['stable_matches']=len(matches)
+        report['matching_budget_seconds']=timeout/2
+        report['matching_deadline_reached']=time.monotonic()>=matching_deadline
+        report['matching_budget_scope']='cooperative checks between phases/SAT queries; worker enforces hard call deadline'
         if time.monotonic()-started>=timeout:return text,dict(report,reason='matching exhausted budget')
         outputs={w.bits[0]:logical(w.name) for w in patch.out_words}
         inputs={w.bits[0]:logical(w.name) for w in patch.in_words}
         labels=dict(outputs);used=set(g1names)|set(patch.net_names.values())|set(outputs.values())
-        ports=set();wires=[];body=[];cache={};inversions={};drivers=patch.driver_map()
+        ports=set();wires=[];body=[];cache={};inversions={}
         def fresh():
             name='netx_context_'+str(len(used))
             while name in used:name+='x'

@@ -73,3 +73,41 @@ def test_forced_net_changes_the_comparison():
     # the first simulation's proposal.
     m2 = verified_matches(a, b, lanes=8, forced_a={t: True})
     assert m2[const0_like][1] is True
+
+
+def test_requested_target_subset_keeps_exact_direct_and_inverted_matches():
+    from netx.circuit.verilog import parse_verilog_netlist
+    nl = parse_verilog_netlist('module top(a,b,y,z);input a,b;output y,z;and g(y,a,b);nand h(z,a,b);endmodule')
+    target = {nl.pos[1]}
+    all_matches = verified_matches(nl, nl, lanes=1)
+    limited = verified_matches(nl, nl, lanes=1, eligible_b=target)
+    assert limited == {bit: value for bit, value in all_matches.items() if bit in target}
+
+
+def test_expired_matching_deadline_never_starts_a_sat_query(monkeypatch):
+    from netx.sat import structural_match
+    a, _ = _net('a', ['x'])
+    def unexpected(*args, **kwargs):
+        raise AssertionError('expired matcher must not construct a solver')
+    monkeypatch.setattr(structural_match, 'SatSolver', unexpected)
+    assert verified_matches(a, a, deadline=0) == {}
+
+
+def test_deadline_returns_only_already_certified_matches(monkeypatch):
+    from netx.circuit.verilog import parse_verilog_netlist
+    from netx.sat import structural_match
+    nl = parse_verilog_netlist('module top(a,b,y,z);input a,b;output y,z;and g(y,a,b);nand h(z,a,b);endmodule')
+    now = [0.0]
+    real_solve = structural_match.SatSolver.solve
+    checked = []
+    def solve(self, assumptions):
+        result = real_solve(self, assumptions)
+        checked.append(result)
+        now[0] = 2.0
+        return result
+    monkeypatch.setattr(structural_match.time, 'monotonic', lambda: now[0])
+    monkeypatch.setattr(structural_match.SatSolver, 'solve', solve)
+    limited = verified_matches(nl, nl, eligible_b=set(nl.pos), deadline=1.0)
+    assert checked == [False]
+    assert len(limited) == 1
+    assert set(limited) <= set(nl.pos)

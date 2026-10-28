@@ -74,3 +74,12 @@ need not be equivalent for arbitrary independent patch-port assignments; their
 scope is the original G1 input domain, and acceptance records that scope.
 Unknown or failed optimization retains the original patch; this is a heuristic,
 not a global patch-optimality certificate.
+
+Contextual resubstitution requests matches only for newly driven patch signals,
+rather than every signal in the composed G1. It spends up to half its local
+budget on matching, checking an absolute monotonic deadline between phases and
+SAT queries and retaining only certified matches. A single SAT query can exceed
+that cooperative limit; the application worker supplies the hard operation
+deadline. The remaining time is reserved for candidate generation and actual
+whole-design CEC. Exhaustion or an unproved candidate retains the original
+artifact. Reports record the matching budget and whether it was reached.
