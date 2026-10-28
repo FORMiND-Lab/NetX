@@ -1,0 +1,168 @@
+"""Recorded GPT + target-bound MCP experiment, using an installed Codex CLI.
+
+Requires the user's authenticated client and explicit authorization for model
+experiments. This runner accepts only hash-audited public contest fixtures.
+Cloud inference is a research extension to the original contest CPU rules.
+"""
+from __future__ import annotations
+import argparse
+import hashlib
+import json
+import os
+from pathlib import Path
+import platform
+import subprocess
+import sys
+import time
+from benchmarks.contest_rules import PROFILES,eco_patch_cost
+from netx.application.service import Investigation
+from netx.application.process import kill_tree
+from netx.domain.identity import implementation_id
+
+
+def toml(value):
+    if isinstance(value,dict):return '{'+', '.join(json.dumps(k)+' = '+toml(v) for k,v in value.items())+'}'
+    return json.dumps(value)
+
+
+def public_input(suite,case):
+    base=Path(__file__).parent
+    directory=base/('iccad22/testcase' if suite=='reverse' else 'iccad21')/case
+    manifest=base/('iccad22' if suite=='reverse' else 'iccad21')/'public_provenance.json'
+    provenance=json.loads(manifest.read_text())
+    matches=[r for r in provenance['cases'] if r['case']==case]
+    if len(matches)!=1:raise ValueError('case lacks public provenance')
+    row=matches[0]
+    files=row.get('files',{'top_primitive.v':row})
+    expected={'top_primitive.v'} if suite=='reverse' else {'g1.v','r1.v','r2.v'}
+    if set(files)!=expected:raise ValueError('incomplete provenance')
+    for name,record in files.items():
+        if not record.get('official_member') or hashlib.sha256((directory/name).read_bytes()).hexdigest()!=record['sha256']:
+            raise ValueError('fixture differs from hash-audited public source')
+    if suite=='reverse' and any((directory/name).exists() for name in ('cells.v','contract.json','top_primitive.words')):
+        raise ValueError('unaudited sidecar file')
+    return directory,row
+
+
+def configuration(root,out,sid,deadline,reasoning,policy):
+    config={'model_reasoning_effort':reasoning,'features.shell_tool':False,'features.apps':False,
+            'features.plugins':False,'agents.enabled':False,'features.memories':False,
+            'features.request_permissions_tool':False,'web_search':'disabled',
+            'skills.bundled.enabled':False,'skills.include_instructions':False,'project_doc_max_bytes':0,
+            'mcp_servers.netx.command':sys.executable,'mcp_servers.netx.args':['-m','benchmarks.bound_mcp'],
+            'mcp_servers.netx.required':True,'mcp_servers.netx.tool_timeout_sec':1800,
+            'mcp_servers.netx.startup_timeout_sec':30,
+            'mcp_servers.netx.env':{'PYTHONPATH':str(root),'NETX_EVAL_WORKSPACE':str(out/'workspace'),
+                                    'NETX_EVAL_SESSION':sid,'NETX_EVAL_DEADLINE':str(deadline),'NETX_EVAL_POLICY':policy}}
+    # These three tools are explicitly scoped to the authorized local experiment.
+    # No global approval setting or user configuration is modified.
+    for tool in ('operation_schemas','invoke','read_evidence'):
+        config[f'mcp_servers.netx.tools.{tool}.approval_mode']='approve'
+    return config
+
+
+def trajectory(path):
+    usage={};calls=[];violations=[];errors=[]
+    for line in path.read_text().splitlines():
+        try:event=json.loads(line)
+        except ValueError:continue  # A deadline may truncate the last JSONL item.
+        if event['type']=='turn.completed':
+            for k,v in event.get('usage',{}).items():usage[k]=usage.get(k,0)+v
+        if event['type']=='turn.failed':errors.append(event)
+        item=event.get('item',{})
+        if event['type']=='item.completed' and item.get('type')=='mcp_tool_call':
+            calls.append({'server':item.get('server'),'tool':item.get('tool'),'arguments':item.get('arguments'),
+                          'status':item.get('status'),'error':item.get('error')})
+            if item.get('server')!='netx' or item.get('tool') not in ('operation_schemas','invoke','read_evidence'):
+                violations.append(item.get('id'))
+        elif event['type']=='item.completed' and item.get('type') not in ('agent_message','reasoning','plan','todo_list',None):
+            violations.append(item.get('type'))
+    return {'usage':usage,'calls':calls,'policy_violations':violations,'turn_errors':errors}
+
+
+def run(args):
+    case,provenance=public_input(args.suite,args.case)
+    root=Path(__file__).resolve().parents[1]
+    out=Path(args.out).resolve();out.mkdir(parents=True,exist_ok=False)
+    empty=out/'agent-cwd';empty.mkdir()
+    budget=args.budget if args.budget is not None else PROFILES[args.suite]['seconds']
+    # Client setup/version lookup is infrastructure, before the case timer.
+    version=subprocess.run([args.client,'--version'],capture_output=True,text=True,timeout=10,check=True).stdout.strip()
+    started=time.monotonic();deadline=time.time()+budget
+    app=Investigation(out/'workspace')
+    spec={'path':str(case/'top_primitive.v')} if args.suite=='reverse' else {
+        'path':str(case/'g1.v'),'task':'eco2021','golden':str(case/'r2.v'),'old_spec':str(case/'r1.v')}
+    opened=app.open(spec,timeout=min(60.0,budget));sid=opened['session_id']
+    config=configuration(root,out,sid,deadline,args.reasoning,args.policy)
+    manifest={'suite':args.suite,'case':args.case,'policy':args.policy,'model':args.model,'reasoning':args.reasoning,
+              'budget_seconds':budget,'budget_profile':'contest-time' if args.budget is None else 'diagnostic',
+              'contest':PROFILES[args.suite],'resource_profile':'cloud GPT + local tools; NOT original contest hardware compliance',
+              'client':version,'host':platform.platform(),'implementation':implementation_id(),
+              'runner_sha256':hashlib.sha256(Path(__file__).read_bytes()).hexdigest(),
+              'mcp_sha256':hashlib.sha256((Path(__file__).with_name('bound_mcp.py')).read_bytes()).hexdigest(),
+              'source_provenance':provenance,'configuration':config,'sota_claim':False}
+    (out/'manifest.json').write_text(json.dumps(manifest,indent=2))
+    command=[args.client,'exec','--ignore-user-config','--ephemeral','--skip-git-repo-check','--json','--sandbox','read-only',
+             '-C',str(empty),'-m',args.model]
+    for key,value in config.items():command+=['-c',key+'='+toml(value)]
+    task=('Recover compact expressions for every original output. Check and commit each candidate, then call finalize. '
+          'Minimize published RTL cost; accepted reverse artifacts need at least 70 percent cost reduction. For partial recovery you may use mixed word overlays if available, then verify_ir; label partial results explicitly.'
+          if args.suite=='reverse' else
+          'Identify differing outputs, synthesize small rectifications using existing G1 wires, then combine them. '
+          'A whole-patch equivalence proof against R2 is required. Minimize published patch cost, not just patch gate count.')
+    prompt=(f'Investigate one anonymous circuit using only the netx MCP tools. Discover schemas first. {task} '
+            f'You have {budget:g} seconds total including model and tool time. Use evidence, not prior benchmark answers. '
+            'Simulation is not proof; unknown and candidate must never be promoted. End with proof evidence IDs and unresolved outputs.')
+    command.append(prompt)
+    timed_out=False;exit_code=None
+    with (out/'events.jsonl').open('w') as stdout,(out/'stderr.log').open('w') as stderr:
+        left=budget-(time.monotonic()-started)
+        if left>0 and opened['status']!='error':
+            process=subprocess.Popen(command,stdin=subprocess.DEVNULL,stdout=stdout,stderr=stderr,cwd=empty,
+                                     env=os.environ,start_new_session=True)
+            try:process.wait(timeout=left)
+            except subprocess.TimeoutExpired:timed_out=True;kill_tree(process)
+            exit_code=process.returncode
+    elapsed=time.monotonic()-started
+    app.export(sid,out/'evidence.json')
+    bundle=json.loads((out/'evidence.json').read_text())
+    audit=trajectory(out/'events.jsonl')
+    # The model's final message is never a success criterion.
+    terminal='finalize' if args.suite=='reverse' else 'combine'
+    proved=[r for r in bundle['records'] if r['operation']==terminal and r['status']=='proved']
+    report={'status':'proved' if proved else 'unknown','seconds':elapsed,'timed_out':timed_out,'exit_code':exit_code,
+            'session_id':sid,'revision':bundle['revision'],**audit}
+    if audit['policy_violations']:report['status']='invalid-policy'
+    if proved:
+        record=proved[-1];report['evidence_id']=record['evidence_id']
+        result=record['result'];key='candidate_verilog' if args.suite=='reverse' else 'patch_v'
+        artifact=result.get(key)
+        if artifact:
+            (out/('candidate.v' if args.suite=='reverse' else 'patch.v')).write_text(artifact)
+            try:
+                if args.suite=='reverse':
+                    from exp.rtl_cost import source_cost
+                    score=source_cost(artifact,top='top')
+                    original=source_cost((case/'top_primitive.v').read_text(),top='top')['cost']
+                    report['cost_audit']={'cost':score['cost'],'parser':score['parser'],'original_cost':original,
+                                          'reduction':1-score['cost']/original,'passes_reduction_threshold':score['cost']<=.3*original,
+                                          'metric':'independent published-formula audit, not official executable'}
+                else:report['cost_audit']=eco_patch_cost(artifact)
+            except Exception as exc:report['cost_audit']={'status':'unavailable','reason':str(exc)}
+    (out/'report.json').write_text(json.dumps(report,indent=2))
+    print(json.dumps({k:v for k,v in report.items() if k not in ('calls',)},indent=2),flush=True)
+
+
+def main():
+    p=argparse.ArgumentParser(description=__doc__)
+    p.add_argument('--client',required=True);p.add_argument('--model',required=True)
+    p.add_argument('--reasoning',default='high',choices=['low','medium','high','xhigh'])
+    p.add_argument('--suite',choices=['reverse','eco2021'],default='reverse')
+    p.add_argument('--case',required=True);p.add_argument('--policy',choices=['atomic','mixed'],default='mixed')
+    p.add_argument('--budget',type=float,help='Diagnostic override; default is official per-case time limit')
+    p.add_argument('--out',required=True);args=p.parse_args()
+    if args.budget is not None and not 0<args.budget<=PROFILES[args.suite]['seconds']:p.error('invalid budget')
+    run(args)
+
+
+if __name__=='__main__':main()

@@ -37,14 +37,55 @@ def recover(session, flow='netx', abc_timeout=10.0, egraph=False):
         out['candidate_verilog'] = expr_to_verilog('top',session.nl.in_words,outputs,signed)
         out['artifact_status'] = 'unverified'
         if all_proved:
-            from netx.circuit.netlist import Word
-            from netx.providers.mixed import pack_outputs
-            from netx.verify.cec import netlist_to_verilog, miter_texts
-            po = Word('netx_all',list(session.nl.pos),False)
-            original = netlist_to_verilog(session.nl,[po],'top')
-            candidate = pack_outputs(out['candidate_verilog'],session.nl.in_words,session.nl.out_words)
-            status,detail = miter_texts(original,candidate,session.nl.in_words,po,session.legal,abc_timeout,None)
-            out['artifact_status'] = {'equiv':'proved','cex':'refuted','presumed':'unknown'}.get(status,status)
-            out['artifact_proof'] = {'method':'yosys-abc-cec','detail':detail[-2000:]}
-            out['status'] = out['artifact_status']
+            from netx.verify.artifact import verify_export
+            artifact = verify_export(session.nl,out['candidate_verilog'],outputs,signed,
+                                     legal=session.legal,timeout=abc_timeout)
+            out['artifact_status'] = artifact['status']
+            out['artifact_proof'] = artifact
+            out['equivalence_argument'] = 'Every original and emitted output is proved equal to the same expanded expression, with identical input interpretation and legal domain.'
+            out['status'] = artifact['status']
+    return out
+
+
+def finalize(session, abc_timeout=30.0):
+    """Reprove committed expressions and the emitted artifact at the base view.
+
+    Every output keeps its own signed input interpretation, encoded as explicit
+    fixed-width casts before combining outputs. No union of signed input sets.
+    Bound internal words need hybrid export instead of this PI-expression path.
+    """
+    from netx.expr import ast
+    from netx.verify.artifact import verify_export
+    if session.focus_spec or session.states:
+        return {'status':'unsupported','reason':'finalize requires the original combinational view; use verify_ir for step/focused work'}
+    original=session.base
+    missing=[w.name for w in original.out_words if w.name not in session.solved]
+    if missing:return {'status':'unknown','reason':'outputs remain unsolved','unresolved_outputs':missing}
+    widths={w.name:w.width for w in original.in_words}
+    outputs={};rows=[]
+    def explicit(value, marked):
+        if isinstance(value,ast.Var):return ast.Mod2k(value,widths[value.name],value.name in marked)
+        if isinstance(value,ast.Expr):
+            return type(value)(**{key:explicit(getattr(value,key),marked) for key in value.__dataclass_fields__})
+        if isinstance(value,tuple):return tuple(explicit(x,marked) for x in value)
+        return value
+    for w in original.out_words:
+        saved=session.solved[w.name]
+        expanded=session._pi_expr(saved['expr'])
+        if ast.variables(expanded)-widths.keys():
+            return {'status':'unsupported','reason':'internal bound words require hybrid export','output':w.name}
+        e=explicit(expanded,set(saved['signed']))
+        proof=check_expr(original,w,e,signed_inputs=set(),legal=session.legal,abc_timeout=abc_timeout)
+        status={'equiv':'proved','cex':'refuted','presumed':'unknown'}.get(proof.status,proof.status)
+        rows.append({'po':w.name,'status':status,'expression':ast.to_string(e),'method':proof.detail,'counterexample':proof.cex})
+        outputs[w.name]=(e,w.width,False)
+    out={'status':'unknown','outputs':rows,'outputs_total':len(rows),
+         'proved_outputs':sum(r['status']=='proved' for r in rows),'scope':'combinational-all-outputs',
+         'legal_domain':session.legal}
+    if any(r['status']=='refuted' for r in rows):out['status']='refuted'
+    if not all(r['status']=='proved' for r in rows):return out
+    text=ast.expr_to_verilog('top',original.in_words,outputs,set())
+    artifact=verify_export(original,text,outputs,set(),legal=session.legal,timeout=abc_timeout)
+    out.update(status=artifact['status'],artifact_status=artifact['status'],artifact_proof=artifact,candidate_verilog=text,
+               equivalence_argument='Original and actual emitted outputs are independently proved equal to identical expressions with explicit per-output signed casts.')
     return out

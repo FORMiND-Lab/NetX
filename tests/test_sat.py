@@ -137,6 +137,10 @@ def test_iccad21_agent_ops(tmp_path):
     if not os.path.exists(os.path.join(d, "g1.v")):
         import pytest
         pytest.skip("iccad21 bench missing")
+    import shutil
+    isolated = tmp_path / "case"
+    shutil.copytree(d, isolated)
+    d = str(isolated)
     sess = str(tmp_path / "s")
     root = os.path.join(os.path.dirname(__file__), "..")
     def run(*a):

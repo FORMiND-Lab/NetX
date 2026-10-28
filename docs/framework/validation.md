@@ -1,4 +1,8 @@
-# Validation snapshot — 2026-10-28
+# Historical initial validation snapshot — 2026-10-28
+
+For subsequent real GPT runs, public corpus audits, proof/export fixes and updated
+validation, see [gpt-validation.md](gpt-validation.md). The table below is frozen
+at the initial implementation and is not a result for the updated branch.
 
 Branch: `codex/rea-framework`, based on `ir@f47f730` with ECO/SAT from
 `eco@34922ec`. The run's exact implementation hash, dependency versions,

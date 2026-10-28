@@ -37,3 +37,18 @@ The next literature comparison must also consider the
 and ECO signal-validation work listed in the
 [DAC 2025 official program](https://archive.dac.com/portals/0/62dac/program/62dacprogram.860185f3fd.pdf).
 These are comparison candidates, not reproduced results of this branch.
+
+## GPT and contest-time profiles
+
+The user selected a reasoning-capable GPT model, left MCP selection to this
+implementation and authorized unrestricted model spending. The exercised client
+uses `gpt-6-astra` / `high`. See [gpt-validation.md](gpt-validation.md) for real
+trajectories, official archive hashes, full artifact finalization and limitations.
+
+`benchmarks.framework --profile contest-time --jobs 1` sets reverse to 28,800
+seconds and ECO2021 to 3,600 seconds. `benchmarks.gpt_agent` uses those defaults
+per case; an explicit `--budget` is labeled diagnostic. Cloud inference is not
+the original contest's CPU-only resource profile. No SOTA claim follows from
+matching the wall-clock deadline. Arisca's default single-worker configuration
+is recorded with the tool fingerprint; explicit portfolio mode is excluded from
+the fixed contest-time profile.

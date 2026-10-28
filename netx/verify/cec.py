@@ -162,6 +162,8 @@ def _abc_cec(a1: str, a2: str, timeout: float) -> tuple[str, str]:
     except subprocess.TimeoutExpired:
         return "presumed", "abc timeout"
     out = r.stdout + r.stderr
+    if r.returncode != 0:
+        return "error", f"ABC exit {r.returncode}: {out}"
     if "Networks are equivalent" in out:
         return "equiv", out
     if "Networks are NOT EQUIVALENT" in out:

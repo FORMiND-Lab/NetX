@@ -17,5 +17,5 @@ class Call(BaseModel):
     session_id: str
     operation: str
     arguments: dict = Field(default_factory=dict)
-    timeout: float = Field(default=60.0, gt=0, le=1800)
+    timeout: float = Field(default=60.0, gt=0, le=28800)
     expected_revision: int | None = None

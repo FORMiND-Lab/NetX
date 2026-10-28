@@ -206,4 +206,4 @@ def test_recovery_checks_emitted_artifact(target,tmp_path):
     result=invoke(app,sid,'recover',flow='netx',egraph=False)
     assert result['status']=='proved',result
     assert result['result']['artifact_status']=='proved'
-    assert result['result']['artifact_proof']['method']=='yosys-abc-cec'
+    assert result['result']['artifact_proof']['method']=='emitted-aig-output-certificates'

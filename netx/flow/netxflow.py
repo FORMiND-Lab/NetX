@@ -28,7 +28,7 @@ from ..regress.interp import word_interpolate
 from ..regress.lcf import lcf_comparator
 from ..regress.sr import SRProblem, _search_predicate
 from ..verify.cec import check_expr, signed_env
-from .wolfex import FlowResult, POResult, _substitute_po_vars
+from .wolfex import FlowResult, POResult, WolfexFlow, _substitute_po_vars
 
 PR_TRUNC = 8
 MAX_CTRL_DEPTH = 4
@@ -252,7 +252,7 @@ class NetxFlow:
             arith_names = [n for n in names_all if n not in ctrls]
             P = self._pr_poly(po) if po.width > 1 else None
             e = None
-            for views in (set(), {n for n in names_all if self.widths[n] > 1}):
+            for views in WolfexFlow._views_list(self, po):
                 memo: dict = {}
                 cand = self._solve_rec(po, {}, ctrls,
                                        arith_names or names_all, views, P,
@@ -321,7 +321,6 @@ class NetxFlow:
                 self.log(f"{r.po} improved: {to_string(e2)} cost={cost(e2)}")
                 r.expr = e2
                 self.solved[r.po] = (e2, po)
-        from .wolfex import WolfexFlow
         WolfexFlow._egraph_minimize(self, out)
         out.seconds = time.time() - t0
         out.stats = dict(self.stats)

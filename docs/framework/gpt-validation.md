@@ -1,0 +1,134 @@
+# GPT/MCP validation and artifact quality — 2026-10-28
+
+This extends the historical baseline in `validation.md`. It is an engineering
+checkpoint, not a SOTA claim. The user authorized reasoning-capable GPT models,
+MCP client selection, contest time limits and unrestricted model spending.
+
+## Evaluation configuration
+
+The exercised model is `gpt-6-astra`, requested reasoning `high`, through an
+isolated official Codex CLI 0.165.0 and the existing authenticated account. The
+older installed 0.144.3 client was rejected by the model service. The user's
+installation/configuration was not replaced. The client is a configurable
+external dependency, not a vendored binary or a reproducible model snapshot.
+
+`benchmarks.gpt_agent` runs the model with no shell, apps, plugins, web search,
+project instructions or background agents. It supplies three target-bound MCP
+tools: schema discovery, operation invocation and evidence reading. Both
+policies exclude end-to-end `recover`, `solve` and `rectify_all`. `atomic` also
+excludes overlay construction/lowering; `mixed` includes it. Availability does
+not imply an agent actually used overlays: tool trajectories must establish that.
+
+The runner ignores the model's final success claim. Reverse success requires a
+proved `finalize` record; ECO requires a whole-patch proved `combine` record.
+Actual artifacts, source/tool identities, MCP calls, usage, errors and timeouts
+are retained. Unknowns are never accepted. Per-output checks are not complete
+artifact proofs. The runner audits extraneous tool calls and invalidates them.
+
+Defaults are 28,800 seconds for ICCAD2022-A and 3,600 for ICCAD2021-A, including
+opening, model time and tool time. `--budget` explicitly marks a diagnostic run.
+The original contest additionally required Linux and no parallel computation;
+2022 Q&A disallows GPU inference. Cloud GPT on the current macOS host is a
+research extension with contest time budgets, not original-resource compliance.
+Arisca defaults to one heuristic worker; portfolio mode is explicit and recorded.
+
+## Public corpus audit
+
+All **30/30 reverse** and **14/14 ECO** cases were matched byte-for-byte to
+archives linked on the official contest pages. Per-file SHA256, archive SHA256,
+URLs and archive member names are in `benchmarks/iccad22/public_provenance.json`
+and `benchmarks/iccad21/public_provenance.json`. No archive scripts were executed.
+The hosted runner refuses unaudited/mismatched fixtures and reverse sidecars.
+
+An initial retry was automatically blocked over uncertain input confidentiality.
+The official archive hash match resolved this before the successful calls. The
+first model pilot also encountered MCP approval configuration and produced no
+algorithm result. It is retained separately, never counted as a solved case.
+
+## Actual model runs
+
+| Run | Budget | Elapsed | Strict semantic result | Reported input / cached / output tokens |
+|---|---:|---:|---|---:|
+| test01 reverse integration pilot | 300 s | 55.74 s | final emitted artifact proved | 161458 / 135424 / 754 |
+| test14 reverse, mixed tools available | 28800 s | 90.08 s | final emitted artifact proved | 417046 / 321408 / 1752 |
+| test01 ECO, atomic tools | 3600 s | 69.08 s | whole-patch equivalence proved | 134572 / 111488 / 931 |
+
+These are selected integration/diagnostic cases, not a full or repeated blind
+benchmark. No reference expressions were provided. All successful runs used only
+the bound NetX MCP tools. Token values are client-reported; no dollar cost is
+inferred from account authentication or these token counts.
+
+The test14 artifact in that model run cost **1019** under the independent
+published-rule audit and did NOT satisfy the 70% reduction threshold. Its semantic
+proof must not be mistaken for a contest-accepted result. A fresh, explicitly
+post-hoc revalidation of the same committed expression with the corrected
+emitter proved cost **2**, original cost **107**, reduction **98.13%**. This is not
+an additional agent run. ECO test01's model-run patch cost **17**; the subsequent
+patch exporter improvement is likewise separate from that original run. A new
+fixed-policy diagnostic proved the optimized actual patch at cost **5**, down
+from 17. The reverse test01 export similarly dropped from cost 12 to **2**.
+
+The updated full regression suite passes **98 tests**, with one skipped test
+requiring the unavailable complete ICCAD2017 fixtures.
+
+## Implemented corrections
+
+- Finalize rechecks every original output and every actually emitted output
+  against the same expression, establishing equivalence by transitivity. It
+  preserves each output's signed input interpretation through explicit casts.
+  Focused/step views and unsupported internal bindings cannot become whole-design
+  combinational certificates through this path.
+- Bit-vector truncation, signed extension, comparison widening and output
+  narrowing use typed wire declarations. This avoids charging wide masks and
+  replicated zero concatenations while preserving AST semantics. Exhaustive
+  tests cover signed/unsigned casts, comparisons, selections and concatenation.
+- SCA AIG export encodes literal constants as the Boolean identity `x & ~x`
+  when inputs exist. This avoids a residual constant-node symbol in the pinned
+  Arisca version without changing the Boolean function; exhaustive AIG simulation
+  validates the rewrite. A six-run 120-second diagnostic with Arisca then proved
+  NetX test05/test06/test11 and local WolFEx test06/test11; WolFEx test05 remained
+  unknown. These selected results are not a replacement full-corpus table.
+- Original-versus-expression plus emitted-versus-expression certificates avoid
+  re-solving unnecessarily hard original-versus-exported arithmetic miters.
+  Candidate generation still cannot promote an unproved output.
+- NetX's small-support search now considers mixed signed input subsets. Selected
+  diagnostics proved test11 and test14 that were unknown in the old matrix; they
+  are not retroactively substituted into that matrix.
+- Arisca protocol logging is explicitly enabled, and failed process exits cannot
+  be accepted from a success string. A residual polynomial remains a failed SCA
+  attempt, not a demonstrated circuit counterexample.
+- ECO optimizes the actual scalar patch artifact, preserves its complete port
+  interface and requires independent patch CEC before selecting a cheaper rewrite.
+  The original whole-patch proof plus substitution proof certifies the selected
+  patch. Failed optimization keeps the original proved artifact.
+- ECO cost now audits wire variables + sum(gate input count minus two) + distinct
+  constants. AIG node count remains only a diagnostic proxy. Both task scorers are
+  independent implementations of published rules, not official checker binaries.
+
+## Reproduction
+
+```sh
+# Uses published deadlines, one local case at a time; Linux/resource compliance
+# still needs independent verification on the final comparison host.
+python -m benchmarks.framework --suite both --profile contest-time --jobs 1 \
+  --out results/fixed-contest-time
+
+python -m benchmarks.gpt_agent --client /path/to/codex --model gpt-6-astra \
+  --reasoning high --suite reverse --case test14 --policy mixed \
+  --out results/gpt-test14
+
+python -m benchmarks.gpt_agent --client /path/to/codex --model gpt-6-astra \
+  --reasoning high --suite eco2021 --case test01 --policy atomic \
+  --out results/gpt-eco-test01
+```
+
+Freeze implementation and toolchain while a session runs; changing either
+invalidates further calls. Output directories are exclusively created. Future
+comparisons require full-corpus runs, repeated model trials, actual mixed-overlay
+usage/ablation, contemporary reproduced baselines and quality scores for accepted
+exports. The 2026 contest now lists a related LLM-assisted netlist problem; it is
+a possible additional suite, not substituted for the user's agreed 2022/2021 tasks.
+
+Sources: [2022 official problems and downloads](https://www.iccad-contest.org/2022/Problems.html),
+[2021 official problems and downloads](https://www.iccad-contest.org/2021/Problems.html),
+[2026 official problems](https://www.iccad-contest.org/Problems).

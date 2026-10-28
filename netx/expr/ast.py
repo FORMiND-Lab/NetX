@@ -392,10 +392,12 @@ def expr_to_verilog(module: str, in_words, out_exprs: dict[str, tuple[Expr, int,
         v = verilog_name(w.name)
         lines.append(f"  input {rng}{v};")
         if w.name in signed_inputs:
-            lines.append(f"  wire signed [{W-1}:0] {v}$x = $signed({v});")
+            lines.append(f"  wire signed [{w.width-1}:0] {v}$s = {v};")
+            lines.append(f"  wire signed [{W-1}:0] {v}$x = {v}$s;")
         else:
-            lines.append(f"  wire signed [{W-1}:0] {v}$x = "
-                         f"{{{{{W - w.width}{{1'b0}}}}, {v}}};")
+            # Assignment extends according to RHS signedness. Declarations
+            # express widening without chargeable concatenation operators.
+            lines.append(f"  wire signed [{W-1}:0] {v}$x = {v};")
     for name, (_e, out_width, _signed) in out_exprs.items():
         rng = f"[{out_width - 1}:0] " if out_width > 1 else ""
         lines.append(f"  output {rng}{verilog_name(name)};")
@@ -403,10 +405,10 @@ def expr_to_verilog(module: str, in_words, out_exprs: dict[str, tuple[Expr, int,
     aux: list[str] = []
     temporaries = [0]
 
-    def wire(text: str) -> str:
+    def wire(text: str, bits: int = W, signed: bool = True) -> str:
         name = f"netx_t{temporaries[0]}"
         temporaries[0] += 1
-        aux.append(f"  wire signed [{W-1}:0] {name} = {text};")
+        aux.append(f"  wire {'signed ' if signed else ''}[{bits-1}:0] {name} = {text};")
         return name
 
     def fmt(e: Expr) -> str:
@@ -422,11 +424,10 @@ def expr_to_verilog(module: str, in_words, out_exprs: dict[str, tuple[Expr, int,
             return f"(~{fmt(e.a)})"
         if isinstance(e, Slice):
             bits = e.hi - e.lo + 1
-            return f"$signed({{{{{W - bits}{{1'b0}}}}, {wire(fmt(e.a))}[{e.hi}:{e.lo}]}})"
+            return wire(wire(f"{wire(fmt(e.a))}[{e.hi}:{e.lo}]",bits,False))
         if isinstance(e, Concat):
-            total = sum(w for _p, w in e.parts)
-            parts = ", ".join(f"{wire(fmt(p))}[{w - 1}:0]" for p, w in e.parts)
-            return f"$signed({{{{{W - total}{{1'b0}}}}, {parts}}})"
+            parts = ", ".join(wire(fmt(p),w,False) for p,w in e.parts)
+            return wire("{" + parts + "}")
         if isinstance(e, Const):
             return f"-{W}'sd{-e.val}" if e.val < 0 else f"{W}'sd{e.val}"
         if isinstance(e, Add):
@@ -446,23 +447,20 @@ def expr_to_verilog(module: str, in_words, out_exprs: dict[str, tuple[Expr, int,
             # Python's >> semantics on negatives
             return f"({fmt(e.a)} >>> {e.k})"
         if isinstance(e, Cmp):
-            # both sides are W-bit signed → Verilog compares signed. 1-bit
-            # result is zero-extended back to W bits by the $signed cast.
-            return f"$signed({{{{{W-1}{{1'b0}}}}, {fmt(e.a)} {e.op} {fmt(e.b)}}})"
+            # Comparisons produce an unsigned bit. Assignment zero extends it
+            # into a signed integer used by enclosing arithmetic expressions.
+            return wire(f"({fmt(e.a)} {e.op} {fmt(e.b)})")
         if isinstance(e, Eq):
-            return f"$signed({{{{{W-1}{{1'b0}}}}, {fmt(e.a)} == {fmt(e.b)}}})"
+            return wire(f"({fmt(e.a)} == {fmt(e.b)})")
         if isinstance(e, Ne):
-            return f"$signed({{{{{W-1}{{1'b0}}}}, {fmt(e.a)} != {fmt(e.b)}}})"
+            return wire(f"({fmt(e.a)} != {fmt(e.b)})")
         if isinstance(e, Ite):
             return f"(({fmt(e.c)} != {W}'sd0) ? {fmt(e.t)} : {fmt(e.f)})"
         if isinstance(e, Mod2k):
-            mask = (1 << e.k) - 1
-            low = f"({fmt(e.a)} & {W}'sd{mask})"
-            if e.signed and e.k > 0:
-                sb = 1 << (e.k - 1)
-                # sign-extend the k-bit window: (low ^ sb) - sb
-                return f"(({low} ^ {W}'sd{sb}) - {W}'sd{sb})"
-            return low
+            if e.k <= 0:return f"{W}'sd0"
+            # Narrowing then widening preserves the exact bit-vector cast.
+            # A mask/xor implementation would be charged per artificial W bit.
+            return wire(wire(fmt(e.a),e.k,e.signed))
         raise TypeError(e)
 
     for name, (e, out_width, _s) in out_exprs.items():
@@ -471,6 +469,6 @@ def expr_to_verilog(module: str, in_words, out_exprs: dict[str, tuple[Expr, int,
         aux.clear()
         v = verilog_name(name)
         lines.append(f"  wire signed [{W-1}:0] {v}$full = {text};")
-        lines.append(f"  assign {v} = {v}$full[{out_width - 1}:0];")
+        lines.append(f"  assign {v} = {v}$full;")
     lines.append("endmodule")
     return "\n".join(lines)

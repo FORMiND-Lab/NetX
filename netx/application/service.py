@@ -23,7 +23,7 @@ def status_of(operation,result):
     if status in ('refuted','cex') or result.get('cec')=='cex':return 'refuted'
     if status in ('presumed','undecided','unknown','unsolved'):return 'unknown'
     if result.get('cec')=='equiv':return 'proved'
-    if operation in ('check','commit','replace','recover','verify_ir') and status in ('equiv','verified','proved'):return 'proved'
+    if operation in ('check','commit','replace','recover','verify_ir','finalize') and status in ('equiv','verified','proved'):return 'proved'
     if operation=='validate':
         return 'proved' if result.get('valid') is True else 'refuted' if result.get('valid') is False else 'unknown'
     if result.get('error'):return 'error'

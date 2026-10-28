@@ -19,7 +19,8 @@ about the candidate RTL.
 
 Backends are external binaries found through ``NETX_ARISCA``/``NETX_AMULET``
 or ``PATH``. Tested revisions: Arisca ba259cd574a38e1770acd5edca18f4658183bb03
-(portfolio mode; the default single-run mode stalls on simple multipliers) and
+(single heuristic worker by default; set NETX_ARISCA_MODE=portfolio only for
+explicitly parallel experiments) and
 AMulet 2.2 cff5957454c84a223b766b40fd493d753a8d6c76 (full-width n x n products
 only; it recognizes only some partial-product generators and can run until the
 deadline otherwise). SCA success depends on the mapped structure: on
@@ -132,10 +133,13 @@ def cone_verilog(name, operands, output, cone):
     return "\n".join(lines + ["endmodule"]) + "\n"
 
 
-def run_backend(argv, work, timeout, log):
+def run_backend(argv, work, timeout, log, env=None):
     try:
-        run = execute(argv, work, timeout)
+        run = execute(argv, work, timeout, env=env)
         output = run.stdout
+        if run.returncode:
+            write_log(work / log, output)
+            return None, f"exit {run.returncode}: {output[-500:]}"
     except subprocess.TimeoutExpired as exc:
         output = exc.output or ""
         if isinstance(output, bytes):
@@ -160,14 +164,19 @@ def prove_aig(aig, spec, signed, work, timeout, backend="auto"):
             attempts.append({"backend": name, "status": "unavailable"})
             continue
         if name == "arisca":
-            argv = [str(tool), str(aig), "--portfolio", "--spec", spec] + (["--signed"] if signed else [])
+            mode = os.environ.get("NETX_ARISCA_MODE", "single")
+            if mode not in ("single", "portfolio"):
+                raise ValueError("NETX_ARISCA_MODE must be single or portfolio")
+            options = ["--portfolio"] if mode == "portfolio" else ["-m", "heuristic", "--cone-expansion", "none", "--delay", "--flip"]
+            argv = [str(tool), str(aig), *options, "--spec", spec] + (["--signed"] if signed else [])
             budget = remaining() if backend != "auto" else remaining() / 2
-            output, reason = run_backend(argv, work, budget, "arisca.log")
+            output, reason = run_backend(argv, work, budget, "arisca.log",
+                                         env=dict(os.environ, RUST_LOG="info"))
             status = ("equiv" if output and "Verification success" in output
                       else "different" if output and "Verification failed" in output else "unknown")
             residue = re.search(r"Residue polynomial: (.*)", output or "")
             attempts.append({"backend": name, "revision": ARISCA_REVISION, "status": status,
-                             "reason": reason or (residue.group(1)[:500] if residue else output[-300:] if status == "unknown" else "")})
+                             "mode": mode, "reason": reason or (residue.group(1)[:500] if residue else output[-300:] if status == "unknown" else "")})
         else:
             # AMulet assumes an n x n multiplier with a full 2n-bit product.
             if not product or product.group(1) != product.group(2):

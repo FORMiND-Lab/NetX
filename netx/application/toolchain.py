@@ -23,6 +23,7 @@ def fingerprints():
                             ('amulet',os.environ.get('NETX_AMULET','amulet'))):
         path=shutil.which(configured,path=search)
         item={'configured':configured,'path':path}
+        if name=='arisca':item['mode']=os.environ.get('NETX_ARISCA_MODE','single')
         if path:
             p=Path(path).resolve();s=p.stat()
             item.update(realpath=str(p),sha256=_hash(str(p),s.st_size,s.st_mtime_ns,s.st_ctime_ns))

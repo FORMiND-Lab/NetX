@@ -90,16 +90,22 @@ def write_aag(nl: Netlist, inputs: list[Word], po: Word, mask: int, path: Path) 
     literals and the AND gates by literal."""
     bits = [b for w in inputs for b in w.bits]
     lit = {b: 2 * (k + 1) for k, b in enumerate(bits)}
-    if nl.const0 is not None:
-        lit[nl.const0] = 0
-    if nl.const1 is not None:
-        lit[nl.const1] = 1
     ands: dict[int, tuple[int, int]] = {}
 
     def conj(a, b):
         out = 2 * (len(bits) + len(ands) + 1)
         ands[out] = (a, b)
         return out
+
+    # Arisca ba259cd can leave the AIG constant node as symbolic x0 when
+    # a PO directly references it. Encode the same Boolean constants with
+    # x & ~x, whose gate polynomial reduces identically to zero. This is an
+    # exact AIG rewrite, not a special interpretation of a failed proof.
+    zero = conj(2, 3) if bits and (nl.const0 is not None or nl.const1 is not None) else 0
+    if nl.const0 is not None:
+        lit[nl.const0] = zero
+    if nl.const1 is not None:
+        lit[nl.const1] = zero ^ 1
 
     for g in nl.topo_gates():
         base = {"nand": "and", "nor": "or", "xnor": "xor", "not": "buf"}.get(g.kind, g.kind)

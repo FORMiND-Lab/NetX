@@ -44,6 +44,14 @@ def invoke(task, directory, seed, state, operation, arguments):
         result = api._OPS[operation](st, **arguments)
         if result.get('patch_v') and Path(result['patch_v']).is_file():
             result['patch_v'] = Path(result['patch_v']).read_text()
+    if result.get('cec')=='equiv' and result.get('patch_v') and 'module top_eco' in result['patch_v']:
+        from netx.providers.patch_export import optimize
+        from netx.domain.patch_cost import eco_patch_cost
+        original=result['patch_v']
+        result['patch_v'],result['artifact_optimization']=optimize(original)
+        if result['patch_v']!=original:result['patch_before_optimization']=original
+        try:result['patch_cost_audit']=eco_patch_cost(result['patch_v'])
+        except ValueError as exc:result['patch_cost_audit']={'status':'unsupported','reason':str(exc)}
     saved = {'bits': st.bits, 'patches': {str(k): {**v, 'patch': asdict(v['patch'])} for k,v in st.patches.items()}}
     if result.get('cec') == 'equiv':
         saved['solution'] = result
