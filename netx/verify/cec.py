@@ -5,7 +5,8 @@ Pipeline, each step a complete decision when it applies:
   1. word-level random + corner simulation  -> fast counterexamples
   2. enumeration of every legal input when there are at most 2^24 -> proof / cex
   3. SCA (Arisca, AMulet2) for polynomial expressions -> proof
-  4. yosys+abc `cec` on two AIGs            -> proof / cex (bounded by timeout)
+  4. exhaustive small-control partitions, with every arithmetic/constant leaf proved
+  5. yosys+abc `cec` on two AIGs            -> proof / cex (bounded by timeout)
 If abc times out without a counterexample, the result is reported as
 `presumed` equivalent (the contest/WolFEx policy); it is not a proof.
 """
@@ -376,6 +377,9 @@ def check_expr(nl: Netlist, po: Word, expr: Expr, signed_out: bool = False,
             return decided
     # A proof for every input also covers the legal ones.
     proof = sca.prove(nl, po, expr, signed_inputs or set(), abc_timeout, workdir)
+    if not proof:
+        from .cofactor import prove as prove_cofactors
+        proof = prove_cofactors(nl, po, expr, signed_inputs or set(), abc_timeout, workdir)
     if proof:
         return CecResult("equiv", None, proof)
     candidate = expr_to_verilog("top", nl.in_words, {po.name: (expr, po.width, signed_out)}, signed_inputs)

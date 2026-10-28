@@ -1125,7 +1125,7 @@ class Session:
                 verdicts = self._verdicts = {}
             verdicts[self._proof_key(po, e, signed_v)] = \
                 "verified" if res.status == "equiv" else "presumed"
-        out = {"po": po, "status": res.status, "cost": cost(e)}
+        out = {"po": po, "status": res.status, "cost": cost(e), "method": res.detail}
         if res.cex is not None:
             out["cex"] = res.cex
             if self.focus_spec.get("cuts"):

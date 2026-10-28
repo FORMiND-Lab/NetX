@@ -78,3 +78,21 @@ actual-artifact proofs; a later timeout cannot erase an earlier proved repair.
 Report both trials and the strategy parameter. This fixed portfolio is a
 baseline, not evidence of an Agent advantage. Frozen older matrices retain
 their original strategy and are not silently relabeled.
+
+## Contemporary comparison audit (2026-10-28)
+
+The comparison set also includes [Formalization of Rectification Learning for
+Economic Design Updates, ASP-DAC 2026](https://research.ibm.com/publications/formalization-of-rectification-learning-for-economic-design-updates).
+The authors describe quantified rectification learning and report smaller gate
+counts. Its full evaluation data/code have not been reproduced here; gate count
+must not be compared directly with ICCAD2021's published patch-cost formula.
+
+[ReVEAL, TACAS 2026](https://danielakaufmann.at/wp-content/uploads/2026/03/TACAS26.pdf)
+and its [author repository](https://github.com/chestercc1997/Re_VEAL) are relevant
+to optimized-multiplier proof performance. Its task is architecture-assisted
+multiplier verification, so its runtime/classification results do not establish
+an ICCAD2022 expression-recovery ranking. Treat it as a proof-backend comparison
+candidate, with a separate corpus and leakage audit if learned models are used.
+The [DAC2025 official presentation](https://62dac.conference-program.com/presentation/?id=RESEARCH1943&sess=sess129)
+remains the primary source for the rectification-set validation comparison.
+None of these references has been counted as a reproduced baseline result.

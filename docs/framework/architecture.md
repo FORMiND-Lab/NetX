@@ -94,3 +94,16 @@ This preserves the proof boundary while avoiding a monolithic SAT obligation
 for a recovered arithmetic cone that SCA can already decide. Residual logic is
 still checked. Full regression at this checkpoint: 117 passed, one optional
 fixture skip.
+
+### Exhaustive control partitions for arithmetic proofs
+
+A non-polynomial expression may become polynomial after fixing a small control
+word. The verifier can enumerate at most four total input bits (16 assignments),
+substitute signed controls using their declared two-state widths, and cofactor
+the original Boolean DAG with exact constant propagation. Every assignment
+must be covered. Each arithmetic leaf needs a successful SCA proof against its
+cofactored circuit; a constant leaf needs structural identity or an ABC proof.
+A timed-out, unsupported, or refuted leaf prevents this method from succeeding.
+This is a whole-output proof over all remaining inputs, not a sampled control
+split. The bounded whole-expression ABC fallback remains available. `check`
+records the deciding method so downstream evidence can distinguish this path.
