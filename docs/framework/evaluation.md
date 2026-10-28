@@ -52,3 +52,20 @@ the original contest's CPU-only resource profile. No SOTA claim follows from
 matching the wall-clock deadline. Arisca's default single-worker configuration
 is recorded with the tool fingerprint; explicit portfolio mode is excluded from
 the fixed contest-time profile.
+
+
+Per-proof limits are separate from whole-case deadlines. Use
+`--proof-timeout 120` for fixed-flow sensitivity controls against the largest
+per-proof budget exposed to the agent. Report this parameter; more time per
+proof must not be mistaken for a planning or mixed-IR improvement.
+
+Full GPT corpus run (cloud inference extension):
+
+```sh
+python -m benchmarks.gpt_matrix --client /path/to/codex --model gpt-6-astra \
+  --reasoning high --arisca /path/to/arisca --suite both \
+  --policies atomic,mixed --repeats 1 --out results/gpt-corpus-v1
+```
+
+Use a frozen source checkout/snapshot for the entire matrix. One trial is an
+initial comparison; repeated trials are still required for a model-level claim.

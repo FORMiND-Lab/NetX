@@ -20,12 +20,12 @@ from netx.application.service import Investigation
 from netx.domain.identity import implementation_id
 
 
-def run_case(root,suite,path,flow,timeout):
+def run_case(root,suite,path,flow,timeout,proof_timeout=10.0):
     started=time.monotonic()
     spec={'path':str(path/'top_primitive.v')} if suite=='reverse' else {
         'path':str(path/'g1.v'),'task':'eco2021','golden':str(path/'r2.v'),'old_spec':str(path/'r1.v')}
     name=f'{suite}-{flow}-{path.name}'
-    row={'case':path.name,'suite':suite,'policy':flow,'budget_seconds':timeout}
+    row={'case':path.name,'suite':suite,'policy':flow,'budget_seconds':timeout,'proof_timeout_seconds':proof_timeout if suite=='reverse' else None}
     try:
         app=Investigation(root/'workspace')
         opened=app.open(spec,timeout=min(timeout,30))
@@ -35,7 +35,7 @@ def run_case(root,suite,path,flow,timeout):
         remaining=timeout-(time.monotonic()-started)
         if remaining<=0:
             row.update(status='unknown',reason='opening exhausted budget');return name,row
-        args={'flow':flow,'abc_timeout':min(10.0,remaining/4),'egraph':False} if suite=='reverse' else {'budget_s':min(20.0,remaining/4)}
+        args={'flow':flow,'abc_timeout':min(proof_timeout,remaining/4),'egraph':False} if suite=='reverse' else {'budget_s':min(20.0,remaining/4)}
         result=app.call(dict(session_id=opened['session_id'],operation='recover' if suite=='reverse' else 'solve',arguments=args,timeout=remaining))
         row.update(status=result['status'],evidence_id=result['evidence_id'],reason=result.get('reason'),result=result['result'])
         app.export(opened['session_id'],root/f'{name}.evidence.json')
@@ -71,6 +71,7 @@ def main():
     p.add_argument('--profile',choices=['diagnostic','contest-time'],default='diagnostic')
     p.add_argument('--timeout',type=float,help='Diagnostic case budget; default 60 seconds')
     p.add_argument('--jobs',type=int,default=1)
+    p.add_argument('--proof-timeout',type=float,default=10.0,help='Per-proof backend limit, independently recorded from the case deadline (max 120 seconds)')
     p.add_argument('--cases',default='')
     p.add_argument('--out',required=True)
     args=p.parse_args()
@@ -81,6 +82,7 @@ def main():
         if args.timeout is None:args.timeout=60.0
         if not 0<args.timeout<=28800:p.error('invalid diagnostic budget')
     if not 1<=args.jobs<=8:p.error('invalid concurrency')
+    if not 0<args.proof_timeout<=120:p.error('invalid per-proof timeout')
     if set(args.flows.split(','))-{'netx','wolfex'}:p.error('unknown recovery flow')
     budgets={suite:PROFILES[suite]['seconds'] if args.profile=='contest-time' else args.timeout for suite in ('reverse','eco2021')}
     root=Path(args.out).resolve();root.mkdir(parents=True,exist_ok=False)
@@ -96,7 +98,7 @@ def main():
               'packages':{name:package_version(name) for name in ('numpy','sympy','z3-solver','networkx','pydantic','jsonschema','psutil','python-sat','scipy','mcp')},'host':platform.platform(),'python':platform.python_version(),
               'budget_per_case_seconds':budgets,'profile':args.profile,'jobs':args.jobs,'cases':len(tasks),
               'resource_compliance':'not certified; contest-time matches deadlines only; original contest additionally requires Linux and no parallel computation',
-              'policy':'fixed symbolic; no paid model invocation','metrics':{
+              'proof_timeout_seconds':args.proof_timeout,'policy':'fixed symbolic; no paid model invocation','metrics':{
                   'reverse':'strict full-output proof; expression shared cost is a proxy, not official scorer output',
                   'eco2021':'whole-patch CEC + independent published-formula patch cost; AIG nodes retained only as a proxy'},
               'sota_claim':False}
@@ -104,7 +106,7 @@ def main():
     Investigation(root/'workspace')  # Initialize schema before parallel workers.
     rows=[]
     with ThreadPoolExecutor(max_workers=args.jobs) as pool:
-        pending=[pool.submit(run_case,root,suite,path,flow,budgets[suite]) for suite,path,flow in tasks]
+        pending=[pool.submit(run_case,root,suite,path,flow,budgets[suite],args.proof_timeout) for suite,path,flow in tasks]
         for f in as_completed(pending):
             name,row=f.result();rows.append(row)
             (root/f'{name}.json').write_text(json.dumps(row,indent=2))

@@ -1,0 +1,57 @@
+"""Check the polynomial bridge for explicit input bit-vector views."""
+import itertools
+import re
+import pytest
+from netx.expr import ast
+from netx.verify import sca
+from netx.verify.cec import signed_env
+
+
+def evaluate_spec(spec, raw, widths):
+    bits=[]
+    for name,width in widths.items():bits.extend((raw[name]>>i)&1 for i in range(width))
+    def value(match):
+        width,offset=map(int,match.groups())
+        return str(sum(bits[offset+i]<<i for i in range(width)))
+    return eval(re.sub(r'\[(\d+):(\d+)\]',value,spec),{'__builtins__':{}},{})
+
+
+def test_explicit_native_and_narrow_views_match_all_bit_patterns():
+    widths={'a':4,'b':3};offsets={'a':(0,4),'b':(4,3)}
+    views=[]
+    for name,width in widths.items():
+        for k in range(1,width+1):
+            views.extend(ast.Mod2k(ast.Var(name),k,signed) for signed in (False,True))
+        views.extend(ast.Slice(ast.Var(name),hi,lo) for hi in range(width) for lo in range(hi+1))
+    for view in views:
+        expr=ast.Add(ast.Mul(view,ast.Var('b')),ast.Var('a'))
+        assert sca.split_polynomial(expr,10,widths) is not None
+        for signed in (set(),{'a'},{'b'},{'a','b'}):
+            spec=sca._spec(expr,offsets,signed)
+            for a,b in itertools.product(range(16),range(8)):
+                raw={'a':a,'b':b}
+                assert evaluate_spec(spec,raw,widths)==ast.evaluate(expr,signed_env(raw,widths,signed))
+
+
+def test_general_arithmetic_truncation_and_unknown_width_fail_closed():
+    widths={'a':4,'b':3}
+    # Carries discarded below the result width cannot be ignored.
+    truncated=ast.Mod2k(ast.Add(ast.Var('a'),ast.Var('b')),3,False)
+    assert sca.split_polynomial(truncated,10,widths) is None
+    assert sca.split_polynomial(ast.Mod2k(ast.Var('missing'),3,False),10,widths) is None
+    assert sca.split_polynomial(ast.Slice(ast.Var('a'),5,0),10,widths) is None
+    # Truncation above the observed output remains transparently safe.
+    assert sca.split_polynomial(truncated,3,widths) is not None
+
+
+def test_prove_routes_explicit_input_views_to_arithmetic_backend(tmp_path,monkeypatch):
+    from netx.circuit.verilog import parse_verilog_netlist
+    path=tmp_path/'p.v';path.write_text('module top(a,b,y);input a,b;output [1:0] y;xor g(y[0],a,b);and h(y[1],a,b);endmodule')
+    nl=parse_verilog_netlist(path.read_text());calls=[]
+    def backend(aag,spec,signed,work,timeout,backend):
+        calls.append(spec)
+        return {'status':'equiv','backend':'test-backend'}
+    monkeypatch.setattr(sca,'prove_aig',backend)
+    expr=ast.Add(ast.Mod2k(ast.Var('a'),1,False),ast.Mod2k(ast.Var('b'),1,False))
+    assert sca.prove(nl,nl.out_words[0],expr,set(),1)=='test-backend'
+    assert calls

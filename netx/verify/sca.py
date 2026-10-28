@@ -27,19 +27,34 @@ def _transparent(e: ast.Expr, width: int) -> bool:
             (isinstance(e, ast.Slice) and e.lo == 0 and e.hi + 1 >= width))
 
 
-def _polynomial(e: ast.Expr, width: int) -> bool:
-    if isinstance(e, (ast.Var, ast.Const)):
+def _input_slice(e: ast.Expr, widths: dict[str, int]) -> bool:
+    """A low-bit cast or slice of a known input word, expressible in AIG bits.
+
+    The operand may have a signed view: its low native bits are unchanged.
+    General truncations of arithmetic expressions are deliberately excluded.
+    """
+    if not isinstance(e, (ast.Mod2k, ast.Slice)) or not isinstance(e.a, ast.Var):
+        return False
+    native = widths.get(e.a.name, 0)
+    if isinstance(e, ast.Mod2k):
+        return 0 < e.k <= native
+    return 0 <= e.lo <= e.hi < native
+
+
+def _polynomial(e: ast.Expr, width: int, widths: dict[str, int] | None = None) -> bool:
+    widths = widths or {}
+    if isinstance(e, (ast.Var, ast.Const)) or _input_slice(e, widths):
         return True
     if isinstance(e, (ast.Add, ast.Sub, ast.Mul)):
-        return _polynomial(e.a, width) and _polynomial(e.b, width)
+        return _polynomial(e.a, width, widths) and _polynomial(e.b, width, widths)
     if isinstance(e, (ast.Neg, ast.Pow)):
-        return _polynomial(e.a, width)
+        return _polynomial(e.a, width, widths)
     if isinstance(e, ast.Shl):
-        return isinstance(e.b, ast.Const) and e.b.val >= 0 and _polynomial(e.a, width)
-    return _transparent(e, width) and _polynomial(e.a, width)
+        return isinstance(e.b, ast.Const) and e.b.val >= 0 and _polynomial(e.a, width, widths)
+    return _transparent(e, width) and _polynomial(e.a, width, widths)
 
 
-def split_polynomial(e: ast.Expr, width: int) -> tuple[ast.Expr, int] | None:
+def split_polynomial(e: ast.Expr, width: int, widths: dict[str, int] | None = None) -> tuple[ast.Expr, int] | None:
     """(p, mask) with e == p ^ mask modulo 2^width and p a polynomial over at
     least one word, or None."""
     full, mask = (1 << width) - 1, 0
@@ -54,7 +69,7 @@ def split_polynomial(e: ast.Expr, width: int) -> tuple[ast.Expr, int] | None:
             e = e.a
         else:
             break
-    return (e, mask) if _polynomial(e, width) and ast.variables(e) else None
+    return (e, mask) if _polynomial(e, width, widths) and ast.variables(e) else None
 
 
 def _spec(e: ast.Expr, offsets: dict[str, tuple[int, int]], signed: set[str]) -> str:
@@ -67,6 +82,12 @@ def _spec(e: ast.Expr, offsets: dict[str, tuple[int, int]], signed: set[str]) ->
         if e.name in signed and width > 1:
             return f"([{width}:{offset}]-{1 << width}*[1:{offset + width - 1}])"
         return f"[{width}:{offset}]"
+    if _input_slice(e, {name: bits for name, (_, bits) in offsets.items()}):
+        offset, _ = offsets[e.a.name]
+        if isinstance(e, ast.Slice):
+            return f"[{e.hi-e.lo+1}:{offset+e.lo}]"
+        unsigned = f"[{e.k}:{offset}]"
+        return f"({unsigned}-{1 << e.k}*[1:{offset+e.k-1}])" if e.signed else unsigned
     if isinstance(e, ast.Const):
         return f"({e.val})" if e.val >= 0 else f"(-{-e.val})"
     if isinstance(e, ast.Add):
@@ -143,7 +164,7 @@ def _product(p: ast.Expr, in_words: list[Word], width: int, signed: set[str]):
 def prove(nl: Netlist, po: Word, expr: ast.Expr, signed: set[str], timeout: float,
           workdir: str | None = None) -> str | None:
     """The backend that proves po == expr modulo 2^width for every input, or None."""
-    split = split_polynomial(expr, po.width)
+    split = split_polynomial(expr, po.width, {w.name: w.width for w in nl.in_words})
     if split is None:
         return None
     p, mask = split

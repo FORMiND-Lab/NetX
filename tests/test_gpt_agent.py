@@ -28,3 +28,12 @@ def test_policy_and_trajectory(tmp_path):
     path.write_text('\n'.join(json.dumps(e) for e in events)+'\n{"type":')
     result=trajectory(path)
     assert result['usage']['input_tokens']==10 and result['policy_violations']==['command_execution']
+
+
+def test_client_failure_is_not_an_algorithm_unknown_or_a_lost_proof():
+    from benchmarks.gpt_agent import run_status
+    assert run_status([],False,1,[], 'observed')=='infrastructure-error'
+    assert run_status([],False,0,[{'type':'turn.failed'}], 'observed')=='infrastructure-error'
+    assert run_status([],True,-15,[], 'observed')=='unknown'
+    assert run_status([],False,0,[], 'observed')=='unknown'
+    assert run_status([{'status':'proved'}],False,1,[], 'observed')=='proved'

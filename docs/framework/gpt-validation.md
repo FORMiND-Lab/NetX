@@ -194,3 +194,37 @@ requires the published 70% cost reduction, while ECO requires a valid cost audit
 and a proved application of the actual patch to original G1. Optional arithmetic
 prover configuration is explicitly propagated to the target-bound MCP server.
 Full regression after these changes: **108 passed, 1 optional-fixture skip**.
+
+
+## Explicit input-view proof bridge and budget control
+
+A subsequent test04 GPT run proved its output expressions but exposed a finalizer
+bottleneck: explicit native-width unsigned input casts made a polynomial appear
+unsupported by the arithmetic prover, forcing a hard SAT miter. The SCA bridge
+now translates native/narrow input casts and in-range input slices into exact
+AIG input-bit polynomials, including signed casts. General truncation of an
+arithmetic expression is still rejected unless it preserves all observed bits.
+Exhaustive small-word tests compare this translation against expression semantics
+across all signed-view combinations.
+
+A separate **post-hoc** revalidation of the test04 expressions proved the actual
+export, with source cost **7** against **8196**, in **133.63 seconds**. This is not
+a new blind GPT success. The frozen GPT trajectory remains separate.
+
+A fixed NetX control with the same **120-second per-proof** setting also proved
+test04 at cost **7**, in **132.38 seconds**, whereas the earlier matrix used 10
+seconds per proof. This case therefore does not establish an Agent advantage.
+The corresponding local WolFEx control also proved cost 7 in 134.82 seconds.
+These diagnostic times share a host with other running work and must not be
+treated as controlled runtime comparisons. `benchmarks.framework` now exposes
+`--proof-timeout` and records it separately from the whole-case deadline.
+
+`python -m benchmarks.gpt_matrix` runs complete corpus comparisons serially,
+alternates atomic/mixed policy order, retains every planned case in denominators,
+and records incomplete summaries. `--resume` rejects changed source, toolchain
+or configuration and never overwrites an unfinished trajectory. Repeated trials
+are selected with `--repeats`; no combined SOTA result is asserted by this runner.
+
+Client/authentication failures are reported as infrastructure errors rather than
+algorithm unknowns. Three consecutive infrastructure failures stop the matrix,
+retain the completed records and leave the remaining cases explicitly pending.

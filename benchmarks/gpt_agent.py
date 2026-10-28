@@ -82,6 +82,13 @@ def trajectory(path):
     return {'usage':usage,'calls':calls,'policy_violations':violations,'turn_errors':errors}
 
 
+def run_status(proved, timed_out, exit_code, errors, open_status):
+    if proved:return 'proved'
+    if open_status=='error' or (not timed_out and (exit_code not in (0,None) or errors)):
+        return 'infrastructure-error'
+    return 'unknown'
+
+
 def run(args):
     case,provenance=public_input(args.suite,args.case)
     root=Path(__file__).resolve().parents[1]
@@ -132,7 +139,7 @@ def run(args):
     # The model's final message is never a success criterion.
     terminal='finalize' if args.suite=='reverse' else 'combine'
     proved=[r for r in bundle['records'] if r['operation']==terminal and r['status']=='proved']
-    report={'status':'proved' if proved else 'unknown','seconds':elapsed,'timed_out':timed_out,'exit_code':exit_code,
+    report={'status':run_status(proved,timed_out,exit_code,audit['turn_errors'],opened['status']),'seconds':elapsed,'timed_out':timed_out,'exit_code':exit_code,
             'session_id':sid,'revision':bundle['revision'],**audit}
     if audit['policy_violations']:report['status']='invalid-policy'
     if proved:
