@@ -65,3 +65,48 @@ def verify_export(original, text, outputs, signed_inputs, legal=None, timeout=30
     states=[r['status'] for r in proof['outputs']]
     status='refuted' if 'refuted' in states else 'proved' if states and all(s=='proved' for s in states) else 'unknown'
     return {'status':status,**proof}
+
+
+def verify_hybrid_public(original, text, expressions, legal=None, timeout=30.0):
+    """Prove every actual public output, with optional expression witnesses.
+
+    A witness is checked against BOTH the original gates and the emitted AIG.
+    Outputs without one use a direct gate miter. Thus no overlay assertion or
+    unproved witness can become an equivalence result by itself.
+    """
+    from netx.verify.cec import miter_texts, netlist_to_verilog
+    proof={'method':'public-hybrid-output-certificates',
+           'artifact_sha256':hashlib.sha256(text.encode()).hexdigest(),'outputs':[]}
+    verdict=lambda status:{'equiv':'proved','cex':'refuted','presumed':'unknown'}.get(status,status)
+    with tempfile.TemporaryDirectory(prefix='netx-hybrid-artifact-') as tmp:
+        source,aig=Path(tmp)/'candidate.v',Path(tmp)/'candidate.aig';source.write_text(text)
+        try:
+            _to_aig(str(source),str(aig),'top',max(timeout,1.0));candidate=parse_aiger(str(aig))
+        except (OSError,ValueError,subprocess.SubprocessError) as exc:
+            return {'status':'unknown','reason':f'artifact synthesis: {exc}',**proof}
+        for actual,expected in ((candidate.in_words,original.in_words),(candidate.out_words,original.out_words)):
+            if len(actual)!=len(expected) or {(w.name,w.width) for w in actual}!={(w.name,w.width) for w in expected}:
+                return {'status':'refuted','reason':'emitted artifact interface mismatch',**proof}
+        ports={w.name:w for w in candidate.out_words}
+        for w in original.out_words:
+            expr=expressions.get(w.name);row={'po':w.name,'width':w.width}
+            if expr is not None:
+                # The witness is only a proposal until both independent checks pass.
+                first=check_expr(original,w,expr,signed_inputs=set(),legal=legal,abc_timeout=timeout)
+                second=check_expr(candidate,ports[w.name],expr,signed_inputs=set(),legal=legal,abc_timeout=timeout)
+                checks=[{'side':side,'status':verdict(r.status),'method':r.detail,'counterexample':r.cex}
+                        for side,r in (('original',first),('emitted',second))]
+                states=[r['status'] for r in checks]
+                status='proved' if all(s=='proved' for s in states) else 'refuted' if set(states)=={'proved','refuted'} else 'unknown'
+                row.update(method='shared-expression-certificate',expression=ast.to_string(expr),checks=checks,status=status)
+            if expr is None or row['status']=='unknown':
+                # Two failed witness checks do not refute equivalence: both
+                # circuits may simply differ from the same incorrect proposal.
+                status,detail=miter_texts(netlist_to_verilog(original,[w],'top'),
+                                          netlist_to_verilog(candidate,[ports[w.name]],'top'),
+                                          original.in_words,w,legal or {},timeout,None)
+                row.update(status=verdict(status),method='direct-output-miter' if expr is None else 'witness-fallback-output-miter',detail=detail[-2000:])
+            proof['outputs'].append(row)
+    states=[r['status'] for r in proof['outputs']]
+    status='proved' if states and all(s=='proved' for s in states) else 'refuted' if 'refuted' in states else 'unknown'
+    return {'status':status,**proof}

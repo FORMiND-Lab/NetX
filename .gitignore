@@ -15,3 +15,6 @@ refer/
 /AGENTS.md
 
 .netx/
+
+# Also ignore a shared virtualenv symlink.
+.venv

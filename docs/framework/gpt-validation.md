@@ -228,3 +228,22 @@ are selected with `--repeats`; no combined SOTA result is asserted by this runne
 Client/authentication failures are reported as infrastructure errors rather than
 algorithm unknowns. Three consecutive infrastructure failures stop the matrix,
 retain the completed records and leave the remaining cases explicitly pending.
+
+
+## Partial mixed-artifact diagnostic
+
+A test04 post-hoc mixed validation replaced two output words and left **143
+residual gates** from **7416 original gates**. The attempted second-word
+replacement incorrectly used original inputs across an existing cut and was
+rejected; it did not enter the overlay. The finalizer proved all three outputs:
+two through independent original/emitted arithmetic certificates, and the
+remaining output through a direct gate miter. Actual exported source cost was
+**286 / 8196**, a **96.51%** reduction, with total diagnostic time **127.81 s**.
+The evidence retains the rejected attempt. This is a deliberately labeled
+post-hoc diagnostic, not a new blind GPT result or a runtime comparison.
+
+The old `62bb6a6` GPT test04 diagnostic was manually stopped after 1365.72 s
+when the finalization bottleneck was independently repaired and the fresh
+`cb683db` full matrix was running. Its parent exported all 95 evidence revisions;
+`intervention.json` records the operator stop. It is neither a completed
+contest-time run nor an algorithm failure, and is excluded from the new matrix.

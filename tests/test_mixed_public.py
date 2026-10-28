@@ -36,3 +36,25 @@ and g2(z,netx_all[0],b[1]);endmodule''')
     real=mixed.compose_public
     monkeypatch.setattr(mixed,'compose_public',lambda s:real(s).replace('netx_public_bits[1:0]','netx_public_bits[2:1]'))
     assert mixed.finalize_public(session)['status']=='refuted'
+
+
+def test_bad_witness_cannot_refute_equal_artifacts(tmp_path):
+    from netx.verify.artifact import verify_hybrid_public
+    from netx.expr import ast
+    text="module top(a,b,y);input a,b;output y;xor g(y,a,b);endmodule"
+    original=parse_verilog_netlist(text)
+    proof=verify_hybrid_public(original,text,{'y':ast.Const(0)})
+    assert proof['status']=='proved',proof
+    assert proof['outputs'][0]['method']=='witness-fallback-output-miter'
+    assert all(row['status']=='refuted' for row in proof['outputs'][0]['checks'])
+
+
+def test_word_certificate_and_residual_gate_certificate_are_both_required(tmp_path):
+    from netx.api.session import Session
+    from netx.providers import mixed
+    path=tmp_path/'certs.v';path.write_text("module top(a,b,y,z);input [1:0] a,b;output [1:0] y;output z;xor g(y[0],a[0],b[0]);xor h(y[1],a[1],b[1]);and k(z,a[0],b[1]);endmodule")
+    session=Session(str(path));assert session.replace('word_y',['y[0]','y[1]'],'a ^ b')['status']=='equiv'
+    result=mixed.finalize_public(session)
+    assert result['status']=='proved',result
+    methods={row['po']:row['method'] for row in result['artifact_proof']['outputs']}
+    assert methods=={'y':'shared-expression-certificate','z':'direct-output-miter'}

@@ -150,38 +150,46 @@ def compose_public(session):
     return '\n'.join(lines+['endmodule'])+'\n'
 
 
+def output_witnesses(session):
+    """Expand word definitions into PI expressions for whole-word output matches.
+
+    This is candidate construction, not proof reuse. Unmatched/residual outputs
+    retain direct gate checking. Native widths and signed views stay explicit.
+    """
+    widths={w.name:w.width for w in session.base.in_words}
+    raw={w.name:ast.Var(w.name) for w in session.base.in_words}
+    witnesses={}
+    for name,entry in session.entries.items():
+        width=session.words[name].width
+        if 'group' in entry:
+            value=ast.Concat(tuple((raw[member],1) for member in reversed(entry['group'])))
+        else:
+            expr=parse_expr(entry['expr'],widths)
+            marked=set(entry.get('signed',[]))
+            value=ast.substitute(expr,{v:ast.Mod2k(raw[v],widths[v],True) if v in marked and widths[v]>1 else raw[v]
+                                       for v in ast.variables(expr)})
+        widths[name]=width;raw[name]=ast.Mod2k(value,width,False)
+        if 'expr' in entry:
+            for output in session.base.out_words:
+                if output.bits==session.words[name].bits:witnesses[output.name]=raw[name]
+    return witnesses
+
+
 def finalize_public(session,abc_timeout=30.0):
     """Prove the actual public-interface hybrid artifact against original bits."""
-    import hashlib
-    from netx.verify.cec import miter_texts
+    from netx.verify.artifact import verify_hybrid_public
     if session.states or session.focus_spec:
         return {'status':'unsupported','reason':'public hybrid export requires the original combinational view'}
     if not any('expr' in e for e in session.entries.values()):
         return {'status':'unknown','reason':'no proved word replacements; original gate copy is not recovery'}
     base=session.base;candidate=compose_public(session)
-    used={w.name for w in base.in_words+base.out_words};name='netx_proof_all'
-    while name in used:name+='x'
-    po=Word(name,list(base.pos),False)
-    public=lambda name:'\\'+name+' '
-    span=lambda width:f'[{width-1}:0] ' if width>1 else ''
-    wrapper=[candidate.replace('module top(', 'module netx_public_candidate(',1),
-             'module top('+', '.join([ast.verilog_name(w.name) for w in base.in_words]+[ast.verilog_name(name)])+');']
-    wrapper += [f'input {span(w.width)}{ast.verilog_name(w.name)};' for w in base.in_words]
-    wrapper += [f'output [{len(po.bits)-1}:0] {ast.verilog_name(name)};']
-    wrapper += [f'wire {span(w.width)}netx_pubout_{i};' for i,w in enumerate(base.out_words)]
-    links=[f'.{public(w.name)}({ast.verilog_name(w.name)})' for w in base.in_words]
-    links += [f'.{public(w.name)}(netx_pubout_{i})' for i,w in enumerate(base.out_words)]
-    wrapper += ['netx_public_candidate candidate('+', '.join(links)+');',
-                'assign '+ast.verilog_name(name)+' = {'+', '.join(f'netx_pubout_{i}' for i in reversed(range(len(base.out_words))))+'};','endmodule']
-    original=netlist_to_verilog(base,[po],'top')
-    status,detail=miter_texts(original,'\n'.join(wrapper),base.in_words,po,session.legal,abc_timeout,None)
-    status={'equiv':'proved','cex':'refuted','presumed':'unknown'}.get(status,status)
+    proof=verify_hybrid_public(base,candidate,output_witnesses(session),session.legal,abc_timeout)
+    status=proof['status']
     _,residual=base.fanin_cone(base.pos,session._replaced_nets())
     return {'status':status,'artifact_status':status,'candidate_verilog':candidate,
             'scope':'combinational-all-outputs','representation':'mixed-bit-word',
-            'outputs_total':len(base.out_words),'proved_outputs':len(base.out_words) if status=='proved' else 0,
+            'outputs_total':len(base.out_words),'proved_outputs':sum(row['status']=='proved' for row in proof['outputs']),
             'word_replacements':sum('expr' in e for e in session.entries.values()),
             'original_gates':len(base.gates),'residual_gates':len(residual),
-            'artifact_proof':{'status':status,'method':'actual-public-hybrid-yosys-abc-cec','detail':detail[-2000:],
-                              'artifact_sha256':hashlib.sha256(candidate.encode()).hexdigest()},
+            'artifact_proof':proof,
             'limitations':['semantic proof does not imply the contest cost-reduction threshold is met']}

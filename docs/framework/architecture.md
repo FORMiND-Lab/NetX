@@ -77,3 +77,20 @@ The built-in agent uses the same application, discovers the same schemas, and
 persists its trajectory separately from proof evidence. Its final summary cannot
 promote a result. Its token budget is checked after reported usage and its request
 timeout is delegated to the SDK; it is not a hard monetary limit.
+
+
+## Hybrid output certificates
+
+Public mixed exports are synthesized from the actual artifact. Each output
+whose exact bit vector matches a recovered word gets a candidate PI-expression
+witness with explicit word widths and signed views. The checker independently
+proves the original output and the emitted output against that same witness.
+Outputs without such a witness use direct per-output gate miters. A wrong
+witness cannot prove or refute artifact equivalence by itself: when neither
+side proves the witness, checking falls back to the direct miter. Interface
+names and widths must match before any result is accepted.
+
+This preserves the proof boundary while avoiding a monolithic SAT obligation
+for a recovered arithmetic cone that SCA can already decide. Residual logic is
+still checked. Full regression at this checkpoint: 117 passed, one optional
+fixture skip.
