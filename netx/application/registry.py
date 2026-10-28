@@ -1,0 +1,52 @@
+from __future__ import annotations
+import inspect
+from jsonschema import Draft202012Validator
+from netx.api.ops import op_schemas
+
+
+def function_schema(fn, skip=1):
+    props, required = {}, []
+    for name, p in list(inspect.signature(fn).parameters.items())[skip:]:
+        types = {'support': 'array', 'forbid': 'array', 'cheapest': 'boolean',
+                 'top':'integer','bit':'integer','g1_bit':'integer','max_patterns':'integer',
+                 'pool_cap':'integer','max_targets':'integer','budget_s':'number','abc_timeout':'number'}
+        field = {'type':types.get(name,'string')}
+        if field['type']=='array': field['items']={'type':'string'}
+        if field['type']=='number': field.update(minimum=0.001,maximum=1800)
+        props[name] = field
+        if p.default is inspect.Parameter.empty: required.append(name)
+    return {'type':'object','properties':props,'required':required,'additionalProperties':False}
+
+
+def operations(task):
+    if task == 'reverse':
+        specs = {s['name']:{'description':s['description'],'schema':dict(s['input_schema'],additionalProperties=False)} for s in op_schemas()}
+        # Export and filesystem writes have application-owned alternatives.
+        for name in ('state_map','check_candidate'):
+            specs.pop(name,None)
+        for name in ('inspect_ir','export_ir'):
+            specs[name]={'description':'Inspect/lower the mixed bit/word overlay. Step-view semantics are explicit.',
+                         'schema':{'type':'object','properties':{},'additionalProperties':False}}
+        specs['inspect_ir']['schema']['properties']={'offset':{'type':'integer','minimum':0},'limit':{'type':'integer','minimum':1,'maximum':500}}
+        specs['verify_ir']={'description':'CEC of the emitted hybrid design against every original output bit; step-view scope is explicit.',
+                            'schema':{'type':'object','properties':{'abc_timeout':{'type':'number','minimum':0.001,'maximum':120}},'additionalProperties':False}}
+        specs['recover']={'description':'Bounded fixed recovery baseline; unproved candidates stay unproved. Agents can instead compose atomic operations.',
+                          'schema':{'type':'object','properties':{'flow':{'enum':['netx','wolfex']},'abc_timeout':{'type':'number','minimum':0.001,'maximum':120},'egraph':{'type':'boolean'}},'additionalProperties':False}}
+        return specs
+    if task == 'eco2017':
+        from netx.eco import joint_cli as api
+        names = ['overview','candidates','feasible','validate','greedy_support','min_support','probe_synthesizable','synthesize']
+        specs = {name:{'description':inspect.getdoc(getattr(api,name)) or name,'schema':function_schema(getattr(api,name))} for name in names}
+        specs['solve']={'description':'Joint support search, synthesis and whole-design CEC.',
+                        'schema':{'type':'object','properties':{'budget_s':{'type':'number','minimum':0.001,'maximum':1800}},'additionalProperties':False}}
+        return specs
+    from netx.eco import cli21 as api
+    specs = {name:{'description':inspect.getdoc(fn) or name,'schema':function_schema(fn)} for name,fn in api._OPS.items()}
+    return specs
+
+
+def validate(task, operation, arguments):
+    specs = operations(task)
+    if operation not in specs:
+        raise ValueError(f'unknown operation {operation!r}; inspect operations for {task}')
+    Draft202012Validator(specs[operation]['schema']).validate(arguments)

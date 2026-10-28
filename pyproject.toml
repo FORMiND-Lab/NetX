@@ -7,19 +7,23 @@ name = "netx"
 version = "0.1.0"
 description = "NetX: programming neuro-symbolic interaction with gate-level netlists"
 requires-python = ">=3.10"
-dependencies = ["numpy", "sympy", "z3-solver", "networkx"]
+dependencies = ["numpy", "sympy", "z3-solver", "networkx", "pydantic>=2.12,<3", "jsonschema>=4.20", "psutil>=7"]
 
 [project.optional-dependencies]
 dev = ["pytest"]
+sat = ["python-sat", "scipy>=1.14"]
 scoring = ["pyslang==11.0.0"]
 mcp = ["mcp==1.30.0"]
 egraph = ["egglog==14.0.0; python_version >= '3.12'", "scipy==1.18.1; python_version >= '3.12'"]
 agent = ["anthropic"]
 
 [project.scripts]
-netx-mcp = "netx.mcp_server:mcp.run"
+netx = "netx.cli:main"
+netx-mcp = "netx.server.mcp:main"
+netx-legacy-mcp = "netx.mcp_server:mcp.run"
 netx-ops = "netx.api.cli:main"
-netx-agent = "netx.agent.loop:main"
+netx-agent = "netx.agent.investigator:main"
+netx-legacy-agent = "netx.agent.loop:main"
 
 [tool.setuptools.packages.find]
 include = ["netx*", "benchmarks*", "exp*"]

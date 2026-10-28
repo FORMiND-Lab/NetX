@@ -1,0 +1,55 @@
+from __future__ import annotations
+import json
+import os
+import signal
+import subprocess
+import sys
+import time
+from pathlib import Path
+import psutil
+
+
+def kill_tree(process):
+    # Prefer a descendant walk (covers tools that create their own groups).
+    # Sandboxed macOS can deny process enumeration; the worker owns a separate
+    # process group, so group termination still covers its supported backends.
+    try:
+        children=psutil.Process(process.pid).children(recursive=True)
+    except (psutil.Error, PermissionError):
+        children=[]
+    for child in reversed(children):
+        try: child.kill()
+        except (psutil.Error, PermissionError): pass
+    try: os.killpg(process.pid,signal.SIGKILL)
+    except ProcessLookupError: pass
+    process.wait()
+
+
+def run(request,directory,timeout):
+    directory=Path(directory)
+    inp,out,log=directory/'request.json',directory/'response.json',directory/'worker.log'
+    inp.write_text(json.dumps(request))
+    env=dict(os.environ)
+    source=Path(__file__).parents[2]
+    env['PYTHONPATH']=str(source)+os.pathsep+env.get('PYTHONPATH','')
+    # Keep backend temporary files inside the disposable call directory.
+    env['TMPDIR']=str(directory)
+    env['NETX_WORKER_GROUP']='1'
+    env['PATH']=str(Path(sys.executable).parent)+os.pathsep+env.get('PATH','')
+    started=time.monotonic()
+    with log.open('wb') as stream:
+        p=subprocess.Popen([sys.executable,'-m','netx.application.worker',str(inp),str(out)],
+                           cwd=directory,env=env,stdout=stream,stderr=stream,start_new_session=True)
+        while p.poll() is None:
+            if time.monotonic()-started>=timeout:
+                kill_tree(p)
+                return {'timeout':True,'reason':'wall-clock deadline exceeded; state not applied'}
+            if log.stat().st_size>4*1024*1024:
+                kill_tree(p)
+                return {'error':'OutputLimit','reason':'provider log limit exceeded; state not applied'}
+            time.sleep(.02)
+    kill_tree(p)  # reap any provider descendants after normal completion too
+    if not out.is_file() or out.stat().st_size>32*1024*1024:
+        return {'error':'ProviderFailure','reason':log.read_bytes()[-2000:].decode(errors='replace')}
+    try:return json.loads(out.read_text())
+    except (ValueError,OSError) as exc:return {'error':'ProviderFailure','reason':str(exc)}

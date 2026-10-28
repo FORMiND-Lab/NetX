@@ -1,0 +1,209 @@
+import asyncio
+import json
+import os
+from pathlib import Path
+import sys
+import pytest
+from netx.api.session import Session
+from netx.application.service import Investigation
+from netx.application.ledger import Ledger, Conflict
+from netx.domain.identity import digest
+
+ADDER='''module top(a,b,y);
+input [1:0] a,b;
+output [2:0] y;
+wire c0,s1,c1,t;
+xor g0(y[0],a[0],b[0]);
+and g1(c0,a[0],b[0]);
+xor g2(s1,a[1],b[1]);
+xor g3(y[1],s1,c0);
+and g4(c1,a[1],b[1]);
+and g5(t,s1,c0);
+or g6(y[2],c1,t);
+endmodule
+'''
+SIGN='''module top(a,y);
+input [1:0] a;
+output [2:0] y;
+assign y[0] = a[0];
+assign y[1] = a[1];
+assign y[2] = a[1];
+endmodule
+'''
+
+@pytest.fixture
+def target(tmp_path):
+    p=tmp_path/'adder.v';p.write_text(ADDER);return p
+
+
+def invoke(app,sid,op,**args):
+    return app.call(dict(session_id=sid,operation=op,arguments=args,timeout=30.0))
+
+
+def test_signed_proof_cache(tmp_path):
+    p=tmp_path/'signed.v';p.write_text(SIGN);s=Session(str(p))
+    assert s.check('y','a',signed=['a'])['status']=='equiv'
+    r=s.commit('y','a',signed=[],status='verified')
+    assert r['ok'] is False and r['status']=='cex'
+
+
+def test_focus_resets_verdicts(target):
+    s=Session(str(target));assert s.check('y','a+b')['status']=='equiv'
+    assert s._verdicts
+    s.focus(['y'],['a','b'])
+    assert not s._verdicts
+
+
+def test_unknown_not_equivalent():
+    from netx.verify.cec import CecResult
+    assert not CecResult('presumed').ok
+
+
+def test_persistence_mixed_and_evidence(target,tmp_path):
+    root=tmp_path/'db';app=Investigation(root)
+    opened=app.open({'path':str(target)});assert opened['status']=='observed',opened
+    sid=opened['session_id']
+    r=invoke(app,sid,'replace',name='sum',bits=['y[0]','y[1]','y[2]'],expr='a+b')
+    assert r['status']=='proved',r
+    # Caller edits do not alter already snapshotted netlists.
+    target.write_text('invalid changed source')
+    restarted=Investigation(root)
+    ir=invoke(restarted,sid,'inspect_ir')['result']
+    assert ir['residual_gates_total']==0 and ir['word_nodes'][0]['width']==3
+    assert ir['word_nodes'][0]['bits_lsb_first']
+    assert ir['word_nodes'][0]['proof_reference']=={'session_id':sid,'revision':r['revision']}
+    exported=invoke(restarted,sid,'export_ir')['result']['verilog']
+    assert 'netx_r0' in exported and 'netx_rest' in exported
+    assert invoke(restarted,sid,'retract',names=['sum'])['result']['gates_needed']==7
+    ev=restarted.evidence(r['evidence_id'])
+    assert ev['status']=='proved' and ev['snapshot_digest']
+    bundle=tmp_path/'bundle.json';restarted.export(sid,bundle)
+    data=json.loads(bundle.read_text());assert len(data['records'])==5
+    assert all(digest({k:v for k,v in x.items() if k!='evidence_id'})==x['evidence_id'] for x in data['records'])
+
+
+def test_rejected_proof_does_not_admit_overlay(target,tmp_path):
+    app=Investigation(tmp_path/'db');sid=app.open({'path':str(target)})['session_id']
+    r=invoke(app,sid,'replace',name='bad',bits=['y[0]','y[1]','y[2]'],expr='a-b')
+    assert r['status']=='refuted'
+    assert not invoke(app,sid,'inspect_ir')['result']['word_nodes']
+
+
+def test_deadline_and_schema(target,tmp_path):
+    app=Investigation(tmp_path/'db');sid=app.open({'path':str(target)})['session_id']
+    before=app.ledger.get(sid)[2]
+    out=app.call({'session_id':sid,'operation':'overview','timeout':0.001})
+    assert out['status']=='unknown'
+    assert app.ledger.get(sid)[2]==before
+    assert app.ledger.unknowns(sid)
+    with pytest.raises(Exception):invoke(app,sid,'simulate',po='y',n='10')
+    with pytest.raises(Exception):invoke(app,sid,'overview',unexpected=True)
+    with pytest.raises(Conflict):app.call({'session_id':sid,'operation':'overview','expected_revision':0})
+
+
+def test_ledger_conflict_and_integrity(tmp_path):
+    ledger=Ledger(tmp_path/'db');ledger.create('s',{'task':'reverse','target_digest':'x'})
+    ev={'status':'observed','operation':'test','result':{}}
+    r=ledger.commit('s',0,{'value':1},ev)
+    with pytest.raises(Conflict):ledger.commit('s',0,{},ev)
+    assert ledger.evidence(r['evidence_id'])['result']=={}
+    with ledger.connect() as c:c.execute("UPDATE sessions SET state='{}' WHERE id='s'")
+    with pytest.raises(ValueError,match='integrity'):ledger.get('s')
+
+
+def test_sat_interface_mismatch():
+    from netx.circuit.verilog import parse_verilog_netlist
+    from netx.sat.equiv import equivalent
+    a=parse_verilog_netlist(ADDER);b=parse_verilog_netlist(ADDER)
+    b.out_words[0].name='different'
+    with pytest.raises(ValueError,match='interface'):equivalent(a,b)
+
+
+def test_eco2021_atomic_roundtrip(tmp_path):
+    root=Path(__file__).parents[1]/'benchmarks/iccad21/test01'
+    app=Investigation(tmp_path/'db')
+    opened=app.open({'path':str(root/'g1.v'),'task':'eco2021','golden':str(root/'r2.v'),'old_spec':str(root/'r1.v')})
+    assert opened['status']=='observed',opened
+    sid=opened['session_id']
+    rectified=invoke(app,sid,'rectify_all',budget_s=10.0)
+    assert rectified['result'].get('rectified',0)>0,rectified
+    r=invoke(Investigation(tmp_path/'db'),sid,'combine',abc_timeout=10.0)
+    assert r['status']=='proved' and 'module top_eco' in r['result']['patch_v'],r
+
+
+def test_mcp_stdio_contract(target,tmp_path):
+    from mcp import ClientSession,StdioServerParameters
+    from mcp.client.stdio import stdio_client
+    async def exercise():
+        env=dict(os.environ,NETX_WORKSPACE=str(tmp_path/'mcp-db'),PYTHONPATH=str(Path(__file__).parents[1]))
+        params=StdioServerParameters(command=sys.executable,args=['-m','netx.server.mcp'],env=env)
+        async with stdio_client(params) as (reader,writer):
+            async with ClientSession(reader,writer) as client:
+                await client.initialize()
+                names={t.name for t in (await client.list_tools()).tools}
+                assert {'open_target','invoke','inspect_evidence','list_unknowns'}<=names
+                r=await client.call_tool('open_target',{'path':str(target)})
+                assert not r.isError
+                record=r.structuredContent or json.loads(r.content[0].text)
+                if 'result' in record and 'session_id' not in record:record=record['result']
+                sid=record['session_id']
+                checked=await client.call_tool('invoke',{'session_id':sid,'operation':'check','arguments':{'po':'y','expr':'a+b'}})
+                assert not checked.isError
+                data=checked.structuredContent or json.loads(checked.content[0].text)
+                assert data['status']=='proved',data
+    asyncio.run(exercise())
+
+
+def test_concurrent_ledger_initialization(tmp_path):
+    from concurrent.futures import ThreadPoolExecutor
+    import threading
+    barrier=threading.Barrier(8)
+    def create(i):
+        barrier.wait()
+        ledger=Ledger(tmp_path/'concurrent')
+        ledger.create(str(i),{'task':'reverse','target_digest':str(i)})
+    with ThreadPoolExecutor(max_workers=8) as pool:list(pool.map(create,range(8)))
+    assert len(Ledger(tmp_path/'concurrent').sessions())==8
+
+
+def test_mixed_lowering_whole_cec(target,tmp_path):
+    app=Investigation(tmp_path/'db');sid=app.open({'path':str(target)})['session_id']
+    # Replace one output slice; the carry network remains at bit level.
+    replaced=invoke(app,sid,'replace',name='low',bits=['y[0]','y[1]'],expr='a+b')
+    assert replaced['status']=='proved',replaced
+    ir=invoke(app,sid,'inspect_ir')['result']
+    assert ir['word_nodes'] and ir['residual_gates_total']>0
+    checked=invoke(app,sid,'verify_ir')
+    assert checked['status']=='proved',checked
+    assert checked['result']['scope']=='combinational-all-outputs'
+
+
+def test_agent_uses_durable_application(target,tmp_path):
+    from types import SimpleNamespace as N
+    from netx.agent.investigator import investigate
+    app=Investigation(tmp_path/'db');sid=app.open({'path':str(target)})['session_id']
+    class Messages:
+        def __init__(self):self.turn=0
+        def create(self,**request):
+            self.turn+=1
+            block={'type':'tool_use','id':str(self.turn),'name':'invoke','input':{'operation':'check','arguments':{'po':'y','expr':'a+b'}}} if self.turn==1 else {'type':'tool_use','id':'2','name':'finish','input':{'summary':'Local expression checked.'}}
+            return N(content=[block],usage=N(input_tokens=10,output_tokens=10))
+    result=investigate(app,sid,client=N(messages=Messages()),model='test-double',seconds=30)
+    assert result['status']=='agent-finished' and result['usage']['input_tokens']==20
+    action=result['turns'][0]['actions'][0]['result']
+    assert action['status']=='proved' and app.evidence(action['evidence_id'])['operation']=='check'
+    assert Path(result['trajectory_path']).is_file()
+
+
+def test_toolchain_change_rejects_stale_session(target,tmp_path,monkeypatch):
+    app=Investigation(tmp_path/'db');sid=app.open({'path':str(target)})['session_id']
+    monkeypatch.setenv('NETX_YOSYS','missing-test-yosys')
+    with pytest.raises(ValueError,match='toolchain changed'):invoke(app,sid,'overview')
+
+
+def test_recovery_checks_emitted_artifact(target,tmp_path):
+    app=Investigation(tmp_path/'db');sid=app.open({'path':str(target)})['session_id']
+    result=invoke(app,sid,'recover',flow='netx',egraph=False)
+    assert result['status']=='proved',result
+    assert result['result']['artifact_status']=='proved'
+    assert result['result']['artifact_proof']['method']=='yosys-abc-cec'

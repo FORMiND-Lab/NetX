@@ -1,0 +1,34 @@
+"""REA-style one-shot JSON CLI over the shared investigation application."""
+import argparse
+import json
+import sys
+from netx.application.service import Investigation
+
+
+def main(argv=None):
+    p=argparse.ArgumentParser(prog='netx')
+    p.add_argument('--workspace',default=None)
+    commands=p.add_subparsers(dest='command',required=True)
+    op=commands.add_parser('open');op.add_argument('path');op.add_argument('--task',choices=['reverse','eco2017','eco2021'],default='reverse')
+    op.add_argument('--golden');op.add_argument('--old-spec');op.add_argument('--weights');op.add_argument('--seed',type=int,default=0)
+    cp=commands.add_parser('call');cp.add_argument('session_id');cp.add_argument('operation');cp.add_argument('--args',default='{}');cp.add_argument('--timeout',type=float,default=60);cp.add_argument('--revision',type=int)
+    for name in ('operations','unknowns'):
+        commands.add_parser(name).add_argument('session_id')
+    ep=commands.add_parser('evidence');ep.add_argument('evidence_id');ep.add_argument('--field');ep.add_argument('--offset',type=int,default=0);ep.add_argument('--limit',type=int,default=100000)
+    xp=commands.add_parser('export');xp.add_argument('session_id');xp.add_argument('path')
+    commands.add_parser('sessions')
+    a=p.parse_args(argv);app=Investigation(a.workspace)
+    try:
+        if a.command=='open':result=app.open({k:getattr(a,k) for k in ('path','task','golden','old_spec','weights','seed')})
+        elif a.command=='call':result=app.call({'session_id':a.session_id,'operation':a.operation,'arguments':json.loads(a.args),'timeout':a.timeout,'expected_revision':a.revision})
+        elif a.command=='operations':result=app.operations(a.session_id)
+        elif a.command=='sessions':result=app.ledger.sessions()
+        elif a.command=='unknowns':result=app.ledger.unknowns(a.session_id)
+        elif a.command=='evidence':result=app.evidence(a.evidence_id,a.field,a.offset,a.limit)
+        else:result=app.export(a.session_id,a.path)
+        print(json.dumps(result,indent=2));return 0
+    except Exception as exc:
+        print(json.dumps({'status':'error','type':type(exc).__name__,'reason':str(exc)}));return 1
+
+
+if __name__=='__main__':sys.exit(main())

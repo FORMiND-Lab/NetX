@@ -1,0 +1,153 @@
+from __future__ import annotations
+import base64
+import hashlib
+import json
+import os
+from pathlib import Path
+import shutil
+import subprocess
+import tempfile
+import time
+import uuid
+from netx.contracts.models import OpenTarget,Call
+from netx.domain.identity import digest,implementation_id
+from .ledger import Ledger,Conflict
+from .registry import operations,validate
+from .process import run
+from .toolchain import fingerprints
+
+
+def status_of(operation,result):
+    status=result.get('status')
+    if status in ('error','unsupported'):return status
+    if status in ('refuted','cex') or result.get('cec')=='cex':return 'refuted'
+    if status in ('presumed','undecided','unknown','unsolved'):return 'unknown'
+    if result.get('cec')=='equiv':return 'proved'
+    if operation in ('check','commit','replace','recover','verify_ir') and status in ('equiv','verified','proved'):return 'proved'
+    if operation=='validate':
+        return 'proved' if result.get('valid') is True else 'refuted' if result.get('valid') is False else 'unknown'
+    if result.get('error'):return 'error'
+    if result.get('ok') is False:return 'unknown'
+    if operation in ('extract','interpolate','fit_linear','fit_comparator','search','search_predicate','decompile','probe_affine','locate','egraph','simplify_expr','try_expr'):
+        return 'candidate'
+    return 'observed'
+
+
+def tool_versions():
+    result={}
+    for tool,item in fingerprints().items():
+        path=item['path']
+        if path and tool in ('yosys','yosys-abc','sby'):
+            try:
+                args=[path,'-V'] if tool=='yosys' else [path,'--version'] if tool=='sby' else [path,'-c','version']
+                r=subprocess.run(args,capture_output=True,text=True,timeout=5)
+                item['available']=r.returncode==0
+                item['version' if r.returncode==0 else 'diagnostic']=(r.stdout+r.stderr)[-1000:]
+            except (OSError,subprocess.SubprocessError) as exc:item['diagnostic']=str(exc)
+        result[tool]=item
+    return result
+
+
+class Investigation:
+    def __init__(self,root=None):
+        self.ledger=Ledger(root or os.environ.get('NETX_WORKSPACE','.netx'))
+
+    def open(self,request,timeout=60.0):
+        spec=OpenTarget.model_validate(request)
+        path=Path(spec.path).expanduser().resolve(strict=True)
+        files={}
+        def add(name,p):
+            data=Path(p).read_bytes()
+            if len(data)>128*1024*1024:raise ValueError('input exceeds 128 MiB')
+            files[name]=base64.b64encode(data).decode('ascii')
+        if spec.task=='reverse':
+            if path.suffix not in ('.v','.aig','.aag'):raise ValueError('expected structural .v or combinational AIGER')
+            primary='netlist'+path.suffix
+            add(primary,path)
+            for name in ('cells.v','contract.json'):
+                if path.with_name(name).is_file():add(name,path.with_name(name))
+            if path.with_suffix('.words').is_file():add('netlist.words',path.with_suffix('.words'))
+        elif spec.task=='eco2017':
+            if not spec.golden:raise ValueError('ECO requires golden')
+            primary='F.v';add(primary,path);add('G.v',spec.golden)
+            weights=Path(spec.weights) if spec.weights else path.with_name('weight.txt')
+            if weights.is_file():add('weight.txt',weights)
+        else:
+            if not spec.golden or not spec.old_spec:raise ValueError('ECO2021 requires golden R2 and old_spec R1')
+            primary='g1.v';add(primary,path);add('r2.v',spec.golden);add('r1.v',spec.old_spec)
+        target={'task':spec.task,'seed':spec.seed,'primary':primary,'files':files,
+                'target_digest':digest(files),'implementation':implementation_id(),'tools':tool_versions(),
+                'tool_fingerprints':fingerprints()}
+        session_id=uuid.uuid4().hex
+        self.ledger.create(session_id,target)
+        return self.call({'session_id':session_id,'operation':'overview','timeout':float(timeout)})
+
+    def operations(self,session_id):
+        _,target,_=self.ledger.get(session_id)
+        return operations(target['task'])
+
+    def call(self,request):
+        call=Call.model_validate(request)
+        rev,target,state=self.ledger.get(call.session_id)
+        if call.expected_revision is not None and rev!=call.expected_revision:raise Conflict('stale expected_revision')
+        if target['implementation']!=implementation_id():
+            raise ValueError('implementation changed; open a fresh session to avoid stale proofs')
+        if target['tool_fingerprints']!=fingerprints():
+            raise ValueError('configured toolchain changed; open a fresh session')
+        if digest(target['files'])!=target['target_digest']:raise ValueError('target snapshot integrity failure')
+        validate(target['task'],call.operation,call.arguments)
+        started=time.monotonic()
+        with tempfile.TemporaryDirectory(prefix='call-',dir=self.ledger.root) as directory:
+            answer=run({'target':target,'state':state,'operation':call.operation,'arguments':call.arguments},directory,call.timeout)
+        result=answer.get('result',{})
+        if answer.get('timeout'):status='unknown'
+        elif answer.get('error'):status='error'
+        else:status=status_of(call.operation,result)
+        evidence={'schema_version':1,'target_digest':target['target_digest'],
+                  'provider':{'id':f"netx-{target['task']}",'implementation':target['implementation'],'tools':target['tools']},
+                  'operation':call.operation,'arguments':call.arguments,'status':status,
+                  'scope':{'task':target['task'],'input_revision':rev,'state_digest':digest(state),
+                           'semantic_model':'two-state; proof scope is the requested operation'},
+                  'result':result,'reason':answer.get('reason') or result.get('reason'),
+                  'seconds':round(time.monotonic()-started,4),'budget_seconds':call.timeout,
+                  'limitations':['candidate/observed/unknown are not equivalence proofs; support validity is not whole-patch equivalence']}
+        new_state=answer.get('state',state) if status!='error' else state
+        if target['task']=='reverse' and new_state:
+            links={k:v for k,v in new_state.get('proof_links',{}).items() if k in new_state.get('entries',{})}
+            if call.operation=='replace' and status=='proved':
+                links[result['word']]={'session_id':call.session_id,'revision':rev+1}
+            new_state['proof_links']=links
+        record=self.ledger.commit(call.session_id,rev,new_state,evidence)
+        return self.compact(record)
+
+    @staticmethod
+    def compact(record):
+        text=json.dumps(record['result'])
+        if len(text)>128_000:
+            record=dict(record,result={'omitted':True,'bytes':len(text),'keys':list(record['result']),
+                                      'hint':'read evidence/result fields with evidence API'})
+        return record
+
+    def evidence(self,evidence_id,field=None,offset=0,limit=100000):
+        if offset<0 or not 1<=limit<=100000:raise ValueError('invalid evidence range')
+        record=self.ledger.evidence(evidence_id)
+        if field:
+            value=record['result'][field]
+            text=value if isinstance(value,str) else json.dumps(value,sort_keys=True)
+            return {'evidence_id':evidence_id,'field':field,'text':text[offset:offset+limit],
+                    'total':len(text),'next_offset':offset+limit if offset+limit<len(text) else None}
+        return self.compact(record)
+
+    def export(self,session_id,path):
+        revision,target,_=self.ledger.get(session_id)
+        records=[];offset=0
+        while True:
+            page=self.ledger.page(session_id,offset,200);records.extend(page['items'])
+            if page['next_offset'] is None:break
+            offset=page['next_offset']
+        bundle={'schema_version':1,'session_id':session_id,'revision':revision,
+                'target_digest':target['target_digest'],'records':records,'unknowns':self.ledger.unknowns(session_id)}
+        path=Path(path);path.parent.mkdir(parents=True,exist_ok=True)
+        # Explicit export destination, exclusive creation; never silently replace a report.
+        with path.open('x') as f:json.dump(bundle,f,indent=2)
+        return {'path':str(path.resolve()),'bundle_digest':digest(bundle),'records':len(records)}

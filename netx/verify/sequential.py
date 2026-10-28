@@ -61,7 +61,7 @@ def execute(argv, work, timeout, env=None, cancel=None):
         env=env,
         stdout=subprocess.PIPE,
         stderr=subprocess.STDOUT,
-        start_new_session=True,
+        start_new_session=not bool(os.environ.get("NETX_WORKER_GROUP")),
     )
     # Drain continuously, but retain only a bounded head and tail. communicate()
     # otherwise accumulates unlimited solver output before write_log can cap it.
@@ -113,7 +113,7 @@ def execute(argv, work, timeout, env=None, cancel=None):
         except subprocess.TimeoutExpired:
             pass
         groups = {process.pid}
-        for entry in Path("/proc").iterdir():
+        for entry in (Path("/proc").iterdir() if Path("/proc").is_dir() else []):
             if entry.name.isdecimal():
                 try:
                     pid = int(entry.name)
@@ -126,6 +126,8 @@ def execute(argv, work, timeout, env=None, cancel=None):
                 os.killpg(group, signal.SIGKILL)
             except ProcessLookupError:
                 pass
+        if process.poll() is None:
+            process.kill()
         process.wait()
         reader.join(timeout=1)
         output = captured_output()

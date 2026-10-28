@@ -1,0 +1,79 @@
+# NetX investigation framework
+
+This branch builds on `ir@f47f73031c287eb4e4ce91ab0cc00f44e45252f3` and imports the symbolic SAT/ECO engines and benchmark fixtures from `eco@34922ec3838e28597444eab2401c90a47ec0996e`. The original checkout remains unchanged.
+
+## REA correspondence
+
+Reference inspected: `morluto/rea@40b9c03f996270e944ff07cafb63be15ce903708`.
+
+| REA source / responsibility | NetX implementation |
+|---|---|
+| `docs/architecture.mermaid`: separate entry points, application, providers, contracts, pure domain | `netx/cli.py`, `server/`, `application/`, `providers/`, `contracts/`, `domain/` |
+| Shared CLI/MCP workflows; transports translate requests | Both adapters call `application.service.Investigation`; no independent MCP algorithms |
+| Session-owned immutable target/provider binding | Source files copied into a content-addressed target snapshot; explicit reverse / ECO2017 / ECO2021 provider; source-version binding |
+| `application/investigation/EvidenceLedger.ts`: immutable records, conflict rejection | SQLite transactions; content-addressed evidence; snapshot digests; optimistic revision conflict rejection |
+| `InvestigationRecordPort.ts`: separate evidence reads and writes | Ledger reads, bounded evidence pages and explicit bundle export; the application alone admits worker results |
+| `UnknownEvidence.ts`: analyst intent is not proof | Candidate / observed / unknown / refuted / proved / error are distinct; historical unknowns never silently become proofs |
+| Owned process foundation: deadlines, bounded output, cleanup | One isolated worker group per call, wall-clock timeout, bounded logs/results, discarded failed snapshots |
+| Provider evidence and limitations | Every envelope records target digest, provider source identity, observed tool versions, scope, input revision, budget, result and limitations |
+
+This is an architectural adaptation, not a fork of REA and not an assertion of feature parity with its many binary/runtime providers. In particular, NetX currently retains historical unknown records rather than REA's full revisioned unknown-resolution graph. The database is a local integrity/audit mechanism, not a cryptographic attestation against a malicious machine owner.
+
+## Mixed bit/word representation
+
+The immutable bit graph remains the canonical semantics. A word is an ordered list of bit-net identities, least-significant bit first. Grouping is an explicit hypothesis about organization, not a functional proof. A replacement adds a word expression with modulo-width semantics, signed operand views, dependencies and any proof context. Only a proved replacement enters the active overlay.
+
+Unrecovered logic remains in the residual gate graph. `inspect_ir` exposes both the words and residual gates; `export_ir` lowers word definitions and residual gates into one Verilog hierarchy. The exporter currently packs outputs into `netx_all` in original output-bit order. This is an analysis artifact, not a drop-in module with the original port names. Lowering a sequential step view yields a combinational transition relation, not recovered clocked RTL. Retraction removes dependent abstractions without deleting the original netlist.
+
+Local cut proofs quantify over all values at the cut. A refutation there can be unreachable in the complete design. `replace` can widen through earlier proved definitions and records the context used. A step-view proof is never promoted to reset-based sequential equivalence.
+
+## Proof boundary
+
+- Legacy `presumed` is never admitted by framework `commit` or `replace`.
+- Proof reuse includes target output bits, signedness, widths, focus, legal assumptions, prior replacements and solved definitions. A new view clears cached verdicts.
+- Optimization returns candidates; updating a committed pool without a new check is disabled in the framework.
+- Recovery independently rechecks expanded output expressions, so an unproved child cannot promote its parent.
+- ECO support validity, optimal support weight, and final patch equivalence are different claims. Only whole-patch `cec=equiv` certifies the patched design.
+- SAT interface mismatch and solver unknown fail closed.
+- Operations commit atomically at one expected session revision. Timed-out work contributes an unknown record but no new analysis state.
+
+## State and reproducibility
+
+Persistent state uses JSON, not executable pickle. A worker restores a session from the original snapshot plus JSON analysis state. Mutable polynomial caches are recomputed on demand. The application stores state and evidence in one SQLite transaction. Source changes require a fresh session; old evidence remains inspectable. Read/call interfaces never overwrite input files. Explicit bundle export creates a new file and refuses to overwrite an existing one.
+
+Sources: [REA architecture](https://github.com/morluto/rea/blob/40b9c03f996270e944ff07cafb63be15ce903708/docs/architecture.mermaid), [REA evidence ledger](https://github.com/morluto/rea/blob/40b9c03f996270e944ff07cafb63be15ce903708/src/application/investigation/EvidenceLedger.ts), [REA investigation ports](https://github.com/morluto/rea/blob/40b9c03f996270e944ff07cafb63be15ce903708/src/application/investigation/InvestigationRecordPort.ts), [REA unknown evidence](https://github.com/morluto/rea/blob/40b9c03f996270e944ff07cafb63be15ce903708/src/application/investigation/UnknownEvidence.ts).
+
+## End-to-end acceptance and entry points
+
+```mermaid
+flowchart TD
+  CLI[JSON CLI] --> APP[Investigation application]
+  MCP[MCP stdio] --> APP
+  AGENT[Budgeted Agent] --> APP
+  APP --> LEDGER[Atomic state and immutable evidence]
+  APP --> WORKER[Disposable worker with deadline]
+  WORKER --> REVERSE[Reverse and mixed overlay provider]
+  WORKER --> ECO[ECO provider]
+  REVERSE --> SYMBOLIC[Simulation, polynomial methods, fitting, SAT and CEC]
+  ECO --> SYMBOLIC
+  SYMBOLIC --> CLAIM[Scoped result or unresolved question]
+  CLAIM --> APP
+```
+
+Mixed word identities are pure domain values. Inspecting/lowering a live session
+and invoking CEC belong to the provider layer. Each admitted word carries a
+session/revision reference to its proof; the ledger supplies that revision's
+immutable evidence. `verify_ir` independently checks the emitted full hybrid
+design. Fixed `recover` checks the final exported RTL in addition to its
+individual expressions, including their expansion through other outputs.
+
+External executable paths and hashes are bound to the session, including the
+optional arithmetic proof backends. Changes fail closed at the next call. This
+is not a hermetic OS image: shared libraries and Python installation changes
+still require a controlled environment; the benchmark manifest records Python
+package versions and the checked-in lockfile supplies the reproducible install.
+
+The built-in agent uses the same application, discovers the same schemas, and
+persists its trajectory separately from proof evidence. Its final summary cannot
+promote a result. Its token budget is checked after reported usage and its request
+timeout is delegated to the SDK; it is not a hard monetary limit.

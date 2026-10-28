@@ -39,7 +39,7 @@ class CecResult:
 
     @property
     def ok(self) -> bool:
-        return self.status in ("equiv", "presumed")
+        return self.status == "equiv"
 
 
 def _corner_values(width: int) -> list[int]:

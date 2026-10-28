@@ -1,0 +1,23 @@
+# Agent investigation workflow
+
+1. Open an explicit `reverse`, `eco2017` or `eco2021` target. Keep the returned session ID and revision.
+2. Discover `operations(session_id)` and use those exact JSON schemas. All clients share these operations and receive the same evidence.
+3. Inspect before deriving. For reverse engineering, use overview / state / cone / focus. Keep words intact when possible; bit decomposition is an available operation, not a default strategy.
+4. Treat simulation, signature matches, interpolation and regression as candidate generation. Record alternatives rather than overwriting proved definitions.
+5. Check a candidate. Use counterexamples to revise it or its cut boundary. Unknown is not false, and sample agreement is not proof.
+6. Admit only proved word replacements. Reuse their names in later hypotheses, and retain bit order, width, signedness and context.
+7. For ECO, distinguish support feasibility from the synthesized patch. Final acceptance requires joint equivalence against the new specification; independently valid patches can conflict when combined.
+8. Use the evidence ID in explanations. Inspect unresolved records, report remaining bit-level regions, and explicitly state scope limitations.
+9. Export an evidence bundle. Never call an incomplete recovery a complete equivalent RTL, and never claim SOTA from historical tables or incompatible scores.
+
+Reverse inputs must not include evaluator reference RTL or source-identifying benchmark answers. ECO legitimately includes its old and new specifications. These task contracts must not be conflated.
+
+Use `verify_ir` after an overlay is assembled. This checks the emitted hybrid
+artifact across all original output bits, rather than relying only on the
+individual replacement proofs. Fetch large Verilog fields using
+`inspect_evidence(evidence_id, field, offset, limit)`.
+
+The built-in agent is `netx-agent SESSION_ID --model MODEL_ID --workspace PATH`.
+It records usage and tool/evidence links under `PATH/agent-runs/`. A fake-client
+integration test exercises its call loop and persistence; this is not a measure
+of model recovery quality. External MCP clients can drive the same investigation.

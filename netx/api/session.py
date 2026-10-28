@@ -87,6 +87,7 @@ class Session:
     def _view(self, nl) -> None:
         """Make `nl` the netlist every op works on; facts are per view."""
         self.nl = nl
+        self._verdicts = {}
         self.widths = {w.name: w.width for w in self.nl.in_words}
         self.bank: list[dict[str, int]] = [self._draw(self.rng) for _ in range(BANK0)]
         # po name -> {"expr": Expr, "signed": [in words], "signed_out": bool,
@@ -1089,6 +1090,15 @@ class Session:
             out["first_cex"] = first
         return out
 
+    def _proof_key(self, po, expr, signed):
+        """Proofs are scoped to the exact function, view, assumptions and bindings."""
+        scope = {"po": po, "bits": self._po(po).bits, "expr": to_string(expr),
+                 "signed": sorted(signed), "widths": self.widths,
+                 "focus": self.focus_spec, "legal": self.legal,
+                 "entries": self.entries,
+                 "solved": {n: {**d, "expr": to_string(d["expr"])} for n, d in self.solved.items()}}
+        return hashlib.sha256(json.dumps(scope, sort_keys=True).encode()).hexdigest()
+
     def check(self, po: str, expr: str,
               signed: list[str] | None = None,
               abc_timeout: float = 30.0) -> dict:
@@ -1113,7 +1123,7 @@ class Session:
             verdicts = getattr(self, "_verdicts", None)
             if verdicts is None:
                 verdicts = self._verdicts = {}
-            verdicts[(po, to_string(e))] = \
+            verdicts[self._proof_key(po, e, signed_v)] = \
                 "verified" if res.status == "equiv" else "presumed"
         out = {"po": po, "status": res.status, "cost": cost(e)}
         if res.cex is not None:
@@ -1144,8 +1154,8 @@ class Session:
         # `status` is only a shortcut: it is honored iff this session's own
         # check() recorded a passing verdict for this exact (po, expr)
         verdicts = getattr(self, "_verdicts", {})
-        recorded = verdicts.get((po, to_string(e_raw))) or \
-            verdicts.get((po, to_string(e)))
+        recorded = verdicts.get(self._proof_key(po, e_raw, signed_v)) or \
+            verdicts.get(self._proof_key(po, e, signed_v))
         if status in ("verified", "presumed", "equiv") and recorded:
             status = recorded
         else:

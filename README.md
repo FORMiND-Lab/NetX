@@ -1,53 +1,149 @@
 # NetX
 
-NetX exposes symbolic netlist operations to an LLM through MCP or a stateful
-command-line session. The `netx/` package is the PoC implementation at
-`d6eca65f7b1910184e9d77e2d6a5d6ac303f4758`, including its agent playbook and
-Anthropic tool-use loop. File hashes are recorded in
-[the source manifest](docs/provenance/poc.json).
+An agent-driven investigation framework for gate-level reverse engineering and
+functional ECO. CLI, MCP and the built-in agent share one durable application,
+with bounded symbolic workers, immutable evidence and explicit proof scopes.
 
-## Install and run
+This branch adapts [REA's architecture](https://github.com/morluto/rea/tree/40b9c03f996270e944ff07cafb63be15ce903708)
+to circuits. It builds on NetX's `ir` branch and integrates its `eco` branch.
+It is a working research framework, **not a demonstrated SOTA result**.
+See [architecture and REA correspondence](docs/framework/architecture.md),
+[agent workflow](docs/framework/agent-workflow.md), and
+[evaluation protocol](docs/framework/evaluation.md), and
+[executed validation/results](docs/framework/validation.md).
 
-Use Python 3.12+ for the complete e-graph stack, plus `yosys` and `yosys-abc`.
+## Install
 
-```bash
-uv sync --all-extras
-.venv/bin/netx-ops ops
-.venv/bin/netx-mcp
-```
+Use Python 3.12+ for all extras, `uv`, and Yosys with `yosys-abc` on PATH:
 
-`netx-mcp` runs the stdio MCP server (equivalently `python -m netx.mcp_server`).
-The built-in agent loop requires `ANTHROPIC_API_KEY`; external agents can drive
-MCP or the session CLI directly:
-
-```bash
+```sh
+uv sync --all-extras --locked
+.venv/bin/netx --help
 .venv/bin/netx-agent --help
-.venv/bin/netx-ops -s /tmp/session load /absolute/path/to/netlist.v
-.venv/bin/netx-ops -s /tmp/session status
 ```
 
-Input must be supported structural Verilog or combinational AIGER. Prepared
-anonymous real-design inputs are under `results/poc-real-20260924/inputs/` and
-`results/reason_step/inputs/`; reference RTL and labels stay evaluator-only.
-State-cut inputs describe arbitrary current-state outputs and next-state functions.
+The basic package supports Python 3.10+. Optional extras include `mcp`, `agent`,
+`sat`, `egraph`, `scoring` and `dev`. `NETX_YOSYS` and `NETX_ABC` select checker
+executables. Optional arithmetic proof backends use `NETX_ARISCA` and
+`NETX_AMULET`. Missing backends do not count as proofs. The bounded worker
+currently requires POSIX process groups (Linux/macOS).
 
-The dataset builder also supports whole-design sequential recovery packages,
-with anonymous gate-level inputs separated from evaluator-only RTL and proofs.
-See `benchmarks/dataset/README.md` and `python -m benchmarks.dataset hard-pilot --help`.
-This data path does not turn the PoC's state-cut recovery into full sequential recovery.
+## Shared CLI and MCP
+
+```sh
+.venv/bin/netx --workspace .netx open /absolute/path/design.v
+# Copy session_id from the JSON response:
+.venv/bin/netx --workspace .netx operations SESSION_ID
+.venv/bin/netx --workspace .netx call SESSION_ID overview
+.venv/bin/netx --workspace .netx call SESSION_ID check \
+  --args '{"po":"out1","expr":"in1 + in2"}' --timeout 30
+.venv/bin/netx --workspace .netx evidence EVIDENCE_ID
+.venv/bin/netx --workspace .netx export SESSION_ID new-evidence.json
+```
+
+Use `--revision N` on a call to reject stale concurrent updates. Sessions survive
+process restarts. Target files are snapshotted on open; source-code or configured
+checker changes require a new session. Export creates a new file and refuses to
+overwrite one. Default workspace is `$NETX_WORKSPACE` or `.netx`.
+
+`netx-mcp` serves stdio. A client configuration is:
+
+```json
+{
+  "mcpServers": {
+    "netx": {
+      "command": "/absolute/path/NetX/.venv/bin/netx-mcp",
+      "env": {"NETX_WORKSPACE": "/absolute/path/netx-investigations"}
+    }
+  }
+}
+```
+
+Tools: `open_target`, `list_sessions`, `operations`, `invoke`,
+`inspect_evidence`, `list_evidence`, `list_unknowns`, `export_evidence_bundle`.
+After opening a target, discover its exact symbolic operation schemas with
+`operations`. CLI and MCP have identical application semantics.
+
+## Mixed bit/word recovery
+
+Keep the bit graph as canonical semantics. `group` adds an ordered word view;
+`locate`, simulation and fitting propose hypotheses. `replace` admits a word
+expression only after a proof. Other gates remain at bit level. `retract` removes
+an abstraction and its dependent definitions. `inspect_ir` exposes both levels,
+including stable word identities and proof-revision references.
+
+`export_ir` emits the composed word definitions and residual gates. `verify_ir`
+checks that emitted design against all original output bits. Outputs are packed
+into `netx_all` (the emitter may encode its identifier); this is an analysis
+artifact, not a drop-in module preserving original output port names.
+
+`recover` provides fixed `netx` and `wolfex` comparison policies. It independently
+rechecks output expressions and, before declaring success, the emitted full RTL.
+The WolFEx policy is a local reproduction, not author-provided reference software.
+
+Supported inputs: structural gate-level Verilog and combinational AIGER;
+cell-library inputs with the existing explicit step-view contract can be analyzed
+as arbitrary-state transition relations. Two-state combinational/step equivalence
+does not establish reset-based sequential equivalence. Clocked RTL recovery,
+multiple clock domains and four-state X/Z semantics are not certified here.
+
+## ECO
+
+```sh
+.venv/bin/netx --workspace .netx open /case/g1.v --task eco2021 \
+  --old-spec /case/r1.v --golden /case/r2.v
+.venv/bin/netx --workspace .netx call SESSION_ID solve \
+  --args '{"budget_s":20}' --timeout 60
+```
+
+The ECO2021 provider also exposes `rectify`, `rectify_all`, `combine`, `status`
+and `overview`. ECO2017 resource-aware support search is available through
+`--task eco2017 --golden G.v --weights weight.txt` with `F.v` as the input.
+A support proof is distinct from patch correctness. Only final whole-patch CEC
+certifies a patch; returned evidence retains its Verilog artifact.
+
+## Agent
+
+External agents can use MCP directly. The built-in Anthropic tool-use agent
+requires `ANTHROPIC_API_KEY` and an explicitly selected model:
+
+```sh
+.venv/bin/netx-agent SESSION_ID --workspace .netx --model MODEL_ID \
+  --max-turns 40 --seconds 600 --operation-seconds 60 --token-budget 100000
+```
+
+Agent trajectories persist under `.netx/agent-runs/` and reference application
+evidence. A model's `finish` summary is an analyst statement, never a proof.
+Token budget stops after observed usage; input tokens can cross that limit.
+The model request uses the remaining timeout and disables SDK retries; this is
+not a billing cap. No paid model run is required for CLI/MCP or symbolic baselines.
+
+## Validation and experiments
+
+```sh
+.venv/bin/python -m pytest -q
+.venv/bin/python -m benchmarks.framework --suite both --flows netx,wolfex \
+  --timeout 60 --jobs 4 --out results/a-new-run
+```
+
+The runner retains all cases, including errors and timeouts, and writes input,
+implementation, toolchain and dependency identities, budgets, evidence and
+per-case results. Expression cost, independent source-RTL cost audit and patch
+AIG size are labeled separately. This short-budget run is an engineering
+baseline; official scoring and controlled Agent ablations are still required
+for a SOTA claim. Benchmark input provenance is documented under
+[benchmarks](benchmarks/README.md).
 
 ## Layout
 
-- `netx/api/`: sessions, operation registry, expression parsing and CLI.
-- `netx/agent/`: playbook and built-in agent loop.
-- `netx/circuit/`, `poly/`, `regress/`, `expr/`, `verify/`: symbolic components.
-- `netx/flow/`: PoC and WolFEx fixed reference pipelines
-  (`python -m netx.flow.runner --help`).
-- `benchmarks/`: circuit fixtures and the RTL dataset builder
-  (`python -m benchmarks.dataset --help`).
-- `docs/`: PoC results and historical IR research notes.
-- `results/`: retained conclusion reports and prepared inputs of earlier studies.
+- `netx/contracts/`, `domain/`: boundary request models and pure identities.
+- `netx/application/`: provider dispatch, transactional ledger and process ownership.
+- `netx/providers/`: reverse, mixed-representation and ECO adapters.
+- `netx/server/`, `cli.py`, `agent/investigator.py`: thin entry points and orchestration.
+- `netx/api/`, `circuit/`, `poly/`, `regress/`, `expr/`, `verify/`, `sat/`, `eco/`: symbolic engines.
+- `netx/flow/`: fixed comparison policies; `benchmarks/`: fixtures and evaluation.
 
-```bash
-.venv/bin/python -m pytest -q --basetemp /tmp/netx-tests
-```
+Legacy interfaces remain as `netx-ops`, `netx-legacy-mcp` and
+`netx-legacy-agent`. They do not provide the new application's persistence and
+proof-admission guarantees. Historical reports under `docs/` describe their
+original revisions and must not be quoted as measurements of this branch.

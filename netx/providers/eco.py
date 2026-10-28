@@ -1,0 +1,52 @@
+from __future__ import annotations
+from dataclasses import asdict
+from pathlib import Path
+
+
+def invoke(task, directory, seed, state, operation, arguments):
+    if task == 'eco2017':
+        from netx.eco.session import EcoSession
+        from netx.eco import joint_cli as api
+        from netx.eco.iccad21 import emit_patch, emit_full
+        s = EcoSession(str(directory/'F.v'), str(directory/'G.v'), seed=seed)
+        allowed = {'overview','candidates','feasible','validate','greedy_support','min_support','probe_synthesizable','synthesize'}
+        if operation == 'solve':
+            support = api.min_support(s, **arguments)
+            if not support.get('ok'):
+                support = api.greedy_support(s, **arguments)
+            result = api.synthesize(s, support['support'], arguments.get('budget_s',60)) if support.get('ok') else support
+        elif operation in allowed:
+            result = getattr(api, operation)(s, **arguments)
+        else:
+            raise ValueError('unsupported ECO operation')
+        patches = result.pop('_patches', None)
+        if patches and result.get('cec') == 'equiv':
+            # The same patches that passed joint CEC are serialized; no re-synthesis.
+            from netx.eco.patchgen import _patch_module
+            result['patched_verilog'] = emit_full(s._patched_netlist_multi(patches))
+            result['patches'] = {k: asdict(v) for k,v in patches.items()}
+            state = {'solution': result}
+        return result, state
+    from netx.eco import cli21 as api
+    from netx.eco.session import Patch
+    from netx.eco.iccad21 import Case2021, multi_solve_case, frontier_copy_solve
+    st = api._St(str(directory))
+    st.bits = state.get('bits')
+    st.patches = {int(k): {**v, 'patch': Patch(**v['patch'])} for k,v in state.get('patches',{}).items()}
+    if operation == 'solve':
+        case = Case2021(str(directory))
+        result = multi_solve_case(case, **arguments)
+        if result.get('cec') != 'equiv':
+            result = frontier_copy_solve(case)
+        if result.get('cec') != 'equiv':
+            result['status'] = 'unknown'
+    else:
+        result = api._OPS[operation](st, **arguments)
+        if result.get('patch_v') and Path(result['patch_v']).is_file():
+            result['patch_v'] = Path(result['patch_v']).read_text()
+    saved = {'bits': st.bits, 'patches': {str(k): {**v, 'patch': asdict(v['patch'])} for k,v in st.patches.items()}}
+    if result.get('cec') == 'equiv':
+        saved['solution'] = result
+    elif 'solution' in state:
+        saved['solution'] = state['solution']
+    return result, saved

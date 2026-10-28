@@ -1,0 +1,39 @@
+# Evaluation contract
+
+The target is strong performance on ICCAD netlist reverse engineering and functional ECO. SOTA is an experimental claim, not an implementation property.
+
+## Suites
+
+- ICCAD 2022 Problem A: 30 testcase circuits for learning arithmetic operations from gate-level circuits. Reverse agents receive only the implementation and declared input/output interface. Release/testcase duplicates are not counted twice.
+- ICCAD 2021 Problem A: 14 local public/hidden ECO cases, with implementation G1, old specification R1 and new specification R2 as authorized problem inputs.
+- ICCAD 2017 ECO: the two committed units are integration fixtures, not the complete 20-unit corpus. Do not extrapolate their results to the full suite.
+
+## Required comparisons
+
+Report fixed WolFEx reproduction, fixed NetX recovery, agent+atomic operations, and agent+mixed-word overlay under equal end-to-end budgets and tool versions. Label the local WolFEx reproduction as a reproduction, not author-provided code. Repeat paid model runs with recorded seeds, model identity, tool calls, input/output tokens, candidate/proof time and costs. No task-specific expression templates or reference-derived choices are allowed.
+
+Every case remains in the denominator: proof, refutation, unknown, timeout, unsupported or infrastructure error. A timeout is never accepted as equivalent. Report per-output proofs separately from full-design proofs. Partial recovery coverage must include residual bit gates. No candidate cost is included in a strict proved-only quality aggregate.
+
+ICCAD 2022 expression shared cost and ECO AIG-node count are diagnostic proxies. Official comparisons require the contest's actual scoring rules and equivalent exported RTL/patches. The existing `exp.rtl_cost` is an independent typed source-level audit and must be labeled as such. Do not conflate it with an official checker binary. Preserve raw exports and scoring diagnostics.
+
+## Reproduction
+
+```sh
+python -m benchmarks.framework --suite both --flows netx,wolfex \
+  --timeout 600 --jobs 2 --out results/my-frozen-matrix
+```
+
+The output directory must be new. The runner records implementation identity, platform, case budgets, per-case target/evidence identities, exported evidence and a complete summary. Cases use disposable source snapshots. Parsing/opening and analysis share the stated case budget. A fresh session is used for every case and policy. `--cases test01,test02` is a diagnostic subset, not a whole-corpus evaluation.
+
+The initial development matrix uses a 60-second case budget and no model calls. It establishes an executable baseline, not SOTA. Do not compare its wall times directly with paper tables measured on other machines or budgets.
+
+Official task sources: [2022 problems](https://www.iccad-contest.org/2022/Problems.html), [2021 problems](https://www.iccad-contest.org/2021/Problems.html). Literature baseline: [WolFEx, ICCAD 2023](https://doi.org/10.1109/ICCAD57390.2023.10323906). Published tables and older repository scorecards are historical context, not results for this branch.
+
+The first completed framework matrix and validation boundaries are documented in
+[validation.md](validation.md); [baseline.json](baseline.json) retains every row.
+A selected interactive recovery example is reported separately from blind scores.
+The next literature comparison must also consider the
+[DATE 2024 hybrid approach](https://past.date-conference.com/proceedings-archive/2024/DATA/782_pdf_upload.pdf)
+and ECO signal-validation work listed in the
+[DAC 2025 official program](https://archive.dac.com/portals/0/62dac/program/62dacprogram.860185f3fd.pdf).
+These are comparison candidates, not reproduced results of this branch.
