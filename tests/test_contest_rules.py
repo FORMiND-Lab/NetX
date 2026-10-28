@@ -21,4 +21,4 @@ and g0(\o[0] ,a,1'b1); and g1(\o[1] ,a,1'b1); endmodule'''
     result=eco_patch_cost(text)
     assert result['wire_count']==3 and result['constant_count']==1 and result['cost']==4
     with pytest.raises(ValueError):eco_patch_cost(text.replace("1'b1","1'bx"))
-    with pytest.raises(ValueError):eco_patch_cost('module top_eco(a,y);input a;output y;assign y=a;endmodule')
+    with pytest.raises(ValueError):eco_patch_cost('module top_eco(a,y);input a;output y;assign y=a+b;endmodule')

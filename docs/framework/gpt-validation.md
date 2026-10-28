@@ -132,3 +132,49 @@ a possible additional suite, not substituted for the user's agreed 2022/2021 tas
 Sources: [2022 official problems and downloads](https://www.iccad-contest.org/2022/Problems.html),
 [2021 official problems and downloads](https://www.iccad-contest.org/2021/Problems.html),
 [2026 official problems](https://www.iccad-contest.org/Problems).
+
+
+## Subsequent ECO artifact boundary repair
+
+The `0ee7cb0` checkpoint exposed an additional boundary problem on cases beyond
+ECO test01: internal canonical `w<netid>` support names could be serialized as
+patch ports even when those names did not exist in original G1. Frontier-copy
+exports also retained canonical output names and unused bus ports. Internal
+whole-design CEC alone was therefore not sufficient to accept those files as
+contest artifacts. The frozen checkpoint matrix is retained without changing
+its implementation mid-run; its ECO results require this qualification.
+
+Current code maps emitter-owned canonical references back to exact original G1
+signals and emits scalar escaped ports. It then applies the actual emitted patch
+to original G1 using the official all-fanout rules and independently proves the
+result against R2. `_in` reads the original driver side; that driver's fanins
+still receive other all-fanout changes. Primary-input rectification is supported
+by the artifact checker, as required by the problem's Table 5. Unknown names,
+duplicate drivers, cycles and floating composition are rejected. A failed final
+application check cannot save a solution, even if the internal solver claimed
+CEC success. Scalar wire/constant assignments are allowed by official Q&A Q4
+and are now accepted by the cost audit.
+
+A post-hoc diagnostic repaired the external names of the 11 historically proved
+ECO artifacts and proved all 11 against original G1/R2. This does not rewrite the
+historical benchmark: it is a separate validation of repaired exports.
+
+The actual GPT+MCP **ECO test08** run used the repaired implementation, a 3600-second
+budget, and finished in **81.97 seconds**. It repaired seven differing output bits;
+the final actual-patch application proof passed and the independently audited
+cost was **6**. Client-reported usage was 215853 input, 183296 cached input and
+1534 output tokens. It used only bound MCP tools. It inspected internal target
+candidates but chose output-bit rectifications; this run does not demonstrate
+an advantage from internal-target selection. Its implementation hash matches
+the migrated branch code exactly:
+`49ebaf9a7ed26c3b3b9db9ccb33c14cc38d73cec084034bdd72f2d5fafea1959`.
+
+`targets` and `rectify_target` expose bounded trials at internal G1 gate outputs.
+The internal solver now cuts the actual canonical driver while preserving all
+output aliases, fixing the former mismatch between original and canonical target
+names. A regression demonstrates one internal repair fixing two outputs. Full
+regression passed 105 tests with one unavailable-fixture skip; the subsequently
+added rejection test passed in an eight-test artifact-boundary run, for 106 tested
+cases in the current suite. The frozen long-budget matrix also exposed an
+unresolved-output dependency in the local WolFEx reproduction; this is now
+reported as unknown instead of raising a missing-variable exception.

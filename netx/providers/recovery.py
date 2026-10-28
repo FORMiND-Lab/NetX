@@ -1,4 +1,4 @@
-from netx.expr.ast import to_string, expr_to_verilog
+from netx.expr.ast import to_string, expr_to_verilog, variables
 from netx.flow.wolfex import _substitute_po_vars
 from netx.verify.cec import check_expr
 
@@ -21,6 +21,11 @@ def recover(session, flow='netx', abc_timeout=10.0, egraph=False):
         if p.expr is not None:
             w = next(w for w in session.nl.out_words if w.name==p.po)
             expanded = _substitute_po_vars(p.expr, solved)
+            unresolved=variables(expanded)-{v.name for v in session.nl.in_words}
+            if unresolved:
+                row.update(status='unknown',reason='unresolved output dependencies',dependencies=sorted(unresolved))
+                rows.append(row)
+                continue
             # Recheck expanded semantics; a presumed operand cannot promote a dependent PO.
             proof = check_expr(session.nl,w,expanded,signed_out=p.signed,signed_inputs=signed,abc_timeout=abc_timeout,legal=session.legal)
             row['status'] = {'equiv':'proved','cex':'refuted','presumed':'unknown'}.get(proof.status,proof.status)

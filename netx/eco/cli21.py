@@ -127,7 +127,34 @@ def status(st) -> dict:
             "differing_bits": (len(st.bits) if st.bits is not None else None)}
 
 
-_OPS = {"overview": overview, "rectify": rectify, "rectify_all": rectify_all,
+def targets(st, offset: int = 0, limit: int = 50) -> dict:
+    """Page through original-G1 gate outputs that can be rectification points."""
+    if offset<0 or not 1<=limit<=500:raise ValueError('invalid target page')
+    case=_case(st);bits=_bits(st,case)
+    ids=case.candidate_targets(list(dict.fromkeys(n for n,_i,_g,_r in bits)))
+    drivers=case.g1.driver_map()
+    return {'total':len(ids),'targets':[{'g1_bit':n,'name':case.g1.net_names[n],
+            'gate':drivers[n].kind,'fanin':[case.g1.net_names.get(b,str(b)) for b in drivers[n].ins],
+            'is_output':n in case.g1.pos} for n in ids[offset:offset+limit]],
+            'next_offset':offset+limit if offset+limit<len(ids) else None}
+
+
+def rectify_target(st, g1_bit: int, budget_s: float = 60.0) -> dict:
+    """Try one internal rectification point against all R2 outputs. A successful
+    trial replaces pending bit patches; call combine to validate the exported
+    patch on the original G1. This is a bounded single-target tactic."""
+    from .iccad21 import solve_target
+    case=_case(st)
+    if g1_bit not in case.g1.driver_map():raise ValueError('choose a gate output from targets')
+    result=solve_target(case,g1_bit,budget_s)
+    if result is None:return {'ok':False,'reason':'no verified single-target repair found'}
+    patch=result['patch']
+    st.patches={g1_bit:{'g1_bit':g1_bit,'patch':patch,'support':result['support'],'n_support':result['n_support']}}
+    return {'ok':True,'g1_bit':g1_bit,'name':result['target'],'n_support':result['n_support'],
+            'proven_optimal_support':result['proven_optimal_support'],'next':'combine for actual exported patch validation'}
+
+
+_OPS = {"targets":targets,"rectify_target":rectify_target,"overview": overview, "rectify": rectify, "rectify_all": rectify_all,
         "combine": combine, "solve": solve, "status": status}
 
 

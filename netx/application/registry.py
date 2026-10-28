@@ -8,7 +8,7 @@ def function_schema(fn, skip=1):
     props, required = {}, []
     for name, p in list(inspect.signature(fn).parameters.items())[skip:]:
         types = {'support': 'array', 'forbid': 'array', 'cheapest': 'boolean',
-                 'top':'integer','bit':'integer','g1_bit':'integer','max_patterns':'integer',
+                 'offset':'integer','limit':'integer','top':'integer','bit':'integer','g1_bit':'integer','max_patterns':'integer',
                  'pool_cap':'integer','max_targets':'integer','budget_s':'number','abc_timeout':'number'}
         field = {'type':types.get(name,'string')}
         if field['type']=='array': field['items']={'type':'string'}

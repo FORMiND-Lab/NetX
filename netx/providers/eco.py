@@ -52,6 +52,16 @@ def invoke(task, directory, seed, state, operation, arguments):
         if result['patch_v']!=original:result['patch_before_optimization']=original
         try:result['patch_cost_audit']=eco_patch_cost(result['patch_v'])
         except ValueError as exc:result['patch_cost_audit']={'status':'unsupported','reason':str(exc)}
+    if result.get('cec')=='equiv' and result.get('patch_v') and 'module top_eco' in result['patch_v']:
+        from netx.eco.patch_artifact import verify
+        try:
+            proof=verify(Case2021(str(directory)),result['patch_v'],arguments.get('abc_timeout',30.0))
+        except Exception as exc:
+            proof={'status':'unknown','reason':f'{type(exc).__name__}: {exc}'}
+        result['artifact_application']=proof
+        if proof['status']!='proved':
+            result['status']=proof['status']
+            result['cec']='cex' if proof['status']=='refuted' else 'presumed'
     saved = {'bits': st.bits, 'patches': {str(k): {**v, 'patch': asdict(v['patch'])} for k,v in st.patches.items()}}
     if result.get('cec') == 'equiv':
         saved['solution'] = result

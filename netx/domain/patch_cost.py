@@ -2,7 +2,7 @@
 from __future__ import annotations
 import re
 
-_PATTERN=re.compile(r"\s+|//[^\n]*|/\*.*?\*/|\\[^\s]+|\d+'[bB][01]|[A-Za-z_$][\w$]*|[(),;]",re.S)
+_PATTERN=re.compile(r"\s+|//[^\n]*|/\*.*?\*/|\\[^\s]+|\d+'[bB][01]|[A-Za-z_$][\w$]*|[(),;=]",re.S)
 _IDENT=re.compile(r'(?:[A-Za-z_$][\w$]*|\\[^\s]+)\Z')
 _GATES={'and','nand','or','nor','xor','xnor','not','buf'}
 
@@ -50,6 +50,10 @@ def eco_patch_cost(text):
             if kind=='input':inputs.update(declared)
             elif kind=='output':outputs.update(declared)
             continue
+        if kind=='assign':
+            output=signal();take('=');signal();take(';')
+            if output[0]!='wire':raise ValueError('assignment output must be a wire')
+            continue
         if kind not in _GATES:raise ValueError(f'unsupported primitive or statement {kind}')
         if tokens[index]!='(':name()  # optional primitive instance name
         take('(');signals=sequence(signal,')');take(';')
@@ -65,4 +69,4 @@ def eco_patch_cost(text):
     return {'metric':'ICCAD2021-A published formula (independent audit)',
             'wire_count':len(wires),'primitive_cost':primitive_cost,'constant_count':len(constants),
             'cost':len(wires)+primitive_cost+len(constants),'primitives':primitives,
-            'limitations':['scalar primitive subset; equivalence checked separately; not the official executable']}
+            'limitations':['scalar primitive/wire-assignment subset; equivalence checked separately; not the official executable']}

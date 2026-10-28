@@ -70,10 +70,8 @@ def emit_full(nl: Netlist, omit_out: int | None = None,
     # drive PO ports from their driver wire (skip the omitted target -> undriven)
     for w in nl.out_words:
         for i, b in enumerate(w.bits):
-            if b == omit_out:
-                continue
             sel = f"[{i}]" if w.width > 1 else ""
-            src = f"w{b}" if b in driven else ("1'b0" if b not in pi_bits
+            src = f"w{b}" if b in driven or b == omit_out else ("1'b0" if b not in pi_bits
                                                else ref(b))
             lines.append(f"  assign {w.name}{sel} = {src};")
     lines.append("endmodule")
@@ -134,7 +132,7 @@ def solve_target(case: "Case2021", target_net: int, budget_s: float = 120.0):
     from .optimal import optimal_support
     from .patchgen import _realize_verified, _patch_module, _abc_stats
     from ..verify.cec import _to_aig
-    tname = case.g1.net_names.get(target_net, str(target_net))
+    tname = f"w{target_net}"
     tmp = tempfile.mkdtemp(prefix="netx21_")
     s = _session_for_target(case, target_net, tmp)
     if tname not in s.targets:
@@ -155,8 +153,8 @@ def solve_target(case: "Case2021", target_net: int, budget_s: float = 120.0):
         aig = _abc_stats(ap).get("aig_nodes") or 0
     # _realize_verified already abc-CEC'd patched-G1 == R2; patch_v is a faithful
     # re-serialisation of the same gate ops
-    patch_v = emit_patch(patch, [tname])
-    return {"target": tname, "support": sup, "n_support": len(sup),
+    patch_v = emit_patch_multi(case, [{"g1_bit":target_net,"patch":patch}])
+    return {"target": case.g1.net_names[target_net], "support": sup, "n_support": len(sup),
             "aig_nodes": aig, "raw_gates": len(patch.ops),
             "proven_optimal_support": opt, "patch": patch,
             "patch_v": patch_v, "cec": "equiv", "session": s}
@@ -354,6 +352,17 @@ def emit_patched_full(case: "Case2021", bit_patches: list) -> str:
     return "\n".join(keep[:-1] + inject + [keep[-1]])
 
 
+def _support_original_name(case, signal):
+    # Supports come from emit_single_output's canonical w<netid> namespace.
+    # Convert them back to exact G1 names before writing contest patch ports.
+    pi={f"{w.name}[{i}]" if w.width>1 else w.name for w in case.g1.in_words for i in range(w.width)}
+    if signal in pi or signal in ("1'b0", "1'b1"):return signal
+    match=_re.fullmatch(r'w(\d+)',signal)
+    if match and int(match.group(1)) in case.g1.net_names:
+        return case.g1.net_names[int(match.group(1))]
+    raise ValueError('unmapped internal support '+signal)
+
+
 def emit_patch_multi(case: "Case2021", bit_patches: list) -> str:
     """Contest top_eco with all rectified bits as outputs (valid Verilog: G1
     bit-select wire names are emitted as escaped identifiers)."""
@@ -362,12 +371,14 @@ def emit_patch_multi(case: "Case2021", bit_patches: list) -> str:
     out_ports, body, supports = list(tnames), [], []
     for bp, tn in zip(bit_patches, tnames):
         p = bp["patch"]
-        for s in p.support:
+        for raw in p.support:
+            s = _support_original_name(case, raw)
             if s not in supports:
                 supports.append(s)
         pre = f"p{bp['g1_bit']}_"
         # a support that is also a rectified output is read via its `_in` port
         def portref(x):
+            x = _support_original_name(case, x)
             return vid(x + "_in") if x in out_ports else vid(x)
         if not p.ops:
             if p.kind == "const":
@@ -531,7 +542,8 @@ def _frontier_patch_aig(case, bits, inject, tmp) -> int:
     lines += ["  " + l.strip() for l in inject]
     lines.append("endmodule")
     vp = os.path.join(tmp, "fpatch.v")
-    open(vp, "w").write("\n".join(lines))
+    from .patch_artifact import externalize
+    open(vp, "w").write(externalize(case, "\n".join(lines), canonical_outputs=True))
     import subprocess
     from ..verify.cec import YOSYS
     try:
