@@ -171,7 +171,7 @@ class Resynthesizer:
             if not c:
                 return None, False
             covers.append(c)
-        return (support or None), False
+        return None, False
 
     def greedy_support(self, budget_s: float = 120.0, forbid=None,
                        timeout_ms: int = 20000):
@@ -549,7 +549,7 @@ class JointResynthesizer:
             if not c:
                 return None, False
             covers.append(c)
-        return (support or None), False
+        return None, False
 
     def greedy_support(self, budget_s: float = 120.0, forbid=None,
                        timeout_ms: int = 20000):

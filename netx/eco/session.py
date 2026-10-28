@@ -661,10 +661,33 @@ class EcoSession:
         return self._build_sop_patch(target, chosen)
 
     def _build_sop_patch(self, target, cubes) -> Patch:
+        # An empty cover is false; an empty product covers every assignment.
+        # Joint synthesis can discover either even with an empty support.
+        if not cubes:
+            return Patch(target, "const", "0", const=0)
+        if any(not lits for _packed, _desc, lits in cubes):
+            return Patch(target, "const", "1", const=1)
         ops = []
         term_outs = []
         descs = []
         support = set()
+
+        def balanced(kind, inputs, prefix):
+            # Wide Verilog primitives become deeply recursive ASTs in Yosys.
+            # Binary trees preserve Boolean semantics and the published cost:
+            # N-2 extra wires replace the N-2 cost of one N-input primitive.
+            while len(inputs) > 1:
+                level = []
+                for i in range(0, len(inputs), 2):
+                    if i + 1 == len(inputs):
+                        level.append(inputs[i])
+                    else:
+                        output = self._fresh(prefix)
+                        ops.append((kind, inputs[i:i+2], output))
+                        level.append(output)
+                inputs = level
+            return inputs[0]
+
         for packed, desc, lits in cubes:
             ins = []
             for nm, inv in lits:
@@ -674,17 +697,12 @@ class EcoSession:
                     ins.append(o)
                 else:
                     ins.append(nm)
-            if len(ins) == 1:
-                term_outs.append(ins[0])
-            else:
-                o = self._fresh("eco_a"); ops.append(("and", ins, o))
-                term_outs.append(o)
+            term_outs.append(balanced("and", ins, "eco_a"))
             descs.append(desc)
         if len(term_outs) == 1 and not ops:
             return Patch(target, "wire", descs[0], support=tuple(support))
         if len(term_outs) > 1:
-            o = self._fresh("eco_o")
-            ops.append(("or", term_outs, o))
+            balanced("or", term_outs, "eco_o")
         return Patch(target, "sop", " | ".join(descs), ops=ops,
                      support=tuple(support))
 

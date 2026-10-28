@@ -28,3 +28,15 @@ def test_cover_optimality_requires_closed_gap_and_valid_rounded_cover(monkeypatc
     result.x=np.array([0.,0.])
     assert learn._set_cover(['a','b'],lambda _:1,[{0,1}])==(None,False)
     with pytest.raises(ValueError):learn._set_cover(['a'],lambda _:-1,[])
+
+
+@pytest.mark.parametrize('kind',[learn.Resynthesizer,learn.JointResynthesizer])
+def test_budget_expiry_never_returns_a_known_invalid_support(monkeypatch,kind):
+    clock=[0.]
+    monkeypatch.setattr(learn.time,'time',lambda:clock[0])
+    monkeypatch.setattr(learn,'_set_cover',lambda *args,**kwargs:([0],True))
+    r=kind.__new__(kind);r.cands=[0,1];r.weight=lambda x:1;r._sel={0:1,1:2}
+    r.feasible=lambda *args:(True,None)
+    def reject(*args,**kwargs):clock[0]=100.;return False,{1},None
+    r.validate=reject
+    assert r.min_support(budget_s=1)==(None,False)

@@ -32,6 +32,7 @@ def invoke(task, directory, seed, state, operation, arguments):
     from netx.eco.iccad21 import Case2021, multi_solve_case, frontier_copy_solve
     st = api._St(str(directory))
     st.bits = state.get('bits')
+    st.joint_targets = state.get('joint_targets',[])
     st.patches = {int(k): {**v, 'patch': Patch(**v['patch'])} for k,v in state.get('patches',{}).items()}
     if operation == 'solve':
         case = Case2021(str(directory))
@@ -62,7 +63,7 @@ def invoke(task, directory, seed, state, operation, arguments):
         if proof['status']!='proved':
             result['status']=proof['status']
             result['cec']='cex' if proof['status']=='refuted' else 'presumed'
-    saved = {'bits': st.bits, 'patches': {str(k): {**v, 'patch': asdict(v['patch'])} for k,v in st.patches.items()}}
+    saved = {'bits': st.bits, 'joint_targets':st.joint_targets, 'patches': {str(k): {**v, 'patch': asdict(v['patch'])} for k,v in st.patches.items()}}
     if result.get('cec') == 'equiv':
         saved['solution'] = result
     elif 'solution' in state:

@@ -21,3 +21,26 @@ The built-in agent is `netx-agent SESSION_ID --model MODEL_ID --workspace PATH`.
 It records usage and tool/evidence links under `PATH/agent-runs/`. A fake-client
 integration test exercises its call loop and persistence; this is not a measure
 of model recovery quality. External MCP clients can drive the same investigation.
+
+## ECO internal and joint repair trials
+
+For ECO2021, `rank_targets` returns deterministic forced-value simulation
+scores and optional constant/reused-signal hypotheses. Its results remain
+candidates. Zero observed failures is uninformative; sampled infeasibility
+only excludes a single gate-output repair, not combinations or PI repairs.
+
+Use `targets` to inspect original G1 gate outputs. `rectify_target` tries one
+point. For interacting changes, `select_targets(g1_bits)` selects up to eight
+points and clears pending patches. `joint_candidates` lists eligible original
+G1 support names, excluding selected targets and their fanout.
+`joint_validate(support)` proves shared-support feasibility;
+`joint_support` searches a support and qualifies support-weight optimality.
+A time-limited MILP incumbent is not an optimality certificate, and a support
+rejected before deadline expiry is never returned as valid.
+
+`joint_synthesize(support)` stages internally verified functions without
+claiming final artifact equivalence. `combine` must validate the exported
+patch connected to the original G1 against every R2 output. All selections
+and patches persist through the same JSON session snapshots used by MCP.
+These tools are available to both atomic and mixed policies; mixed IR itself
+is a reverse-engineering ablation, not an ECO algorithm distinction.

@@ -39,6 +39,7 @@ class _St:
         self.case_dir = case_dir
         self.bits = None            # [(word, idx, g1_net, r2_net)]
         self.patches = {}           # g1_net -> solve_bit result (patch-only)
+        self.joint_targets = []     # selected original G1 gate outputs
 
 
 def _case(st):
@@ -124,7 +125,8 @@ def solve(st, budget_s: float = 60.0) -> dict:
 def status(st) -> dict:
     return {"case_dir": st.case_dir,
             "rectified_bits": len(st.patches),
-            "differing_bits": (len(st.bits) if st.bits is not None else None)}
+            "differing_bits": (len(st.bits) if st.bits is not None else None),
+            "selected_joint_targets":getattr(st,'joint_targets',[])}
 
 
 def targets(st, offset: int = 0, limit: int = 50) -> dict:
@@ -154,7 +156,102 @@ def rectify_target(st, g1_bit: int, budget_s: float = 60.0) -> dict:
             'proven_optimal_support':result['proven_optimal_support'],'next':'combine for actual exported patch validation'}
 
 
-_OPS = {"targets":targets,"rectify_target":rectify_target,"overview": overview, "rectify": rectify, "rectify_all": rectify_all,
+def rank_targets(st, patterns: int = 512, max_targets: int = 256, limit: int = 20) -> dict:
+    """Rank single internal repair trials by forced-value simulation on shared
+    inputs. Includes candidate reused signals and sampled infeasibility, never
+    a proof. Follow with rectify_target and combine for actual patch validation."""
+    from .target_rank import rank
+    return rank(_case(st),patterns,max_targets,limit)
+
+
+def select_targets(st, g1_bits: list[int]) -> dict:
+    """Choose 1..8 distinct original G1 gate outputs for a joint repair trial.
+    Clears staged patches. Selection is a hypothesis, not a feasibility proof."""
+    case=_case(st)
+    if not 1<=len(g1_bits)<=8 or len(set(g1_bits))!=len(g1_bits):raise ValueError('choose 1..8 distinct gate outputs')
+    if set(g1_bits)-case.g1.driver_map().keys():raise ValueError('joint targets must be original gate outputs')
+    st.joint_targets=list(g1_bits);st.patches={}
+    return {'status':'candidate','targets':[{'g1_bit':n,'name':case.g1.net_names[n]} for n in g1_bits]}
+
+
+def _joint_session(st):
+    import tempfile
+    from .session import EcoSession
+    from .iccad21 import _support_original_name
+    from .joint import JointRectify
+    targets=getattr(st,'joint_targets',[])
+    if not targets:raise ValueError('select_targets before a joint operation')
+    case=_case(st)
+    # EcoSession parses both files eagerly; the temporary inputs need not be
+    # retained beyond construction, and never modify original G1/R2.
+    with tempfile.TemporaryDirectory(prefix='netx-joint21-') as directory:
+        impl=Path(directory)/'impl.v';gold=Path(directory)/'gold.v'
+        impl.write_text(emit_full(case.g1,omit_out=set(targets)));gold.write_text(emit_full(case.r2))
+        session=EcoSession(str(impl),str(gold))
+    expected={f'w{n}' for n in targets}
+    if set(session.targets)!=expected:raise ValueError('cut target correspondence mismatch')
+    jr=JointRectify(session)
+    names={jr.id2name[n]:_support_original_name(case,jr.id2name[n]) for n in jr.cand}
+    if len(set(names.values()))!=len(names):raise ValueError('ambiguous original support names')
+    return session,names
+
+
+def joint_candidates(st, top: int = 60) -> dict:
+    """List original-G1 support names for the selected joint repair; target
+    fanout is excluded because those values change after applying the patch."""
+    if not 1<=top<=500:raise ValueError('top must be 1..500')
+    session,names=_joint_session(st)
+    return {'n_total':len(names),'candidates':[{'signal':original,'weight':session.w(canonical)}
+            for canonical,original in sorted(names.items(),key=lambda item:(session.w(item[0]),item[1]))[:top]]}
+
+
+def joint_validate(st, support: list[str], budget_s: float = 60.0) -> dict:
+    """SAT-validate an agent-proposed shared support for all selected targets.
+    Original G1 names are required; a support proof is not a patch proof."""
+    from . import joint_cli
+    session,names=_joint_session(st);back={original:canonical for canonical,original in names.items()}
+    if len(set(support))!=len(support) or set(support)-back.keys():raise ValueError('unknown or duplicate support')
+    result=joint_cli.validate(session,[back[n] for n in support],budget_s)
+    result['support']=list(support)
+    for item in result.get('distinguishing_candidates',[]):item['signal']=names[item['signal']]
+    return result
+
+
+def joint_support(st, budget_s: float = 60.0) -> dict:
+    """Search a common support for selected targets. Optimality concerns
+    support weight within eligible candidates, never final patch cost."""
+    from . import joint_cli
+    session,names=_joint_session(st)
+    result=joint_cli.min_support(session,budget_s)
+    if not result.get('ok'):result=joint_cli.greedy_support(session,budget_s)
+    if result.get('support') is not None:result['support']=[names[n] for n in result['support']]
+    return result
+
+
+def joint_synthesize(st, support: list[str], budget_s: float = 120.0) -> dict:
+    """Realize a joint patch from shared support and stage its verified gate
+    functions. Call combine to verify the actual original-G1 patch artifact."""
+    from . import joint_cli
+    session,names=_joint_session(st);back={original:canonical for canonical,original in names.items()}
+    if len(set(support))!=len(support) or set(support)-back.keys():raise ValueError('unknown or duplicate support')
+    result=joint_cli.synthesize(session,[back[n] for n in support],budget_s)
+    patches=result.get('_patches')
+    if result.get('cec')!='equiv' or not patches:
+        return {'ok':False,'reason':result.get('reason','joint synthesis not proved')}
+    selected=set(st.joint_targets)
+    converted={}
+    for name,patch in patches.items():
+        if not name.startswith('w') or not name[1:].isdigit() or int(name[1:]) not in selected:
+            raise ValueError('synthesized target correspondence mismatch')
+        bit=int(name[1:]);converted[bit]={'g1_bit':bit,'patch':patch,'support':list(patch.support),'n_support':len(patch.support)}
+    if set(converted)!=selected:raise ValueError('joint patch omitted a selected target')
+    st.patches=converted
+    return {'ok':True,'staged_targets':len(converted),'internal_cec':'equiv',
+            'support':list(support),'next':'combine for actual exported patch validation'}
+
+
+_OPS = {"select_targets":select_targets,"joint_candidates":joint_candidates,"joint_validate":joint_validate,
+        "joint_support":joint_support,"joint_synthesize":joint_synthesize,"rank_targets":rank_targets,"targets":targets,"rectify_target":rectify_target,"overview": overview, "rectify": rectify, "rectify_all": rectify_all,
         "combine": combine, "solve": solve, "status": status}
 
 

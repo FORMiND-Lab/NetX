@@ -27,11 +27,12 @@ from ..circuit.netlist import Netlist
 # --------------------------------------------------------------------------- #
 #  Full structural emit (optionally leaving one net undriven = the target)     #
 # --------------------------------------------------------------------------- #
-def emit_full(nl: Netlist, omit_out: int | None = None,
+def emit_full(nl: Netlist, omit_out: int | set[int] | None = None,
               module: str = "top") -> str:
     """Emit every gate of `nl` as structural Verilog.  If `omit_out` is given,
     the gate driving that net is skipped, so the net is left undriven (a NetX
     ECO target)."""
+    omitted = set() if omit_out is None else {omit_out} if isinstance(omit_out,int) else set(omit_out)
     pi_ref = {b: (f"{w.name}[{i}]" if w.width > 1 else w.name)
               for w in nl.in_words for i, b in enumerate(w.bits)}
     pi_bits = set(pi_ref)
@@ -62,7 +63,7 @@ def emit_full(nl: Netlist, omit_out: int | None = None,
     from ..sat.engine import Tseitin
     driven = set()
     for g in Tseitin._topo(nl):
-        if omit_out is not None and g.out == omit_out:
+        if g.out in omitted:
             continue
         ins = ", ".join(ref(i) for i in g.ins)
         lines.append(f"  {g.kind} g{g.out}(w{g.out}, {ins});")
@@ -71,7 +72,7 @@ def emit_full(nl: Netlist, omit_out: int | None = None,
     for w in nl.out_words:
         for i, b in enumerate(w.bits):
             sel = f"[{i}]" if w.width > 1 else ""
-            src = f"w{b}" if b in driven or b == omit_out else ("1'b0" if b not in pi_bits
+            src = f"w{b}" if b in driven or b in omitted else ("1'b0" if b not in pi_bits
                                                else ref(b))
             lines.append(f"  assign {w.name}{sel} = {src};")
     lines.append("endmodule")
