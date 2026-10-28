@@ -20,7 +20,7 @@ from netx.application.service import Investigation
 from netx.domain.identity import implementation_id
 
 
-def run_case(root,suite,path,flow,timeout,proof_timeout=10.0):
+def run_case(root,suite,path,flow,timeout,proof_timeout=10.0,eco_strategy="bitwise"):
     started=time.monotonic()
     spec={'path':str(path/'top_primitive.v')} if suite=='reverse' else {
         'path':str(path/'g1.v'),'task':'eco2021','golden':str(path/'r2.v'),'old_spec':str(path/'r1.v')}
@@ -35,12 +35,36 @@ def run_case(root,suite,path,flow,timeout,proof_timeout=10.0):
         remaining=timeout-(time.monotonic()-started)
         if remaining<=0:
             row.update(status='unknown',reason='opening exhausted budget');return name,row
-        args={'flow':flow,'abc_timeout':min(proof_timeout,remaining/4),'egraph':False} if suite=='reverse' else {'budget_s':min(20.0,remaining/4)}
-        result=app.call(dict(session_id=opened['session_id'],operation='recover' if suite=='reverse' else 'solve',arguments=args,timeout=remaining))
-        # MCP-sized responses may omit large artifacts. Score the immutable
-        # stored evidence, never interpret a transport preview as the artifact.
-        if result.get('result',{}).get('omitted'):
-            result=app.ledger.evidence(result['evidence_id'])
+        if suite=='reverse':
+            args={'flow':flow,'abc_timeout':min(proof_timeout,remaining/4),'egraph':False}
+            result=app.call(dict(session_id=opened['session_id'],operation='recover',arguments=args,timeout=remaining))
+            if result.get('result',{}).get('omitted'):result=app.ledger.evidence(result['evidence_id'])
+        else:
+            strategies=['frontier','bitwise'] if eco_strategy=='portfolio' else [eco_strategy]
+            if set(strategies)-{'frontier','bitwise'}:raise ValueError('invalid ECO strategy')
+            trials=[]
+            for strategy in strategies:
+                remaining=timeout-(time.monotonic()-started)
+                if remaining<=0:break
+                # Commit each result separately. A slower second tactic cannot
+                # erase the first tactic's verified artifact on timeout.
+                limit=min(120.,remaining/3) if strategy=='frontier' and len(strategies)>1 else remaining
+                args={'strategy':strategy,'budget_s':min(20.,remaining/4)}
+                trial=app.call(dict(session_id=opened['session_id'],operation='solve',arguments=args,timeout=limit))
+                if trial.get('result',{}).get('omitted'):trial=app.ledger.evidence(trial['evidence_id'])
+                trials.append((strategy,trial))
+            if not trials:
+                row.update(status='unknown',reason='opening exhausted budget');return name,row
+            def quality(trial):
+                payload=trial.get('result',{});cost=payload.get('patch_cost_audit',{}).get('cost')
+                valid=trial['status']=='proved' and payload.get('artifact_application',{}).get('status')=='proved' and type(cost) is int
+                return (0 if valid else 1,cost if valid else float('inf'),0 if trial['status']=='proved' else 1)
+            selected,result=min(trials,key=lambda item:quality(item[1]))
+            row['eco_strategy']=eco_strategy;row['selected_strategy']=selected
+            row['strategy_trials']=[{'strategy':strategy,'status':trial['status'],'evidence_id':trial['evidence_id'],
+                                    'reason':trial.get('reason'),'cost':trial.get('result',{}).get('patch_cost_audit',{}).get('cost'),
+                                    'artifact_status':trial.get('result',{}).get('artifact_application',{}).get('status')}
+                                   for strategy,trial in trials]
         row.update(status=result['status'],evidence_id=result['evidence_id'],reason=result.get('reason'),result=result['result'])
         app.export(opened['session_id'],root/f'{name}.evidence.json')
         if suite=='reverse' and result['status']=='proved' and result['result'].get('candidate_verilog'):
@@ -75,6 +99,7 @@ def main():
     p.add_argument('--profile',choices=['diagnostic','contest-time'],default='diagnostic')
     p.add_argument('--timeout',type=float,help='Diagnostic case budget; default 60 seconds')
     p.add_argument('--jobs',type=int,default=1)
+    p.add_argument('--eco-strategy',choices=['bitwise','frontier','portfolio'],default='portfolio')
     p.add_argument('--proof-timeout',type=float,default=10.0,help='Per-proof backend limit, independently recorded from the case deadline (max 120 seconds)')
     p.add_argument('--cases',default='')
     p.add_argument('--out',required=True)
@@ -102,7 +127,7 @@ def main():
               'packages':{name:package_version(name) for name in ('numpy','sympy','z3-solver','networkx','pydantic','jsonschema','psutil','python-sat','scipy','mcp')},'host':platform.platform(),'python':platform.python_version(),
               'budget_per_case_seconds':budgets,'profile':args.profile,'jobs':args.jobs,'cases':len(tasks),
               'resource_compliance':'not certified; contest-time matches deadlines only; original contest additionally requires Linux and no parallel computation',
-              'proof_timeout_seconds':args.proof_timeout,'policy':'fixed symbolic; no paid model invocation','metrics':{
+              'proof_timeout_seconds':args.proof_timeout,'eco_strategy':args.eco_strategy,'policy':'fixed symbolic; no paid model invocation','metrics':{
                   'reverse':'strict full-output proof; expression shared cost is a proxy, not official scorer output',
                   'eco2021':'whole-patch CEC + independent published-formula patch cost; AIG nodes retained only as a proxy'},
               'sota_claim':False}
@@ -110,7 +135,7 @@ def main():
     Investigation(root/'workspace')  # Initialize schema before parallel workers.
     rows=[]
     with ThreadPoolExecutor(max_workers=args.jobs) as pool:
-        pending=[pool.submit(run_case,root,suite,path,flow,budgets[suite],args.proof_timeout) for suite,path,flow in tasks]
+        pending=[pool.submit(run_case,root,suite,path,flow,budgets[suite],args.proof_timeout,args.eco_strategy) for suite,path,flow in tasks]
         for f in as_completed(pending):
             name,row=f.result();rows.append(row)
             (root/f'{name}.json').write_text(json.dumps(row,indent=2))

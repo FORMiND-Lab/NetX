@@ -37,9 +37,15 @@ def invoke(task, directory, seed, state, operation, arguments):
     st.patches = {int(k): {**v, 'patch': Patch(**v['patch'])} for k,v in state.get('patches',{}).items()}
     if operation == 'solve':
         case = Case2021(str(directory))
-        result = multi_solve_case(case, **arguments)
-        if result.get('cec') != 'equiv':
+        options = dict(arguments); strategy = options.pop('strategy','bitwise')
+        if strategy == 'frontier':
             result = frontier_copy_solve(case)
+        elif strategy == 'bitwise':
+            result = multi_solve_case(case, **options)
+            if result.get('cec') != 'equiv':
+                result = frontier_copy_solve(case)
+        else:
+            raise ValueError('strategy must be bitwise or frontier')
         if result.get('cec') != 'equiv':
             result['status'] = 'unknown'
     else:

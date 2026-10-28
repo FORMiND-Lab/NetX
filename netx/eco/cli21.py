@@ -129,7 +129,14 @@ def combine(st, abc_timeout: float = 180.0) -> dict:
             "patched_verilog": Path(gp).read_text() if cec == "equiv" else None}
 
 
-def solve(st, budget_s: float = 60.0) -> dict:
+def solve(st, budget_s: float = 60.0, strategy: str = "bitwise") -> dict:
+    """Fixed baseline, using bitwise resynthesis or frontier structural copy.
+    Strategy comparison is coordinated outside the worker so an earlier
+    verified result survives a later timeout."""
+    if strategy == "frontier":
+        from .iccad21 import frontier_copy_solve
+        return frontier_copy_solve(_case(st))
+    if strategy != "bitwise":raise ValueError('strategy must be bitwise or frontier')
     rectify_all(st, budget_s)
     return combine(st)
 

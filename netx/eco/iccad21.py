@@ -413,8 +413,13 @@ def frontier_copy_solve(case: "Case2021") -> dict:
     import sys, tempfile
     from ..verify.cec import _to_aig, _abc_cec
     sys.setrecursionlimit(100000)
-    verified = _verified_matches(case)
     bits = _differing_bits(case)
+    # Equivalence before ECO is not enough for a reusable boundary: every
+    # selected target and its original fanout changes after all-fanout
+    # rewiring. Using these matches can introduce feedback or wrong values.
+    unstable = _forward_reachable(case.g1, {gbit for _nm,_i,gbit,_rbit in bits})
+    verified = {rbit:match for rbit,match in _verified_matches(case).items()
+                if match[0] not in unstable}
     if not bits:
         return {"case": case.name, "status": "already-equivalent", "cec": "equiv", "aig_nodes": 0, "patch_v": "// No patch required: already equivalent\n"}
     g1pi = {b: (f"{w.name}[{i}]" if w.width > 1 else w.name)
@@ -508,8 +513,10 @@ def frontier_copy_solve(case: "Case2021") -> dict:
         _to_aig(gp, ga, "top", 300); _to_aig(rp, ra, "top", 300)
         cec, _ = _abc_cec(ga, ra, 240)
     except Exception as e:      # noqa: BLE001
+        detail = getattr(e, 'stderr', b'') or ''
+        if isinstance(detail, bytes):detail = detail.decode(errors='replace')
         return {"case": case.name, "status": "emit-error",
-                "error": str(e)[:80], "patched_v": gp}
+                "error": str(e)[:1000], "reason": detail[-2000:], "patched_v": gp}
     ninj = sum(1 for l in inject if l.strip().startswith(("and", "or", "nand",
                "nor", "xor", "xnor", "not", "buf")))
     aig = _frontier_patch_aig(case, bits, inject, tmp) if cec == "equiv" else None

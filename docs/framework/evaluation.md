@@ -69,3 +69,12 @@ python -m benchmarks.gpt_matrix --client /path/to/codex --model gpt-6-astra \
 
 Use a frozen source checkout/snapshot for the entire matrix. One trial is an
 initial comparison; repeated trials are still required for a model-level claim.
+
+The fixed ECO runner now accepts `--eco-strategy bitwise|frontier|portfolio`
+(default `portfolio`). The portfolio evaluates a bounded frontier-copy tactic
+first, then bitwise resynthesis under the remaining case deadline. Each call
+commits its own evidence. The selected export is the lowest audited cost among
+actual-artifact proofs; a later timeout cannot erase an earlier proved repair.
+Report both trials and the strategy parameter. This fixed portfolio is a
+baseline, not evidence of an Agent advantage. Frozen older matrices retain
+their original strategy and are not silently relabeled.
