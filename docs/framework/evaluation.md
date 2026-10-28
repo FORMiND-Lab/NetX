@@ -130,3 +130,12 @@ Emission also canonicalizes commutative sums/products and rewrites a subtraction
 chain `(x-y)-z` as `x-(y+z)` to expose reusable sums. The rewrite stays inside
 explicit truncation boundaries. It is a generic algebraic export transformation;
 original recovery expressions and actual emitted RTL remain separately checked.
+
+A closer ECO comparison source is [Yen-Ju Lee's 2024 NTU thesis](https://tdr.lib.ntu.edu.tw/jspui/retrieve/6b6d1931-3cd9-4a68-8b74-2491f37520a1/ntu-112-2.pdf).
+Rendered tables 5.1 and 5.3 were checked against their headings and surrounding
+experimental text. [Transcribed data](literature/ntu2024-eco.json) records the
+source hash. The reported contest ranks are per-case virtual bests, not one
+winning team's complete output. Before scoring against these values, align
+input identities and independently validate the cost convention; the thesis
+implementation has not been reproduced. This reference identifies remaining
+cost gaps rather than establishing a new ranking for NetX.
