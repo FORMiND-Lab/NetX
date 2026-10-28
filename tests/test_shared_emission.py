@@ -32,3 +32,12 @@ def test_signed_casts_and_predicates_keep_distinct_semantics(tmp_path):
     specs={'s':(signed,5,False),'u':(unsigned,5,False),
            'p':(pred,1,False),'y':(ast.Ite(pred,signed,unsigned),5,False)}
     check(tmp_path,specs,4) # distinct adds, one comparison, one conditional
+
+
+def test_ring_normalization_exposes_shared_sums_without_merging_subtractions(tmp_path):
+    a,b=ast.Var('a'),ast.Var('b')
+    difference=ast.Sub(ast.Sub(ast.Const(6),b),a)
+    specs={'p':(ast.Add(b,a),4,False),'q':(difference,5,False),
+           'n':(ast.Mod2k(difference,3,True),5,False),
+           'ab':(ast.Sub(a,b),5,False),'ba':(ast.Sub(b,a),5,False)}
+    check(tmp_path,specs,4)

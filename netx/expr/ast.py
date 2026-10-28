@@ -352,6 +352,22 @@ def expr_to_verilog(module: str, in_words, out_exprs: dict[str, tuple[Expr, int,
     Comparison/ite results are 1-bit; arithmetic is done at large width by
     letting Verilog self-determine (we cast via $signed on signed inputs).
     """
+    def normalize(e: Expr) -> Expr:
+        if isinstance(e, (Var, Const)):return e
+        if isinstance(e, Concat):
+            return Concat(tuple((normalize(part),bits) for part,bits in e.parts))
+        fields={name:getattr(e,name) for name in e.__dataclass_fields__}
+        node=type(e)(**{name:normalize(value) if isinstance(value,Expr) else value for name,value in fields.items()})
+        # Ring identities expose common sums without crossing an explicit
+        # truncation/cast boundary. All arithmetic remains at emission width.
+        if isinstance(node, Sub) and isinstance(node.a, Sub):
+            node=Sub(node.a.a,normalize(Add(node.a.b,node.b)))
+        if isinstance(node,(Add,Mul)) and to_string(node.a)>to_string(node.b):
+            node=type(node)(node.b,node.a)
+        return node
+
+    out_exprs={name:(normalize(expr),bits,signed) for name,(expr,bits,signed) in out_exprs.items()}
+
     # Pure modular expressions (+,-,*,<<,mod,const,var) are equivalent under
     # truncation, so the PO width suffices; comparisons/ite/>> need exact
     # values and get wide vectors. Narrow vectors keep yosys synthesis of

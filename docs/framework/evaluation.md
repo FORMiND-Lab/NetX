@@ -125,3 +125,8 @@ part of structural identity. Shared intermediates retain the emission width;
 reusing a truncated output as though it were an exact intermediate is not
 permitted. Exported artifact proofs and independent source audits remain the
 acceptance criteria; expression DAG cost alone cannot establish a score.
+
+Emission also canonicalizes commutative sums/products and rewrites a subtraction
+chain `(x-y)-z` as `x-(y+z)` to expose reusable sums. The rewrite stays inside
+explicit truncation boundaries. It is a generic algebraic export transformation;
+original recovery expressions and actual emitted RTL remain separately checked.
