@@ -164,6 +164,10 @@ def _once(e: Expr) -> Expr:
         return Ite(c, t, f)
     if isinstance(e, Mod2k):
         a = _once(e.a)
+        # Reinterpreting the same or fewer low bits discards the inner
+        # signedness. Widening an inner signed value cannot use this rule.
+        if isinstance(a, Mod2k) and 0 < e.k <= a.k:
+            return _once(Mod2k(a.a, e.k, e.signed))
         if isinstance(a, Const):
             v = a.val & ((1 << e.k) - 1)
             if e.signed and e.k > 0 and v >> (e.k - 1):

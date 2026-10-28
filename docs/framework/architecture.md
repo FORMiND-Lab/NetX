@@ -107,3 +107,11 @@ A timed-out, unsupported, or refuted leaf prevents this method from succeeding.
 This is a whole-output proof over all remaining inputs, not a sampled control
 split. The bounded whole-expression ABC fallback remains available. `check`
 records the deciding method so downstream evidence can distinguish this path.
+
+The arithmetic bridge normalizes redundant low-bit casts before deciding which
+polynomial shapes it supports. An outer cast to the same or fewer bits absorbs
+an inner cast regardless of the inner signed interpretation; the outer width
+and signedness remain authoritative. This rule does not erase widening of a
+signed narrow value. Finalization may add explicit input casts to already typed
+expressions, so recognizing these identities is necessary to preserve proof
+coverage across repeated export/verification steps.

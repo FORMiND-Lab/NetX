@@ -17,6 +17,7 @@ from pathlib import Path
 
 from ..circuit.netlist import Netlist, Word
 from ..expr import ast
+from ..expr.simplify import simplify
 from .arith import prove_aig
 
 
@@ -57,6 +58,7 @@ def _polynomial(e: ast.Expr, width: int, widths: dict[str, int] | None = None) -
 def split_polynomial(e: ast.Expr, width: int, widths: dict[str, int] | None = None) -> tuple[ast.Expr, int] | None:
     """(p, mask) with e == p ^ mask modulo 2^width and p a polynomial over at
     least one word, or None."""
+    e = simplify(e)
     full, mask = (1 << width) - 1, 0
     while True:
         if isinstance(e, ast.BitNot):

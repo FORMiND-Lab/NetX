@@ -55,3 +55,30 @@ def test_prove_routes_explicit_input_views_to_arithmetic_backend(tmp_path,monkey
     expr=ast.Add(ast.Mod2k(ast.Var('a'),1,False),ast.Mod2k(ast.Var('b'),1,False))
     assert sca.prove(nl,nl.out_words[0],expr,set(),1)=='test-backend'
     assert calls
+
+
+def test_nested_low_bit_casts_preserve_all_signed_interpretations():
+    from netx.expr.simplify import simplify
+    widths={'a':4};offsets={'a':(0,4)}
+    for inner in range(1,5):
+        for outer in range(1,inner+1):
+            for si,so in itertools.product((False,True),repeat=2):
+                original=ast.Mod2k(ast.Mod2k(ast.Var('a'),inner,si),outer,so)
+                normalized=simplify(original)
+                assert normalized==ast.Mod2k(ast.Var('a'),outer,so)
+                proof=sca.split_polynomial(original,8,widths)
+                assert proof is not None
+                for signed in (set(),{'a'}):
+                    spec=sca._spec(proof[0],offsets,signed)
+                    for raw in range(16):
+                        env=signed_env({'a':raw},widths,signed)
+                        assert ast.evaluate(original,env)==ast.evaluate(normalized,env)==evaluate_spec(spec,{'a':raw},widths)
+
+
+def test_widening_a_signed_narrow_cast_is_not_erased():
+    from netx.expr.simplify import simplify
+    expr=ast.Mod2k(ast.Mod2k(ast.Var('a'),3,True),4,False)
+    assert simplify(expr)==expr
+    assert ast.evaluate(expr,{'a':4})==12
+    assert ast.evaluate(ast.Mod2k(ast.Var('a'),4,False),{'a':4})==4
+    assert sca.split_polynomial(expr,8,{'a':4}) is None
