@@ -115,3 +115,11 @@ and signedness remain authoritative. This rule does not erase widening of a
 signed narrow value. Finalization may add explicit input casts to already typed
 expressions, so recognizing these identities is necessary to preserve proof
 coverage across repeated export/verification steps.
+
+The SCA bridge recognizes input low-bit masks and constant right shifts as
+exact bit-vector views. A shifted signed input uses the remaining unsigned
+slice minus its sign-bit weight, so negative values retain arithmetic-shift
+semantics. This extends the existing explicit slice/cast bridge without
+assuming that an arbitrary shifted or truncated arithmetic expression is a
+polynomial. Out-of-range shifts, noncontiguous masks and unknown input widths
+remain outside this proof path.

@@ -82,3 +82,27 @@ def test_widening_a_signed_narrow_cast_is_not_erased():
     assert ast.evaluate(expr,{'a':4})==12
     assert ast.evaluate(ast.Mod2k(ast.Var('a'),4,False),{'a':4})==4
     assert sca.split_polynomial(expr,8,{'a':4}) is None
+
+
+def test_input_masks_and_right_shifts_are_exact_polynomial_bit_views():
+    widths={'a':4,'b':3};offsets={'a':(0,4),'b':(4,3)}
+    for name,width in widths.items():
+        views=[ast.Shr(ast.Var(name),k) for k in range(width)]
+        views += [ast.BitAnd(ast.Var(name),ast.Const((1<<k)-1)) for k in range(1,width+1)]
+        for view in views:
+            expr=ast.Add(ast.Mul(view,ast.Var('b')),ast.Var('a'))
+            assert sca.split_polynomial(expr,10,widths) is not None
+            for signed in (set(),{'a'},{'b'},{'a','b'}):
+                spec=sca._spec(expr,offsets,signed)
+                for a,b in itertools.product(range(16),range(8)):
+                    raw={'a':a,'b':b}
+                    assert evaluate_spec(spec,raw,widths)==ast.evaluate(expr,signed_env(raw,widths,signed))
+
+
+def test_general_shifts_masks_and_unknown_input_views_are_not_polynomials():
+    a=ast.Var('a');widths={'a':4}
+    unsupported=[ast.Shr(a,-1),ast.Shr(a,4),ast.Shr(ast.Add(a,ast.Const(1)),1),
+                 ast.Shr(ast.Var('unknown'),1),ast.BitAnd(a,ast.Const(5)),
+                 ast.BitAnd(a,ast.Const(31)),ast.BitAnd(ast.Add(a,a),ast.Const(3))]
+    for expr in unsupported:
+        assert sca.split_polynomial(expr,10,widths) is None

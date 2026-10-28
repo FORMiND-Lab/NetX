@@ -28,15 +28,20 @@ def _transparent(e: ast.Expr, width: int) -> bool:
             (isinstance(e, ast.Slice) and e.lo == 0 and e.hi + 1 >= width))
 
 
-def _input_slice(e: ast.Expr, widths: dict[str, int]) -> bool:
-    """A low-bit cast or slice of a known input word, expressible in AIG bits.
+def _input_view(e: ast.Expr, widths: dict[str, int]) -> bool:
+    """A cast, slice, low mask or right shift of a known input word.
 
     The operand may have a signed view: its low native bits are unchanged.
     General truncations of arithmetic expressions are deliberately excluded.
     """
-    if not isinstance(e, (ast.Mod2k, ast.Slice)) or not isinstance(e.a, ast.Var):
+    if not isinstance(e, (ast.Mod2k, ast.Slice, ast.Shr, ast.BitAnd)) or not isinstance(e.a, ast.Var):
         return False
     native = widths.get(e.a.name, 0)
+    if isinstance(e, ast.Shr):
+        return native > 0 and 0 <= e.k < native
+    if isinstance(e, ast.BitAnd):
+        mask = e.b.val if isinstance(e.b, ast.Const) else 0
+        return mask > 0 and mask & (mask + 1) == 0 and mask.bit_length() <= native
     if isinstance(e, ast.Mod2k):
         return 0 < e.k <= native
     return 0 <= e.lo <= e.hi < native
@@ -44,7 +49,7 @@ def _input_slice(e: ast.Expr, widths: dict[str, int]) -> bool:
 
 def _polynomial(e: ast.Expr, width: int, widths: dict[str, int] | None = None) -> bool:
     widths = widths or {}
-    if isinstance(e, (ast.Var, ast.Const)) or _input_slice(e, widths):
+    if isinstance(e, (ast.Var, ast.Const)) or _input_view(e, widths):
         return True
     if isinstance(e, (ast.Add, ast.Sub, ast.Mul)):
         return _polynomial(e.a, width, widths) and _polynomial(e.b, width, widths)
@@ -84,8 +89,15 @@ def _spec(e: ast.Expr, offsets: dict[str, tuple[int, int]], signed: set[str]) ->
         if e.name in signed and width > 1:
             return f"([{width}:{offset}]-{1 << width}*[1:{offset + width - 1}])"
         return f"[{width}:{offset}]"
-    if _input_slice(e, {name: bits for name, (_, bits) in offsets.items()}):
-        offset, _ = offsets[e.a.name]
+    if _input_view(e, {name: bits for name, (_, bits) in offsets.items()}):
+        offset, native = offsets[e.a.name]
+        if isinstance(e, ast.Shr):
+            bits = native - e.k
+            unsigned = f"[{bits}:{offset+e.k}]"
+            return (f"({unsigned}-{1 << bits}*[1:{offset+native-1}])"
+                    if e.a.name in signed and native > 1 else unsigned)
+        if isinstance(e, ast.BitAnd):
+            return f"[{e.b.val.bit_length()}:{offset}]"
         if isinstance(e, ast.Slice):
             return f"[{e.hi-e.lo+1}:{offset+e.lo}]"
         unsigned = f"[{e.k}:{offset}]"
