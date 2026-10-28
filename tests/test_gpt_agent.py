@@ -37,3 +37,17 @@ def test_client_failure_is_not_an_algorithm_unknown_or_a_lost_proof():
     assert run_status([],True,-15,[], 'observed')=='unknown'
     assert run_status([],False,0,[], 'observed')=='unknown'
     assert run_status([{'status':'proved'}],False,1,[], 'observed')=='proved'
+
+
+def test_retry_diagnostics_are_not_tool_policy_violations(tmp_path):
+    events=[{'type':'error','message':'Reconnecting...'},
+            {'type':'item.completed','item':{'type':'error','message':'request timed out'}},
+            {'type':'item.completed','item':{'type':'mcp_tool_call','server':'netx','tool':'invoke','status':'completed'}},
+            {'type':'turn.completed','usage':{'input_tokens':10}},
+            {'type':'item.completed','item':{'type':'command_execution'}},
+            {'type':'item.completed','item':{'type':'mcp_tool_call','server':'other','tool':'execute'}}]
+    path=tmp_path/'events.jsonl';path.write_text('\n'.join(json.dumps(e) for e in events))
+    result=trajectory(path)
+    assert len(result['client_diagnostics'])==2
+    assert result['policy_violations']==['command_execution',None]
+    assert result['usage']['input_tokens']==10 and not result['turn_errors']

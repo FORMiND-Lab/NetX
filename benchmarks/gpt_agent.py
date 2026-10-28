@@ -64,22 +64,25 @@ def configuration(root,out,sid,deadline,reasoning,policy):
 
 
 def trajectory(path):
-    usage={};calls=[];violations=[];errors=[]
+    usage={};calls=[];violations=[];errors=[];diagnostics=[]
     for line in path.read_text().splitlines():
         try:event=json.loads(line)
         except ValueError:continue  # A deadline may truncate the last JSONL item.
         if event['type']=='turn.completed':
             for k,v in event.get('usage',{}).items():usage[k]=usage.get(k,0)+v
         if event['type']=='turn.failed':errors.append(event)
+        if event['type']=='error':diagnostics.append(event)
         item=event.get('item',{})
         if event['type']=='item.completed' and item.get('type')=='mcp_tool_call':
             calls.append({'server':item.get('server'),'tool':item.get('tool'),'arguments':item.get('arguments'),
                           'status':item.get('status'),'error':item.get('error')})
             if item.get('server')!='netx' or item.get('tool') not in ('operation_schemas','invoke','read_evidence'):
                 violations.append(item.get('id'))
+        elif event['type']=='item.completed' and item.get('type')=='error':
+            diagnostics.append(event)
         elif event['type']=='item.completed' and item.get('type') not in ('agent_message','reasoning','plan','todo_list',None):
             violations.append(item.get('type'))
-    return {'usage':usage,'calls':calls,'policy_violations':violations,'turn_errors':errors}
+    return {'usage':usage,'calls':calls,'policy_violations':violations,'turn_errors':errors,'client_diagnostics':diagnostics}
 
 
 def run_status(proved, timed_out, exit_code, errors, open_status):

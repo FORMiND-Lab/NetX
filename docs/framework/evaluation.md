@@ -104,3 +104,11 @@ control showed local WolFEx recovering test07 at exported cost 12 while NetX
 returned unknown before candidate verification; this motivates a stronger fixed
 baseline and must not be counted as an Agent-only proof improvement. Signed
 controls use their interpreted values in branch comparisons.
+
+Client retry/error events in JSONL trajectories are diagnostic observations.
+Only actual non-authorized capabilities (such as command execution or another
+MCP server) invalidate the tool policy. Older reports that classified a generic
+`item.completed/error` as a violation require uniform trajectory re-audit;
+retain raw reports, hash the report/events/evidence inputs, and publish corrected
+counts separately. A successful retry does not discard an existing artifact
+proof, while an unfinished client failure cannot establish one.
