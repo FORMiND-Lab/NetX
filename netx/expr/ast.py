@@ -475,7 +475,10 @@ def expr_to_verilog(module: str, in_words, out_exprs: dict[str, tuple[Expr, int,
         if isinstance(e, Mul):
             return f"({fmt(e.a)} * {fmt(e.b)})"
         if isinstance(e, Pow):
-            return "(" + " * ".join([fmt(e.a)] * e.k) + ")"
+            if e.k < 0:raise ValueError('negative integer exponents are unsupported')
+            if e.k == 0:return f"{W}'sd1"
+            if e.k == 1:return fmt(e.a)
+            return f"({fmt(e.a)} ** {e.k})"
         if isinstance(e, Shl):
             return f"({fmt(e.a)} << {fmt(e.b)})"
         if isinstance(e, Shr):

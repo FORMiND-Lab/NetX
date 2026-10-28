@@ -18,6 +18,7 @@ import random
 import re
 import subprocess
 import tempfile
+from pathlib import Path
 from dataclasses import dataclass, field
 
 import numpy as np
@@ -148,11 +149,15 @@ def netlist_to_verilog(nl: Netlist, po_words: list[Word], module: str = "orig") 
 
 
 def _to_aig(vpath: str, apath: str, module: str, timeout: float) -> None:
-    cmd = [YOSYS, "-q", "-p",
-           f"read_verilog {vpath}; hierarchy -top {module}; proc; flatten; "
-           f"opt_expr; opt_clean; techmap; opt; aigmap; "
-           f"write_aiger -symbols {apath}"]
-    subprocess.run(cmd, check=True, capture_output=True, timeout=timeout)
+    from .power import CONSTANT_POWER_MAP
+    with tempfile.TemporaryDirectory(prefix="netx-power-map-") as directory:
+        mapping = Path(directory) / "constant_power.v"
+        mapping.write_text(CONSTANT_POWER_MAP)
+        cmd = [YOSYS, "-q", "-p",
+               f"read_verilog {vpath}; hierarchy -top {module}; proc; flatten; "
+               f"opt_expr; opt_clean; techmap -autoproc -map {mapping}; opt_expr; opt_clean; "
+               f"techmap; opt; aigmap; write_aiger -symbols {apath}"]
+        subprocess.run(cmd, check=True, capture_output=True, timeout=timeout)
 
 
 def _abc_cec(a1: str, a2: str, timeout: float) -> tuple[str, str]:

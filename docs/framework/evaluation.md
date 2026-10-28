@@ -139,3 +139,13 @@ winning team's complete output. Before scoring against these values, align
 input identities and independently validate the cost convention; the thesis
 implementation has not been reproduced. This reference identifies remaining
 cost gaps rather than establishing a new ranking for NetX.
+
+Constant powers retain native Verilog `**` in the submitted artifact instead
+of expanding into repeated source multiplications. Exponents zero and one
+simplify to a width-qualified one or the base. Verification lowers constant
+nonnegative powers by binary exponentiation modulo the result width, extending
+the base with its Yosys signedness. This explicit techmap is needed because
+the installed Yosys default power map refuses general `$pow` cells. Dynamic
+and negative exponents remain unsupported by this proof path. Exhaustive small
+signed/unsigned examples compare the synthesized artifact against AST semantics;
+source cost is audited before verification lowering.
