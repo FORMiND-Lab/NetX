@@ -43,3 +43,19 @@ def test_joint_constant_patch_accepts_empty_support(tmp_path):
     result=call('combine',{})
     assert result['status']=='proved',result
     assert result['result']['artifact_application']['status']=='proved'
+
+
+def test_eco_source_pages_are_bounded_and_not_available_to_reverse(tmp_path):
+    import pytest
+    from netx.eco import cli21
+    from netx.application.registry import operations,validate
+    st=cli21._St(str(tmp_path))
+    for name in ('g1','r1','r2'):(tmp_path/(name+'.v')).write_text(name+'-circuit-data')
+    page=cli21.read_circuit(st,'r2',3,7)
+    assert page['text']=='circuit' and page['next_offset']==10
+    assert cli21.read_circuit(st,'r2',10,7)['next_offset'] is None
+    assert cli21.read_circuit(st,'g1')['text'].startswith('g1-')
+    with pytest.raises(ValueError):cli21.read_circuit(st,'../secrets')
+    with pytest.raises(ValueError):cli21.read_circuit(st,limit=50001)
+    validate('eco2021','read_circuit',{'circuit':'r1','offset':0,'limit':10})
+    assert 'read_circuit' not in operations('reverse')
