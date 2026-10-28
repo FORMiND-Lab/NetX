@@ -52,7 +52,7 @@ def recover(session, flow='netx', abc_timeout=10.0, egraph=False):
     return out
 
 
-def finalize(session, abc_timeout=30.0):
+def finalize(session, abc_timeout=30.0, mode="auto"):
     """Reprove committed expressions and the emitted artifact at the base view.
 
     Every output keeps its own signed input interpretation, encoded as explicit
@@ -63,8 +63,15 @@ def finalize(session, abc_timeout=30.0):
     from netx.verify.artifact import verify_export
     if session.focus_spec or session.states:
         return {'status':'unsupported','reason':'finalize requires the original combinational view; use verify_ir for step/focused work'}
+    if mode not in ('auto','expressions','mixed'):raise ValueError('unknown export mode')
+    if mode=='mixed':
+        from netx.providers.mixed import finalize_public
+        return finalize_public(session,abc_timeout)
     original=session.base
     missing=[w.name for w in original.out_words if w.name not in session.solved]
+    if missing and mode=='auto' and any('expr' in e for e in session.entries.values()):
+        from netx.providers.mixed import finalize_public
+        return finalize_public(session,abc_timeout)
     if missing:return {'status':'unknown','reason':'outputs remain unsolved','unresolved_outputs':missing}
     widths={w.name:w.width for w in original.in_words}
     outputs={};rows=[]
@@ -78,6 +85,9 @@ def finalize(session, abc_timeout=30.0):
         saved=session.solved[w.name]
         expanded=session._pi_expr(saved['expr'])
         if ast.variables(expanded)-widths.keys():
+            if mode=='auto' and any('expr' in e for e in session.entries.values()):
+                from netx.providers.mixed import finalize_public
+                return finalize_public(session,abc_timeout)
             return {'status':'unsupported','reason':'internal bound words require hybrid export','output':w.name}
         e=explicit(expanded,set(saved['signed']))
         proof=check_expr(original,w,e,signed_inputs=set(),legal=session.legal,abc_timeout=abc_timeout)

@@ -30,8 +30,8 @@ def operations(task):
         specs['inspect_ir']['schema']['properties']={'offset':{'type':'integer','minimum':0},'limit':{'type':'integer','minimum':1,'maximum':500}}
         specs['verify_ir']={'description':'CEC of the emitted hybrid design against every original output bit; step-view scope is explicit.',
                             'schema':{'type':'object','properties':{'abc_timeout':{'type':'number','minimum':0.001,'maximum':120}},'additionalProperties':False}}
-        specs['finalize']={'description':'Reprove every committed output and actual emitted RTL. Only a proved final artifact is a whole-design solution.',
-                           'schema':{'type':'object','properties':{'abc_timeout':{'type':'number','minimum':0.001,'maximum':120}},'additionalProperties':False}}
+        specs['finalize']={'description':'Prove actual emitted RTL at the original interface. Auto uses complete expressions or a proved mixed overlay with residual gates; cost acceptance is separate.',
+                           'schema':{'type':'object','properties':{'mode':{'enum':['auto','expressions','mixed']},'abc_timeout':{'type':'number','minimum':0.001,'maximum':120}},'additionalProperties':False}}
         specs['recover']={'description':'Bounded fixed recovery baseline; unproved candidates stay unproved. Agents can instead compose atomic operations.',
                           'schema':{'type':'object','properties':{'flow':{'enum':['netx','wolfex']},'abc_timeout':{'type':'number','minimum':0.001,'maximum':120},'egraph':{'type':'boolean'}},'additionalProperties':False}}
         return specs

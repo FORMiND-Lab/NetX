@@ -4,14 +4,16 @@ from benchmarks.gpt_agent import configuration,public_input,trajectory
 from benchmarks.bound_mcp import available
 
 
-def test_public_hash_gate_and_isolated_configuration(tmp_path):
+def test_public_hash_gate_and_isolated_configuration(tmp_path,monkeypatch):
     path,row=public_input('reverse','test14')
     assert row['official_member'] and path.name=='test14'
     with pytest.raises(ValueError):public_input('reverse','../test14')
+    monkeypatch.setenv('NETX_ARISCA','/example/arisca')
     config=configuration(tmp_path,tmp_path/'out','sid',123,'high','atomic')
     assert not config['features.shell_tool'] and not config['features.apps']
     assert config['mcp_servers.netx.env']['NETX_EVAL_SESSION']=='sid'
     assert config['mcp_servers.netx.tools.invoke.approval_mode']=='approve'
+    assert config['mcp_servers.netx.env']['NETX_ARISCA']=='/example/arisca'
 
 
 def test_policy_and_trajectory(tmp_path):

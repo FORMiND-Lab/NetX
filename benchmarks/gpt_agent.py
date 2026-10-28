@@ -54,6 +54,8 @@ def configuration(root,out,sid,deadline,reasoning,policy):
             'mcp_servers.netx.startup_timeout_sec':30,
             'mcp_servers.netx.env':{'PYTHONPATH':str(root),'NETX_EVAL_WORKSPACE':str(out/'workspace'),
                                     'NETX_EVAL_SESSION':sid,'NETX_EVAL_DEADLINE':str(deadline),'NETX_EVAL_POLICY':policy}}
+    for key in ('NETX_ARISCA','NETX_ARISCA_MODE','NETX_YOSYS','NETX_ABC'):
+        if key in os.environ:config['mcp_servers.netx.env'][key]=os.environ[key]
     # These three tools are explicitly scoped to the authorized local experiment.
     # No global approval setting or user configuration is modified.
     for tool in ('operation_schemas','invoke','read_evidence'):
@@ -106,7 +108,7 @@ def run(args):
              '-C',str(empty),'-m',args.model]
     for key,value in config.items():command+=['-c',key+'='+toml(value)]
     task=('Recover compact expressions for every original output. Check and commit each candidate, then call finalize. '
-          'Minimize published RTL cost; accepted reverse artifacts need at least 70 percent cost reduction. For partial recovery you may use mixed word overlays if available, then verify_ir; label partial results explicitly.'
+          'Minimize published RTL cost; accepted reverse artifacts need at least 70 percent cost reduction. For partial recovery you may use mixed word overlays if available, then finalize with mode mixed to prove the original public interface; label partial results explicitly.'
           if args.suite=='reverse' else
           'Identify differing outputs, synthesize small rectifications using existing G1 wires, then combine them. '
           'A whole-patch equivalence proof against R2 is required. Minimize published patch cost, not just patch gate count.')
@@ -149,6 +151,8 @@ def run(args):
                                           'metric':'independent published-formula audit, not official executable'}
                 else:report['cost_audit']=eco_patch_cost(artifact)
             except Exception as exc:report['cost_audit']={'status':'unavailable','reason':str(exc)}
+    cost=report.get('cost_audit',{})
+    report['quality_accepted']=bool(report['status']=='proved' and (cost.get('passes_reduction_threshold') if args.suite=='reverse' else isinstance(cost.get('cost'),int) and proved[-1]['result'].get('artifact_application',{}).get('status')=='proved'))
     (out/'report.json').write_text(json.dumps(report,indent=2))
     print(json.dumps({k:v for k,v in report.items() if k not in ('calls',)},indent=2),flush=True)
 
@@ -156,12 +160,14 @@ def run(args):
 def main():
     p=argparse.ArgumentParser(description=__doc__)
     p.add_argument('--client',required=True);p.add_argument('--model',required=True)
+    p.add_argument('--arisca',help='Optional arithmetic prover executable (propagated to the bound server)')
     p.add_argument('--reasoning',default='high',choices=['low','medium','high','xhigh'])
     p.add_argument('--suite',choices=['reverse','eco2021'],default='reverse')
     p.add_argument('--case',required=True);p.add_argument('--policy',choices=['atomic','mixed'],default='mixed')
     p.add_argument('--budget',type=float,help='Diagnostic override; default is official per-case time limit')
     p.add_argument('--out',required=True);args=p.parse_args()
     if args.budget is not None and not 0<args.budget<=PROFILES[args.suite]['seconds']:p.error('invalid budget')
+    if args.arisca:os.environ['NETX_ARISCA']=str(Path(args.arisca).resolve(strict=True))
     run(args)
 
 

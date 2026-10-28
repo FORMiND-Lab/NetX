@@ -166,7 +166,7 @@ cost was **6**. Client-reported usage was 215853 input, 183296 cached input and
 1534 output tokens. It used only bound MCP tools. It inspected internal target
 candidates but chose output-bit rectifications; this run does not demonstrate
 an advantage from internal-target selection. Its implementation hash matches
-the migrated branch code exactly:
+the ECO artifact-repair checkpoint (`5e60892`), before subsequent mixed-public-export changes:
 `49ebaf9a7ed26c3b3b9db9ccb33c14cc38d73cec084034bdd72f2d5fafea1959`.
 
 `targets` and `rectify_target` expose bounded trials at internal G1 gate outputs.
@@ -178,3 +178,19 @@ added rejection test passed in an eight-test artifact-boundary run, for 106 test
 cases in the current suite. The frozen long-budget matrix also exposed an
 unresolved-output dependency in the local WolFEx reproduction; this is now
 reported as unknown instead of raising a missing-variable exception.
+
+
+## Mixed public artifact acceptance
+
+Partial word recovery can now be finalized as a mixed bit/word module with the
+original public ports. Unrecovered logic stays in the residual gate graph. The
+actual exported public interface is independently checked against every original
+output bit; an output-slice mutation regression must fail. Pure expression export
+remains selectable with `mode="expressions"`. No-replacement gate copies are not
+accepted as recovery by the mixed finalizer.
+
+The GPT runner records `quality_accepted` separately from semantic proof: reverse
+requires the published 70% cost reduction, while ECO requires a valid cost audit
+and a proved application of the actual patch to original G1. Optional arithmetic
+prover configuration is explicitly propagated to the target-bound MCP server.
+Full regression after these changes: **108 passed, 1 optional-fixture skip**.
