@@ -96,3 +96,11 @@ candidate, with a separate corpus and leakage audit if learned models are used.
 The [DAC2025 official presentation](https://62dac.conference-program.com/presentation/?id=RESEARCH1943&sess=sess129)
 remains the primary source for the rectification-set validation comparison.
 None of these references has been counted as a reproduced baseline result.
+
+The fixed NetX flow now enumerates small control words under a total four-bit
+control budget, instead of accepting only one-bit controls. Each complete
+candidate still requires whole-output equivalence. The comparable 7639e11
+control showed local WolFEx recovering test07 at exported cost 12 while NetX
+returned unknown before candidate verification; this motivates a stronger fixed
+baseline and must not be counted as an Agent-only proof improvement. Signed
+controls use their interpreted values in branch comparisons.

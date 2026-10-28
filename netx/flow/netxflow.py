@@ -1,7 +1,7 @@
 """NetX PoC flow: decomposition-first word-level function extraction.
 
 Differences from the WolFEx-style flow:
-  * control skeleton first: recursive Shannon cofactoring on 1-bit support
+  * control skeleton first: recursive Shannon cofactoring on small support
     words with cofactor de-duplication by simulation signature, *before* any
     arithmetic fitting;
   * exact sparse word interpolation (regress/interp.py) replaces both the
@@ -227,13 +227,22 @@ class NetxFlow:
         if cands is None and depth < MAX_CTRL_DEPTH and ctrls:
             c, rest = ctrls[0], ctrls[1:]
             rest_names = [n for n in names if n != c]
-            e1 = self._solve_rec(po, {**fixed, c: 1}, rest, rest_names,
-                                 signed_views, P, memo, depth + 1)
-            e0 = self._solve_rec(po, {**fixed, c: 0}, rest, rest_names,
-                                 signed_views, P, memo, depth + 1) \
-                if e1 is not None else None
-            if e1 is not None and e0 is not None:
-                cands = e1 if e1 == e0 else Ite(Var(c), e1, e0)
+            width = self.widths[c]
+            branches = []
+            for value in range(1 << width):
+                leaf = self._solve_rec(po, {**fixed, c: value}, rest, rest_names,
+                                       signed_views, P, memo, depth + 1)
+                if leaf is None:break
+                branches.append(leaf)
+            if len(branches) == 1 << width:
+                if width == 1:
+                    cands = branches[0] if branches[0] == branches[1] else Ite(Var(c), branches[1], branches[0])
+                else:
+                    cands = branches[-1]
+                    for value in reversed(range(len(branches)-1)):
+                        interpreted = value - (1 << width) if c in signed_views and value >> (width-1) else value
+                        if branches[value] != cands:
+                            cands = Ite(Eq(Var(c), Const(interpreted)), branches[value], cands)
         memo[sig] = cands
         return cands
 
@@ -248,8 +257,16 @@ class NetxFlow:
             r = POResult(po.name)
             sup = self._support_words(po)
             names_all = [w.name for w in sup]
-            ctrls = [w.name for w in sup if w.width == 1][:5]
-            arith_names = [n for n in names_all if n not in ctrls]
+            # Bound the complete control domain to 16 assignments. Prefer
+            # narrower words; data words outside this budget remain operands.
+            ctrls = []; control_bits = 0
+            for word in sorted(sup, key=lambda w:(w.width,w.name)):
+                if word.width <= 3 and control_bits + word.width <= MAX_CTRL_DEPTH:
+                    ctrls.append(word.name); control_bits += word.width
+            # A small bus may be arithmetic data. Keep it available until a
+            # branch assignment actually fixes it; retain the original Boolean
+            # control heuristic only for one-bit words.
+            arith_names = [n for n in names_all if n not in ctrls or self.widths[n] > 1]
             P = self._pr_poly(po) if po.width > 1 else None
             e = None
             for views in WolfexFlow._views_list(self, po):
