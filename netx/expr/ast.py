@@ -455,7 +455,9 @@ def expr_to_verilog(module: str, in_words, out_exprs: dict[str, tuple[Expr, int,
         if isinstance(e, Ne):
             return wire(f"({fmt(e.a)} != {fmt(e.b)})")
         if isinstance(e, Ite):
-            return f"(({fmt(e.c)} != {W}'sd0) ? {fmt(e.t)} : {fmt(e.f)})"
+            # A Verilog conditional already tests whether its two-state
+            # condition is nonzero. An explicit != 0 adds a priced operator.
+            return f"({fmt(e.c)} ? {fmt(e.t)} : {fmt(e.f)})"
         if isinstance(e, Mod2k):
             if e.k <= 0:return f"{W}'sd0"
             # Narrowing then widening preserves the exact bit-vector cast.

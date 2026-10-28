@@ -112,3 +112,9 @@ MCP server) invalidate the tool policy. Older reports that classified a generic
 retain raw reports, hash the report/events/evidence inputs, and publish corrected
 counts separately. A successful retry does not discard an existing artifact
 proof, while an unfinished client failure cannot establish one.
+
+RTL emission uses native Verilog conditional truth testing. An explicit
+`condition != 0` is redundant for the framework's two-state semantics and adds
+one chargeable comparison per conditional occurrence. Removing it is an export
+optimization; compare actual artifact audits, and retain earlier exports and
+scores under their original source versions.
