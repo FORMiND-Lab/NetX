@@ -117,8 +117,10 @@ def run(args):
     task=('Recover compact expressions for every original output. Check and commit each candidate, then call finalize. '
           'Minimize published RTL cost; accepted reverse artifacts need at least 70 percent cost reduction. For partial recovery you may use mixed word overlays if available, then finalize with mode mixed to prove the original public interface; label partial results explicitly.'
           if args.suite=='reverse' else
-          'Identify differing outputs, synthesize small rectifications using existing G1 wires, then combine them. '
-          'A whole-patch equivalence proof against R2 is required. Minimize published patch cost, not just patch gate count.')
+          'Inspect the authorized G1/R1/R2 circuits and their behavior differences. Compare repairs at internal or primary-input points, '
+          'shared-support joint repair and output repair. If available, compare_inputs evaluates chosen inputs; propose_patch lets you '
+          'stage your own scalar primitive-gate patch using original G1 names. Then combine and require actual whole-patch equivalence '
+          'against R2. Minimize published patch cost, not just patch gate count; a successful first repair can still be improved.')
     prompt=(f'Investigate one anonymous circuit using only the netx MCP tools. Discover schemas first. {task} '
             f'You have {budget:g} seconds total including model and tool time. Use evidence, not prior benchmark answers. '
             'Simulation is not proof; unknown and candidate must never be promoted. End with proof evidence IDs and unresolved outputs.')

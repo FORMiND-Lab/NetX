@@ -49,3 +49,18 @@ patch connected to the original G1 against every R2 output. All selections
 and patches persist through the same JSON session snapshots used by MCP.
 These tools are available to both atomic and mixed policies; mixed IR itself
 is a reverse-engineering ablation, not an ECO algorithm distinction.
+
+An agent can also derive a patch directly from the authorized specifications.
+`propose_patch(verilog)` stages a scalar `top_eco` using original G1 signal
+names, including legal PI repair points and `target_in` old-value ports. It
+accepts only primitive gates and wire/constant assignments, checks structure,
+and clears other staged repairs. A candidate status is not functional proof.
+`combine` checks the actual applied artifact against all R2 outputs and audits
+its cost. Failed proposals preserve the prior snapshot; failed equivalence
+never becomes a solution. This adds a hypothesis language, not a reference
+answer or an automatic correctness claim.
+
+`compare_inputs(stimuli)` evaluates complete unsigned input-word assignments
+on G1, R1 and R2 together. Use these directed observations to distinguish
+candidate explanations of the change; input samples never establish global
+equivalence. Every input is explicit, so missing values are not silently zero.

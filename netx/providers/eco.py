@@ -33,6 +33,7 @@ def invoke(task, directory, seed, state, operation, arguments):
     st = api._St(str(directory))
     st.bits = state.get('bits')
     st.joint_targets = state.get('joint_targets',[])
+    st.artifact_candidate = state.get('artifact_candidate')
     st.patches = {int(k): {**v, 'patch': Patch(**v['patch'])} for k,v in state.get('patches',{}).items()}
     if operation == 'solve':
         case = Case2021(str(directory))
@@ -63,7 +64,7 @@ def invoke(task, directory, seed, state, operation, arguments):
         if proof['status']!='proved':
             result['status']=proof['status']
             result['cec']='cex' if proof['status']=='refuted' else 'presumed'
-    saved = {'bits': st.bits, 'joint_targets':st.joint_targets, 'patches': {str(k): {**v, 'patch': asdict(v['patch'])} for k,v in st.patches.items()}}
+    saved = {'bits': st.bits, 'joint_targets':st.joint_targets, 'artifact_candidate':st.artifact_candidate, 'patches': {str(k): {**v, 'patch': asdict(v['patch'])} for k,v in st.patches.items()}}
     if result.get('cec') == 'equiv':
         # Full exports and proof diagnostics already live in the immutable
         # evidence record. Do not duplicate multi-megabyte Verilog and gate

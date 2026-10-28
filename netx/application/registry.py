@@ -7,11 +7,12 @@ from netx.api.ops import op_schemas
 def function_schema(fn, skip=1):
     props, required = {}, []
     for name, p in list(inspect.signature(fn).parameters.items())[skip:]:
-        types = {'g1_bits':'array','support': 'array', 'forbid': 'array', 'cheapest': 'boolean',
+        types = {'stimuli':'array','g1_bits':'array','support': 'array', 'forbid': 'array', 'cheapest': 'boolean',
                  'patterns':'integer','offset':'integer','limit':'integer','top':'integer','bit':'integer','g1_bit':'integer','max_patterns':'integer',
                  'pool_cap':'integer','max_targets':'integer','budget_s':'number','abc_timeout':'number'}
         field = {'type':types.get(name,'string')}
         if field['type']=='array': field['items']={'type':'integer' if name=='g1_bits' else 'string'}
+        if name=='stimuli':field.update(items={'type':'object','additionalProperties':{'type':'integer','minimum':0}},minItems=1,maxItems=256)
         if field['type']=='number': field.update(minimum=0.001,maximum=1800)
         props[name] = field
         if p.default is inspect.Parameter.empty: required.append(name)

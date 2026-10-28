@@ -40,6 +40,7 @@ class _St:
         self.bits = None            # [(word, idx, g1_net, r2_net)]
         self.patches = {}           # g1_net -> solve_bit result (patch-only)
         self.joint_targets = []     # selected original G1 gate outputs
+        self.artifact_candidate = None  # validated scalar syntax, not semantic proof
 
 
 def _case(st):
@@ -78,6 +79,7 @@ def rectify(st, bit: int = None, g1_bit: int = None, budget_s: float = 60.0) -> 
     r = solve_bit(case, g1_bit, r2_bit, budget_s, forbid_nets=_forbid(st, case))
     if r is None:
         return {"bit": f"{nm}[{i}]", "ok": False, "reason": "no valid patch"}
+    st.artifact_candidate = None
     st.patches[g1_bit] = {"g1_bit": g1_bit, "patch": r["patch"],
                           "support": r["support"], "n_support": r["n_support"]}
     return {"bit": f"{nm}[{i}]", "ok": True, "n_support": r["n_support"],
@@ -97,6 +99,16 @@ def combine(st, abc_timeout: float = 180.0) -> dict:
     import tempfile
     from ..verify.cec import _to_aig, _abc_cec
     case = _case(st)
+    candidate = getattr(st, 'artifact_candidate', None)
+    if candidate is not None:
+        from .patch_artifact import verify
+        proof = verify(case, candidate, abc_timeout)
+        outp = Path(st.case_dir) / 'candidate_patch.v'
+        outp.write_text(candidate)
+        return {'ok': proof['status'] == 'proved', 'status': proof['status'],
+                'cec': {'proved':'equiv','refuted':'cex'}.get(proof['status'],'presumed'),
+                'patch_v': str(outp), 'artifact_application': proof,
+                'strategy': 'agent-proposed-artifact'}
     patches = list(st.patches.values())
     if not patches:
         return {"ok": False, "reason": "nothing rectified yet"}
@@ -126,7 +138,8 @@ def status(st) -> dict:
     return {"case_dir": st.case_dir,
             "rectified_bits": len(st.patches),
             "differing_bits": (len(st.bits) if st.bits is not None else None),
-            "selected_joint_targets":getattr(st,'joint_targets',[])}
+            "selected_joint_targets":getattr(st,'joint_targets',[]),
+            "has_artifact_candidate":getattr(st,'artifact_candidate',None) is not None}
 
 
 def targets(st, offset: int = 0, limit: int = 50) -> dict:
@@ -151,9 +164,69 @@ def rectify_target(st, g1_bit: int, budget_s: float = 60.0) -> dict:
     result=solve_target(case,g1_bit,budget_s)
     if result is None:return {'ok':False,'reason':'no verified single-target repair found'}
     patch=result['patch']
+    st.artifact_candidate = None
     st.patches={g1_bit:{'g1_bit':g1_bit,'patch':patch,'support':result['support'],'n_support':result['n_support']}}
     return {'ok':True,'g1_bit':g1_bit,'name':result['target'],'n_support':result['n_support'],
             'proven_optimal_support':result['proven_optimal_support'],'next':'combine for actual exported patch validation'}
+
+
+def compare_inputs(st, stimuli: list[dict]) -> dict:
+    """Evaluate 1..256 agent-chosen input-word assignments on G1, R1 and R2.
+    Every PI name is required, with an unsigned integer fitting its width.
+    Results expose concrete behavior/specification differences, not proof."""
+    import numpy as np
+    from netx.circuit.sim import simulate
+    case = _case(st)
+    circuits = {'g1':case.g1, 'r1':case.r1, 'r2':case.r2}
+    widths = {w.name:w.width for w in case.g1.in_words}
+    if any({w.name:w.width for w in nl.in_words} != widths for nl in circuits.values()):
+        raise ValueError('input interfaces differ')
+    if not 1 <= len(stimuli) <= 256:
+        raise ValueError('provide 1..256 input assignments')
+    for stimulus in stimuli:
+        if not isinstance(stimulus, dict) or stimulus.keys() != widths.keys():
+            raise ValueError('every input name is required exactly once')
+        for name, width in widths.items():
+            value = stimulus[name]
+            if type(value) is not int or not 0 <= value < (1 << width):
+                raise ValueError('input value must be an unsigned integer fitting its width')
+    rows = [{'inputs':dict(stimulus)} for stimulus in stimuli]
+    lanes = (len(stimuli)+63)//64
+    for name,nl in circuits.items():
+        inputs = {bit:np.zeros(lanes, dtype=np.uint64) for bit in nl.pis}
+        for i,stimulus in enumerate(stimuli):
+            for word in nl.in_words:
+                for j,bit in enumerate(word.bits):
+                    if (stimulus[word.name] >> j) & 1:
+                        inputs[bit][i//64] |= np.uint64(1 << (i%64))
+        values = simulate(nl,inputs,lanes)
+        for i,row in enumerate(rows):
+            row[name] = {word.name:sum(((int(values[bit][i//64]) >> (i%64)) & 1) << j
+                                      for j,bit in enumerate(word.bits)) for word in nl.out_words}
+    return {'status':'observed','scope':'two-state simulation at supplied inputs only','rows':rows}
+
+
+def propose_patch(st, verilog: str) -> dict:
+    """Stage an agent-written scalar top_eco patch over original G1 names.
+    Only primitive gates and wire/constant assignments are accepted (up to
+    1 MiB). Validates ports, unique drivers and acyclic application, clears
+    previous staged repairs, but does not prove the new function. Use combine
+    for actual exported-patch equivalence against all R2 outputs and cost.
+    Primary-input repairs and old-value target_in ports follow contest rules."""
+    import hashlib
+    from netx.domain.patch_cost import eco_patch_cost
+    from .patch_artifact import apply
+    if not 0 < len(verilog.encode()) <= 1024*1024:
+        raise ValueError('patch must be 1..1048576 bytes')
+    # Restrict syntax before parsing/synthesis; no arbitrary behavioral code.
+    audit = eco_patch_cost(verilog)
+    apply(_case(st).g1, verilog)
+    st.artifact_candidate = verilog
+    st.patches = {}; st.joint_targets = []
+    return {'status':'candidate', 'artifact_sha256':hashlib.sha256(verilog.encode()).hexdigest(),
+            'cost':audit['cost'], 'primitive_count':len(audit['primitives']),
+            'scope':'syntax and structural application only; function unproved',
+            'next':'combine to prove every output of actual patched G1 against R2'}
 
 
 def read_circuit(st, circuit: str = "r2", offset: int = 0, limit: int = 12000) -> dict:
@@ -185,7 +258,7 @@ def select_targets(st, g1_bits: list[int]) -> dict:
     case=_case(st)
     if not 1<=len(g1_bits)<=8 or len(set(g1_bits))!=len(g1_bits):raise ValueError('choose 1..8 distinct gate outputs')
     if set(g1_bits)-case.g1.driver_map().keys():raise ValueError('joint targets must be original gate outputs')
-    st.joint_targets=list(g1_bits);st.patches={}
+    st.joint_targets=list(g1_bits);st.patches={};st.artifact_candidate=None
     return {'status':'candidate','targets':[{'g1_bit':n,'name':case.g1.net_names[n]} for n in g1_bits]}
 
 
@@ -260,12 +333,12 @@ def joint_synthesize(st, support: list[str], budget_s: float = 120.0) -> dict:
             raise ValueError('synthesized target correspondence mismatch')
         bit=int(name[1:]);converted[bit]={'g1_bit':bit,'patch':patch,'support':list(patch.support),'n_support':len(patch.support)}
     if set(converted)!=selected:raise ValueError('joint patch omitted a selected target')
-    st.patches=converted
+    st.patches=converted;st.artifact_candidate=None
     return {'ok':True,'staged_targets':len(converted),'internal_cec':'equiv',
             'support':list(support),'next':'combine for actual exported patch validation'}
 
 
-_OPS = {"read_circuit":read_circuit,"select_targets":select_targets,"joint_candidates":joint_candidates,"joint_validate":joint_validate,
+_OPS = {"compare_inputs":compare_inputs,"propose_patch":propose_patch,"read_circuit":read_circuit,"select_targets":select_targets,"joint_candidates":joint_candidates,"joint_validate":joint_validate,
         "joint_support":joint_support,"joint_synthesize":joint_synthesize,"rank_targets":rank_targets,"targets":targets,"rectify_target":rectify_target,"overview": overview, "rectify": rectify, "rectify_all": rectify_all,
         "combine": combine, "solve": solve, "status": status}
 
