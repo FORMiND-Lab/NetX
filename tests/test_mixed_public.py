@@ -36,7 +36,7 @@ and g2(z,netx_all[0],b[1]);endmodule''')
     assert session.replace('word_y',['y[0]','y[1]'],'netx_all ^ b')['status']=='equiv'
     assert mixed.finalize_public(session)['status']=='proved'
     real=mixed.compose_public
-    monkeypatch.setattr(mixed,'compose_public',lambda s:real(s).replace('netx_public_bits[1:0]','netx_public_bits[2:1]'))
+    monkeypatch.setattr(mixed,'compose_public',lambda s:real(s).replace(r'.y(\y )',r'.y({\y [0],\y [1]})'))
     assert mixed.finalize_public(session)['status']=='refuted'
 
 

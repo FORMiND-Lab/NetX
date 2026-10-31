@@ -47,9 +47,11 @@ def test_wrong_component_input_is_not_hidden_by_free_output_abstraction(tmp_path
 
 def test_wrong_public_output_bit_order_and_residual_are_checked(tmp_path):
     s=prepared(tmp_path);text=mixed.compose_public(s)
-    for before,after in [('netx_public_bits[2:0]','netx_public_bits[3:1]'),('netx_public_bits[3]','netx_public_bits[0]')]:
-        assert before in text
-        proof=verify(s,text.replace(before,after))
+    bad_order=text.replace(r'.y(\y )',r'.y({\y [0],\y [1],\y [2]})')
+    bad_residual=text.replace(r'output \z ;',r'output \z ; wire wrong_z; assign \z = ~wrong_z;').replace(r'.z(\z )','.z(wrong_z)')
+    for bad in [bad_order,bad_residual]:
+        assert bad!=text
+        proof=verify(s,bad)
         assert proof['status']=='unknown' and proof['composition']['status']=='cex',proof
 
 

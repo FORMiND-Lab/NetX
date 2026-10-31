@@ -61,3 +61,14 @@ casts have distinct semantics. Node/depth/integer-size limits and unsupported
 operations retain the original expression or an unknown range. No reachable
 cut relationship is assumed. Normalization is reported in proof diagnostics;
 it never supplies a proof without a successful bounded backend result.
+
+
+Public export preserves native output ports throughout the composed hierarchy,
+instead of introducing packed-bus selects or concatenations. When every public
+output exactly matches an available replacement or input bus, and no unselected
+word needs a retained gate cone, the residual module emits whole-bus wiring.
+Partial recovery and retained words keep the general gate emitter. The legacy
+packed proof boundary remains available through compose's default mode.
+Escaped public identifiers, scalar/vector widths and bit order still undergo
+the same actual artifact and every-component-input wiring certificate. Source
+cost is measured on the resulting RTL; concatenations are not assumed free.

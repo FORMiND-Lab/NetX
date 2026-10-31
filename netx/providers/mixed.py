@@ -43,12 +43,13 @@ def _packed_name(session):
     return name
 
 
-def compose(session, names=None):
+def compose(session, names=None, *, public_outputs=False):
     """The composed design as Verilog `top`: the netlist's gates except the
     drivers of replaced nets, one module per replacement, groups as
     concatenations, all outputs as one word in `base.pos` order. Only the
     replacements in `names` (default: all) are replaced; the others keep
-    their gates, and those a replaced module reads are outputs of the rest."""
+    their gates, and those a replaced module reads are outputs of the rest.
+    public_outputs keeps native output buses instead of packing them."""
     base = session.base
     packed_name = _packed_name(session)
     widths = {w.name: w.width for w in session.base.in_words} | {n: w.width for n, w in session.words.items()}
@@ -61,12 +62,25 @@ def compose(session, names=None):
     rest = Netlist(name="rest", n_nets=base.n_nets, net_names=dict(base.net_names),
                    gates=[g for g in base.gates if g.out not in replaced], const0=base.const0, const1=base.const1)
     rest.in_words = base.in_words + [Word(w.name, w.bits, True) for w in words]
-    rest.out_words = [Word(packed_name, list(base.pos), False)] + [Word(w.name, w.bits, False) for w in kept]
+    exports = base.out_words if public_outputs else [Word(packed_name, list(base.pos), False)]
+    rest.out_words = list(exports) + [Word(w.name, w.bits, False) for w in kept]
     rest.pis = [b for w in rest.in_words for b in w.bits]
     rest.pos = [b for w in rest.out_words for b in w.bits]
     name = ast.verilog_name
     span = lambda width: f"[{width - 1}:0] " if width > 1 else ""
-    modules = [netlist_to_verilog(rest, rest.out_words, "netx_rest")]
+    # A native public-output module can connect whole buses directly. Keep
+    # the gate emitter when a retained word still needs its original cone.
+    buses = {tuple(w.bits): w.name for w in rest.in_words}
+    output_buses = [buses.get(tuple(w.bits)) for w in exports]
+    if public_outputs and not kept and output_buses and all(n is not None for n in output_buses):
+        ports = rest.in_words + rest.out_words
+        lines = ['module netx_rest(' + ', '.join(name(w.name) for w in ports) + ');']
+        lines += [f'  input {span(w.width)}{name(w.name)};' for w in rest.in_words]
+        lines += [f'  output {span(w.width)}{name(w.name)};' for w in rest.out_words]
+        lines += [f'  assign {name(w.name)} = {name(n)};' for w,n in zip(exports,output_buses)]
+        modules = ['\n'.join(lines + ['endmodule'])]
+    else:
+        modules = [netlist_to_verilog(rest, rest.out_words, "netx_rest")]
     body = [f"  wire {span(w.width)}{name(w.name)};" for w in kept]
     for k, (word, entry) in enumerate(session.entries.items()):
         if "group" in entry:
@@ -81,11 +95,11 @@ def compose(session, names=None):
                                            set(entry.get("signed", []))))
         links = [f".{name(w.name)}({name(w.name)})" for w in inputs] + [f".{name(word)}({name(word)})"]
         body += [f"  wire {span(len(entry['bits']))}{name(word)};", f"  netx_r{k} r{k}({', '.join(links)});"]
-    out = name(packed_name)
-    links = [f".{name(w.name)}({name(w.name)})" for w in rest.in_words + rest.out_words[1:]] + [f".{out}({out})"]
-    ports = [name(w.name) for w in base.in_words] + [out]
+    links = [f".{name(w.name)}({name(w.name)})" for w in rest.in_words + rest.out_words]
+    ports = [name(w.name) for w in base.in_words + list(exports)]
     top = ([f"module top({', '.join(ports)});"] + [f"  input {span(w.width)}{name(w.name)};" for w in base.in_words] +
-           [f"  output {span(len(base.pos))}{out};"] + body + [f"  netx_rest rest({', '.join(links)});", "endmodule"])
+           [f"  output {span(w.width)}{name(w.name)};" for w in exports] + body +
+           [f"  netx_rest rest({', '.join(links)});", "endmodule"])
     return "\n".join(modules + ["\n".join(top)]) + "\n"
 
 
@@ -127,26 +141,19 @@ def pack_outputs(text, in_words, out_words):
 
 
 def compose_public(session):
-    """Lower the mixed overlay with original public port names and bit order."""
+    """Lower native public buses without a packed-port adapter."""
     base=session.base
+    if [b for w in base.out_words for b in w.bits]!=base.pos:
+        raise ValueError('output word order does not partition base.pos')
     public=lambda name:'\\'+name+' '
     span=lambda width:f'[{width-1}:0] ' if width>1 else ''
-    used={w.name for w in base.in_words+base.out_words}
-    packed='netx_public_bits'
-    while packed in used:packed+='x'
-    text=compose(session).replace('module top(', 'module netx_composed(',1)
-    lines=[text,'module top('+', '.join(public(w.name) for w in base.in_words+base.out_words)+');']
+    text=compose(session,public_outputs=True).replace('module top(', 'module netx_composed(',1)
+    ports=base.in_words+base.out_words
+    lines=[text,'module top('+', '.join(public(w.name) for w in ports)+');']
     lines += [f'input {span(w.width)}{public(w.name)};' for w in base.in_words]
     lines += [f'output {span(w.width)}{public(w.name)};' for w in base.out_words]
-    lines += [f'wire [{len(base.pos)-1}:0] {packed};']
-    links=[f'.{ast.verilog_name(w.name)}({public(w.name)})' for w in base.in_words]
-    links += [f'.{ast.verilog_name(_packed_name(session))}({packed})']
+    links=[f'.{ast.verilog_name(w.name)}({public(w.name)})' for w in ports]
     lines += ['netx_composed recovered('+', '.join(links)+');']
-    offset=0
-    for w in base.out_words:
-        selection='' if offset==0 and w.width==len(base.pos) else (f'[{offset+w.width-1}:{offset}]' if w.width>1 else f'[{offset}]')
-        lines.append(f'assign {public(w.name)}= {packed}{selection};');offset+=w.width
-    if [b for w in base.out_words for b in w.bits]!=base.pos:raise ValueError('output word order does not partition base.pos')
     return '\n'.join(lines+['endmodule'])+'\n'
 
 
