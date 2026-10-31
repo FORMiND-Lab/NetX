@@ -261,3 +261,20 @@ change a universally proved function. Missing/older keys simply cause rechecking
 This optimization removes repeated `check`/`commit` work within one investigation.
 It does not reuse results across sessions or skip final actual-artifact validation.
 Previously running frozen experiments retain their original implementation.
+
+### Agent response views
+
+MCP and the built-in Agent use `netx.audit-view.v1` for operation responses.
+Only echoed request arguments and repeated `provider.tools` metadata are omitted.
+Every operation result, status, reason, scope, revision, snapshot/target digest,
+limitations and timing remains unchanged. The view retains the provider identity,
+a digest of its tool metadata, and the full ledger evidence ID. This evidence ID
+is the hash of the original document, not the hash of the presentation view.
+
+`inspect_evidence` (or evaluation `read_evidence`) with no field returns the full
+record, including omitted metadata. Result-field pagination and session isolation
+are unchanged. The CLI, application API and exported ledger remain complete.
+The GPT runner/matrix expose `--response-view full|compact`, recorded in manifests,
+for controlled presentation comparisons on the same frozen source and tool policy.
+Reducing response bytes is not by itself evidence of reduced model tokens or time;
+those require actual usage and wall-clock measurements with failures retained.

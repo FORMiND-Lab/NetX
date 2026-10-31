@@ -1,15 +1,16 @@
 from mcp.server.fastmcp import FastMCP
 from netx.application.service import Investigation
+from netx.application.presentation import evidence_view
 
 
 def create_server(workspace=None):
     app=Investigation(workspace)
-    server=FastMCP('netx',instructions='Inspect operations after opening a target. Candidate and unknown results are never proofs. Every operation has immutable evidence. Use expected_revision to detect concurrent edits.')
+    server=FastMCP('netx',instructions='Inspect operations after opening a target. Candidate and unknown results are never proofs. Every operation has immutable evidence. Use expected_revision to detect concurrent edits. Responses may omit repeated audit metadata; inspect_evidence with no field retrieves the full record.')
 
     @server.tool()
     def open_target(path:str,task:str='reverse',golden:str|None=None,old_spec:str|None=None,weights:str|None=None,seed:int=0)->dict:
         """Snapshot a reverse/ECO target and bind an explicit provider. ECO2021 needs old_spec and golden."""
-        return app.open(dict(path=path,task=task,golden=golden,old_spec=old_spec,weights=weights,seed=seed))
+        return evidence_view(app.open(dict(path=path,task=task,golden=golden,old_spec=old_spec,weights=weights,seed=seed)))
 
     @server.tool()
     def list_sessions()->list[dict]:
@@ -24,7 +25,7 @@ def create_server(workspace=None):
     @server.tool()
     def invoke(session_id:str,operation:str,arguments:dict,timeout:float=60.0,expected_revision:int|None=None)->dict:
         """Execute a validated symbolic operation with a hard deadline and atomic snapshot commit."""
-        return app.call(dict(session_id=session_id,operation=operation,arguments=arguments,timeout=timeout,expected_revision=expected_revision))
+        return evidence_view(app.call(dict(session_id=session_id,operation=operation,arguments=arguments,timeout=timeout,expected_revision=expected_revision)))
 
     @server.tool()
     def inspect_evidence(evidence_id:str,field:str|None=None,offset:int=0,limit:int=100000)->dict:
@@ -35,7 +36,7 @@ def create_server(workspace=None):
     def list_evidence(session_id:str,offset:int=0,limit:int=20)->dict:
         """Page through chronological immutable evidence."""
         page=app.ledger.page(session_id,offset,limit)
-        page['items']=[app.compact(r) for r in page['items']]
+        page['items']=[evidence_view(app.compact(r)) for r in page['items']]
         return page
 
     @server.tool()

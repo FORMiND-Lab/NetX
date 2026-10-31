@@ -4,6 +4,7 @@ import os
 import time
 from mcp.server.fastmcp import FastMCP
 from netx.application.service import Investigation
+from netx.application.presentation import evidence_view
 
 OVERLAY_OPS={'group','locate','replace','retract','inspect_ir','export_ir','verify_ir'}
 
@@ -15,9 +16,10 @@ def available(app,sid,policy):
     return result
 
 
-def create_server(app,sid,deadline,policy):
+def create_server(app,sid,deadline,policy,response_view='compact'):
     if policy not in ('atomic','mixed'):raise ValueError('unknown tool policy')
-    server=FastMCP('netx-evaluation',instructions='One anonymous target. Candidate, observed and unknown are not equivalence proofs. Discover schemas first.')
+    if response_view not in ('full','compact'):raise ValueError('unknown response view')
+    server=FastMCP('netx-evaluation',instructions='One anonymous target. Candidate, observed and unknown are not equivalence proofs. Discover schemas first. Responses may omit repeated audit metadata; read_evidence with no field retrieves the full record.')
     def remaining():
         left=deadline-time.time()
         if left<=0:raise ValueError('case wall-clock deadline reached')
@@ -32,7 +34,8 @@ def create_server(app,sid,deadline,policy):
         left=remaining()
         if operation not in available(app,sid,policy):raise ValueError('operation excluded by this experiment policy')
         if timeout<=0:raise ValueError('positive timeout required')
-        return app.call({'session_id':sid,'operation':operation,'arguments':arguments,'timeout':min(timeout,left,1800)})
+        result=app.call({'session_id':sid,'operation':operation,'arguments':arguments,'timeout':min(timeout,left,1800)})
+        return evidence_view(result,'read_evidence') if response_view=='compact' else result
     @server.tool()
     def read_evidence(evidence_id:str,field:str|None=None,offset:int=0,limit:int=10000)->dict:
         """Read only evidence from the bound target, optionally paginated."""
@@ -45,7 +48,7 @@ def create_server(app,sid,deadline,policy):
 def main():
     app=Investigation(os.environ['NETX_EVAL_WORKSPACE'])
     create_server(app,os.environ['NETX_EVAL_SESSION'],float(os.environ['NETX_EVAL_DEADLINE']),
-                  os.environ.get('NETX_EVAL_POLICY','mixed')).run()
+                  os.environ.get('NETX_EVAL_POLICY','mixed'),os.environ.get('NETX_EVAL_RESPONSE_VIEW','compact')).run()
 
 
 if __name__=='__main__':main()

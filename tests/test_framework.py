@@ -151,6 +151,13 @@ def test_mcp_stdio_contract(target,tmp_path):
                 assert not checked.isError
                 data=checked.structuredContent or json.loads(checked.content[0].text)
                 assert data['status']=='proved',data
+                assert data['_presentation']['omitted_metadata']==['arguments','provider.tools']
+                assert 'tools' not in data['provider'] and data['result']['status']=='equiv'
+                full=await client.call_tool('inspect_evidence',{'evidence_id':data['evidence_id']})
+                original=full.structuredContent or json.loads(full.content[0].text)
+                assert original['result']==data['result'] and original['scope']==data['scope']
+                assert original['arguments']=={'po':'y','expr':'a+b'} and original['provider']['tools']
+                assert digest({k:v for k,v in original.items() if k!='evidence_id'})==data['evidence_id']
     asyncio.run(exercise())
 
 

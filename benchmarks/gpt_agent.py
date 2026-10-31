@@ -45,7 +45,8 @@ def public_input(suite,case):
     return directory,row
 
 
-def configuration(root,out,sid,deadline,reasoning,policy):
+def configuration(root,out,sid,deadline,reasoning,policy,response_view='compact'):
+    if response_view not in ('full','compact'):raise ValueError('unknown response view')
     config={'model_reasoning_effort':reasoning,'features.shell_tool':False,'features.apps':False,
             'features.plugins':False,'agents.enabled':False,'features.memories':False,
             'features.request_permissions_tool':False,'web_search':'disabled',
@@ -54,7 +55,7 @@ def configuration(root,out,sid,deadline,reasoning,policy):
             'mcp_servers.netx.required':True,'mcp_servers.netx.tool_timeout_sec':1800,
             'mcp_servers.netx.startup_timeout_sec':30,
             'mcp_servers.netx.env':{'PYTHONPATH':str(root),'NETX_EVAL_WORKSPACE':str(out/'workspace'),
-                                    'NETX_EVAL_SESSION':sid,'NETX_EVAL_DEADLINE':str(deadline),'NETX_EVAL_POLICY':policy}}
+                                    'NETX_EVAL_SESSION':sid,'NETX_EVAL_DEADLINE':str(deadline),'NETX_EVAL_POLICY':policy,'NETX_EVAL_RESPONSE_VIEW':response_view}}
     for key in ('NETX_ARISCA','NETX_ARISCA_MODE','NETX_YOSYS','NETX_ABC'):
         if key in os.environ:config['mcp_servers.netx.env'][key]=os.environ[key]
     # These three tools are explicitly scoped to the authorized local experiment.
@@ -106,8 +107,10 @@ def run(args):
     spec={'path':str(case/'top_primitive.v')} if args.suite=='reverse' else {
         'path':str(case/'g1.v'),'task':'eco2021','golden':str(case/'r2.v'),'old_spec':str(case/'r1.v')}
     opened=app.open(spec,timeout=min(60.0,budget));sid=opened['session_id']
-    config=configuration(root,out,sid,deadline,args.reasoning,args.policy)
-    manifest={'suite':args.suite,'case':args.case,'policy':args.policy,'model':args.model,'reasoning':args.reasoning,
+    response_view=getattr(args,'response_view','compact')
+    if response_view not in ('full','compact'):raise ValueError('unknown response view')
+    config=configuration(root,out,sid,deadline,args.reasoning,args.policy,response_view)
+    manifest={'suite':args.suite,'case':args.case,'policy':args.policy,'response_view':response_view,'model':args.model,'reasoning':args.reasoning,
               'budget_seconds':budget,'budget_profile':'contest-time' if args.budget is None else 'diagnostic',
               'contest':PROFILES[args.suite],'resource_profile':'cloud GPT + local tools; NOT original contest hardware compliance',
               'client':version,'host':platform.platform(),'implementation':implementation_id(),
@@ -187,6 +190,7 @@ def main():
     p.add_argument('--reasoning',default='high',choices=['low','medium','high','xhigh'])
     p.add_argument('--suite',choices=['reverse','eco2021'],default='reverse')
     p.add_argument('--case',required=True);p.add_argument('--policy',choices=['atomic','mixed'],default='mixed')
+    p.add_argument('--response-view',choices=['full','compact'],default='compact',help='Agent response presentation; full immutable evidence is retained in either mode')
     p.add_argument('--budget',type=float,help='Diagnostic override; default is official per-case time limit')
     p.add_argument('--out',required=True);args=p.parse_args()
     if args.budget is not None and not 0<args.budget<=PROFILES[args.suite]['seconds']:p.error('invalid budget')
