@@ -1,7 +1,11 @@
+import json
+import pytest
 from benchmarks import framework
+from netx.api.session import MAX_PROOF_TIMEOUT
 
 
-def test_fixed_flow_exposes_proof_budget_without_changing_case_deadline(tmp_path,monkeypatch):
+@pytest.mark.parametrize("proof_timeout", [120, 600, MAX_PROOF_TIMEOUT])
+def test_fixed_flow_exposes_proof_budget_without_changing_case_deadline(tmp_path,monkeypatch,proof_timeout):
     calls=[]
     class App:
         def __init__(self,*args):pass
@@ -10,10 +14,13 @@ def test_fixed_flow_exposes_proof_budget_without_changing_case_deadline(tmp_path
             calls.append(spec);return {'status':'unknown','evidence_id':'e','result':{}}
         def export(self,*args):pass
     monkeypatch.setattr(framework,'Investigation',App)
-    name,row=framework.run_case(tmp_path,'reverse',tmp_path/'test01','netx',28800,120)
-    assert calls[0]['arguments']['abc_timeout']==120
+    name,row=framework.run_case(tmp_path,'reverse',tmp_path/'test01','netx',28800,proof_timeout)
+    assert calls[0]['arguments']['abc_timeout']==proof_timeout
     assert 28000<calls[0]['timeout']<=28800
-    assert row['budget_seconds']==28800 and row['proof_timeout_seconds']==120
+    assert row['budget_seconds']==28800 and row['proof_timeout_seconds']==proof_timeout
+    assert row['proof_budget']['effective_backend_seconds']==proof_timeout
+    assert row['proof_budget']['api_maximum_backend_seconds']==MAX_PROOF_TIMEOUT
+    assert row['proof_budget']['operation_deadline_seconds']==calls[0]['timeout']
 
 
 def test_large_eco_result_is_scored_from_full_evidence(tmp_path,monkeypatch):
@@ -49,3 +56,63 @@ def test_eco_portfolio_preserves_proved_artifact_after_second_timeout(tmp_path,m
     assert [c['arguments']['strategy'] for c in calls]==['frontier','bitwise']
     assert calls[0]['timeout']<=120 and calls[1]['timeout']<3600
     assert row['strategy_trials'][1]['status']=='unknown'
+
+
+def test_short_remaining_case_time_is_reported_as_effective_backend_limit(tmp_path,monkeypatch):
+    calls=[]
+    class App:
+        def __init__(self,*args):pass
+        def open(self,*args,**kwargs):return {'session_id':'s','target_digest':'d','status':'observed'}
+        def call(self,spec):
+            calls.append(spec);return {'status':'unknown','evidence_id':'e','result':{}}
+        def export(self,*args):pass
+    monkeypatch.setattr(framework,'Investigation',App)
+    times=iter([100.,140.,141.])
+    monkeypatch.setattr(framework.time,'monotonic',lambda:next(times))
+    _,row=framework.run_case(tmp_path,'reverse',tmp_path/'test01','netx',60,1800)
+    assert calls[0]['timeout']==20 and calls[0]['arguments']['abc_timeout']==5
+    assert row['proof_budget']['requested_backend_seconds']==1800
+    assert row['proof_budget']['effective_backend_seconds']==5
+    assert row['seconds']==41 and row['budget_seconds']==60
+
+
+@pytest.mark.parametrize('budget',['0','-1','1800.1','inf','nan'])
+def test_fixed_cli_rejects_invalid_backend_budget_before_creating_output(tmp_path,monkeypatch,budget):
+    import sys
+    root=tmp_path/'result'
+    monkeypatch.setattr(sys,'argv',['framework','--proof-timeout',budget,'--out',str(root)])
+    with pytest.raises(SystemExit) as exc:framework.main()
+    assert exc.value.code==2 and not root.exists()
+
+
+def test_fixed_cli_accepts_agent_maximum_and_records_budget_semantics(tmp_path,monkeypatch):
+    import sys
+    root=tmp_path/'result'
+    # No case selected: this tests argument/manifest propagation without solving.
+    monkeypatch.setattr(sys,'argv',['framework','--proof-timeout',str(MAX_PROOF_TIMEOUT),
+        '--suite','reverse','--cases','no-such-case','--out',str(root)])
+    framework.main()
+    manifest=json.loads((root/'manifest.json').read_text())
+    assert manifest['proof_timeout_seconds']==MAX_PROOF_TIMEOUT
+    assert manifest['proof_budget_policy']['api_maximum_backend_seconds']==MAX_PROOF_TIMEOUT
+    assert manifest['cases']==0
+
+
+@pytest.mark.parametrize('flow',['netx','wolfex'])
+def test_recovery_large_backend_budget_reaches_real_worker_and_artifact_proof(tmp_path,flow):
+    from netx.application.service import Investigation
+    from netx.application.registry import validate
+    from jsonschema.exceptions import ValidationError
+    netlist=tmp_path/'identity.v'
+    netlist.write_text('module top(a,y);input [1:0] a;output [1:0] y;assign y=a;endmodule')
+    app=Investigation(tmp_path/'workspace')
+    sid=app.open({'path':str(netlist)})['session_id']
+    result=app.call({'session_id':sid,'operation':'recover',
+        'arguments':{'flow':flow,'abc_timeout':MAX_PROOF_TIMEOUT},'timeout':30})
+    assert result['status']=='proved',result
+    full=app.ledger.evidence(result['evidence_id'])
+    assert full['arguments']['abc_timeout']==MAX_PROOF_TIMEOUT
+    assert full['result']['artifact_status']=='proved'
+    assert full['budget_seconds']==30
+    with pytest.raises(ValidationError):
+        validate('reverse','recover',{'abc_timeout':MAX_PROOF_TIMEOUT+.1})

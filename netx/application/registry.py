@@ -35,7 +35,7 @@ def operations(task):
         specs['finalize']={'description':'Prove actual emitted RTL at the original interface. Auto uses complete expressions or a proved mixed overlay with residual gates; rtl_cost_audit measures actual source RTL against the original when the scoring extra is available. quality_accepted requires proof and at least 70 percent cost reduction; shared expression/gate estimates are not this metric.',
                            'schema':{'type':'object','properties':{'mode':{'enum':['auto','expressions','mixed']},'abc_timeout':{'type':'number','minimum':0.001,'maximum':MAX_PROOF_TIMEOUT}},'additionalProperties':False}}
         specs['recover']={'description':'Bounded fixed recovery baseline; unproved candidates stay unproved. Agents can instead compose atomic operations.',
-                          'schema':{'type':'object','properties':{'flow':{'enum':['netx','wolfex']},'abc_timeout':{'type':'number','minimum':0.001,'maximum':120},'egraph':{'type':'boolean'}},'additionalProperties':False}}
+                          'schema':{'type':'object','properties':{'flow':{'enum':['netx','wolfex']},'abc_timeout':{'type':'number','minimum':0.001,'maximum':MAX_PROOF_TIMEOUT},'egraph':{'type':'boolean'}},'additionalProperties':False}}
         return specs
     if task == 'eco2017':
         from netx.eco import joint_cli as api

@@ -54,10 +54,23 @@ is recorded with the tool fingerprint; explicit portfolio mode is excluded from
 the fixed contest-time profile.
 
 
-Per-proof limits are separate from whole-case deadlines. Use
-`--proof-timeout 120` for fixed-flow sensitivity controls against the largest
-per-proof budget exposed to the agent. Report this parameter; more time per
-proof must not be mistaken for a planning or mixed-IR improvement.
+Proof-backend limits are separate from whole-case deadlines. Fixed recovery now
+accepts the same maximum `abc_timeout` (1800 seconds) as agent check, replacement
+and finalization operations. The default fixed-flow request remains 10 seconds.
+Use `--proof-timeout 1800` for an equal-maximum-cap control, and report the
+requested value together with each row's effective limit, which remains
+`min(requested, remaining case time / 4)`. The outer operation deadline is the
+remaining case time. This does not equalize backend schedules: the agent can
+adapt its individual requests and the fixed flow cannot.
+
+`abc_timeout` is a per-backend/stage parameter, not a total proof wall-clock
+limit. Arithmetic, cofactors and Boolean fallback can be sequential;
+preprocessing has separate limits. The worker's outer deadline bounds the
+operation. Matching maximum caps alone is not a matched amount of proof work.
+Runs at 120 seconds remain useful sensitivity controls but must not be described
+as matching the current agent maximum. Frozen historical manifests and results
+retain their original budgets. Do not attribute gains from additional proof
+time to planning or mixed IR.
 
 Full GPT corpus run (cloud inference extension):
 

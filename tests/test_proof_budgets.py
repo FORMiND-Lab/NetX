@@ -9,7 +9,7 @@ from netx.application.service import Investigation
 @pytest.mark.parametrize('operation,arguments',[
     ('check',{'po':'y','expr':'a'}),('commit',{'po':'y','expr':'a'}),
     ('replace',{'name':'copy','bits':['y'],'expr':'a'}),
-    ('verify_ir',{}),('finalize',{})])
+    ('verify_ir',{}),('finalize',{}),('recover',{'flow':'netx'})])
 def test_proof_operations_expose_same_bound(operation,arguments):
     schema=operations('reverse')[operation]['schema']['properties']['abc_timeout']
     assert schema['maximum']==MAX_PROOF_TIMEOUT==1800
@@ -37,7 +37,3 @@ def test_long_backend_budget_does_not_bypass_hard_worker_deadline(tmp_path):
     result=app.call({'session_id':sid,'operation':'replace','arguments':{'name':'inv','bits':['y'],'expr':'~a','abc_timeout':600},'timeout':0.001})
     assert result['status']=='unknown' and app.ledger.get(sid)[2]==before
     assert result['budget_seconds']==0.001 and result['arguments']['abc_timeout']==600
-
-
-def test_fixed_recovery_baseline_budget_remains_distinct():
-    assert operations('reverse')['recover']['schema']['properties']['abc_timeout']['maximum']==120
