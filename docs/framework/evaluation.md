@@ -149,3 +149,14 @@ the installed Yosys default power map refuses general `$pow` cells. Dynamic
 and negative exponents remain unsupported by this proof path. Exhaustive small
 signed/unsigned examples compare the synthesized artifact against AST semantics;
 source cost is audited before verification lowering.
+
+The GPT experiment harness monitors explicit transport-error JSONL events.
+After at least three known network/routing errors spanning five minutes, with
+one in the last 90 seconds and no intervening model/tool activity, it stops the
+client process tree and reports infrastructure failure. Silence, long reasoning,
+slow symbolic calls and generic tool errors do not trigger this guard. A proof
+already admitted to the ledger remains a proved artifact. Raw events, the abort
+reason and the planned case denominator are retained. The corpus runner's
+three-consecutive-infrastructure-failure stop then prevents a failed connection
+from consuming an entire matrix. Retry attempts need separate retained records;
+never overwrite the original failed trial or retrospectively change its budget.

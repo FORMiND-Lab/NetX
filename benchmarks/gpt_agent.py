@@ -15,6 +15,7 @@ import subprocess
 import sys
 import time
 from benchmarks.contest_rules import PROFILES,eco_patch_cost
+from benchmarks.transport import TransportWatch
 from netx.application.service import Investigation
 from netx.application.process import kill_tree
 from netx.domain.identity import implementation_id
@@ -85,9 +86,9 @@ def trajectory(path):
     return {'usage':usage,'calls':calls,'policy_violations':violations,'turn_errors':errors,'client_diagnostics':diagnostics}
 
 
-def run_status(proved, timed_out, exit_code, errors, open_status):
+def run_status(proved, timed_out, exit_code, errors, open_status, transport_abort=None):
     if proved:return 'proved'
-    if open_status=='error' or (not timed_out and (exit_code not in (0,None) or errors)):
+    if transport_abort or open_status=='error' or (not timed_out and (exit_code not in (0,None) or errors)):
         return 'infrastructure-error'
     return 'unknown'
 
@@ -112,6 +113,8 @@ def run(args):
               'client':version,'host':platform.platform(),'implementation':implementation_id(),
               'runner_sha256':hashlib.sha256(Path(__file__).read_bytes()).hexdigest(),
               'mcp_sha256':hashlib.sha256((Path(__file__).with_name('bound_mcp.py')).read_bytes()).hexdigest(),
+              'transport_sha256':hashlib.sha256((Path(__file__).with_name('transport.py')).read_bytes()).hexdigest(),
+              'transport_failure_policy':{'window_seconds':300,'minimum_errors':3,'last_error_max_age_seconds':90},
               'source_provenance':provenance,'configuration':config,'sota_claim':False}
     (out/'manifest.json').write_text(json.dumps(manifest,indent=2))
     command=[args.client,'exec','--ignore-user-config','--ephemeral','--skip-git-repo-check','--json','--sandbox','read-only',
@@ -128,14 +131,22 @@ def run(args):
             f'You have {budget:g} seconds total including model and tool time. Use evidence, not prior benchmark answers. '
             'Simulation is not proof; unknown and candidate must never be promoted. End with proof evidence IDs and unresolved outputs.')
     command.append(prompt)
-    timed_out=False;exit_code=None
+    timed_out=False;exit_code=None;transport_abort=None
     with (out/'events.jsonl').open('w') as stdout,(out/'stderr.log').open('w') as stderr:
         left=budget-(time.monotonic()-started)
         if left>0 and opened['status']!='error':
             process=subprocess.Popen(command,stdin=subprocess.DEVNULL,stdout=stdout,stderr=stderr,cwd=empty,
                                      env=os.environ,start_new_session=True)
-            try:process.wait(timeout=left)
-            except subprocess.TimeoutExpired:timed_out=True;kill_tree(process)
+            watch=TransportWatch()
+            while process.poll() is None:
+                left=budget-(time.monotonic()-started)
+                if left<=0:
+                    timed_out=True;kill_tree(process);break
+                try:process.wait(timeout=min(5.,left))
+                except subprocess.TimeoutExpired:
+                    transport_abort=watch.observe(out/'events.jsonl',time.monotonic())
+                    if transport_abort:
+                        kill_tree(process);break
             exit_code=process.returncode
     elapsed=time.monotonic()-started
     app.export(sid,out/'evidence.json')
@@ -144,7 +155,7 @@ def run(args):
     # The model's final message is never a success criterion.
     terminal='finalize' if args.suite=='reverse' else 'combine'
     proved=[r for r in bundle['records'] if r['operation']==terminal and r['status']=='proved']
-    report={'status':run_status(proved,timed_out,exit_code,audit['turn_errors'],opened['status']),'seconds':elapsed,'timed_out':timed_out,'exit_code':exit_code,
+    report={'status':run_status(proved,timed_out,exit_code,audit['turn_errors'],opened['status'],transport_abort),'seconds':elapsed,'timed_out':timed_out,'exit_code':exit_code,'transport_abort':transport_abort,
             'session_id':sid,'revision':bundle['revision'],**audit}
     if audit['policy_violations']:report['status']='invalid-policy'
     if proved:
