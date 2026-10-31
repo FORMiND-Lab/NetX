@@ -175,12 +175,19 @@ def _product(p: ast.Expr, in_words: list[Word], width: int, signed: set[str]):
     return a, b, kinds.pop()
 
 
+def supports(expr: ast.Expr, width: int, widths: dict[str, int]) -> bool:
+    """Admissible arithmetic proof shape; backend success is still required."""
+    from .shifted import supports as shifted_supports
+    return split_polynomial(expr,width,widths) is not None or shifted_supports(expr,width,widths)
+
+
 def prove(nl: Netlist, po: Word, expr: ast.Expr, signed: set[str], timeout: float,
           workdir: str | None = None) -> str | None:
     """The backend that proves po == expr modulo 2^width for every input, or None."""
     split = split_polynomial(expr, po.width, {w.name: w.width for w in nl.in_words})
     if split is None:
-        return None
+        from .shifted import prove as prove_shifted
+        return prove_shifted(nl,po,expr,signed,timeout,workdir)
     p, mask = split
     product = _product(p, nl.in_words, po.width, signed)
     with tempfile.TemporaryDirectory(prefix="netx-sca-", dir=workdir) as tmp:

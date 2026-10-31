@@ -94,7 +94,7 @@ def prove(nl,po,expr,signed,timeout,workdir=None,max_control_bits=4):
         interpreted={w.name:v-(1<<w.width) if w.name in signed and w.width>1 and v>>(w.width-1) else v
                      for w,v in zip(controls,values)}
         leaf=specialize(expr,interpreted)
-        if not isinstance(leaf,ast.Const) and sca.split_polynomial(leaf,po.width,widths) is None:return None
+        if not isinstance(leaf,ast.Const) and not sca.supports(leaf,po.width,widths):return None
         cases.append((fixed,leaf))
     methods=[]
     for index,(fixed,leaf) in enumerate(cases):

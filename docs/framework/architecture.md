@@ -123,3 +123,13 @@ semantics. This extends the existing explicit slice/cast bridge without
 assuming that an arbitrary shifted or truncated arithmetic expression is a
 polynomial. Out-of-range shifts, noncontiguous masks and unknown input widths
 remain outside this proof path.
+
+A root constant right shift of a polynomial can be certified by output
+augmentation. For output width w and shift k, synthesize a candidate k-bit low
+part over the same original inputs, adjoin the actual output as the high w bits,
+and prove the resulting w+k-bit output equals the unshifted polynomial modulo
+2^(w+k). Any k-bit low part makes this implication sound; a faulty synthesized
+low part can only prevent the augmented proof. Signed negative values follow
+the same integer quotient/remainder identity. Every small-control branch must
+pass its own augmented proof. Shifts above 64, nonpolynomial inner expressions,
+exhausted budgets and unknown backend results remain unsupported/unknown.
