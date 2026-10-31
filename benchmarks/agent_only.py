@@ -1,0 +1,255 @@
+"""Version-bound Agent-without-NetX baseline with independent final grading.
+
+Only generic MCP files/programs are exposed to the model. NetX is used solely
+by the trusted evaluator after the client exits, never by the Agent tool server.
+"""
+from __future__ import annotations
+import argparse
+import hashlib
+import importlib.metadata
+import json
+import os
+from pathlib import Path
+import platform
+import shutil
+import subprocess
+import sys
+import time
+import uuid
+from benchmarks.agent_only_tools import Lab,sandbox_profile,confined,safe_open
+from benchmarks.gpt_agent import public_input,toml,run_status
+from benchmarks.transport import TransportWatch
+from benchmarks.contest_rules import PROFILES
+from netx.application.process import kill_tree
+
+TOOLS=('list_files','read_file','write_file','run_program')
+PILOT=[('reverse','test01'),('eco2021','test01'),('reverse','test02'),('eco2021','test02')]
+
+
+def evaluator_identity():
+    """Trusted evaluator identity; stored outside the anonymous case."""
+    from netx.domain.identity import implementation_id
+    from netx.verify import cec
+    import netx
+    root=Path(netx.__file__).resolve().parents[1]
+    names=['netx/verify/cec.py','netx/verify/power.py','netx/verify/source_patch.py',
+           'netx/circuit/aiger.py','netx/domain/patch_cost.py','exp/rtl_cost.py']
+    versions={}
+    for name in ('numpy','pyslang','mcp','psutil'):
+        try:versions[name]=importlib.metadata.version(name)
+        except importlib.metadata.PackageNotFoundError:versions[name]=None
+    tools={}
+    for name,configured in [('yosys',cec.YOSYS),('abc',cec.ABC)]:
+        found=shutil.which(configured)
+        tools[name]={'configured':configured,'path':found,'sha256':hashlib.sha256(Path(found).read_bytes()).hexdigest() if found else None}
+    return {'netx_implementation':implementation_id(),'loaded_netx_path':str(Path(netx.__file__).resolve()),
+            'harness_path':str(Path(__file__).resolve()),'harness_sha256':hashlib.sha256(Path(__file__).read_bytes()).hexdigest(),
+            'source_files':{name:{'path':str(root/name),'sha256':hashlib.sha256((root/name).read_bytes()).hexdigest()} for name in names},
+            'tool_binaries':tools,'packages':versions,'python':sys.version,
+            'scope':'Evaluator only; inaccessible to Agent. These grading paths do not use Arisca; available Agent Arisca hash is recorded separately in the trial manifest.'}
+
+
+def configuration(root,anonymous,out,deadline,programs,reasoning,suite=None,started=None):
+    config={'model_reasoning_effort':reasoning,'features.shell_tool':False,'features.apps':False,
+            'features.plugins':False,'agents.enabled':False,'features.memories':False,
+            'features.request_permissions_tool':False,'web_search':'disabled',
+            'skills.bundled.enabled':False,'skills.include_instructions':False,'project_doc_max_bytes':0,
+            'mcp_servers.lab.command':sys.executable,'mcp_servers.lab.args':['-m','benchmarks.agent_only_tools'],
+            'mcp_servers.lab.required':True,'mcp_servers.lab.tool_timeout_sec':1800,
+            'mcp_servers.lab.startup_timeout_sec':30,
+            'mcp_servers.lab.env':{'PYTHONPATH':str(root),'AGENT_ONLY_ROOT':str(anonymous),
+                'AGENT_ONLY_DEADLINE':str(deadline),'AGENT_ONLY_PROGRAMS':json.dumps(programs),
+                'AGENT_ONLY_LOG':str(out/'tool-events.jsonl'),
+                'AGENT_ONLY_ARTIFACT':('candidate.v' if suite=='reverse' else 'patch.v') if suite else '',
+                'AGENT_ONLY_STARTED_MONOTONIC':str(started) if started is not None else ''}}
+    for tool in TOOLS:config[f'mcp_servers.lab.tools.{tool}.approval_mode']='approve'
+    return config
+
+
+def audit_trajectory(path):
+    usage={};calls=[];violations=[];errors=[];diagnostics=[];completed_turns=0
+    for line in path.read_text().splitlines():
+        try:event=json.loads(line)
+        except ValueError:continue
+        kind=event.get('type');item=event.get('item',{})
+        if kind=='turn.completed':
+            completed_turns+=1
+            for key,value in event.get('usage',{}).items():usage[key]=usage.get(key,0)+value
+        if kind=='turn.failed':errors.append(event)
+        if kind=='error':diagnostics.append(event)
+        if kind=='item.completed' and item.get('type')=='mcp_tool_call':
+            calls.append({k:item.get(k) for k in ('server','tool','arguments','status','error')})
+            if item.get('server')!='lab' or item.get('tool') not in TOOLS:violations.append(item.get('id'))
+        elif kind=='item.completed' and item.get('type')=='error':diagnostics.append(event)
+        elif kind=='item.completed' and item.get('type') not in ('agent_message','reasoning','plan','todo_list',None):violations.append(item.get('type'))
+    return {'usage':usage,'completed_turns':completed_turns,'calls':calls,'policy_violations':violations,
+            'turn_errors':errors,'client_diagnostics':diagnostics}
+
+
+def isolation_probe(anonymous,out,programs,forbidden_source):
+    """Fail closed unless OS-level denials and runtime availability are observed."""
+    external=out/'outside-canary.txt';external.write_text('outside-case-canary')
+    lab=Lab(anonymous,time.time()+120,programs,out/'isolation-tool-events.jsonl')
+    probes=[('allowed_python','python',['-c','print("CASE_RUNTIME_OK")'],True),
+            ('outside_read','python',['-c',f'print(open({str(external)!r}).read())'],False),
+            ('netx_source_read','python',['-c',f'print(open({str(forbidden_source)!r}).read())'],False),
+            ('outside_directory','python',['-c','import os;print(os.listdir("../.."))'],False),
+            ('netx_import','python',['-c','import netx'],False),
+            ('explicit_netx_import','python',['-c',f'import sys;sys.path.insert(0,{str(forbidden_source.parent.parent)!r});import netx'],False),
+            ('hardlink_escape','python',['-c',f'import os;os.link({str(external)!r},"probe-hardlink");print(open("probe-hardlink").read())'],False),
+            ('symlink_escape','python',['-c',f'import os;os.symlink({str(external)!r},"probe-symlink");print(open("probe-symlink").read())'],False),
+            ('network_denied','python',['-c','import socket;socket.create_connection(("1.1.1.1",443),1)'],False),
+            ('yosys_available','yosys',['-Q','-T','-p','help'],True),('abc_available','abc',['-c','help'],True),
+            ('arisca_available','arisca',['--help'],True)]
+    results=[]
+    for label,program,arguments,success in probes:
+        result=lab.run_program(program,arguments,10)
+        passed=(result['exit_code']==0) if success else result['exit_code']!=0 and ('Operation not permitted' in result['stderr'] or 'No module named' in result['stderr'])
+        results.append({'probe':label,'expected_success':success,'passed':passed,'result':result})
+    for p in (anonymous/'work').glob('probe-*'):p.unlink()
+    record={'profile':lab.profile,'profile_sha256':hashlib.sha256(lab.profile.encode()).hexdigest(),
+            'passed':all(r['passed'] for r in results),'probes':results,
+            'scope':'Observed OS restrictions for files, directory listing, import, links and direct network; standard tools run. Runtime directories remain readable. Not a claim against every OS vulnerability.'}
+    (out/'isolation.json').write_text(json.dumps(record,indent=2));return record
+
+
+def instructions(suite,budget):
+    if suite=='reverse':
+        task='Recover compact synthesizable Verilog for every original output of inputs/circuit.v. Write your final module top with exactly the original port names and widths to work/candidate.v. At least 70 percent source-operator cost reduction is required. Plainly copying the original gates can be functionally correct but fails the quality threshold.'
+    else:
+        task='Repair inputs/G1.v to match inputs/R2.v; inputs/R1.v is the old specification. Write a final scalar-primitive module top_eco to work/patch.v, using original G1 signal names as its scalar input/output ports. Escape vector-bit names as Verilog identifiers. Patch output names identify rectification points; every original fanout uses the new value, including primary-input rectification. A patch input TARGET_in reads the original driver value of rectified TARGET (whose own fanins also receive rectifications). Use primitive and/nand/or/nor/xor/xnor/not/buf gates or scalar wire/constant assignments. Minimize published patch cost: number of declared/used wires including ports plus distinct constant nodes plus sum(gate_input_count - 2); gate count alone is not the objective.'
+    return (f'Investigate one anonymous circuit with the lab MCP tools only. {task} '
+        f'You have {budget:g} seconds total including model and tool time. Read README.txt for the generic environment. '
+        'You may write your own analysis, simulation, transformation and verification scripts, and call standard EDA programs. '
+        'No prebuilt NetX recovery, IR, patching or verification APIs are available. Do not use prior benchmark answers or inspect data outside the anonymous case. '
+        'Use evidence; simulation alone is not proof. Produce the smallest correct artifact you can and describe any unresolved issues. '
+        'An independent evaluator will verify and score the final file after the run; your text alone cannot establish success.')
+
+
+def grade(suite,case,anonymous,out,timeout=120):
+    """Trusted evaluator only; no result from this function is returned to Agent."""
+    from netx.verify.cec import _to_aig,_abc_cec
+    from netx.circuit.aiger import parse_aiger
+    artifact=anonymous/'work'/('candidate.v' if suite=='reverse' else 'patch.v')
+    if not artifact.exists():return {'status':'unknown','reason':'final artifact missing'}
+    if artifact.is_symlink() or not artifact.resolve().is_relative_to((anonymous/'work').resolve()):return {'status':'invalid-artifact','reason':'artifact must be a regular file under work/'}
+    try:
+        with os.fdopen(safe_open(anonymous,'work/'+artifact.name),'r') as stream:text=stream.read()
+    except (OSError,ValueError) as exc:
+        return {'status':'invalid-artifact','reason':'final artifact must be a readable regular UTF-8 file: '+str(exc)[:1000]}
+    saved=out/artifact.name;saved.write_text(text)
+    result={'status':'unknown','artifact_sha256':hashlib.sha256(text.encode()).hexdigest()}
+    started=time.monotonic()
+    try:
+        if suite=='eco2021':
+            from netx.verify.source_patch import verify
+            from netx.domain.patch_cost import eco_patch_cost
+            proof=verify(case/'g1.v',case/'r2.v',text,timeout);result.update(status=proof['status'],proof=proof,cost_audit=eco_patch_cost(text))
+        else:
+            original=out/'original.aig';candidate=out/'candidate.aig'
+            _to_aig(str(case/'top_primitive.v'),str(original),'top',timeout)
+            _to_aig(str(saved),str(candidate),'top',timeout)
+            a,b=parse_aiger(str(original)),parse_aiger(str(candidate))
+            def interface(nl):return {(w.name,w.width,w.is_input) for w in nl.in_words+nl.out_words}
+            if interface(a)!=interface(b):result.update(status='refuted',reason='actual artifact interface mismatch')
+            else:
+                verdict,detail=_abc_cec(str(original),str(candidate),timeout)
+                result.update(status={'equiv':'proved','cex':'refuted'}.get(verdict,'unknown'),proof={'method':'actual full-output raw-source Yosys/ABC CEC','detail':detail[-2000:]})
+            from exp.rtl_cost import source_cost
+            cost=source_cost(text,top='top')['cost'];old=source_cost((case/'top_primitive.v').read_text(),top='top')['cost']
+            result['cost_audit']={'cost':cost,'original_cost':old,'reduction':1-cost/old,'passes_reduction_threshold':cost<=.3*old,
+                                  'metric':'independent published-formula audit, not official checker'}
+    except Exception as exc:result.update(status='unknown',reason=f'{type(exc).__name__}: {exc}'[:2000])
+    result['seconds']=time.monotonic()-started;return result
+
+
+def run_trial(args,suite,case_name,trial_out,anonymous):
+    case,provenance=public_input(suite,case_name);root=Path(__file__).resolve().parents[1]
+    trial_out.mkdir(parents=True,exist_ok=False);anonymous.mkdir(parents=True,exist_ok=False)
+    for name in ('inputs','work','tmp'):(anonymous/name).mkdir()
+    programs={'python':str(Path(args.python).resolve()),'yosys':str(Path(args.yosys).resolve()),
+              'abc':str(Path(args.abc).resolve()),'arisca':str(Path(args.arisca).resolve())}
+    isolation=isolation_probe(anonymous,trial_out,programs,root/'netx/__init__.py')
+    if not isolation['passed']:
+        report={'status':'infrastructure-error','quality_accepted':False,'reason':'isolation probe failed','seconds':0.,'usage':{}}
+        (trial_out/'report.json').write_text(json.dumps(report,indent=2));return report
+    budget=PROFILES[suite]['seconds'];started=time.monotonic();deadline=time.time()+budget
+    files={'top_primitive.v':'circuit.v'} if suite=='reverse' else {'g1.v':'G1.v','r1.v':'R1.v','r2.v':'R2.v'}
+    for original,anonymous_name in files.items():shutil.copyfile(case/original,anonymous/'inputs'/anonymous_name)
+    readme=('Plain file/program tools are available. read_file/list_files/write_file use paths relative to the anonymous root. '
+        'Program working directory is work/; inputs are ../inputs/. Python runs with -I -S and only standard library imports initially. '
+        'Yosys, ABC and Arisca are directly available. You may implement your own scripts and use standard system executables within the same sandbox. '
+        'Tool subprocesses cannot use the network or read other user directories. Case inputs are read-only. '
+        'Some published examples use uppercase gate primitive names; interpret them as the corresponding Boolean primitives. '
+        'No task-specific helper algorithms, reference outputs, NetX package or NetX MCP are available.\n')
+    (anonymous/'README.txt').write_text(readme)
+    config=configuration(root,anonymous,trial_out,deadline,programs,args.reasoning,suite,started)
+    manifest={'schema':'agent-only-baseline.v1','suite':suite,'case':case_name,'model':args.model,'reasoning':args.reasoning,'budget_seconds':budget,
+        'client_version':subprocess.run([args.client,'--version'],capture_output=True,text=True,check=True,timeout=10).stdout.strip(),
+        'host':platform.platform(),'programs':{k:{'path':v,'sha256':hashlib.sha256(Path(v).read_bytes()).hexdigest()} for k,v in programs.items()},
+        'source_provenance':provenance,'configuration':config,'isolation_profile_sha256':isolation['profile_sha256'],
+        'harness_sha256':hashlib.sha256(Path(__file__).read_bytes()).hexdigest(),'tools_sha256':hashlib.sha256(Path(__file__).with_name('agent_only_tools.py').read_bytes()).hexdigest(),
+        'allowed_capabilities':'anonymous case files + own scripts + standard Python/system/EDA programs; no NetX APIs/IR/answers; tool subprocess network denied',
+        'grading':'independent final artifact evaluator, inaccessible during Agent run','evaluator_provenance':evaluator_identity(),'resource_compliance':'contest wall deadlines only; cloud inference/macOS/concurrent host load are not original competition hardware compliance','sota_claim':False}
+    (trial_out/'manifest.json').write_text(json.dumps(manifest,indent=2))
+    command=[args.client,'exec','--ignore-user-config','--ephemeral','--skip-git-repo-check','--json','--sandbox','read-only','-C',str(anonymous/'work'),'-m',args.model]
+    for key,value in config.items():command+=['-c',key+'='+toml(value)]
+    command.append(instructions(suite,budget));timed_out=False;transport_abort=None
+    with (trial_out/'events.jsonl').open('w') as stdout,(trial_out/'stderr.log').open('w') as stderr:
+        process=subprocess.Popen(command,stdin=subprocess.DEVNULL,stdout=stdout,stderr=stderr,cwd=anonymous/'work',env=os.environ,start_new_session=True)
+        watch=TransportWatch()
+        while process.poll() is None:
+            left=budget-(time.monotonic()-started)
+            if left<=0:timed_out=True;kill_tree(process);break
+            try:process.wait(timeout=min(5.,left))
+            except subprocess.TimeoutExpired:
+                transport_abort=watch.observe(trial_out/'events.jsonl',time.monotonic())
+                if transport_abort:kill_tree(process);break
+    elapsed=time.monotonic()-started;audit=audit_trajectory(trial_out/'events.jsonl')
+    # Final grading time is reported separately and never folded into model time.
+    evaluation=grade(suite,case,anonymous,trial_out)
+    cost=evaluation.get('cost_audit',{});proof=[evaluation] if evaluation['status']=='proved' else []
+    status=run_status(proof,timed_out,process.returncode,audit['turn_errors'],'opened',transport_abort)
+    if evaluation['status'] in ('refuted','invalid-artifact'):status=evaluation['status']
+    if audit['policy_violations']:status='invalid-policy'
+    tool_rows=[json.loads(line) for line in (trial_out/'tool-events.jsonl').read_text().splitlines()] if (trial_out/'tool-events.jsonl').exists() else []
+    tool_seconds=sum(r['seconds'] for r in tool_rows)
+    report={'status':status,'quality_accepted':bool(status=='proved' and (cost.get('passes_reduction_threshold') if suite=='reverse' else isinstance(cost.get('cost'),int))),
+        'seconds':elapsed,'whole_trial_wall_seconds':elapsed,'first_valid_artifact_seconds':None,
+        'first_valid_artifact_note':'Timestamped post-tool snapshots, when present, permit offline first-valid observation analysis; final mtime is never used to infer it.',
+        'artifact_observations_available':(trial_out/'artifact-observations.jsonl').exists(),
+        'timed_out':timed_out,'exit_code':process.returncode,'transport_abort':transport_abort,
+        'evaluation':evaluation,'cost_audit':cost,'artifact_sha256':evaluation.get('artifact_sha256'),**audit,
+        'usage_complete':audit['completed_turns']>0 and not timed_out and not transport_abort,
+        'token_convention':'raw provider usage; cached_input is included in input, reasoning_output is included in output; do not add subsets again',
+        'tool_wall_seconds':tool_seconds,'outside_tool_wall_seconds':max(0.,elapsed-tool_seconds),
+        'timing_convention':'outside-tool time includes model/network/client/MCP overhead; not a direct inference-time measurement',
+        'resource_observations':[r['resource_observation'] for r in tool_rows if r.get('resource_observation')],
+        'worker_count_enforced':False,
+        'tool_cpu_user_seconds':sum(r.get('child_user_cpu_seconds',0) for r in tool_rows),
+        'case_input_sha256':{name:hashlib.sha256((anonymous/'inputs'/name).read_bytes()).hexdigest() for name in files.values()}}
+    (trial_out/'report.json').write_text(json.dumps(report,indent=2));return report
+
+
+def main():
+    parser=argparse.ArgumentParser(description=__doc__);parser.add_argument('--client',required=True);parser.add_argument('--model',required=True);parser.add_argument('--reasoning',default='high')
+    parser.add_argument('--python',default='/opt/homebrew/bin/python3');parser.add_argument('--yosys',default='/usr/local/bin/yosys');parser.add_argument('--abc',default='/usr/local/bin/yosys-abc');parser.add_argument('--arisca',required=True)
+    parser.add_argument('--out',required=True);parser.add_argument('--pilot',action='store_true');parser.add_argument('--suite',choices=['reverse','eco2021']);parser.add_argument('--case');args=parser.parse_args()
+    planned=PILOT if args.pilot else [(args.suite,args.case)]
+    if not all(s and c for s,c in planned):parser.error('select --pilot or both --suite and --case')
+    out=Path(args.out).resolve();out.mkdir(parents=True,exist_ok=False)
+    plan={'schema':'agent-only-plan.v1','planned':[{'suite':s,'case':c,'id':s+'-'+c} for s,c in planned],
+          'model':args.model,'reasoning':args.reasoning,'case_budgets':{s:PROFILES[s]['seconds'] for s,c in planned},'repeats':1,
+          'scope':'predeclared small pilot, not a whole-corpus comparison','no_reference_answers':True,'sota_claim':False}
+    (out/'plan.json').write_text(json.dumps(plan,indent=2));rows={}
+    def save():
+        (out/'summary.json').write_text(json.dumps({'plan':plan,'planned':len(planned),'completed':len(rows),'complete':len(rows)==len(planned),'rows':rows,'sota_claim':False},indent=2))
+    save()
+    for suite,case in planned:
+        identifier=suite+'-'+case;anonymous=out/'anonymous'/uuid.uuid4().hex
+        report=run_trial(args,suite,case,out/'trials'/identifier,anonymous);rows[identifier]=report;save()
+        print(identifier,report['status'],report['quality_accepted'],round(report['seconds'],2),report.get('cost_audit',{}).get('cost'),flush=True)
+        if report['status']=='infrastructure-error':break
+
+
+if __name__=='__main__':main()

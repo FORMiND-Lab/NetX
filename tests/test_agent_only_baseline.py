@@ -1,0 +1,86 @@
+import json
+from pathlib import Path
+import time
+import pytest
+from benchmarks.agent_only import configuration,audit_trajectory,instructions
+from benchmarks.agent_only_tools import Lab,safe_open,sandbox_profile
+
+
+def test_plain_tools_and_no_netx_capabilities_in_configuration(tmp_path):
+    config=configuration(tmp_path,tmp_path/'anonymous',tmp_path/'report',123,{'python':'/python'},'high')
+    assert not config['features.shell_tool'] and not config['features.plugins']
+    assert config['mcp_servers.lab.args']==['-m','benchmarks.agent_only_tools']
+    assert not any(key.startswith('mcp_servers.netx') for key in config)
+    assert 'test01' not in instructions('reverse',28800)
+
+
+def test_read_write_and_listing_cannot_follow_external_links(tmp_path):
+    root=tmp_path/'case';(root/'work').mkdir(parents=True);(root/'tmp').mkdir();secret=tmp_path/'secret';secret.write_text('not-available')
+    lab=Lab(root,time.time()+10,{},tmp_path/'log.jsonl')
+    assert lab.write_file('work/new/a.txt','hello')['bytes']==5
+    assert lab.read_file('work/new/a.txt')['text']=='hello'
+    (root/'work/leak').symlink_to(secret)
+    (root/'work/linkdir').symlink_to(tmp_path,target_is_directory=True)
+    with pytest.raises(OSError):lab.read_file('work/leak')
+    with pytest.raises(OSError):lab.write_file('work/leak','overwrite')
+    with pytest.raises(OSError):lab.list_files('work/linkdir')
+    with pytest.raises(ValueError):lab.read_file('../secret')
+    with pytest.raises(ValueError):lab.write_file('inputs/a.txt','x')
+    assert secret.read_text()=='not-available'
+
+
+def test_usage_preserves_raw_subsets_and_network_events_are_not_policy_violations(tmp_path):
+    events=[{'type':'turn.completed','usage':{'input_tokens':100,'cached_input_tokens':80,'output_tokens':20,'reasoning_output_tokens':12}},
+            {'type':'error','message':'Reconnecting...'},
+            {'type':'item.completed','item':{'type':'mcp_tool_call','server':'lab','tool':'run_program','status':'completed'}},
+            {'type':'item.completed','item':{'type':'mcp_tool_call','server':'netx','tool':'invoke'}}]
+    path=tmp_path/'events';path.write_text('\n'.join(json.dumps(e) for e in events))
+    result=audit_trajectory(path)
+    assert result['usage']==events[0]['usage']
+    assert len(result['client_diagnostics'])==1 and len(result['policy_violations'])==1
+
+
+def test_profile_is_case_scoped_and_has_no_network_allowance(tmp_path):
+    profile=sandbox_profile(tmp_path,['/only/eda/binary'])
+    assert '(deny default)' in profile and '(allow network' not in profile and '(allow mach-lookup)' not in profile
+    assert '(subpath "/Users")' not in profile and '(subpath "/private")' not in profile
+    assert '(literal "/only/eda/binary")' in profile
+
+
+def test_fifo_and_other_nonregular_artifacts_cannot_block_file_tools_or_grader(tmp_path):
+    import os
+    from benchmarks.agent_only import grade
+    root=tmp_path/'case';(root/'work').mkdir(parents=True);(root/'tmp').mkdir()
+    fifo=root/'work/candidate.v';os.mkfifo(fifo)
+    lab=Lab(root,time.time()+10,{},tmp_path/'log.jsonl')
+    with pytest.raises((ValueError,OSError)):lab.read_file('work/candidate.v')
+    with pytest.raises((ValueError,OSError)):lab.write_file('work/candidate.v','bad')
+    result=grade('reverse',tmp_path,root,tmp_path)
+    assert result['status']=='invalid-artifact'
+
+
+def test_post_tool_artifact_snapshots_are_hidden_content_addressed_and_timestamped(tmp_path):
+    import hashlib
+    root=tmp_path/'anonymous';(root/'work').mkdir(parents=True);(root/'tmp').mkdir()
+    reports=tmp_path/'private-evaluation';reports.mkdir()
+    lab=Lab(root,time.time()+10,{},reports/'tools.jsonl',artifact='candidate.v',started=time.monotonic()-2)
+    lab.write_file('work/candidate.v','first')
+    lab.read_file('work/candidate.v')  # Unchanged content does not add a version.
+    lab.write_file('work/candidate.v','second')
+    rows=[json.loads(s) for s in (reports/'artifact-observations.jsonl').read_text().splitlines()]
+    assert len(rows)==2 and all(row['observed_elapsed_seconds']>=2 for row in rows)
+    assert rows[0]['sha256']==hashlib.sha256(b'first').hexdigest()
+    assert (reports/'artifact-snapshots'/rows[1]['snapshot']).read_text()=='second'
+    with pytest.raises(ValueError):lab.read_file('../private-evaluation/artifact-observations.jsonl')
+
+
+def test_generic_tool_server_has_no_netx_import_dependency():
+    import ast
+    import inspect
+    from benchmarks import agent_only_tools
+    tree=ast.parse(inspect.getsource(agent_only_tools))
+    imports=[]
+    for node in ast.walk(tree):
+        if isinstance(node,ast.Import):imports += [name.name for name in node.names]
+        elif isinstance(node,ast.ImportFrom) and node.module:imports.append(node.module)
+    assert not any(name=='netx' or name.startswith('netx.') for name in imports)

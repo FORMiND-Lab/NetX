@@ -134,6 +134,11 @@ baseline; official scoring and controlled Agent ablations are still required
 for a SOTA claim. Benchmark input provenance is documented under
 [benchmarks](benchmarks/README.md).
 
+The [Agent-without-NetX baseline](docs/framework/agent-only-baseline.md) gives
+the same model anonymous raw inputs and generic sandboxed file/program tools.
+It records actual artifact quality, whole-run time, cached/uncached usage and
+a separate common final check. Its four-case pilot is not a corpus ranking.
+
 ## Layout
 
 - `netx/contracts/`, `domain/`: boundary request models and pure identities.
