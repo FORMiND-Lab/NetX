@@ -20,6 +20,7 @@ from .diagnostics import emit
 MAX_BOUND_BITS = 24
 MAX_ALIASES = 512
 MAX_GATES = 100000
+MAX_REFINEMENTS = 8
 SAMPLE_LANES = 16
 
 
@@ -111,24 +112,47 @@ def prove(nl,po,expr,bound,signed,timeout,workdir=None):
             seen.add(net)
         label='netx_alias_targets'
         while label in names or label==po.name:label+='x'
-        target=Word(label,[r['net'] for r in rows],False)
-        parts=[]
-        for r in reversed(rows):
-            bit=ast.Slice(ast.Var(r['word']),r['bit'],r['bit'])
-            parts.append((ast.BitXor(bit,ast.Const(1)) if r['inverted'] else bit,1))
-        expected=ast.Concat(tuple(parts))
-        candidate=_bound_candidate(nl,target,expected,bound,False,set())
-        with tempfile.TemporaryDirectory(prefix='netx-alias-proof-',dir=workdir) as tmp:
-            root=Path(tmp);va,vb,aa,ab=(root/n for n in ('original.v','candidate.v','original.aig','candidate.aig'))
-            va.write_text(netlist_to_verilog(nl,[target],'top'));vb.write_text(candidate)
-            _to_aig(str(va),str(aa),'top',remaining())
-            _to_aig(str(vb),str(ab),'top',remaining())
-            if max(aa.stat().st_size,ab.stat().st_size)>64<<20:raise ValueError('alias AIG size limit')
-            status,detail=_abc_cec(str(aa),str(ab),remaining())
-        observation.update(alias_status=status,alias_detail=detail[-500:])
-        remaining()
-        if status!='equiv':return None
-        cut=set(bits)|seen
+        observation['refinements']=[]
+        from .cec import _parse_cex
+        for refinement in range(MAX_REFINEMENTS):
+            target=Word(label,[r['net'] for r in rows],False)
+            parts=[]
+            for r in reversed(rows):
+                bit=ast.Slice(ast.Var(r['word']),r['bit'],r['bit'])
+                parts.append((ast.BitXor(bit,ast.Const(1)) if r['inverted'] else bit,1))
+            expected=ast.Concat(tuple(parts))
+            candidate=_bound_candidate(nl,target,expected,bound,False,set())
+            with tempfile.TemporaryDirectory(prefix='netx-alias-proof-',dir=workdir) as tmp:
+                root=Path(tmp);va,vb,aa,ab=(root/n for n in ('original.v','candidate.v','original.aig','candidate.aig'))
+                va.write_text(netlist_to_verilog(nl,[target],'top'));vb.write_text(candidate)
+                _to_aig(str(va),str(aa),'top',remaining())
+                _to_aig(str(vb),str(ab),'top',remaining())
+                if max(aa.stat().st_size,ab.stat().st_size)>64<<20:raise ValueError('alias AIG size limit')
+                status,detail=_abc_cec(str(aa),str(ab),remaining())
+            observation.update(alias_status=status,alias_detail=detail[-500:])
+            attempt={'candidates':len(rows),'status':status,'detail':detail[-500:]}
+            observation['refinements'].append(attempt)
+            remaining()
+            if status=='equiv':break
+            if status!='cex':return None
+            raw=_parse_cex(detail,nl.in_words)
+            if raw is None:return None
+            # The parsed pattern only removes proposals. Even an incomplete or
+            # malformed backend pattern can never establish an alias identity.
+            pis={b:np.array([(raw[w.name]>>i)&1],dtype=np.uint64)
+                 for w in nl.in_words for i,b in enumerate(w.bits)}
+            probe=_graph(nl,nl.gates,[target]+bound)
+            values=simulate(probe,pis,1)
+            kept=[r for r in rows if (int(values[r['net']][0])&1)==
+                  ((int(values[r['anchor']][0])&1)^r['inverted'])]
+            attempt.update(removed=len(rows)-len(kept),filter_pattern=raw)
+            if not kept or len(kept)==len(rows):return None
+            rows=kept
+        else:
+            observation['reason']='alias refinement limit'
+            return None
+        observation.update(aliases=rows,proved_aliases=len(rows))
+        cut=set(bits)|{r['net'] for r in rows}
         gates=[g for g in nl.gates if g.out not in cut]
         gates += [Gate('not' if r['inverted'] else 'buf',r['net'],(r['anchor'],)) for r in rows]
         normalized=_graph(nl,gates,[po])

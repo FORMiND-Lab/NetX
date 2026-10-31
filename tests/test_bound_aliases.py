@@ -212,3 +212,25 @@ def test_malformed_persisted_binding_context_is_rejected(tmp_path,context):
     from netx.api.session import OpError
     path,s=prepared(tmp_path);state=snapshot(s);state['entries']['second']['bound_context']=context
     with pytest.raises(OpError,match='invalid persisted'):restore(path,0,state)
+
+
+def test_false_sampled_alias_is_removed_then_remaining_set_is_reproved(monkeypatch):
+    nl,q=design();rows=aliases._discover(nl,nl.out_words[0],[q])
+    wrong=next(r for r in rows if r['net']==nl.pos[0])
+    wrong.update(bit=1,anchor=q.bits[1],inverted=False)
+    monkeypatch.setattr(aliases,'_discover',lambda *a:copy.deepcopy(rows))
+    r,a=run(nl,q)
+    assert r.status=='equiv' and a['complete_coverage']
+    assert [p['status'] for p in a['refinements']]==['cex','equiv']
+    assert a['refinements'][0]['removed']==1
+    assert a['proved_aliases']==len(rows)-1
+    assert nl.pos[0] not in {row['net'] for row in a['aliases']}
+
+
+def test_unparseable_alias_counterexample_cannot_become_a_proof(monkeypatch):
+    nl,q=design()
+    monkeypatch.setattr(cec,'_abc_cec',lambda *args:('cex','unparseable witness'))
+    monkeypatch.setattr(cec,'_exhaustive',lambda *a,**k:pytest.fail('unproved aliases'))
+    r,a=run(nl,q)
+    assert r.status=='presumed' and not a.get('complete_coverage')
+    assert len(a['refinements'])==1
