@@ -79,7 +79,8 @@ class Lab:
         self.observe_artifact()
     def observe_artifact(self):
         # No proof/score feedback is exposed to the Agent. Observe only after a
-        # tool returns; these times are upper bounds on file creation latency.
+        # tool returns. The start precedes reading; only capture completion
+        # bounds when the saved bytes became available to the evaluator.
         if self.artifact is None or self.started is None:return
         observed=time.monotonic();directory=self.log_path.parent/'artifact-snapshots'
         try:
@@ -95,7 +96,11 @@ class Lab:
             if not target.exists():target.write_bytes(data)
             self.last_snapshot=sha
             row={'observed_elapsed_seconds':observed-self.started,'status':'snapshot','sha256':sha,'bytes':len(data),'snapshot':name,
-                 'timing_scope':'first observation after a tool return; upper bound, not exact creation time'}
+                 'timing_scope':'post-tool snapshot; completion bounds availability of captured bytes, not exact file creation time'}
+        row.update(schema='agent-only-artifact-observation.v2',
+                   capture_started_elapsed_seconds=observed-self.started,
+                   capture_completed_elapsed_seconds=time.monotonic()-self.started,
+                   observed_elapsed_seconds_semantics='legacy capture-start timestamp, not a completion upper bound')
         with (self.log_path.parent/'artifact-observations.jsonl').open('a') as f:f.write(json.dumps(row)+'\n')
 
     def list_files(self,path='.'):

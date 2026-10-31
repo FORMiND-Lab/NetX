@@ -105,3 +105,20 @@ Use `--suite reverse --case test01` (or `--suite eco2021 --case test01`)
 instead of `--pilot` for one audited fixture. The output directory must be new.
 Record the exact plain Python, Yosys, ABC and Arisca binaries; override their
 paths explicitly when the defaults do not match the NetX comparison arm.
+
+
+### Snapshot time semantics
+
+`agent-only-artifact-observation.v2` records monotonic capture start and
+completion separately. The legacy `observed_elapsed_seconds` field remains a
+capture-start timestamp and is explicitly labeled as such. Only completion
+bounds when the captured bytes became available; it is not an exact artifact
+creation time. An independently proved snapshot may establish a first-valid
+**observed** result by that completion time. An earlier unobserved version may
+have been valid already. Grading time remains separate from Agent runtime.
+
+Historical v1 records did not store completion. Do not reinterpret their
+start as a completion upper bound or infer missing times from file mtime.
+A demonstrably serial subsequent observation can bound the preceding capture;
+otherwise the completed trial end is only a conservative upper bound. Live
+frozen experiments retain their original schema and evidence.

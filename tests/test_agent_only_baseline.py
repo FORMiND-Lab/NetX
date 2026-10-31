@@ -84,3 +84,19 @@ def test_generic_tool_server_has_no_netx_import_dependency():
         if isinstance(node,ast.Import):imports += [name.name for name in node.names]
         elif isinstance(node,ast.ImportFrom) and node.module:imports.append(node.module)
     assert not any(name=='netx' or name.startswith('netx.') for name in imports)
+
+
+def test_artifact_capture_completion_is_recorded_after_read_and_copy(tmp_path,monkeypatch):
+    from benchmarks import agent_only_tools
+    root=tmp_path/'anonymous';(root/'work').mkdir(parents=True)
+    (root/'work/candidate.v').write_text('captured bytes')
+    reports=tmp_path/'reports';reports.mkdir()
+    lab=Lab(root,time.time()+10,{},reports/'tools.jsonl',artifact='candidate.v',started=5.)
+    ticks=iter([10.,14.])
+    monkeypatch.setattr(agent_only_tools.time,'monotonic',lambda:next(ticks))
+    lab.observe_artifact()
+    row=json.loads((reports/'artifact-observations.jsonl').read_text())
+    assert row['schema']=='agent-only-artifact-observation.v2'
+    assert row['observed_elapsed_seconds']==row['capture_started_elapsed_seconds']==5.
+    assert row['capture_completed_elapsed_seconds']==9.
+    assert (reports/'artifact-snapshots'/row['snapshot']).read_text()=='captured bytes'
