@@ -109,7 +109,12 @@ def sim_refute(nl: Netlist, po: Word, expr: Expr, signed_out: bool,
 
 def netlist_to_verilog(nl: Netlist, po_words: list[Word], module: str = "orig") -> str:
     """Emit the cone of `po_words` as structural Verilog."""
-    roots = [b for w in po_words for b in w.bits]
+    # Exact whole-word aliases need no scalar unpack/repack logic. Keep
+    # scalar nets only when another residual cone actually reads them.
+    inputs_by_bits = {tuple(w.bits): verilog_name(w.name) for w in nl.in_words}
+    aliases = {w.name: inputs_by_bits[tuple(w.bits)] for w in po_words
+               if tuple(w.bits) in inputs_by_bits}
+    roots = [b for w in po_words if w.name not in aliases for b in w.bits]
     nets, cone = nl.fanin_cone(roots)
 
     def ref(net: int) -> str:
@@ -140,6 +145,9 @@ def netlist_to_verilog(nl: Netlist, po_words: list[Word], module: str = "orig") 
         lines.append(f"  {g.kind} g{g.out}({ref(g.out)}, {ins});")
     driven = {g.out for g in cone}
     for w in po_words:
+        if w.name in aliases:
+            lines.append(f"  assign {verilog_name(w.name)} = {aliases[w.name]};")
+            continue
         for i, b in enumerate(w.bits):
             sel = f"[{i}]" if w.width > 1 else ""
             src = ref(b) if (b in driven or b in nets) else "1'b0"

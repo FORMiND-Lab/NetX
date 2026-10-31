@@ -144,7 +144,7 @@ def compose_public(session):
     lines += ['netx_composed recovered('+', '.join(links)+');']
     offset=0
     for w in base.out_words:
-        selection=f'[{offset+w.width-1}:{offset}]' if w.width>1 else f'[{offset}]'
+        selection='' if offset==0 and w.width==len(base.pos) else (f'[{offset+w.width-1}:{offset}]' if w.width>1 else f'[{offset}]')
         lines.append(f'assign {public(w.name)}= {packed}{selection};');offset+=w.width
     if [b for w in base.out_words for b in w.bits]!=base.pos:raise ValueError('output word order does not partition base.pos')
     return '\n'.join(lines+['endmodule'])+'\n'

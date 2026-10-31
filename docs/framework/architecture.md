@@ -333,3 +333,13 @@ and truncations inside the arithmetic polynomial remain semantic operations;
 they are not stripped or silently accepted. The augmented circuit still requires
 an actual arithmetic proof, and the original and emitted artifacts are checked
 independently against the witness.
+
+### Whole-word wiring in mixed exports
+
+When an output word is exactly an input word's ordered bit list, structural
+emission uses a whole-vector assignment. It does not unpack and repack every
+bit. Scalar input aliases are still emitted when residual logic reads them;
+permuted bit lists are never treated as identical words. A public output that
+covers the entire packed output bus also uses a direct vector assignment.
+This removes artificial source-level selection cost while preserving component
+modules, interfaces, bit order, and the independent artifact proof obligations.
