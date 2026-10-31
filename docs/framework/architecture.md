@@ -154,3 +154,12 @@ signals and four-state values. Published uppercase primitive examples receive
 explicit case-insensitive primitive semantics, recorded in the proof report.
 Only agreement of the parsed-graph and raw-source checks admits a final ECO
 artifact. Unknown or refuted independent checks cannot be promoted.
+
+If a dense quadratic interpolation family exceeds the term cap, a bounded
+mixed-difference probe can propose sparse quadratic cross terms. Two contexts
+share one baseline and all one-input probes; each input pair is then perturbed
+together. Pure-square terms follow the sampled per-word degree bounds. At most
+4096 pairs are explored and the resulting family must still fit the original
+term cap. These probes select a hypothesis family only: they do not prove that
+higher interactions vanish. Exact fitting, sample confirmation and final whole
+circuit/artifact proofs remain mandatory.

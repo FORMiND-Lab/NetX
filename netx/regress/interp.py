@@ -61,6 +61,35 @@ def _bounded_basis(degs: dict[str, int], degree: int, max_terms: int):
     return basis
 
 
+def _sparse_quadratic_basis(fun,names,widths,degs,small,mod,max_terms,max_pairs=4096):
+    """Propose sparse cross terms from bounded mixed finite differences.
+
+    This is hypothesis selection, not a proof that higher interactions vanish.
+    Every fitted candidate still needs random confirmation and external CEC.
+    """
+    active=[n for n in names if degs[n]>0]
+    if any(degs[n]>2 for n in active) or len(active)*(len(active)-1)//2>max_pairs:return None
+    basis=_bounded_basis(degs,1,max_terms)
+    if basis is None:return None
+    basis += [{n:2} for n in active if degs[n]>=2]
+    if len(basis)>max_terms:return None
+    pairs=list(itertools.combinations(active,2));selected=set()
+    # Two contexts also expose some nonquadratic/nonpolynomial false fits;
+    # no complete-domain equivalence is inferred from these probes.
+    for context in ({n:0 for n in names},{n:small(n) for n in names}):
+        envs=[context]
+        for n in active:envs.append(dict(context,**{n:(context[n]+1)%(1<<widths[n])}))
+        for a,b in pairs:
+            envs.append(dict(context,**{a:(context[a]+1)%(1<<widths[a]),b:(context[b]+1)%(1<<widths[b])}))
+        values=fun(envs);singles=dict(zip(active,values[1:1+len(active)]))
+        for (a,b),value in zip(pairs,values[1+len(active):]):
+            delta=value-singles[a]-singles[b]+values[0]
+            if (delta%mod if mod is not None else delta)!=0:selected.add((a,b))
+            if len(basis)+len(selected)>max_terms:return None
+    basis += [{a:1,b:1} for a,b in pairs if (a,b) in selected]
+    return basis
+
+
 def word_interpolate(fun, names: list[str], widths: dict[str, int],
                      mod: int | None, rng: random.Random,
                      signed_views: set[str] | None = None,
@@ -170,7 +199,13 @@ def _interpolate_at(fun, names, widths, mod, rng, signed_views,
     maximum=min(total_deg,sum(degs.values()))
     for degree in range(1,maximum+1) if maximum>0 else (0,):
         basis=_bounded_basis(degs,degree,max_terms)
-        if basis is None:break  # Higher-degree families are at least as large.
+        if basis is None:
+            if degree==2:
+                sparse=_sparse_quadratic_basis(fun,names,widths,degs,small,mod,max_terms)
+                if sparse is not None:
+                    candidate=fit(sparse)
+                    if candidate is not None:return candidate
+            break  # Higher dense families are at least as large.
         candidate=fit(basis)
         if candidate is not None:return candidate
     return None

@@ -47,3 +47,27 @@ def test_signed_modular_linear_expression_preserves_every_small_input():
     assert expr is not None
     for a,b,c in itertools.product(range(16),repeat=3):
         assert evaluate(expr,{'a':signed(a),'b':signed(b),'c':c})%mod==value({'a':a,'b':b,'c':c})
+
+
+def test_sparse_many_input_quadratic_is_recovered_without_a_dense_basis():
+    names=[f'x{i}' for i in range(20)];widths=dict.fromkeys(names,8);mod=1<<24
+    def value(env):return (sum((i+1)*env[names[2*i]]*env[names[2*i+1]] for i in range(10))+3*env['x0']-7)%mod
+    expr=word_interpolate(lambda envs:[value(e) for e in envs],names,widths,mod,random.Random(12),max_terms=50)
+    assert expr is not None
+    rng=random.Random(131)
+    for _ in range(256):
+        env={n:rng.getrandbits(8) for n in names};assert evaluate(expr,env)%mod==value(env)
+
+
+def test_sparse_quadratic_signed_words_and_pure_squares_keep_their_views():
+    names=[f'x{i}' for i in range(12)];widths=dict.fromkeys(names,5);mod=1<<20
+    def view(raw):return raw-32 if raw&16 else raw
+    def value(raw):
+        e={n:view(v) for n,v in raw.items()}
+        return (e['x0']**2+sum((i+2)*e[names[2*i]]*e[names[2*i+1]] for i in range(6))-e['x11']+9)%mod
+    expr=word_interpolate(lambda envs:[value(e) for e in envs],names,widths,mod,random.Random(21),signed_views=set(names),max_terms=25)
+    assert expr is not None
+    rng=random.Random(341)
+    for _ in range(256):
+        env={n:rng.getrandbits(5) for n in names}
+        assert evaluate(expr,{n:view(v) for n,v in env.items()})%mod==value(env)
