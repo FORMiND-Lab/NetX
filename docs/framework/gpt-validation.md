@@ -279,3 +279,43 @@ zero, and each cover call is bounded by remaining search time. This certifies
 support weight within the eligible candidate pool, not globally minimum patch
 cost. Old trajectories keep their original flags and must be interpreted with
 this caveat. Full regression after both changes: **123 passed, one skip**.
+
+## Optional fixed preflight followed by Agent
+
+`benchmarks.gpt_agent` and `benchmarks.gpt_matrix` accept
+`--preflight-seconds 30 --preflight-proof-timeout 5` for `--suite reverse`.
+The default is disabled. This explicitly selects a hybrid policy: the fixed
+local WolFEx reproduction first runs `recover`, then the configured atomic or
+mixed Agent tool policy handles unresolved work. It is not a pure IR ablation.
+
+Opening and fixed recovery consume the configured prefix of the original case
+clock. The per-backend request is capped by one quarter of the remaining prefix;
+the operation has that remaining prefix as its outer limit. Cost gating and
+cleanup also consume the original case budget. The Agent receives the same
+session and absolute MCP deadline, the preflight evidence ID, and only the
+remaining time. No second full contest budget is allocated. Failed attempts and
+unknowns remain in the ledger; a timeout does not apply partial worker state.
+
+Early success requires a proved recovery record, complete original and emitted
+output certificates, an artifact hash matching the actual Verilog, and an
+independently recomputed 70% RTL cost reduction. The cached quality flag cannot
+admit a result. A proved but insufficiently compact result falls back to Agent.
+The fixed result is reported as `solution_source: preflight`, with no model
+process, empty model trajectory and explicit zero input/output tokens. Agent
+results have `solution_source: agent`. Missing usage from an attempted model run
+stays missing and `usage_complete` is false; it is never interpreted as zero.
+
+Manifests bind the preflight configuration and helper source hash. Matrix resume
+rejects changes to these settings or source. Reports separate preflight,
+`model_seconds`, remaining Agent budget, and `postprocess_seconds`; the existing
+`seconds` field includes opening, preflight acceptance work and model/tool time,
+while subsequent evidence export/artifact audit is reported separately. Cleanup
+may exceed a nominal deadline slightly; retain measured times. An entirely late
+preflight acceptance is rejected. Timing remains on a shared host, not certified
+contest hardware.
+
+The earlier 30-second fixed-flow diagnostic is not an end-to-end hybrid result.
+New hybrid trials must run from fresh sessions and preserve their own trajectories;
+never splice successful preflight rows into historical Agent runs to claim a
+measured token or runtime improvement. A passed early quality gate can also stop
+before the smallest possible artifact is found, so compare cost as well as time.

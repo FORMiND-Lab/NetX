@@ -1,4 +1,5 @@
 from benchmarks.gpt_matrix import plan,summarize
+import pytest
 
 
 def test_full_denominators_policy_order_and_partial_results():
@@ -13,7 +14,8 @@ def test_full_denominators_policy_order_and_partial_results():
     assert result['groups']['reverse/atomic']['quality_accepted']==0
 
 
-def test_resume_keeps_completed_cases_and_rejects_source_change(tmp_path,monkeypatch):
+@pytest.mark.parametrize('preflight_seconds',[0.,30.])
+def test_resume_keeps_completed_cases_and_rejects_source_change(tmp_path,monkeypatch,preflight_seconds):
     import argparse,json
     from pathlib import Path
     import pytest
@@ -33,10 +35,15 @@ def test_resume_keeps_completed_cases_and_rejects_source_change(tmp_path,monkeyp
         return argparse.Namespace(returncode=0)
     monkeypatch.setattr(matrix.subprocess,'run',execute)
     args=argparse.Namespace(out=str(tmp_path/'results'),suite='reverse',policies='atomic',repeats=1,
-                            arisca=None,client='/test-client',model='test-model',reasoning='high',resume=False)
+                            arisca=None,client='/test-client',model='test-model',reasoning='high',resume=False,
+                            preflight_seconds=preflight_seconds)
     matrix.run(args);assert len(calls)==1
+    assert ('--preflight-seconds' in calls[0])==bool(preflight_seconds)
     summary=json.loads((tmp_path/'results/summary.json').read_text())
     assert summary['complete'] and summary['groups']['reverse/atomic']['quality_accepted']==0
     args.resume=True;matrix.run(args);assert len(calls)==1
+    args.preflight_seconds=30. if not preflight_seconds else 0.
+    with pytest.raises(ValueError,match='configuration/source mismatch'):matrix.run(args)
+    args.preflight_seconds=preflight_seconds
     harness.write_text('# changed\n')
     with pytest.raises(ValueError,match='configuration/source mismatch'):matrix.run(args)

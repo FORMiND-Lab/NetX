@@ -18,6 +18,7 @@ import sys
 import time
 from benchmarks.contest_rules import PROFILES,eco_patch_cost
 from benchmarks.transport import TransportWatch
+from benchmarks import preflight
 from netx.application.service import Investigation
 from netx.application.process import kill_tree
 from netx.domain.identity import implementation_id
@@ -98,6 +99,7 @@ def run_status(proved, timed_out, exit_code, errors, open_status, transport_abor
 
 
 def run(args):
+    preflight_config=preflight.settings(args)
     case,provenance=public_input(args.suite,args.case)
     root=Path(__file__).resolve().parents[1]
     out=Path(args.out).resolve();out.mkdir(parents=True,exist_ok=False)
@@ -112,16 +114,19 @@ def run(args):
         app=Investigation(runtime_root/'workspace')
         spec={'path':str(case/'top_primitive.v')} if args.suite=='reverse' else {
             'path':str(case/'g1.v'),'task':'eco2021','golden':str(case/'r2.v'),'old_spec':str(case/'r1.v')}
-        opened=app.open(spec,timeout=min(60.0,budget));sid=opened['session_id']
+        opened=app.open(spec,timeout=min(60.0,budget,preflight_config['seconds'] if preflight_config['enabled'] else 60.0));sid=opened['session_id']
+        phase=preflight.run(app,opened,case/'top_primitive.v',started,budget,preflight_config) if preflight_config['enabled'] else None
+        preflight_accepted=bool(phase and phase['accepted'])
         response_view=getattr(args,'response_view','compact')
         if response_view not in ('full','compact','focused'):raise ValueError('unknown response view')
         batch_calls=getattr(args,'batch_calls',False)
         config=configuration(root,out,sid,deadline,args.reasoning,args.policy,response_view,batch_calls,runtime_root)
         manifest={'suite':args.suite,'case':args.case,'policy':args.policy,'response_view':response_view,'batch_calls':batch_calls,'model':args.model,'reasoning':args.reasoning,
-                  'budget_seconds':budget,'budget_profile':'contest-time' if args.budget is None else 'diagnostic',
+                  'preflight':preflight_config,'budget_seconds':budget,'budget_profile':'contest-time' if args.budget is None else 'diagnostic',
                   'contest':PROFILES[args.suite],'resource_profile':'cloud GPT + local tools; NOT original contest hardware compliance',
                   'client':version,'host':platform.platform(),'implementation':implementation_id(),
                   'runner_sha256':hashlib.sha256(Path(__file__).read_bytes()).hexdigest(),
+                  'preflight_sha256':hashlib.sha256(Path(preflight.__file__).read_bytes()).hexdigest(),
                   'mcp_sha256':hashlib.sha256((Path(__file__).with_name('bound_mcp.py')).read_bytes()).hexdigest(),
                   'transport_sha256':hashlib.sha256((Path(__file__).with_name('transport.py')).read_bytes()).hexdigest(),
                   'transport_failure_policy':{'window_seconds':300,'minimum_errors':3,'last_error_max_age_seconds':90},
@@ -142,12 +147,15 @@ def run(args):
         prompt=(f'Investigate one circuit snapshot using only the netx MCP tools. Discover schemas first. {task} '
                 f'You have {budget:g} seconds total including model and tool time. Use evidence, not prior benchmark answers. '
                 'Simulation is not proof; unknown and candidate must never be promoted. End with proof evidence IDs and unresolved outputs.')
+        if phase:
+            prompt+=f' A fixed symbolic preflight used part of the same case budget and did not meet the acceptance gate. Its evidence ID is {phase["evidence_id"]}; you may read it. The remaining time is at most {max(0.,budget-(time.monotonic()-started)):g} seconds; the server enforces the original deadline.'
         if batch_calls:prompt+=' When operations and arguments are already known, invoke_batch can submit up to eight in order; inspect each result, and do not treat batch completion as proof.'
         command.append(prompt)
-        timed_out=False;exit_code=None;transport_abort=None
+        timed_out=False;exit_code=None;transport_abort=None;model_started_at=None;agent_budget=None
         with (out/'events.jsonl').open('w') as stdout,(out/'stderr.log').open('w') as stderr:
             left=budget-(time.monotonic()-started)
-            if left>0 and opened['status']!='error':
+            if not preflight_accepted and left>0 and opened['status']!='error':
+                model_started_at=time.monotonic();agent_budget=left
                 process=subprocess.Popen(command,stdin=subprocess.DEVNULL,stdout=stdout,stderr=stderr,cwd=empty,
                                          env=os.environ,start_new_session=True)
                 watch=TransportWatch()
@@ -161,14 +169,25 @@ def run(args):
                         if transport_abort:
                             kill_tree(process);break
                 exit_code=process.returncode
-        elapsed=time.monotonic()-started
+        ended=time.monotonic();elapsed=ended-started
+        if not preflight_accepted and elapsed>=budget:timed_out=True
         app.export(sid,out/'evidence.json')
         bundle=json.loads((out/'evidence.json').read_text())
         audit=trajectory(out/'events.jsonl',batch_calls)
+        model_started=model_started_at is not None
+        if not model_started:
+            audit['usage']={k:0 for k in ('input_tokens','cached_input_tokens','output_tokens','reasoning_output_tokens')}
         # The model's final message is never a success criterion.
         terminal='finalize' if args.suite=='reverse' else 'combine'
         proved=[r for r in bundle['records'] if r['operation']==terminal and r['status']=='proved']
-        report={'status':run_status(proved,timed_out,exit_code,audit['turn_errors'],opened['status'],transport_abort),'seconds':elapsed,'timed_out':timed_out,'exit_code':exit_code,'transport_abort':transport_abort,
+        if preflight_accepted:
+            proved=[r for r in bundle['records'] if r['evidence_id']==phase['evidence_id']]
+            assert len(proved)==1 and preflight.gate(proved[0],case/'top_primitive.v')[0]
+        report={'preflight':phase,'model_started':model_started,'agent_budget_seconds_at_start':agent_budget,
+                'model_seconds':ended-model_started_at if model_started else 0.,
+                'solution_source':'preflight' if preflight_accepted else ('agent' if proved else None),
+                'usage_complete':not model_started or bool(audit['usage']) and not (timed_out or transport_abort or audit['turn_errors']) and exit_code==0,
+                'status':run_status(proved,timed_out,exit_code,audit['turn_errors'],opened['status'],transport_abort),'seconds':elapsed,'timed_out':timed_out,'exit_code':exit_code,'transport_abort':transport_abort,
                 'session_id':sid,'revision':bundle['revision'],**audit}
         if audit['policy_violations']:report['status']='invalid-policy'
         if proved:
@@ -179,16 +198,12 @@ def run(args):
                 (out/('candidate.v' if args.suite=='reverse' else 'patch.v')).write_text(artifact)
                 try:
                     if args.suite=='reverse':
-                        from exp.rtl_cost import source_cost
-                        score=source_cost(artifact,top='top')
-                        original=source_cost((case/'top_primitive.v').read_text(),top='top')['cost']
-                        report['cost_audit']={'cost':score['cost'],'parser':score['parser'],'original_cost':original,
-                                              'reduction':1-score['cost']/original,'passes_reduction_threshold':score['cost']<=.3*original,
-                                              'metric':'independent published-formula audit, not official executable'}
+                        report['cost_audit']=phase['cost_audit'] if preflight_accepted else preflight.reverse_cost(artifact,case/'top_primitive.v')
                     else:report['cost_audit']=eco_patch_cost(artifact)
                 except Exception as exc:report['cost_audit']={'status':'unavailable','reason':str(exc)}
         cost=report.get('cost_audit',{})
         report['quality_accepted']=bool(report['status']=='proved' and (cost.get('passes_reduction_threshold') if args.suite=='reverse' else isinstance(cost.get('cost'),int) and proved[-1]['result'].get('artifact_application',{}).get('status')=='proved'))
+        report['postprocess_seconds']=time.monotonic()-ended
         (out/'report.json').write_text(json.dumps(report,indent=2))
         print(json.dumps({k:v for k,v in report.items() if k not in ('calls',)},indent=2),flush=True)
     finally:
@@ -212,6 +227,8 @@ def main():
     p.add_argument('--suite',choices=['reverse','eco2021'],default='reverse')
     p.add_argument('--case',required=True);p.add_argument('--policy',choices=['atomic','mixed'],default='mixed')
     p.add_argument('--response-view',choices=['full','compact','focused'],default='compact',help='Agent response presentation; full immutable evidence is retained in either mode')
+    p.add_argument('--preflight-seconds',type=float,default=0.,help='Optional reverse-only fixed WolFEx prefix, charged to the same case deadline; default off')
+    p.add_argument('--preflight-proof-timeout',type=float,default=5.)
     p.add_argument('--batch-calls',action='store_true',help='Explicit sequential-call transport ablation; default off')
     p.add_argument('--budget',type=float,help='Diagnostic override; default is official per-case time limit')
     p.add_argument('--out',required=True);args=p.parse_args()

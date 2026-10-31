@@ -15,6 +15,7 @@ import sys
 import time
 
 from benchmarks.gpt_agent import public_input
+from benchmarks.preflight import settings as preflight_settings
 from benchmarks.contest_rules import PROFILES
 from netx.domain.identity import implementation_id
 from netx.application.toolchain import fingerprints
@@ -46,6 +47,7 @@ def summarize(planned, rows):
 
 
 def run(args):
+    preflight=preflight_settings(args)
     root=Path(__file__).resolve().parents[1];out=Path(args.out).resolve()
     suites=['reverse','eco2021'] if args.suite=='both' else [args.suite]
     policies=args.policies.split(',')
@@ -69,7 +71,7 @@ def run(args):
               'client_version':subprocess.run([args.client,'--version'],capture_output=True,text=True,check=True,timeout=10).stdout.strip(),
               'arisca':str(Path(args.arisca).resolve()) if args.arisca else None,
               'arisca_mode':os.environ.get('NETX_ARISCA_MODE','single'),'response_view':response_view,'batch_calls':batch_calls,'policies':policies,'repeats':args.repeats,
-              'budgets':{s:PROFILES[s]['seconds'] for s in suites},'planned':planned,
+              'preflight':preflight,'budgets':{s:PROFILES[s]['seconds'] for s in suites},'planned':planned,
               'resource_profile':'cloud GPT and local tools; contest deadlines only; not certified hardware compliance',
               'sota_claim':False,'stop_after_consecutive_infrastructure_errors':3}
     if args.resume:
@@ -94,6 +96,7 @@ def run(args):
         save();started=time.monotonic()
         cmd=[sys.executable,'-m','benchmarks.gpt_agent','--client',args.client,'--model',args.model,
              '--reasoning',args.reasoning,'--suite',item['suite'],'--case',item['case'],'--policy',item['policy'],'--response-view',response_view,'--out',str(case_out)]
+        if preflight['enabled']:cmd+=['--preflight-seconds',str(preflight['seconds']),'--preflight-proof-timeout',str(preflight['proof_timeout_seconds'])]
         if batch_calls:cmd+=['--batch-calls']
         if args.arisca:cmd+=['--arisca',args.arisca]
         with (out/(item['id']+'.log')).open('w') as stream:
@@ -119,6 +122,8 @@ def main():
     parser.add_argument('--reasoning',default='high',choices=['low','medium','high','xhigh'])
     parser.add_argument('--arisca');parser.add_argument('--suite',choices=['reverse','eco2021','both'],default='both')
     parser.add_argument('--policies',default='atomic,mixed');parser.add_argument('--repeats',type=int,default=1)
+    parser.add_argument('--preflight-seconds',type=float,default=0.)
+    parser.add_argument('--preflight-proof-timeout',type=float,default=5.)
     parser.add_argument('--batch-calls',action='store_true')
     parser.add_argument('--response-view',choices=['full','compact','focused'],default='compact')
     parser.add_argument('--out',required=True);parser.add_argument('--resume',action='store_true')
