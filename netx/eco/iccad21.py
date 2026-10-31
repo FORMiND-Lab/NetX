@@ -31,7 +31,8 @@ def emit_full(nl: Netlist, omit_out: int | set[int] | None = None,
               module: str = "top") -> str:
     """Emit every gate of `nl` as structural Verilog.  If `omit_out` is given,
     the gate driving that net is skipped, so the net is left undriven (a NetX
-    ECO target)."""
+    ECO target). For a PI cut, retain its native input as the old value and
+    route every original use through an independent undriven w<netid>."""
     omitted = set() if omit_out is None else {omit_out} if isinstance(omit_out,int) else set(omit_out)
     pi_ref = {b: (f"{w.name}[{i}]" if w.width > 1 else w.name)
               for w in nl.in_words for i, b in enumerate(w.bits)}
@@ -39,7 +40,7 @@ def emit_full(nl: Netlist, omit_out: int | set[int] | None = None,
     po_bits = {b for w in nl.out_words for b in w.bits}
 
     def ref(n: int) -> str:                      # net -> a wire expression
-        if n in pi_ref:
+        if n in pi_ref and n not in omitted:
             return pi_ref[n]
         if n == nl.const0:
             return "1'b0"
@@ -59,6 +60,8 @@ def emit_full(nl: Netlist, omit_out: int | set[int] | None = None,
     for g in nl.gates:
         if g.out not in pi_bits:
             lines.append(f"  wire w{g.out};")
+    for bit in sorted(omitted & pi_bits):
+        lines.append(f"  wire w{bit};")
     # gates, in topological order (2021 netlists are not topo-sorted)
     from ..sat.engine import Tseitin
     driven = set()
@@ -324,8 +327,8 @@ def vid(name: str) -> str:
 def emit_patched_full(case: "Case2021", bit_patches: list) -> str:
     """Full G1 with every rectified bit's driver removed and its patch gates
     injected (support wires shared by the `w<netid>` naming)."""
-    body = emit_full(case.g1).splitlines()
     drop = {bp["g1_bit"] for bp in bit_patches}
+    body = emit_full(case.g1, omit_out=drop).splitlines()
     keep = [ln for ln in body
             if not (_DRIVER_RE.match(ln)
                     and int(_DRIVER_RE.match(ln).group(1)) in drop)]

@@ -60,6 +60,8 @@ def overview(st) -> dict:
     return {"case": case.name, "n_pi": len(case.g1.pis),
             "g1_gates": len(case.g1.gates),
             "differing_bits": [f"{nm}[{i}]" for (nm, i, _g, _r) in bits],
+            "differing_targets": [{"word":nm,"bit":i,"g1_bit":g,"name":case.g1.net_names[g],
+                                    "is_input":g in case.g1.pis} for nm,i,g,_r in bits],
             "n_candidate_internal_targets": len(cone),
             "note": "rectify each differing bit (function of existing G1 wires); "
                     "patch size = the whole top_eco optimized jointly"}
@@ -162,12 +164,12 @@ def targets(st, offset: int = 0, limit: int = 50) -> dict:
 
 
 def rectify_target(st, g1_bit: int, budget_s: float = 60.0) -> dict:
-    """Try one internal rectification point against all R2 outputs. A successful
+    """Try one gate or primary-input rectification point against all R2 outputs. A successful
     trial replaces pending bit patches; call combine to validate the exported
     patch on the original G1. This is a bounded single-target tactic."""
     from .iccad21 import solve_target
     case=_case(st)
-    if g1_bit not in case.g1.driver_map():raise ValueError('choose a gate output from targets')
+    if g1_bit not in set(case.g1.driver_map())|set(case.g1.pis):raise ValueError('choose an original gate output or primary input')
     result=solve_target(case,g1_bit,budget_s)
     if result is None:return {'ok':False,'reason':'no verified single-target repair found'}
     patch=result['patch']
@@ -256,7 +258,7 @@ def rank_targets(st, patterns: int = 512, max_targets: int = 256, limit: int = 2
     inputs. Includes candidate reused signals and sampled infeasibility, never
     a proof. include_inputs also proposes legal primary-input repairs and old
     input target_in reuse. Validate those with propose_patch/combine; rectify_target
-    accepts gate outputs only. symbolic_seeds adds up to 32 resimulated SAT
+    also accepts primary inputs. symbolic_seeds adds up to 32 resimulated SAT
     witnesses from at most 64 output-bit checks within the outer worker deadline.
     All acceptance requires actual patch validation."""
     from .target_rank import rank
@@ -264,13 +266,15 @@ def rank_targets(st, patterns: int = 512, max_targets: int = 256, limit: int = 2
 
 
 def select_targets(st, g1_bits: list[int]) -> dict:
-    """Choose 1..8 distinct original G1 gate outputs for a joint repair trial.
+    """Choose 1..8 distinct original G1 gate outputs or input bits for joint repair.
+    A selected PI retains its original value as a support; the emitted patch
+    reads that value through target_in. All fanouts use its repaired value.
     Clears staged patches. Selection is a hypothesis, not a feasibility proof."""
     case=_case(st)
-    if not 1<=len(g1_bits)<=8 or len(set(g1_bits))!=len(g1_bits):raise ValueError('choose 1..8 distinct gate outputs')
-    if set(g1_bits)-case.g1.driver_map().keys():raise ValueError('joint targets must be original gate outputs')
+    if not 1<=len(g1_bits)<=8 or any(type(n) is not int for n in g1_bits) or len(set(g1_bits))!=len(g1_bits):raise ValueError('choose 1..8 distinct gate outputs or input bits')
+    if set(g1_bits)-(set(case.g1.driver_map())|set(case.g1.pis)):raise ValueError('joint targets must be original gate outputs or inputs')
     st.joint_targets=list(g1_bits);st.patches={};st.artifact_candidate=None
-    return {'status':'candidate','targets':[{'g1_bit':n,'name':case.g1.net_names[n]} for n in g1_bits]}
+    return {'status':'candidate','targets':[{'g1_bit':n,'name':case.g1.net_names[n],'is_input':n in case.g1.pis} for n in g1_bits]}
 
 
 def _joint_session(st):
@@ -297,7 +301,8 @@ def _joint_session(st):
 
 def joint_candidates(st, top: int = 60) -> dict:
     """List original-G1 support names for the selected joint repair; target
-    fanout is excluded because those values change after applying the patch."""
+    fanout is excluded because those values change after applying the patch.
+    A selected primary input's own support names its original input value."""
     if not 1<=top<=500:raise ValueError('top must be 1..500')
     session,names=_joint_session(st)
     return {'n_total':len(names),'candidates':[{'signal':original,'weight':session.w(canonical)}

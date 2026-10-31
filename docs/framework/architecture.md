@@ -544,7 +544,7 @@ be proposed through its `target_in` patch port, including an inverted reuse.
 The default remains gate-output ranking. These results are sampled candidates;
 `propose_patch` and `combine` must validate the actual all-fanout patch against
 all reference outputs, including the independent original-source checker.
-`rectify_target` and joint cut selection retain their gate-output restriction.
+`rectify_target` and joint cut selection accept original gate outputs and primary-input bits. Selected native input ports remain available as old values; all original uses of a cut input go through its independent repair wire.
 
 `rank_targets(symbolic_seeds=True)` supplements directed/random stimuli with
 up to 32 distinct SAT difference witnesses, checking at most 64 original output
@@ -554,3 +554,5 @@ repair target later only changes the implementation. Results report truncated
 or unknown checks, and remain candidates even when no witness is found. SAT
 calls share the enclosing application's hard worker deadline. This is a search
 improvement, not a patch-feasibility or equivalence certificate.
+
+Joint primary-input cuts preserve native port names and widths for the old-value domain. `emit_full` routes every selected input fanout and direct output projection through an undriven canonical repair wire. Staged patch combination uses this same cut graph before injecting synthesized drivers. Exported patch ports use the existing `target_in` convention; support validity alone still does not certify the actual patch.
