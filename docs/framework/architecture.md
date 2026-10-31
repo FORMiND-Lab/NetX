@@ -280,3 +280,25 @@ The GPT runner/matrix expose `--response-view full|compact`, recorded in manifes
 for controlled presentation comparisons on the same frozen source and tool policy.
 Reducing response bytes is not by itself evidence of reduced model tokens or time;
 those require actual usage and wall-clock measurements with failures retained.
+
+### ECO patch input merging under whole-design care
+
+After scalar rewriting and stable-signal resubstitution, the ECO provider may
+merge one patch input into another already-used input. These are candidate
+substitutions: the two signals need not be globally equivalent. Removing a
+redundant patch port can reduce the published patch cost even when gate-level
+simplification alone cannot improve it.
+
+The search prunes dead patch logic, audits actual emitted scalar cost, and uses
+256 fixed random patterns only to reject candidates. Each accepted change must
+strictly reduce cost and pass both the parsed-graph application CEC and the
+independent raw-source G1-plus-patch versus R2 CEC. Original-driver `_in` names,
+all-fanout replacement semantics, cycles and port identities remain governed by
+the existing application validators. Unknown proofs never justify adoption.
+
+The search has a 10-second cooperative deadline and a global 256-candidate cap;
+the worker retains its hard call deadline. It keeps the last proved artifact if
+a later search or proof expires. Reports include attempted source/target merges,
+artifact hashes, both proofs, rejected simulations, budget exhaustion and time.
+This is a bounded local optimization, not a minimum-cost certificate. Historical
+model runs remain unchanged; applying it to an old patch is a separate diagnostic.

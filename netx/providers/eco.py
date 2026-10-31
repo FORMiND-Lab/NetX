@@ -60,6 +60,8 @@ def invoke(task, directory, seed, state, operation, arguments):
         if result['patch_v']!=original:result['patch_before_optimization']=original
         from netx.providers.contextual_patch import optimize as optimize_context
         result['patch_v'],result['contextual_optimization']=optimize_context(Case2021(str(directory)),result['patch_v'])
+        from netx.providers.patch_inputs import optimize as optimize_inputs
+        result['patch_v'],result['input_optimization']=optimize_inputs(Case2021(str(directory)),result['patch_v'])
         try:result['patch_cost_audit']=eco_patch_cost(result['patch_v'])
         except ValueError as exc:result['patch_cost_audit']={'status':'unsupported','reason':str(exc)}
     if result.get('cec')=='equiv' and result.get('patch_v') and 'module top_eco' in result['patch_v']:
