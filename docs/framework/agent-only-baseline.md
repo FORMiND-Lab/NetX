@@ -157,3 +157,14 @@ verification time is not recorded as new runtime. Evidence artifacts are
 `netx-agent-only-eco-three-rounds-{comparison.json,evidence.zip,manifest.json}`.
 There is one Agent-only round versus three NetX rounds; this does not measure
 Agent-only run-to-run variance or establish statistical significance.
+
+
+### NetX comparison-arm identity exposure
+
+An audit after the original runs confirmed that older NetX MCP responses could
+contain case-labeled workspace paths. Agent-only uses a separately randomized
+case directory; the same exact trial-label scan found no hits in its inspected
+responses, which by itself is not a complete anonymity proof. Therefore the old
+paired results have an additional identity/prior-knowledge confound, and must
+not be described as strictly blinded model comparisons. Original proof, token,
+wall and failure records remain unchanged. See [evaluation-isolation.md](evaluation-isolation.md).

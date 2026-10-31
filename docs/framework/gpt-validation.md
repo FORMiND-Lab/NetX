@@ -1,3 +1,10 @@
+> Evaluation isolation correction: older NetX trials placed client/worker paths
+> under case-labeled output directories. Retained MCP responses demonstrably
+> exposed those trial labels. Their functional proofs and measured usage remain
+> evidence, but descriptions below of those runs as anonymous are superseded by
+> [the isolation audit](evaluation-isolation.md). Do not present them as strictly
+> blinded comparisons or discard their original failures.
+
 # GPT/MCP validation and artifact quality — 2026-10-28
 
 This extends the historical baseline in `validation.md`. It is an engineering
