@@ -534,3 +534,14 @@ old observations are not automatically reclassified. This follows the inspected
 and [ledger](https://github.com/morluto/rea/blob/40b9c03f996270e944ff07cafb63be15ce903708/src/application/investigation/EvidenceLedger.ts).
 Evidence bundle import and binary/runtime provider parity remain outside this
 implementation; benchmark gains require separate experiments.
+
+### Primary-input ECO ranking
+
+`rank_targets(include_inputs=True)` includes primary-input bits before internal
+outputs in the bounded trial pool. Implementation stimuli are overridden while
+reference stimuli retain their original values. An input's original value can
+be proposed through its `target_in` patch port, including an inverted reuse.
+The default remains gate-output ranking. These results are sampled candidates;
+`propose_patch` and `combine` must validate the actual all-fanout patch against
+all reference outputs, including the independent original-source checker.
+`rectify_target` and joint cut selection retain their gate-output restriction.

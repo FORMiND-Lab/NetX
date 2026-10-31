@@ -7,9 +7,10 @@ import numpy as np
 from netx.circuit.sim import simulate
 
 
-def rank(case, patterns=512, max_targets=256, limit=20):
+def rank(case, patterns=512, max_targets=256, limit=20, include_inputs=False):
     if not 64<=patterns<=4096 or not 1<=max_targets<=2048 or not 1<=limit<=100:
         raise ValueError('patterns 64..4096, max_targets 1..2048 and limit 1..100 required')
+    if type(include_inputs) is not bool:raise ValueError('include_inputs must be boolean')
     a,b=case.g1,case.r2
     for field in ('in_words','out_words'):
         if {(w.name,w.width) for w in getattr(a,field)}!={(w.name,w.width) for w in getattr(b,field)}:
@@ -43,15 +44,27 @@ def rank(case, patterns=512, max_targets=256, limit=20):
     topo=a.topo_gates()
     for gate in reversed(topo):
         for inp in gate.ins:reach[inp]=reach.get(inp,0)|reach.get(gate.out,0)
-    eligible=[g.out for g in reversed(topo) if reach.get(g.out,0)&required==required] if required else []
+    pool=([n for w in a.in_words for n in w.bits] if include_inputs else [])+[g.out for g in reversed(topo)]
+    eligible=[n for n in pool if reach.get(n,0)&required==required] if required else []
     tested=eligible[:max_targets];rows=[];zero=np.zeros(lanes,dtype=np.uint64)
     from netx.eco.iccad21 import _forward_reachable
     for target in tested:
-        good0=valid&~mismatch(simulate(a,av,lanes,forced={target:zero}))
-        good1=valid&~mismatch(simulate(a,av,lanes,forced={target:valid}))
+        # simulate(forced=...) overrides gate outputs only. A PI repair must
+        # replace its stimulus while reference inputs keep their original values.
+        def forced(value):
+            return simulate(a,av|{target:value},lanes) if target in a.pis else simulate(a,av,lanes,forced={target:value})
+        good0=valid&~mismatch(forced(zero))
+        good1=valid&~mismatch(forced(valid))
         impossible=valid&~(good0|good1);onset=good1&~good0;offset=good0&~good1
         reused=[]
         if not impossible.any():
+            if target in a.pis:
+                # The original PI remains available through the official old-value
+                # target_in port; all original fanouts use the new target value.
+                for inverted in (False,True):
+                    value=~original[target] if inverted else original[target]
+                    if not ((value&offset)|(~value&onset)).any():
+                        reused.append({'signal':a.net_names[target]+'_in','inverted':inverted,'old_input_value':True})
             forbidden=_forward_reachable(a,{target})
             for net in sorted(original):
                 if net in forbidden or net not in a.net_names:continue
@@ -66,13 +79,13 @@ def rank(case, patterns=512, max_targets=256, limit=20):
                      'sample_feasible':not bool(impossible.any()),'unrepairable_patterns':count(impossible),
                      'repairable_failing_patterns':count(failed&(good0|good1)),
                      'care_patterns':count(onset|offset),'constant_hypothesis':constant if not impossible.any() else None,
-                     'reuse_hypotheses':reused,'is_output':target in a.pos})
+                     'reuse_hypotheses':reused,'is_output':target in a.pos,'is_input':target in a.pis})
     rows.sort(key=lambda r:(r['unrepairable_patterns'],r['constant_hypothesis'] is None,
                             not bool(r['reuse_hypotheses']),r['care_patterns'],r['g1_bit']))
     return {'status':'candidate','patterns':patterns,'failing_patterns':count(failed),
-            'gate_targets_total':len(topo),'eligible_single_targets':len(eligible),'targets_tested':len(tested),
+            'gate_targets_total':len(topo),'input_targets_included':include_inputs,'eligible_single_targets':len(eligible),'targets_tested':len(tested),
             'targets':rows[:limit],'truncated':len(tested)<len(eligible),
             'limitations':['simulation ranking is not a proof; zero observed failures does not establish equivalence',
-                           'gate outputs only; primary-input repair points are not ranked',
+                           'primary-input repair points require include_inputs=True; use propose_patch/combine to validate them',
                            'single-target feasibility only; excluded targets can still participate in multi-target repair',
                            'final acceptance requires SAT/CEC and actual exported patch application']}
