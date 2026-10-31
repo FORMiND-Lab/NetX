@@ -31,8 +31,10 @@ def test_actual_cost_rejects_equivalent_but_unreduced_artifact(tmp_path):
     text='module top(a,b,y);input [3:0] a,b;output [3:0] y;assign y=a&b;endmodule'
     p=tmp_path/'original.v';p.write_text(text)
     r=audit_result(SimpleNamespace(path=p),{'artifact_status':'proved','status':'proved','candidate_verilog':text})
-    assert r['status']=='proved' and r['quality_accepted'] is False
-    c=r['rtl_cost_audit'];assert c['candidate_cost']==c['original_cost']==4 and c['reduction']==0
+    assert r['status']=='proved' and r['quality_accepted'] is None
+    c=r['rtl_cost_audit'];assert c['candidate_cost']==c['original_cost']==4
+    assert c['reduction'] is None and c['original_gate_count'] is None
+    assert c['passes_reduction_threshold'] is None  # Behavioral source is not the contest's primitive input.
 
 
 def test_source_scoring_failure_does_not_erase_semantic_proof(tmp_path):

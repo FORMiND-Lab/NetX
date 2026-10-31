@@ -173,3 +173,32 @@ reason and the planned case denominator are retained. The corpus runner's
 three-consecutive-infrastructure-failure stop then prevents a failed connection
 from consuming an entire matrix. Retry attempts need separate retained records;
 never overwrite the original failed trial or retrospectively change its budget.
+
+## ICCAD2022 reduction denominator correction
+
+Section 4 of the official problem defines the reduction rate as
+`1 - candidate_RTL_cost / gate_count_in_input_netlist`. The denominator is **not**
+the Appendix A/B source-RTL cost of the input. In particular, bit/part selections
+used to connect primitive pins add source operations but do not add gates.
+
+All current recovery artifact annotations, the fixed-flow harness, Agent-only
+external grading, GPT report scoring, and the optional preflight acceptance gate
+use `exp.rtl_cost.gate_reduction`. It counts original primitive instances before
+optimization and applies `10 * candidate_cost <= 3 * input_gate_count`, including
+exactly 70%. `original_cost` remains the separate input source-RTL cost for
+historical readability; `original_gate_count` and `reduction_denominator` identify
+the actual threshold denominator. Candidate source cost is unchanged.
+
+The supported denominator requires a flat primitive source netlist. Behavioral
+RTL, hierarchies and zero-gate inputs do not receive an invented contest score:
+the artifact proof and independently measured source costs remain available,
+while contest reduction/quality is unavailable. No synthesized gate count is
+substituted. Unknown scoring cannot trigger preflight early acceptance.
+
+Earlier frozen runs used the input source-RTL cost as denominator. Their raw
+reports, trajectories, artifacts and runtime must be retained. Corrections are
+separate posthoc scoring records bound to the original artifact/input hashes;
+they do not claim a new model run or silently replace its trajectory. Those runs
+also exposed the old ratio to Agent and preflight, so a posthoc correction cannot
+establish how a model or early-exit policy would behave with the corrected gate.
+Only fresh runs using the corrected source can test that behavior.

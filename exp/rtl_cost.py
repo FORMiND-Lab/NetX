@@ -209,3 +209,25 @@ def file_cost(path):
     content = path.read_bytes()
     return {"path": str(path), "sha256": hashlib.sha256(content).hexdigest(),
             **source_cost(content.decode())}
+
+
+def gate_reduction(candidate_cost, original_audit):
+    """ICCAD2022 Section 4: divide by input gate count, not source-RTL cost.
+
+    Count original primitive instances before optimization. Bit/part selections
+    on gate pins are wiring and do not add input gates. The Appendix A/B cost
+    still applies to all operations in the *candidate*. Nonstructural sources
+    have no supported contest denominator; never substitute synthesized gates
+    or their source-operation cost.
+    """
+    ops=original_audit['cost_by_operator']
+    if len(original_audit['modules'])!=1 or set(ops)-{'primitive','select'}:
+        raise ValueError('contest reduction requires a flat primitive-gate input netlist')
+    gates=ops.get('primitive',0)
+    if type(gates) is not int or gates<=0:
+        raise ValueError('contest reduction requires a positive input primitive gate count')
+    if type(candidate_cost) is not int or candidate_cost<0:
+        raise ValueError('candidate cost must be a nonnegative integer')
+    return {'original_gate_count':gates,'reduction_denominator':'input-primitive-gate-count',
+            'reduction':1-candidate_cost/gates,
+            'passes_reduction_threshold':10*candidate_cost<=3*gates}

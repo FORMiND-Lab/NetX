@@ -155,9 +155,9 @@ def grade(suite,case,anonymous,out,timeout=120):
             else:
                 verdict,detail=_abc_cec(str(original),str(candidate),timeout)
                 result.update(status={'equiv':'proved','cex':'refuted'}.get(verdict,'unknown'),proof={'method':'actual full-output raw-source Yosys/ABC CEC','detail':detail[-2000:]})
-            from exp.rtl_cost import source_cost
-            cost=source_cost(text,top='top')['cost'];old=source_cost((case/'top_primitive.v').read_text(),top='top')['cost']
-            result['cost_audit']={'cost':cost,'original_cost':old,'reduction':1-cost/old,'passes_reduction_threshold':cost<=.3*old,
+            from exp.rtl_cost import source_cost,gate_reduction
+            cost=source_cost(text,top='top')['cost'];old=source_cost((case/'top_primitive.v').read_text(),top='top')
+            result['cost_audit']={'cost':cost,'original_cost':old['cost'],**gate_reduction(cost,old),
                                   'metric':'independent published-formula audit, not official checker'}
     except Exception as exc:result.update(status='unknown',reason=f'{type(exc).__name__}: {exc}'[:2000])
     result['seconds']=time.monotonic()-started;return result

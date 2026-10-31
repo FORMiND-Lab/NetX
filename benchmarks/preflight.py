@@ -27,12 +27,11 @@ def settings(args):
 
 
 def reverse_cost(artifact,source):
-    from exp.rtl_cost import source_cost
+    from exp.rtl_cost import source_cost,gate_reduction
     score=source_cost(artifact,top='top')
-    original=source_cost(source.read_text(),top='top')['cost']
-    return {'cost':score['cost'],'parser':score['parser'],'original_cost':original,
-            'reduction':1-score['cost']/original if original else None,
-            'passes_reduction_threshold':10*score['cost']<=3*original,
+    original=source_cost(source.read_text(),top='top')
+    return {'cost':score['cost'],'parser':score['parser'],'original_cost':original['cost'],
+            **gate_reduction(score['cost'],original),
             'metric':'independent published-formula audit, not official executable'}
 
 

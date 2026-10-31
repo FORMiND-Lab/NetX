@@ -79,12 +79,11 @@ def run_case(root,suite,path,flow,timeout,proof_timeout=10.0,eco_strategy="bitwi
         app.export(opened['session_id'],root/f'{name}.evidence.json')
         if suite=='reverse' and result['status']=='proved' and result['result'].get('candidate_verilog'):
             try:
-                from exp.rtl_cost import source_cost
+                from exp.rtl_cost import source_cost,gate_reduction
                 audit=source_cost(result['result']['candidate_verilog'],top='top')
                 row['rtl_cost_audit']={'cost':audit['cost'],'parser':audit['parser'],'metric':'in-repository Appendix A/B implementation; not official executable'}
-                original_cost=source_cost((path/'top_primitive.v').read_text(),top='top')['cost']
-                row['rtl_cost_audit'].update(original_cost=original_cost,reduction=1-audit['cost']/original_cost,
-                                            passes_reduction_threshold=audit['cost']<=.3*original_cost)
+                original=source_cost((path/'top_primitive.v').read_text(),top='top')
+                row['rtl_cost_audit'].update(original_cost=original['cost'],**gate_reduction(audit['cost'],original))
             except Exception as exc:
                 row['rtl_cost_audit']={'status':'unavailable','reason':str(exc)}
         elif suite=='eco2021' and result['status']=='proved' and result['result'].get('patch_v'):
