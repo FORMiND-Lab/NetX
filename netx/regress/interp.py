@@ -14,6 +14,7 @@ fitting; the caller's CEC provides soundness on the full domain.
 from __future__ import annotations
 
 import itertools
+from collections import Counter
 import random
 
 from ..expr.ast import Add, Const, Expr, Mul, Pow, Var, evaluate
@@ -40,6 +41,24 @@ def _mono_val(mono: dict[str, int], env: dict[str, int]) -> int:
     for n, p in mono.items():
         v *= env[n] ** p
     return v
+
+
+def _bounded_basis(degs: dict[str, int], degree: int, max_terms: int):
+    """Monomials up to a total degree, or None BEFORE exceeding the cap.
+
+    Enumerate by total degree, avoiding the Cartesian product of per-variable
+    degrees (exponential even when the requested family is linear).
+    """
+    if max_terms < 1:return None
+    active=[name for name,power in degs.items() if power>0]
+    basis=[{}]
+    for total in range(1,min(degree,sum(degs.values()))+1):
+        for factors in itertools.combinations_with_replacement(active,total):
+            monomial=dict(Counter(factors))
+            if any(power>degs[name] for name,power in monomial.items()):continue
+            if len(basis)>=max_terms:return None
+            basis.append(monomial)
+    return basis
 
 
 def word_interpolate(fun, names: list[str], widths: dict[str, int],
@@ -105,57 +124,53 @@ def _interpolate_at(fun, names, widths, mod, rng, signed_views,
                 return None            # not polynomial in this word (e.g. shift)
             deg = max(deg, d)
         degs[nm] = deg
-    active = [nm for nm in names if degs[nm] > 0]
-    if not active:
-        pass  # constant function; basis will be just {1}
-
-    # ---- 2. basis ----------------------------------------------------------
-    ranges = [range(degs[nm] + 1) for nm in active]
-    basis: list[dict[str, int]] = []
-    for combo in itertools.product(*ranges):
-        if sum(combo) <= total_deg:
-            basis.append({nm: p for nm, p in zip(active, combo) if p})
-    if len(basis) > max_terms:
-        basis = [b for b in basis if sum(b.values()) <= 2]
-        if len(basis) > max_terms:
+    # Fit lower-degree families first. A large quadratic/cubic basis must
+    # not prevent discovery of an affordable linear expression.
+    def fit(basis):
+        # ---- 3. exact solve on small domain -------------------------------------
+        n_samp = len(basis) + max(8, len(basis) // 2)
+        envs_raw = [{nm: small(nm) for nm in names} for _ in range(n_samp)]
+        ys = [_centered(v, mod) for v in fun(envs_raw)]
+        envs_v = [{nm: view(nm, e[nm]) for nm in names} for e in envs_raw]
+        A = [[_mono_val(m, ev) for m in basis] for ev in envs_v]
+        x = _solve_exact(A, ys)
+        if x is None or any(v.denominator != 1 for v in x):
             return None
+        coeffs = [int(v) for v in x]
 
-    # ---- 3. exact solve on small domain -------------------------------------
-    n_samp = len(basis) + max(8, len(basis) // 2)
-    envs_raw = [{nm: small(nm) for nm in names} for _ in range(n_samp)]
-    ys = [_centered(v, mod) for v in fun(envs_raw)]
-    envs_v = [{nm: view(nm, e[nm]) for nm in names} for e in envs_raw]
-    A = [[_mono_val(m, ev) for m in basis] for ev in envs_v]
-    x = _solve_exact(A, ys)
-    if x is None or any(v.denominator != 1 for v in x):
-        return None
-    coeffs = [int(v) for v in x]
+        e: Expr | None = None
+        for c, m in zip(coeffs, basis):
+            if c == 0:
+                continue
+            me = _mono_expr(m)
+            if not m:
+                part: Expr = Const(c)
+            elif c == 1:
+                part = me
+            else:
+                part = Mul(Const(c), me)
+            e = part if e is None else Add(e, part)
+        if e is None:
+            e = Const(0)
 
-    e: Expr | None = None
-    for c, m in zip(coeffs, basis):
-        if c == 0:
-            continue
-        me = _mono_expr(m)
-        if not m:
-            part: Expr = Const(c)
-        elif c == 1:
-            part = me
-        else:
-            part = Mul(Const(c), me)
-        e = part if e is None else Add(e, part)
-    if e is None:
-        e = Const(0)
-
-    # ---- 4. full-domain confirmation ----------------------------------------
-    envs_raw = [{nm: rng.getrandbits(widths[nm]) for nm in names}
-                for _ in range(64)]
-    ys = fun(envs_raw)
-    for er, y in zip(envs_raw, ys):
-        ev = {nm: view(nm, er[nm]) for nm in names}
-        v = evaluate(e, ev)
-        if mod is not None:
-            if (v - y) % mod:
+        # ---- 4. full-domain confirmation ----------------------------------------
+        envs_raw = [{nm: rng.getrandbits(widths[nm]) for nm in names}
+                    for _ in range(64)]
+        ys = fun(envs_raw)
+        for er, y in zip(envs_raw, ys):
+            ev = {nm: view(nm, er[nm]) for nm in names}
+            v = evaluate(e, ev)
+            if mod is not None:
+                if (v - y) % mod:
+                    return None
+            elif v != y:
                 return None
-        elif v != y:
-            return None
-    return e
+        return e
+
+    maximum=min(total_deg,sum(degs.values()))
+    for degree in range(1,maximum+1) if maximum>0 else (0,):
+        basis=_bounded_basis(degs,degree,max_terms)
+        if basis is None:break  # Higher-degree families are at least as large.
+        candidate=fit(basis)
+        if candidate is not None:return candidate
+    return None

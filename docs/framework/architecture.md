@@ -133,3 +133,11 @@ low part can only prevent the augmented proof. Signed negative values follow
 the same integer quotient/remainder identity. Every small-control branch must
 pass its own augmented proof. Shifts above 64, nonpolynomial inner expressions,
 exhausted budgets and unknown backend results remain unsupported/unknown.
+
+Word interpolation builds monomials by bounded total degree and tries smaller
+families first. It stops basis construction at the configured term cap, rather
+than traversing the Cartesian product of all per-input degrees before checking
+size. Thus many-input linear functions remain discoverable even when their
+quadratic basis exceeds the cap. Rational coefficient solving and full-domain
+sample confirmation still produce only hypotheses; the normal whole-output
+proof and actual emitted-artifact checks remain required.
