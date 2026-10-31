@@ -40,7 +40,9 @@ class Poly:
             c = 1 << i
             if signed and i == len(bits) - 1:
                 c = -c
-            t[frozenset((b,))] = c
+            # Aliased bits (e.g. sign extension) retain each position's weight.
+            key = frozenset((b,))
+            t[key] = t.get(key, 0) + c
         return Poly(t, mod_bits)._norm()
 
     # ---- helpers -----------------------------------------------------------

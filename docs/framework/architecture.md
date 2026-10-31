@@ -378,3 +378,13 @@ projection; the bound evaluation reader still rejects other sessions.
 This mode requires a controlled model comparison before any claim about reduced
 token use, faster completion or better solutions. Smaller serialized responses
 alone do not establish those outcomes.
+
+### Repeated physical bits in polynomial words
+
+The polynomial word constructor sums every position's weight when a physical
+bit appears more than once, including signed interpretation and modular
+truncation. This matters for sign extension and repeated wiring: `{x,x}` has
+unsigned value `3*x`, and signed value `-x`, not the last bit's weight alone.
+The correction applies to polynomial candidate extraction and backward rewriting;
+final proof requirements remain unchanged. Gate simulation truth tables cover
+repeated output nets in addition to the word-level integer interpretation.
