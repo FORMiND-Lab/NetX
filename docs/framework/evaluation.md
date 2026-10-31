@@ -378,3 +378,5 @@ mechanism evidence, not a claim about full-corpus performance. The optional
 explicit comparisons in fresh source experiments.
 
 The independent raw-source ECO checker validates closed RTL text before invoking the HDL frontend. It excludes procedural constructs, macros and external system tasks, and rejects initialization attributes before composition; comments and attribute strings do not trigger these checks. Structural ANSI ports use the same cost formula as body-declared ports.
+
+Incumbent-local improvement also probes a repaired signal’s original driver, including drivers outside the current public-output cones. Exact SAT equality may propose dropping one redundant target and rename its existing `_in` imports to the original signal. Recomposition rejects feedback or changed physical bindings, and fresh graph plus raw-source equivalence is still mandatory. The last target is retained because the supported patch format requires a nonempty output set. This is a bounded proposal mechanism, not a minimum-target or global cost certificate.

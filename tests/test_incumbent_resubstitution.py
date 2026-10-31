@@ -85,3 +85,74 @@ def test_failed_local_proposals_do_not_hide_a_later_actual_source_proved_candida
     assert r['status']=='proved' and r['improvement']['selected_cost']==3
     checks=r['improvement']['attempts'][0]['candidate_checks'];assert checks[0]['status']=='unsupported' and checks[1]['status']=='refuted' and checks[2]['selected']
     assert r['artifact_application']['raw_source']['status']=='proved'
+
+
+def redundant_case(root,n=9):
+    ins=['a']+[f'v{i}' for i in range(n)];outs=['z']+[f'y{i}' for i in range(n)]
+    header='module top('+','.join(ins+outs)+');input '+','.join(ins)+';output '+','.join(outs)+';buf gz(z,a);'
+    old=header+''.join(f'buf g{i}(y{i},v{i});' for i in range(n))+'endmodule'
+    new=header+''.join(f'not g{i}(y{i},v{i});' for i in range(n))+'endmodule'
+    patch='module top_eco('+','.join(outs+ins)+');output '+','.join(outs)+';input '+','.join(ins)+';buf gz(z,a);'+''.join(f'not g{i}(y{i},v{i});' for i in range(n))+'endmodule'
+    for name,text in [('g1.v',old),('r1.v',old),('r2.v',new)]:(root/name).write_text(text)
+    return Case2021(str(root)),patch
+
+
+def test_redundant_target_removal_improves_more_than_eight_required_repairs_through_shared_application(tmp_path):
+    case,patch=redundant_case(tmp_path);assert eco_patch_cost(patch)['cost']==10
+    app=Investigation(tmp_path/'db');sid=app.open({'task':'eco2021','path':str(tmp_path/'g1.v'),'old_spec':str(tmp_path/'r1.v'),'golden':str(tmp_path/'r2.v')})['session_id']
+    def call(op,args):return app.call({'session_id':sid,'operation':op,'arguments':args,'timeout':30.})
+    assert call('propose_patch',{'verilog':patch})['status']=='candidate'
+    baseline=call('combine',{'abc_timeout':5.});assert baseline['status']=='proved'
+    text=baseline['result']['patch_v'];state=app.ledger.get(sid)[2]
+    r=call('improve_patch',{'evidence_id':baseline['evidence_id'],'artifact_sha256':hashlib.sha256(text.encode()).hexdigest(),'budget_s':15.,'abc_timeout':5.})
+    q=r['result'];assert r['status']=='proved' and q['improvement']['selected_cost']==9 and q['improvement']['selected_source']=='incumbent-local'
+    from netx.circuit.verilog import parse_verilog_netlist
+    assert len(parse_verilog_netlist(q['patch_v']).out_words)==9 and app.ledger.get(sid)[2]==state
+    assert q['artifact_application']['raw_source']['status']=='proved'
+    candidates=q['improvement']['attempts'][0]['search']['candidates']
+    assert any(c['removed_target']=='z' and c['target_count']==9 for c in candidates)
+
+
+@pytest.mark.parametrize('target,primary',[('z',False),('a',True),('bus[0]',True)])
+def test_dropping_target_rebinds_existing_old_driver_import_to_original_signal(tmp_path,target,primary):
+    from netx.providers.eco_proof import prove
+    from netx.circuit.verilog import parse_verilog_netlist
+    from netx.eco.iccad21 import vid
+    from netx.eco.patch_artifact import logical
+    pin=target if primary else 'a'
+    old='module top('+vid(pin)+',o);input '+vid(pin)+';output o;'+('' if primary else 'wire '+vid(target)+';buf gz('+vid(target)+',a);')+'buf go(o,'+vid(target)+');endmodule'
+    new=old.replace('buf go','not go')
+    # A redundant shared-input buffer is cost-neutral to drop under cost-1.
+    # XOR-zero has a strictly reducible actual cost and keeps the _in import.
+    patch='module top_eco('+vid(target)+',o,'+vid(target+'_in')+');output '+vid(target)+',o;input '+vid(target+'_in')+';xor gz('+vid(target)+','+vid(target+'_in')+",1'b0);not go(o,"+vid(target+'_in')+');endmodule'
+    for name,text in [('g1.v',old),('r1.v',old),('r2.v',new)]:(tmp_path/name).write_text(text)
+    case=Case2021(str(tmp_path));assert prove(case,patch,5.)['status']=='proved'
+    proposals=propose(case,patch,pool_cap=1,budget_s=5.,family='unary')
+    best=next(c for c in proposals['candidates'] if c['removed_target']==target);assert best['cost']==1
+    parsed=parse_verilog_netlist(best['patch_verilog']);assert [logical(w.name) for w in parsed.in_words]==[target]
+    proof=prove(case,best['patch_verilog'],5.);assert proof['status']==proof['raw_source']['status']=='proved'
+
+
+def test_node_equivalence_does_not_admit_target_removal_that_creates_feedback(tmp_path):
+    from netx.eco.patch_artifact import apply
+    from netx.providers.eco_proof import prove
+    from netx.circuit.verilog import parse_verilog_netlist
+    old='module top(a,y,z);input a;output y,z;buf gz(z,a);buf gy(y,z);endmodule'
+    patch="module top_eco(a,y,z);input a;output y,z;xor gy(y,a,1'b0);buf gz(z,y);endmodule"
+    for name in ['g1.v','r1.v','r2.v']:(tmp_path/name).write_text(old)
+    case=Case2021(str(tmp_path));assert prove(case,patch,5.)['status']=='proved'
+    unsafe='module top_eco(y,z);input y;output z;buf g(z,y);endmodule'
+    with pytest.raises(ValueError,match='cyclic'):apply(case.g1,unsafe)
+    r=propose(case,patch,budget_s=5.,family='unary');assert r['ok'] and r['sat_checks']>0
+    for candidate in r['candidates']:
+        assert candidate['removed_target']!='y'
+        apply(case.g1,candidate['patch_verilog'])
+        assert prove(case,candidate['patch_verilog'],5.)['raw_source']['status']=='proved'
+
+
+def test_single_last_target_is_never_removed_to_emit_an_empty_patch(tmp_path):
+    old='module top(a,y);input a;output y;buf g(y,a);endmodule'
+    for name in ['g1.v','r1.v','r2.v']:(tmp_path/name).write_text(old)
+    patch='module top_eco(y,y_in);output y;input y_in;buf g(y,y_in);endmodule'
+    r=propose(Case2021(str(tmp_path)),patch,budget_s=5.,family='unary')
+    assert not r['ok'] and not r['candidates']

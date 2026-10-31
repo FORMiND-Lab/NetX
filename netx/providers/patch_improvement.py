@@ -28,7 +28,7 @@ def improve(directory,baseline,search_runner,*,budget_s=60.,abc_timeout=30.,pool
         h=hashlib.sha256(text.encode()).hexdigest()
         report={'status':'improved' if cost<original_cost else 'not-improved','original_cost':original_cost,
                 'selected_cost':cost,'strict_cost_bound':max(0,original_cost-1),'search_cost_cap':32,
-                'search_cost_cap_scope':'joint-library phases only; incumbent-local preserves the full target set',
+                'search_cost_cap_scope':'joint-library phases only; incumbent-local keeps arbitrary target sets and may remove a redundant target after full proof',
                 'improved':cost<original_cost,'selected_source':selected_source,'attempts':attempts,
                 'reason':reason,'seconds':time.monotonic()-start,
                 'scope':'bounded incumbent-cone resubstitution plus selected-point/automatic unary or binary-library search; no global optimum or infeasibility claim'}

@@ -34,7 +34,7 @@ def emit_full(nl: Netlist, omit_out: int | set[int] | None = None,
     ECO target). For a PI cut, retain its native input as the old value and
     route every original use through an independent undriven w<netid>."""
     omitted = set() if omit_out is None else {omit_out} if isinstance(omit_out,int) else set(omit_out)
-    pi_ref = {b: (f"{w.name}[{i}]" if w.width > 1 else w.name)
+    pi_ref = {b: (f"{vid(w.name)}[{i}]" if w.width > 1 else vid(w.name))
               for w in nl.in_words for i, b in enumerate(w.bits)}
     pi_bits = set(pi_ref)
     po_bits = {b for w in nl.out_words for b in w.bits}
@@ -48,14 +48,14 @@ def emit_full(nl: Netlist, omit_out: int | set[int] | None = None,
             return "1'b1"
         return f"w{n}"
 
-    lines = [f"module {module}("
-             + ", ".join(w.name for w in nl.in_words + nl.out_words) + ");"]
+    lines = [f"module {vid(module)}("
+             + ", ".join(vid(w.name) for w in nl.in_words + nl.out_words) + ");"]
     for w in nl.in_words:
         rng = f"[{w.width - 1}:0] " if w.width > 1 else ""
-        lines.append(f"  input {rng}{w.name};")
+        lines.append(f"  input {rng}{vid(w.name)};")
     for w in nl.out_words:
         rng = f"[{w.width - 1}:0] " if w.width > 1 else ""
-        lines.append(f"  output {rng}{w.name};")
+        lines.append(f"  output {rng}{vid(w.name)};")
     # a wire for every gate output (drives internal nets and, via assign, POs)
     for g in nl.gates:
         if g.out not in pi_bits:
@@ -77,7 +77,7 @@ def emit_full(nl: Netlist, omit_out: int | set[int] | None = None,
             sel = f"[{i}]" if w.width > 1 else ""
             src = f"w{b}" if b in driven or b in omitted else ("1'b0" if b not in pi_bits
                                                else ref(b))
-            lines.append(f"  assign {w.name}{sel} = {src};")
+            lines.append(f"  assign {vid(w.name)}{sel} = {src};")
     lines.append("endmodule")
     return "\n".join(lines)
 
