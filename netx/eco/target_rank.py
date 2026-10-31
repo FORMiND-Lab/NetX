@@ -7,11 +7,12 @@ import numpy as np
 from netx.circuit.sim import simulate
 
 
-def rank(case, patterns=512, max_targets=256, limit=20, include_inputs=False, symbolic_seeds=False):
+def rank(case, patterns=512, max_targets=256, limit=20, include_inputs=False, symbolic_seeds=False, logic_pool=0):
     if not 64<=patterns<=4096 or not 1<=max_targets<=2048 or not 1<=limit<=100:
         raise ValueError('patterns 64..4096, max_targets 1..2048 and limit 1..100 required')
     if type(include_inputs) is not bool:raise ValueError('include_inputs must be boolean')
     if type(symbolic_seeds) is not bool:raise ValueError('symbolic_seeds must be boolean')
+    if type(logic_pool) is not int or not 0<=logic_pool<=32:raise ValueError('logic_pool must be an integer 0..32')
     a,b=case.g1,case.r2
     for field in ('in_words','out_words'):
         if {(w.name,w.width) for w in getattr(a,field)}!={(w.name,w.width) for w in getattr(b,field)}:
@@ -82,17 +83,23 @@ def rank(case, patterns=512, max_targets=256, limit=20, include_inputs=False, sy
                         if len(reused)==4:break
                 if len(reused)==4:break
         constant=0 if not onset.any() else 1 if not offset.any() else None
+        logic={'hypotheses':[],'signals_considered':0,'signals_total':0,'pool_truncated':False,'hypotheses_truncated':False}
+        if logic_pool and not impossible.any() and (onset|offset).any():
+            from .logic_hypotheses import propose
+            logic=propose(a,target,original,onset,offset,logic_pool)
         rows.append({'g1_bit':target,'name':a.net_names[target],
                      'sample_feasible':not bool(impossible.any()),'unrepairable_patterns':count(impossible),
                      'repairable_failing_patterns':count(failed&(good0|good1)),
                      'care_patterns':count(onset|offset),'constant_hypothesis':constant if not impossible.any() else None,
-                     'reuse_hypotheses':reused,'is_output':target in a.pos,'is_input':target in a.pis})
+                     'reuse_hypotheses':reused,'logic_hypotheses':logic['hypotheses'],
+                     'logic_search':{k:v for k,v in logic.items() if k!='hypotheses'},'is_output':target in a.pos,'is_input':target in a.pis})
     rows.sort(key=lambda r:(r['unrepairable_patterns'],r['constant_hypothesis'] is None,
-                            not bool(r['reuse_hypotheses']),r['care_patterns'],r['g1_bit']))
+                            not bool(r['reuse_hypotheses']),not bool(r['logic_hypotheses']) if logic_pool else False,r['care_patterns'],r['g1_bit']))
     return {'status':'candidate','symbolic_sampling':seed_info,'patterns':patterns,'failing_patterns':count(failed),
-            'gate_targets_total':len(topo),'input_targets_included':include_inputs,'eligible_single_targets':len(eligible),'targets_tested':len(tested),
+            'logic_pool_limit':logic_pool,'gate_targets_total':len(topo),'input_targets_included':include_inputs,'eligible_single_targets':len(eligible),'targets_tested':len(tested),
             'targets':rows[:limit],'truncated':len(tested)<len(eligible),
             'limitations':['simulation ranking is not a proof; zero observed failures does not establish equivalence',
                            'primary-input repair points require include_inputs=True; use propose_patch/combine to validate them',
                            'single-target feasibility only; excluded targets can still participate in multi-target repair',
+                           'logic hypotheses are sampled single-gate proposals over a bounded stable pool, not verified repairs',
                            'final acceptance requires SAT/CEC and actual exported patch application']}

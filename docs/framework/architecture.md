@@ -558,3 +558,21 @@ improvement, not a patch-feasibility or equivalence certificate.
 Joint primary-input cuts preserve native port names and widths for the old-value domain. `emit_full` routes every selected input fanout and direct output projection through an undriven canonical repair wire. Staged patch combination uses this same cut graph before injecting synthesized drivers. Exported patch ports use the existing `target_in` convention; support validity alone still does not certify the actual patch.
 
 Native unchanged output projections can be eligible shared support. Joint ECO maps them back to original G1 names and deduplicates aliases in the solver candidate pool before support search. Wire-only synthesized patches receive an explicit buffer in internal verification, then pass through the same actual exported-patch and original-source verification as other patch forms.
+
+### Bounded small-logic ECO hypotheses
+
+`rank_targets(logic_pool=1..32)` can propose one two-input Boolean gate with
+optional input inversions over a bounded stable-signal pool. Immediate and
+second-level G1 fanins precede primary inputs and other stable nets. A selected
+primary input can read its old value through `target_in`; target descendants
+are excluded. The default `logic_pool=0` keeps this search disabled. Candidate
+rows contain up to eight sampled hypotheses, scalar `top_eco` source, an
+independent source-cost estimate, and explicit pool/result truncation fields.
+
+The hypotheses satisfy only sampled counterfactual onset/offset care sets.
+Even directed samples and SAT difference seeds can miss another input region.
+Use `propose_patch` then `combine` to prove the actual artifact on every R2
+output, including the independent original-source check. The regression suite
+contains a rare condition for which the proposed OR passes 512 samples but
+the exported patch is refuted by complete equivalence checking. A bounded
+pool without a successful proposal proves neither infeasibility nor optimality.
