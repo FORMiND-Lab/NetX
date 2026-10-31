@@ -145,3 +145,20 @@ def test_single_primary_input_rectification_uses_the_actual_cut_graph(tmp_path):
     assert staged['result']['ok'] and staged['status']!='proved',staged
     result=call('combine',{'abc_timeout':5});assert result['status']=='proved',result
     assert result['result']['artifact_application']['raw_source']['status']=='proved'
+
+
+def test_native_unchanged_output_is_one_original_support_and_replays_patch(tmp_path):
+    old='module top(a,b,y,tap);input a,b;output y,tap;buf g(y,a);xor h(tap,a,b);endmodule'
+    new='module top(a,b,y,tap);input a,b;output y,tap;xor g(y,a,b);xor h(tap,a,b);endmodule'
+    for n,text in [('g1.v',old),('r1.v',old),('r2.v',new)]: (tmp_path/n).write_text(text)
+    nl=parse_verilog_netlist(old);target=next(n for n,name in nl.net_names.items() if name=='y')
+    app=Investigation(tmp_path/'db');sid=app.open({'task':'eco2021','path':str(tmp_path/'g1.v'),'old_spec':str(tmp_path/'r1.v'),'golden':str(tmp_path/'r2.v')})['session_id']
+    def call(op,args):return app.call({'session_id':sid,'operation':op,'arguments':args,'timeout':30})
+    assert call('select_targets',{'g1_bits':[target]})['status']=='candidate'
+    candidates=call('joint_candidates',{})['result']['candidates']
+    assert [r['signal'] for r in candidates].count('tap')==1
+    assert call('joint_validate',{'support':['tap']})['result']['valid'] is True
+    assert call('joint_validate',{'support':['not_a_g1_signal']})['status']=='error'
+    assert call('joint_synthesize',{'support':['tap'],'budget_s':5})['result']['ok']
+    result=call('combine',{'abc_timeout':5});assert result['status']=='proved',result
+    assert result['result']['artifact_application']['raw_source']['status']=='proved'

@@ -556,3 +556,5 @@ calls share the enclosing application's hard worker deadline. This is a search
 improvement, not a patch-feasibility or equivalence certificate.
 
 Joint primary-input cuts preserve native port names and widths for the old-value domain. `emit_full` routes every selected input fanout and direct output projection through an undriven canonical repair wire. Staged patch combination uses this same cut graph before injecting synthesized drivers. Exported patch ports use the existing `target_in` convention; support validity alone still does not certify the actual patch.
+
+Native unchanged output projections can be eligible shared support. Joint ECO maps them back to original G1 names and deduplicates aliases in the solver candidate pool before support search. Wire-only synthesized patches receive an explicit buffer in internal verification, then pass through the same actual exported-patch and original-source verification as other patch forms.

@@ -147,6 +147,8 @@ def _joint_resynth(session):
     pool = {}
     for t in session.targets:
         for n in session.candidate_nets(t):
+            allowed=getattr(session,'_joint_candidate_allowlist',None)
+            if allowed is not None and n not in allowed:continue
             nid = session._net_by_name(session.impl, n)
             if nid not in forbid:
                 pool[nid] = n
@@ -244,6 +246,8 @@ class JointRectify:
                 return name2net[nm] if nm in name2net else self.s._net_by_name(nl, nm)
             if p.kind == "const":
                 nl.add_gate("buf", tnet, (nl.get_const(p.const),))
+            elif p.kind == "wire":
+                nl.add_gate("buf", tnet, (net_of(p.expr),))
             else:
                 for k, ins, out in p.ops[:-1]:
                     nid = nl.new_net(out); name2net[out] = nid

@@ -295,6 +295,16 @@ def _joint_session(st):
     if set(session.targets)!=expected:raise ValueError('cut target correspondence mismatch')
     jr=JointRectify(session)
     names={jr.id2name[n]:_support_original_name(case,jr.id2name[n]) for n in jr.cand}
+    # emit_full exposes both canonical wN wires and native output projections.
+    # They can denote the same original G1 signal. Keep one representative in
+    # the actual solver pool, not just in the presentation/back-mapping.
+    representatives={}
+    for canonical,original in sorted(names.items(),key=lambda item:(session.w(item[0]),
+            not (item[0].startswith('w') and item[0][1:].isdigit()),item[0])):
+        representatives.setdefault(original,canonical)
+    session._joint_candidate_allowlist=frozenset(representatives.values())
+    jr=JointRectify(session)
+    names={jr.id2name[n]:_support_original_name(case,jr.id2name[n]) for n in jr.cand}
     if len(set(names.values()))!=len(names):raise ValueError('ambiguous original support names')
     return session,names
 

@@ -362,6 +362,7 @@ def _support_original_name(case, signal):
     match=_re.fullmatch(r'w(\d+)',signal)
     if match and int(match.group(1)) in case.g1.net_names:
         return case.g1.net_names[int(match.group(1))]
+    if signal in case.g1.net_names.values():return signal
     raise ValueError('unmapped internal support '+signal)
 
 
