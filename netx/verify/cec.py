@@ -6,7 +6,8 @@ Pipeline, each step a complete decision when it applies:
   2. enumeration of every legal input when there are at most 2^24 -> proof / cex
   3. SCA (Arisca, AMulet2) for polynomial expressions -> proof
   4. exhaustive small-control partitions, with every arithmetic/constant leaf proved
-  5. yosys+abc `cec` on two AIGs            -> proof / cex (bounded by timeout)
+  5. bounded finite-control CEC partitions, with complete exact coverage
+  6. yosys+abc `cec` on two AIGs            -> proof / cex (bounded by timeout)
 If abc times out without a counterexample, the result is reported as
 `presumed` equivalent (the contest/WolFEx policy); it is not a proof.
 """
@@ -405,6 +406,11 @@ def check_expr(nl: Netlist, po: Word, expr: Expr, signed_out: bool = False,
         from .cofactor import prove as prove_cofactors
         with stage('control-cofactors', abc_timeout) as observation:
             proof = prove_cofactors(nl, po, expr, signed_inputs or set(), abc_timeout, workdir)
+            observation.update(status='equiv' if proof else 'unknown', method=proof)
+    if not proof:
+        from .finite_controls import prove as prove_finite_controls
+        with stage('finite-control-partitions', abc_timeout) as observation:
+            proof = prove_finite_controls(nl, po, expr, signed_inputs or set(), abc_timeout, workdir)
             observation.update(status='equiv' if proof else 'unknown', method=proof)
     if proof:
         return CecResult("equiv", None, proof)

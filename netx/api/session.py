@@ -1138,6 +1138,10 @@ class Session:
         not a wrong candidate. abc_timeout is a per-backend/stage limit; outer
         call and case deadlines still apply. Inspect diagnostics before choosing
         a larger budget or a different decomposition. Nested times overlap.
+        Finite control partitioning can enumerate input words up to 5 bits
+        when their combined width is 5..10 bits. It requires complete proof
+        coverage and may skip small budgets; diagnostics state the scheduling
+        threshold, which is not a guarantee that the proof will finish.
         In the base view the expression may use groups and replacements; they
         are bound to their nets, so the verdict is exact. On a counterexample,
         it is added to the sample bank so later fits and searches see it."""
