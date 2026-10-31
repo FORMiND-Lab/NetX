@@ -375,8 +375,9 @@ def expr_to_verilog(module: str, in_words, out_exprs: dict[str, tuple[Expr, int,
     def _pure_mod(e: Expr) -> bool:
         if isinstance(e, (Var, Const)):
             return True
-        if isinstance(e, Mod2k) and e.signed:
-            return False              # signed truncation breaks mod-equiv
+        # Signed casts also preserve low target bits when the emission
+        # width covers the cast width. words_w includes every nested cast,
+        # so its sign bit is preserved before explicit sign extension.
         if isinstance(e, (Add, Sub, Mul, Neg, Shl, Mod2k, BitAnd, BitOr, BitXor, BitNot)):
             # Bitwise operators commute with truncation like ring operators do.
             return all(_pure_mod(c) for c in children(e))

@@ -205,3 +205,10 @@ proof dependencies. Restore validates the order and rejects forward references;
 older snapshots recover a deterministic dependency order including proof
 contexts. This keeps multi-call MCP restoration consistent with in-memory
 word lowering and witness expansion.
+
+For modular arithmetic without comparisons or right shifts, signed native
+casts no longer force every emitted operation to 128 bits. The emission width
+covers all input, output and nested cast widths plus one bit, preserving each
+cast's sign bit before explicit sign extension. Nested signed/unsigned casts
+and underflow are checked exhaustively on actual synthesized RTL. Exact-value
+operations retain the existing wider emission path.
