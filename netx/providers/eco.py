@@ -66,6 +66,11 @@ def invoke(task, directory, seed, state, operation, arguments):
         from netx.eco.patch_artifact import verify
         try:
             proof=verify(Case2021(str(directory)),result['patch_v'],arguments.get('abc_timeout',30.0))
+            if proof['status']=='proved':
+                from netx.verify.source_patch import verify as verify_source
+                raw=verify_source(directory/'g1.v',directory/'r2.v',result['patch_v'],arguments.get('abc_timeout',30.0))
+                proof=dict(proof,status=raw['status'],raw_source=raw,
+                           method='parsed-graph CEC + independent raw-source Yosys CEC')
         except Exception as exc:
             proof={'status':'unknown','reason':f'{type(exc).__name__}: {exc}'}
         result['artifact_application']=proof

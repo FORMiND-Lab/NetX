@@ -92,3 +92,16 @@ def test_provider_rejects_internally_proved_patch_with_invalid_ports(tmp_path,mo
     result,state=invoke('eco2021',directory,0,{},'combine',{})
     assert result['cec']!='equiv' and result['artifact_application']['status']=='unknown'
     assert 'solution' not in state
+
+
+def test_provider_requires_independent_raw_source_proof(tmp_path,monkeypatch):
+    from netx.providers.eco import invoke
+    from netx.verify import source_patch
+    from pathlib import Path
+    from shutil import copytree
+    source=Path(__file__).resolve().parents[1]/'benchmarks/iccad21/test01';directory=tmp_path/'case';copytree(source,directory)
+    monkeypatch.setattr(source_patch,'verify',lambda *a,**k:{'status':'refuted','reason':'injected independent mismatch'})
+    result,state=invoke('eco2021',directory,0,{},'solve',{'strategy':'frontier'})
+    assert result['cec']=='cex' and result['artifact_application']['status']=='refuted'
+    assert result['artifact_application']['raw_source']['status']=='refuted'
+    assert 'solution' not in state

@@ -141,3 +141,16 @@ size. Thus many-input linear functions remain discoverable even when their
 quadratic basis exceeds the cap. Rational coefficient solving and full-domain
 sample confirmation still produce only hypotheses; the normal whole-output
 proof and actual emitted-artifact checks remain required.
+
+ECO final admission now also checks the actual patch against original G1/R2
+Verilog using Yosys's frontend, independently of NetX's Verilog parser and patch
+graph. Before alias canonicalization, each original directed RTLIL connection
+is materialized as a buffer. Yosys `insbuf -chain` cannot serve this purpose:
+it can choose a different chain among equivalent wires, preserving the original
+function while changing the meaning of individual rectification points.
+The independent composer rewires all original input pins, retains old drivers
+for `_in` ports, checks both complete interfaces and rejects loops, floating
+signals and four-state values. Published uppercase primitive examples receive
+explicit case-insensitive primitive semantics, recorded in the proof report.
+Only agreement of the parsed-graph and raw-source checks admits a final ECO
+artifact. Unknown or refuted independent checks cannot be promoted.
