@@ -266,6 +266,20 @@ def rank_targets(st, patterns: int = 512, max_targets: int = 256, limit: int = 2
     return rank(_case(st),patterns,max_targets,limit,include_inputs,symbolic_seeds,logic_pool)
 
 
+
+def constant_repair(st, mode: str = 'any', max_targets: int = 8, pool_cap: int = 512,
+                    max_iterations: int = 128, budget_s: float = 60.0) -> dict:
+    """CEGIS-search a joint constant patch in the differing-output cones.
+    Stages a candidate only; combine must prove its actual original-G1 artifact.
+    mode zero/one shares one constant; any allows both. Bounds and SAT search
+    failures establish no global infeasibility or optimality."""
+    from .constant_repair import search
+    result=search(_case(st),mode,pool_cap,max_targets,max_iterations,budget_s)
+    if result['ok']:
+        result['staged_artifact']=propose_patch(st,result['patch_verilog'])
+        result['next']='combine to prove the actual exported patch against every R2 output'
+    return result
+
 def select_targets(st, g1_bits: list[int]) -> dict:
     """Choose 1..8 distinct original G1 gate outputs or input bits for joint repair.
     A selected PI retains its original value as a support; the emitted patch
@@ -365,7 +379,7 @@ def joint_synthesize(st, support: list[str], budget_s: float = 120.0) -> dict:
             'support':list(support),'next':'combine for actual exported patch validation'}
 
 
-_OPS = {"compare_inputs":compare_inputs,"propose_patch":propose_patch,"read_circuit":read_circuit,"select_targets":select_targets,"joint_candidates":joint_candidates,"joint_validate":joint_validate,
+_OPS = {"constant_repair":constant_repair,"compare_inputs":compare_inputs,"propose_patch":propose_patch,"read_circuit":read_circuit,"select_targets":select_targets,"joint_candidates":joint_candidates,"joint_validate":joint_validate,
         "joint_support":joint_support,"joint_synthesize":joint_synthesize,"rank_targets":rank_targets,"targets":targets,"rectify_target":rectify_target,"overview": overview, "rectify": rectify, "rectify_all": rectify_all,
         "combine": combine, "solve": solve, "status": status}
 

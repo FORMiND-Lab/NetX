@@ -576,3 +576,24 @@ output, including the independent original-source check. The regression suite
 contains a rare condition for which the proposed OR passes 512 samples but
 the exported patch is refuted by complete equivalence checking. A bounded
 pool without a successful proposal proves neither infeasibility nor optimality.
+
+### Joint constant-cut proposals
+
+`constant_repair` searches up to eight simultaneous constant overrides in a
+bounded differing-output cone (up to 512 original G1 nets). Incremental SAT
+shares selection/value variables across concrete input traces. A separate
+all-output miter finds raw-input counterexamples; each one must independently
+replay against the actual parsed patch application before refining the learner.
+Primary-input fanouts and direct output projections use the repaired values.
+The programmed cut graph preserves original gate drivers and routes original
+fanins through the selected overrides, including ancestor/descendant cut sets.
+
+`mode=zero`, `one` or `any` restricts the constant family. A failed/bounded
+search proves no global infeasibility or optimality. A successful programmed
+miter check stages only a candidate via `propose_patch`; `combine` still checks
+the actual exported artifact and the independent original-source semantics.
+Tests deliberately corrupt the lowering after the programmed SAT result: the
+candidate remains unproved and actual artifact verification rejects it.
+The cooperative search budget is checked between phases and SAT calls; the
+application worker is the hard deadline. Failed searches retain prior staged
+state without claiming it as a new result.
