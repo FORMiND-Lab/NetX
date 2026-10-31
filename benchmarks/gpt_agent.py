@@ -155,6 +155,13 @@ def run(args):
                      'Only increase a proof budget when an applicable method and remaining case time justify it; '
                      'set the enclosing invoke timeout to cover verification, subject to the server deadline. '
                      'A small residual-gate estimate is not the final cost: use finalize mode mixed and inspect quality_accepted.')
+        if args.suite=='eco2021':
+            prompt+=(' If available, bounded constant_repair can propose cheap shared-constant joint repairs. '
+                     'For small Boolean repairs, select_targets followed by search_patch can search subsets of chosen points, '
+                     'including original-value copies and complements. These operations stage candidates only; '
+                     'combine must prove the actual artifact against all original outputs. '
+                     'A bounded search failure is inconclusive: inspect its pool, family and budget before the next trial, '
+                     'and compare actual patch_cost_audit rather than estimated support weight.')
         if phase:
             prompt+=f' A fixed symbolic preflight used part of the same case budget and did not meet the acceptance gate. Its evidence ID is {phase["evidence_id"]}; you may read it. The remaining time is at most {max(0.,budget-(time.monotonic()-started)):g} seconds; the server enforces the original deadline.'
         if batch_calls:prompt+=' When operations and arguments are already known, invoke_batch can submit up to eight in order; inspect each result, and do not treat batch completion as proof.'
