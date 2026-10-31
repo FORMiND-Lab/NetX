@@ -26,7 +26,7 @@ For ECO inspect changes, search support, synthesize patches and require whole
 patched-design CEC; per-target support validity is insufficient. Read counterexamples
 and refine candidates. Use evidence references in your summary. Stop within the
 provided budgets and report remaining unknowns. finish is an analyst statement,
-not a verification operation. Tool results contain session revisions for CAS. Responses may omit repeated audit metadata; inspect_evidence with no field retrieves the full record.'''
+not a verification operation. Tool results contain session revisions for CAS. Responses may omit repeated audit metadata; inspect_evidence with no field restores omitted metadata; large result fields may still require pagination.'''
 
 TOOLS = [
     {'name':'operations','description':'Discover supported operation schemas.',

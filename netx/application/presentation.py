@@ -6,7 +6,8 @@ def evidence_view(record, read_tool='inspect_evidence'):
     """Omit repeated audit metadata, never operation results or proof scope.
 
     evidence_id identifies the full ledger document, not the digest of this
-    presentation. The named reader with no field retrieves that full record.
+    presentation. The named reader restores omitted metadata; large results
+    retain the existing field-pagination contract.
     """
     if 'evidence_id' not in record or '_presentation' in record:return record
     result=dict(record);omitted=[];meta={'kind':'netx.audit-view.v1','read_full_record_with':read_tool}

@@ -19,7 +19,7 @@ def available(app,sid,policy):
 def create_server(app,sid,deadline,policy,response_view='compact'):
     if policy not in ('atomic','mixed'):raise ValueError('unknown tool policy')
     if response_view not in ('full','compact'):raise ValueError('unknown response view')
-    server=FastMCP('netx-evaluation',instructions='One anonymous target. Candidate, observed and unknown are not equivalence proofs. Discover schemas first. Responses may omit repeated audit metadata; read_evidence with no field retrieves the full record.')
+    server=FastMCP('netx-evaluation',instructions='One anonymous target. Candidate, observed and unknown are not equivalence proofs. Discover schemas first. Responses may omit repeated audit metadata; read_evidence with no field restores omitted metadata; large result fields may still require pagination.')
     def remaining():
         left=deadline-time.time()
         if left<=0:raise ValueError('case wall-clock deadline reached')
