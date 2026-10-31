@@ -3,7 +3,10 @@
 Supported subset: one module; `input/output/wire` declarations with optional
 `[msb:lsb]` ranges; primitive gate instantiations
 `<kind> <inst>(out, in...);` for not/buf/and/nand/or/nor/xor/xnor (n-ary);
-`assign a = b;`, `assign a = 1'b0/1;`. Bit-selects `sig[i]` on ports.
+Simple continuous connections (scalar/vector/constant) with unsigned resizing;
+bit-selects and descending fixed part-selects. Ascending ranges, signed/behavioral
+expressions and vector primitive ports are rejected. Escaped scalar names retain
+literal brackets. The resulting graph must be a closed combinational DAG.
 """
 
 from __future__ import annotations
@@ -25,7 +28,7 @@ def _split_terms(s: str) -> list[str]:
     return [t.strip() for t in s.split(",") if t.strip()]
 
 
-def parse_verilog_netlist(text: str) -> Netlist:
+def parse_verilog_netlist(text: str, *, allow_undriven: bool = False) -> Netlist:
     text = _COMMENT.sub(" ", text)
     m = re.search(r"module\s+([\\\w$]+)\s*\(.*?\)\s*;(.*)endmodule", text, re.S)
     if not m:
@@ -50,55 +53,106 @@ def parse_verilog_netlist(text: str) -> Netlist:
             net_of[ref] = nl.new_net(ref)
         return net_of[ref]
 
-    inputs: list[tuple[str, int, int]] = []   # (name, msb, lsb)
-    outputs: list[tuple[str, int, int]] = []
+    inputs=[];outputs=[];declarations={}
+    statements=[" ".join(raw.split()) for raw in body.split(";") if raw.strip()]
+    def identifier(ref):
+        if ref.startswith("\\"):
+            return ref[1:].strip()
+        if not re.fullmatch(r"[A-Za-z_$][\w$]*",ref):
+            raise ValueError(f"unsupported identifier: {ref}")
+        return ref
+    # Collect widths before resolving any connection; Verilog declarations need
+    # not precede the continuous assignment using them.
+    for stmt in statements:
+        d=_DECL.match(stmt)
+        if not d:continue
+        kind,msb,lsb,names=d.groups()
+        span=(int(msb),int(lsb)) if msb is not None else None
+        if span and span[0]<span[1]:raise ValueError('ascending declarations are unsupported')
+        for raw_name in _split_terms(names):
+            name=identifier(raw_name)
+            if name in declarations and declarations[name]!=span:raise ValueError('conflicting signal widths')
+            declarations[name]=span
+            if kind=='input':inputs.append(name)
+            elif kind=='output':outputs.append(name)
+    if len(set(inputs+outputs))!=len(inputs+outputs):raise ValueError('duplicate or overlapping port declarations')
 
-    for raw in body.split(";"):
-        stmt = " ".join(raw.split())
-        if not stmt:
-            continue
-        d = _DECL.match(stmt)
-        if d:
-            kind, msb, lsb, names = d.groups()
-            if kind == "wire":
-                continue
-            hi = int(msb) if msb is not None else 0
-            lo = int(lsb) if lsb is not None else 0
-            for nm in _split_terms(names):
-                (inputs if kind == "input" else outputs).append((nm, hi, lo))
-            continue
-        a = _ASSIGN.match(stmt)
+    def connection(ref, lhs=False):
+        ref=ref.strip()
+        lit=_LIT.fullmatch(ref)
+        if lit:
+            if lhs:raise ValueError('constant driver output')
+            width,base,digits=lit.groups();width=int(width)
+            if not 1<=width<=4096:raise ValueError('literal width outside 1..4096')
+            try:value=int(digits.replace('_',''),{'b':2,'d':10,'h':16}[base.lower()])
+            except ValueError:raise ValueError('unknown or invalid constant') from None
+            return [nl.get_const((value>>i)&1) for i in range(width)]
+        if ref.startswith("\\"):
+            name=identifier(ref);selection=None
+        else:
+            match=re.fullmatch(r"([A-Za-z_$][\w$]*)(?:\[(\d+)(?::(\d+))?\])?",ref)
+            if not match:raise ValueError(f'unsupported connection expression: {ref}')
+            name,hi,lo=match.groups();selection=(int(hi),int(lo) if lo is not None else int(hi)) if hi is not None else None
+        span=declarations.get(name)
+        if selection:
+            hi,lo=selection
+            if hi<lo:raise ValueError('ascending part-select is unsupported')
+            if span is None or lo<span[1] or hi>span[0]:raise ValueError('selection outside declared vector')
+            return [net(f'{name}[{i}]') for i in range(lo,hi+1)]
+        if span is not None:return [net(f'{name}[{i}]') for i in range(span[1],span[0]+1)]
+        return [net('\\'+name) if ref.startswith('\\') else net(name)]
+
+
+    for stmt in statements:
+        if _DECL.match(stmt):continue
+        a=_ASSIGN.match(stmt)
         if a:
-            lhs, rhs = a.groups()
-            nl.add_gate("buf", net(lhs), (net(rhs),))
+            lhs,rhs=a.groups();dest=connection(lhs,True);source=connection(rhs)
+            for index,out in enumerate(dest):
+                inp=source[index] if index<len(source) else nl.get_const(0)
+                nl.add_gate('buf',out,(inp,))
             continue
-        g = _INST.match(stmt)
+        g=_INST.match(stmt)
         if g:
-            kind, _inst, ports = g.group(1), g.group(2), g.group(3)
-            kind = kind.lower()
-            if kind not in GATE_TYPES:
-                raise ValueError(f"unsupported cell type: {kind}")
-            terms = _split_terms(ports)
-            out, ins = terms[0], terms[1:]
-            nl.add_gate(kind, net(out), tuple(net(i) for i in ins))
-            continue
-        raise ValueError(f"unparsed statement: {stmt[:120]}")
-
-    for name, hi, lo in inputs:
-        bits = [net(name) if hi == lo == 0 and f"{name}[0]" not in net_of
-                else net(f"{name}[{i}]") for i in range(lo, hi + 1)]
-        w = Word(name, bits, is_input=True)
-        nl.in_words.append(w)
-        nl.pis.extend(bits)
-    for name, hi, lo in outputs:
-        bits = [net(name) if hi == lo == 0 and f"{name}[0]" not in net_of
-                else net(f"{name}[{i}]") for i in range(lo, hi + 1)]
-        w = Word(name, bits, is_input=False)
-        nl.out_words.append(w)
-        nl.pos.extend(bits)
+            kind=g.group(1).lower()
+            if kind not in GATE_TYPES:raise ValueError(f'unsupported cell type: {kind}')
+            refs=_split_terms(g.group(3))
+            if len(refs)<2 or (kind in ('not','buf') and len(refs)!=2):raise ValueError('invalid primitive arity')
+            terms=[connection(ref,i==0) for i,ref in enumerate(refs)]
+            if any(len(term)!=1 for term in terms):raise ValueError('vector primitive ports are unsupported')
+            nl.add_gate(kind,terms[0][0],tuple(term[0] for term in terms[1:]));continue
+        raise ValueError(f'unparsed statement: {stmt[:120]}')
+    for names,is_input in [(inputs,True),(outputs,False)]:
+        for name in names:
+            # Use an escaped reference for literal names containing brackets.
+            ref=name if re.fullmatch(r'[A-Za-z_$][\w$]*',name) else '\\'+name
+            bits=connection(ref);word=Word(name,bits,is_input)
+            (nl.in_words if is_input else nl.out_words).append(word)
+            (nl.pis if is_input else nl.pos).extend(bits)
+    drivers={}
+    known=set(nl.pis)|{b for b in (nl.const0,nl.const1) if b is not None}
+    for gate in nl.gates:
+        if gate.out in drivers or gate.out in known:raise ValueError('multiple drivers or driven input/constant')
+        drivers[gate.out]=gate
+    if allow_undriven:
+        # ECO implementation holes are explicit unknown targets, not implicit
+        # constants. Only that caller opts in; cycles remain rejected.
+        used=set(nl.pos)|{b for g in nl.gates for b in g.ins}
+        known.update(used-set(drivers)-known)
+    pending={g.out:set(g.ins)-known for g in nl.gates};users={}
+    for out,deps in pending.items():
+        for bit in deps:users.setdefault(bit,[]).append(out)
+    ready=[out for out,deps in pending.items() if not deps]
+    while ready:
+        bit=ready.pop();known.add(bit)
+        for out in users.get(bit,[]):
+            pending[out].discard(bit)
+            if not pending[out] and out not in known:ready.append(out)
+    if any(g.out not in known for g in nl.gates) or any(b not in known for b in nl.pos):
+        raise ValueError('cyclic or undriven structural netlist')
     return nl
 
 
-def parse_verilog_file(path: str) -> Netlist:
+def parse_verilog_file(path: str, *, allow_undriven: bool = False) -> Netlist:
     with open(path) as f:
-        return parse_verilog_netlist(f.read())
+        return parse_verilog_netlist(f.read(),allow_undriven=allow_undriven)

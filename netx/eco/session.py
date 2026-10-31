@@ -56,7 +56,7 @@ class Patch:
 class EcoSession:
     def __init__(self, impl_path: str, golden_path: str, seed: int = 0,
                  n_patterns: int = 4096, weight_path: str | None = None):
-        self.impl = parse_verilog_file(impl_path)
+        self.impl = parse_verilog_file(impl_path, allow_undriven=True)
         self.golden = parse_verilog_file(golden_path)
         self.rng = random.Random(seed)
         # ICCAD-2017 resource cost = weight sum of the base (support) signals
