@@ -202,3 +202,5 @@ they do not claim a new model run or silently replace its trajectory. Those runs
 also exposed the old ratio to Agent and preflight, so a posthoc correction cannot
 establish how a model or early-exit policy would behave with the corrected gate.
 Only fresh runs using the corrected source can test that behavior.
+
+Both Agent-only and NetX Agent task prompts state the same explicit inequality: candidate Appendix A/B source-operator cost must be at most 30 percent of the original primitive-gate count. Prompt revisions are experimental changes: frozen older runs retain their original wording and are not silently relabeled as runs of the new prompt.

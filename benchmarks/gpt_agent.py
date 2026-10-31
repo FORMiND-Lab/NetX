@@ -138,7 +138,7 @@ def run(args):
                  '-C',str(empty),'-m',args.model]
         for key,value in config.items():command+=['-c',key+'='+toml(value)]
         task=('Recover compact expressions for every original output. Check and commit each candidate, then call finalize. '
-              'Minimize published RTL cost; accepted reverse artifacts need at least 70 percent cost reduction. For partial recovery you may use mixed word overlays if available, then finalize with mode mixed to prove the original public interface; label partial results explicitly.'
+              'Minimize published Appendix A/B source-operator RTL cost; accepted reverse artifacts require candidate cost at most 30 percent of the primitive-gate count in the original input netlist (at least 70 percent reduction). Input pin selectors do not add primitive gates to that denominator. For partial recovery you may use mixed word overlays if available, then finalize with mode mixed to prove the original public interface; label partial results explicitly.'
               if args.suite=='reverse' else
               'Inspect the authorized G1/R1/R2 circuits and their behavior differences. Compare repairs at internal or primary-input points, '
               'shared-support joint repair and output repair. If available, compare_inputs evaluates chosen inputs; propose_patch lets you '
