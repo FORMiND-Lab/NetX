@@ -102,3 +102,49 @@ def test_public_range_direction_is_not_silently_reinterpreted(tmp_path):
     assert before in text
     proof=verify(s,text.replace(before,after))
     assert proof['status']=='unknown' and 'port range' in proof['reason'],proof
+
+
+def independent_products(tmp_path):
+    p=tmp_path/'products.v';p.write_text("""module top(a,b,c,d,y,z);
+input a,b,c,d;output y,z;wire p,q;
+and g0(p,a,b);and g1(q,c,d);xor g2(y,p,q);and g3(z,p,c);endmodule""")
+    s=Session(str(p))
+    assert s.replace('product_ab',['p'],'a*b')['status']=='equiv'
+    assert s.replace('product_cd',['q'],'c*d')['status']=='equiv'
+    return s
+
+
+def test_independent_nonlinear_components_prove_without_flattened_output_miter(tmp_path,monkeypatch):
+    from netx.verify import artifact
+    s=independent_products(tmp_path)
+    def unavailable(*args,**kwargs):
+        raise AssertionError('full gate comparison must not be needed after complete composition')
+    monkeypatch.setattr(artifact,'verify_hybrid_public',unavailable)
+    result=mixed.finalize_public(s);proof=result['artifact_proof']
+    assert result['status']=='proved',result
+    assert result['residual_gates']==2 and result['proved_outputs']==2
+    assert proof['method']=='actual-hierarchy-compositional-certificate'
+    assert len(proof['original_replays'])==len(proof['components'])==2
+    assert all(r['status']=='equiv' for r in proof['original_replays'])
+    assert all(r['affine_attempt']['status']=='unknown' and r['fallback']['status']=='equiv' for r in proof['components'])
+    assert proof['composition']['observed_component_input_buses']==4
+    assert {r['po'] for r in proof['outputs']}=={'y','z'}
+
+
+def test_independent_component_failure_is_retained_before_full_fallback(tmp_path,monkeypatch):
+    from netx.verify import compositional
+    s=independent_products(tmp_path)
+    monkeypatch.setattr(compositional,'verify',lambda *args,**kwargs:{'status':'unknown','reason':'bounded component check unavailable'})
+    result=mixed.finalize_public(s)
+    assert result['status']=='proved',result
+    assert result['artifact_proof']['compositional_attempt']['status']=='unknown'
+    assert all(r['method']=='direct-output-miter' for r in result['artifact_proof']['outputs'])
+
+
+def test_independent_nonlinear_component_corruption_cannot_pass_composition(tmp_path):
+    s=independent_products(tmp_path);text=mixed.compose_public(s)
+    assert ' * ' in text
+    proof=verify(s,text.replace(' * ',' + ',1))
+    assert proof['status']=='unknown' and 'composition' not in proof,proof
+    assert proof['components'][0]['status']=='unknown'
+    assert proof['components'][0]['fallback']['status']=='cex'

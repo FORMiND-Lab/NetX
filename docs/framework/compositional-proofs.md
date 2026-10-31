@@ -1,9 +1,11 @@
 # Actual hierarchy certificates
 
-Dependent mixed word replacements can be easy to prove locally while an
-expanded all-output gate miter times out. `finalize(mode="mixed")` now tries a
-compositional certificate when replacement expressions depend on other
-replacement words. Independent overlays retain their existing checker.
+Mixed word replacements can be easy to prove locally while an expanded
+all-output gate miter times out, even when the words are independent.
+`finalize(mode="mixed")` first tries a compositional certificate for every
+nonempty set of replacements. This applies both to independent arithmetic
+blocks feeding residual gates and to dependent word computations. The full
+output checker remains a fallback when a local certificate is unavailable.
 
 Acceptance requires three independent obligations against the exact emitted
 artifact hash:

@@ -59,4 +59,8 @@ def test_word_certificate_and_residual_gate_certificate_are_both_required(tmp_pa
     result=mixed.finalize_public(session)
     assert result['status']=='proved',result
     methods={row['po']:row['method'] for row in result['artifact_proof']['outputs']}
-    assert methods=={'y':'shared-expression-certificate','z':'direct-output-miter'}
+    assert methods=={'y':'compositional-certificate','z':'compositional-certificate'}
+    proof=result['artifact_proof']
+    assert len(proof['original_replays'])==len(proof['components'])==1
+    assert proof['composition']['status']=='equiv'
+    assert proof['composition']['observed_component_input_buses']==2
