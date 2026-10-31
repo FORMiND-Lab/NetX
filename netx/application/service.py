@@ -98,8 +98,18 @@ class Investigation:
         if digest(target['files'])!=target['target_digest']:raise ValueError('target snapshot integrity failure')
         validate(target['task'],call.operation,call.arguments)
         started=time.monotonic()
+        check_proofs=[]
+        if target['task']=='reverse' and call.operation=='commit':
+            for proof in self.ledger.proved_checks(call.session_id):
+                if (proof['target_digest']!=target['target_digest'] or
+                        proof['provider']['implementation']!=target['implementation'] or
+                        proof['provider']['tools']!=target['tools']):
+                    raise ValueError('proof provenance disagrees with current target/provider')
+                check_proofs.append({'proof_key':proof['result']['proof_key'],
+                                     'evidence_id':proof['evidence_id'],
+                                     'method':proof['result'].get('method')})
         with tempfile.TemporaryDirectory(prefix='call-',dir=self.ledger.root) as directory:
-            answer=run({'target':target,'state':state,'operation':call.operation,'arguments':call.arguments},directory,call.timeout)
+            answer=run({'target':target,'state':state,'operation':call.operation,'arguments':call.arguments,'check_proofs':check_proofs},directory,call.timeout)
         result=answer.get('result',{})
         if answer.get('timeout'):status='unknown'
         elif answer.get('error'):status='error'

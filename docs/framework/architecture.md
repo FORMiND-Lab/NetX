@@ -239,3 +239,25 @@ Low contiguous masks `x & (2**k-1)` are emitted as explicit unsigned low-bit
 conversions, valid also for negative integer operands. This prevents an unrelated
 comparison from widening a cheap native mask into a 128-bit cost operation.
 Noncontiguous and negative masks retain their original semantics.
+
+### Reuse of checked expressions
+
+A reverse `check` that returns `equiv` binds a semantic key to its immutable
+evidence. `commit` may reuse that evidence across worker/host restarts after
+the host validates the content hash, session, target, provider and tool identity.
+The worker independently recomputes the key from the exact output bits, parsed
+expression, signed inputs, widths, focus, legal domain, ordered-word definitions
+and solved-output bindings. Changes to any of these require a fresh check.
+The current key conservatively includes all solved bindings, even unrelated ones.
+
+A SQLite index stores at most one latest reference per semantic key; a lookup
+examines the 64 most recently proved keys. The index is a hint, never proof
+authority: every hit is checked against the immutable ledger record. Unknown,
+presumed and caller-supplied statuses cannot create reusable proofs. Reuse is
+reported by `commit.result.proof_reuse.evidence_id` and does not erase the
+original measured proof duration. Random simulation banks and counters do not
+change a universally proved function. Missing/older keys simply cause rechecking.
+
+This optimization removes repeated `check`/`commit` work within one investigation.
+It does not reuse results across sessions or skip final actual-artifact validation.
+Previously running frozen experiments retain their original implementation.

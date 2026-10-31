@@ -40,6 +40,10 @@ class Ledger:
                 CREATE TABLE IF NOT EXISTS evidence (
                     id TEXT PRIMARY KEY, session_id TEXT NOT NULL, revision INTEGER NOT NULL,
                     document TEXT NOT NULL);
+                CREATE TABLE IF NOT EXISTS proved_checks (
+                    session_id TEXT NOT NULL, semantic_key TEXT NOT NULL,
+                    evidence_id TEXT NOT NULL, revision INTEGER NOT NULL,
+                    PRIMARY KEY(session_id, semantic_key));
                 CREATE TABLE IF NOT EXISTS unknowns (
                     evidence_id TEXT PRIMARY KEY, session_id TEXT NOT NULL, question TEXT NOT NULL);
             ''')
@@ -80,6 +84,13 @@ class Ledger:
             c.execute('INSERT INTO evidence VALUES (?,?,?,?)', (key, session_id, revision + 1, canonical(document)))
             c.execute('UPDATE sessions SET revision=?,state=?,state_hash=? WHERE id=?',
                       (revision + 1, canonical(state), digest(state), session_id))
+            result=document.get('result',{})
+            semantic_key=result.get('proof_key')
+            if (document['operation']=='check' and document['status']=='proved' and
+                    result.get('status')=='equiv' and isinstance(semantic_key,str) and
+                    len(semantic_key)==64 and all(c in '0123456789abcdef' for c in semantic_key)):
+                c.execute('INSERT OR REPLACE INTO proved_checks VALUES (?,?,?,?)',
+                          (session_id,semantic_key,key,revision+1))
             if document['status'] in ('unknown', 'error', 'unsupported', 'candidate'):
                 c.execute('INSERT INTO unknowns VALUES (?,?,?)',
                           (key, session_id, document.get('reason') or f"Unresolved: {document['operation']}"))
@@ -94,6 +105,22 @@ class Ledger:
         if digest(doc) != key:
             raise ValueError('evidence integrity failure')
         return dict(doc, evidence_id=key)
+
+    def proved_checks(self, session_id, limit=64):
+        """The index is only a lookup hint; immutable evidence is authoritative."""
+        if not 1 <= limit <= 64:raise ValueError('proof lookup limit must be 1..64')
+        with self.connect() as c:
+            rows=c.execute('SELECT semantic_key,evidence_id,revision FROM proved_checks WHERE session_id=? ORDER BY revision DESC LIMIT ?',
+                           (session_id,limit)).fetchall()
+        proofs=[]
+        for semantic_key,key,revision in rows:
+            doc=self.evidence(key);result=doc.get('result',{})
+            if (doc.get('session_id')!=session_id or doc.get('revision')!=revision or
+                    doc.get('operation')!='check' or doc.get('status')!='proved' or
+                    result.get('status')!='equiv' or result.get('proof_key')!=semantic_key):
+                raise ValueError('proof index integrity failure')
+            proofs.append(doc)
+        return proofs
 
     def page(self, session_id, offset=0, limit=50):
         if offset < 0 or not 1 <= limit <= 200:

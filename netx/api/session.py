@@ -1120,7 +1120,7 @@ class Session:
         scope = {"po": po, "bits": self._po(po).bits, "expr": to_string(expr),
                  "signed": sorted(signed), "widths": self.widths,
                  "focus": self.focus_spec, "legal": self.legal,
-                 "entries": self.entries,
+                 "entries": self.entries, "entry_order": list(self.entries),
                  "solved": {n: {**d, "expr": to_string(d["expr"])} for n, d in self.solved.items()}}
         return hashlib.sha256(json.dumps(scope, sort_keys=True).encode()).hexdigest()
 

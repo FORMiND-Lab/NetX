@@ -35,7 +35,7 @@ def main():
             elif op=='recover':
                 from netx.providers.recovery import recover
                 result=recover(s,**args)
-            else: result=invoke(s,op,args)
+            else: result=invoke(s,op,args,check_proofs=request.get('check_proofs',[]))
             state=snapshot(s)
         else:
             from netx.providers.eco import invoke

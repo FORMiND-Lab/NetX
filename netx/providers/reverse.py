@@ -63,11 +63,22 @@ def snapshot(s):
             'solved': {n: {**d, 'expr': to_string(d['expr'])} for n,d in s.solved.items()}}
 
 
-def invoke(s, operation, arguments):
+def invoke(s, operation, arguments, check_proofs=None):
     if operation == 'commit':
         # The framework accepts only proofs, never the legacy contest timeout policy.
         args = dict(arguments)
         args.pop('status', None)
+        # Only the host supplies these references after checking immutable
+        # ledger hashes, target/provider identity and a successful check.
+        # Recompute the full semantic key in this freshly restored view.
+        key=s._proof_key(args['po'],s._parse(args['expr']),set(args.get('signed') or []) & set(s.widths))
+        prior=next((p for p in (check_proofs or []) if p['proof_key']==key),None)
+        if prior:
+            s._verdicts[key]='verified'
+            result=s.commit(**args,status='verified')
+            result['proof_reuse']={'evidence_id':prior['evidence_id'],'proof_key':key,
+                                   'method':prior.get('method'),'scope':'identical function/view/assumptions/bindings'}
+            return result
         check = s.check(args['po'], args['expr'], args.get('signed'), args.get('abc_timeout', 30.0))
         if check['status'] != 'equiv':
             return dict(check, ok=False, reason='only proved expressions can be committed')
@@ -83,4 +94,8 @@ def invoke(s, operation, arguments):
         return out
     if operation == 'extract' and (arguments['po'], arguments['k']) not in s.polys:
         s.rewrite(arguments['po'], arguments['k'])
-    return run_op(s, operation, arguments)
+    result=run_op(s, operation, arguments)
+    if operation=='check' and result.get('status')=='equiv':
+        result['proof_key']=s._proof_key(arguments['po'],s._parse(arguments['expr']),
+                                       set(arguments.get('signed') or []) & set(s.widths))
+    return result
