@@ -1,23 +1,35 @@
-# NetX vs the contest minimum (accurate targets from WolFEx Table II)
+# Historical reference-cost notes (not current framework validation)
+
+This inherited development note contains reference-derived expressions and
+case-specific hints. It is not an instruction to an evaluation Agent and must
+not be included in blind recovery inputs. Its historical NetX numbers are not
+bound here to current artifact hashes, full proofs, run versions or complete
+trajectories; they do not certify this branch's performance or SOTA. Consult
+`framework/gpt-validation.md` and the versioned experiment evidence instead.
+
+The table and qualitative development notes below are retained as historical
+material. A published original expression or lowest reported cost is an upper
+bound on the global minimum, not a proof of optimality. The reference numbers
+below have not been re-extracted in this documentation correction.
 
 Reference numbers taken directly from WolFEx (Ho et al., ICCAD'23) Table II
 via `pdftotext -layout`, not from memory. The contest gives several
 reference costs per case:
 
 - **Orig** — cost of the original (ground-truth) word-level expression the
-  benchmark was generated from. The true minimum where known.
+  benchmark was generated from. This does not establish the globally minimum cost.
 - **Ct Best** — lowest cost among the contest-winning teams.
 - **W-f / W-d** — WolFEx fast / default (best-quality) settings.
 - **Operations** — the operator multiset of W-d's solution (A add, S sub,
   M mul, C conditional `?:`, LT/LE/GE `<`/`<=`/`>=`, EQ `==`, SF shift,
-  BS bit-select). This is a precise *budget hint* for the agent.
+  BS bit-select). This is reference-answer information, excluded from blind Agent evaluation.
 
 Cost = operator occurrences in the output Verilog (paper §VI); wires,
 `signed`/`unsigned`/`assign`, and the sign of negative constants are free.
 
-## Result: NetX ≤ the contest minimum on 24 / 30 cases
+## Historical comparison table (claims not revalidated)
 
-`min` = the smallest of the available {Orig, Ct Best, W-d}.
+`min` below means the smallest reported reference among {Orig, Ct Best, W-d}; it is not a proved global minimum.
 
 | case | Orig | Ct Best | W-d | NetX | vs min | note |
 |------|------|---------|-----|------|--------|------|
@@ -44,9 +56,9 @@ Cost = operator occurrences in the output Verilog (paper §VI); wires,
 | test29 | 17 | 53 | 69 | 43 | **+26** | beats W-d(69)/CtBest(53), Orig 17 |
 | test30 | 18 | 18 | 18 | 18 | OK | |
 
-**NetX beats the contest's best-known cost on test18, test21, test24,
-test25** (and beats W-d on test29). It is at the minimum on 24/30. Six
-cases remain above the true minimum.
+The earlier note claimed matches or improvements against selected references.
+Those claims have not been established by the current blind framework matrix;
+the table must not be cited as its result.
 
 ## Corrections to earlier claims
 
@@ -57,11 +69,13 @@ Two earlier statements were wrong, corrected here against the paper:
   it as the threshold for all four outputs:
   `out1 = in2 <= d`, `out2 = in3 == d`, `out3 = in4 == d`, `out4 = in4 < d`
   (signed) — I had used two separate subtracts (`in1-in3`, `in1-in4`).
-- test13's minimum is **15** (Orig), not 17; even W-d only reached 17.
+- The listed test13 original-expression reference is **15**, versus W-d 17;
+  neither number alone establishes a minimum.
 
-## The gaps, biggest first — targets for the agent
+## Historical reference-derived development hints (excluded from evaluation)
 
-The operation budgets tell the agent exactly what compact form to aim for:
+The following reference-derived budgets were development hints, not observations
+available to a blind recovery Agent:
 
 | case | NetX | min | gap | target operations | what's wrong now |
 |------|------|-----|-----|--------------------|------------------|
@@ -72,7 +86,6 @@ The operation budgets tell the agent exactly what compact form to aim for:
 | test28 | 29 | 27 | +2 | A:9, M:12, LT:6 | 12 shared squares + 9 adds + 6 compares; we recompute 2 |
 | test16 | 6 | 5 | +1 | S:1, LT:1, LE:1, EQ:2 | factor `in1-1` (structure found; needs signed views) |
 
-These are exactly the cases where **an LLM agent reasoning on the NetX
-ops, handed the operation-budget hint, should find the compact form the
-fixed pipeline / brute-force decompile misses** — the direction to pursue.
-The standout is test27: an 11× reduction is on the table.
+Any experiment using these hints is a reference-assisted diagnostic and must
+remain separate from blind recovery results. They do not demonstrate that an
+Agent can discover those forms from a netlist within the contest budget.

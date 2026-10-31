@@ -122,3 +122,38 @@ start as a completion upper bound or infer missing times from file mtime.
 A demonstrably serial subsequent observation can bound the preceding capture;
 otherwise the completed trial end is only a conservative upper bound. Live
 frozen experiments retain their original schema and evidence.
+
+
+### Fixed full-corpus evaluation and completed ECO audit
+
+The full follow-on plan uses the same baseline isolation and accounting rules:
+14 ECO cases plus 30 reverse cases, one predeclared Agent-only trial per case.
+It is a separate frozen run from the four-case pilot. A live snapshot is not a
+completed corpus result; preserve its planned denominator and every original
+unknown, timeout, missing artifact and quality-threshold failure.
+
+The completed ECO audit compares the fixed Agent-only round with all three
+original NetX rounds from `ce277c1`, without selecting best-of results:
+
+| Arm | Actual proved patches / planned | Patch cost sum | Input + output tokens | Whole trial seconds |
+|---|---:|---:|---:|---:|
+| Agent-only r1 | 14 / 14 | 161 | 4,841,775 | 4,784.525 |
+| NetX r1 | 11 / 14 | 145 (11 available) | 15,963,332 (10 available) | 9,201.893 (14 trials) |
+| NetX r2 | 14 / 14 | 158 | 18,242,952 | 6,019.748 |
+| NetX r3 | 14 / 14 | 157 | 18,962,197 | 5,541.380 |
+
+These are source-versioned workflow results, not a claim about every later
+NetX revision. NetX r1 has three original infrastructure failures without
+artifacts and one proved/timed-out run with missing usage. Totals with different
+availability denominators are not comparable. Even the two complete NetX
+rounds use substantially more tokens than Agent-only for a small patch-cost
+improvement. Do not claim an overall NetX efficiency advantage from this table.
+
+Agent-only's original external grading adds 2.054390 seconds, separately from
+its whole-trial time. The later 56-row audit made 14 fresh raw-source patch
+checks for r3 and reused older checks only through exact artifact/input/tool
+identities. New audit-loop wall time was 3.986747 seconds; reused historical
+verification time is not recorded as new runtime. Evidence artifacts are
+`netx-agent-only-eco-three-rounds-{comparison.json,evidence.zip,manifest.json}`.
+There is one Agent-only round versus three NetX rounds; this does not measure
+Agent-only run-to-run variance or establish statistical significance.
