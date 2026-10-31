@@ -471,3 +471,20 @@ timeout, actual ABC fallback, non-admission of an un-replayed backend difference
 context isolation, bounded retention, and target-bound MCP delivery with the
 same immutable evidence digest. More diagnostics do not establish lower model
 cost or better benchmark scores; those require fixed model experiments.
+
+
+### Boolean-controlled arithmetic proofs
+
+SCA accepts polynomial branches selected by a provably zero-or-one input bit,
+a one-bit unsigned input view, or equality/inequality of such a bit with 0/1.
+It emits the exact polynomial `g*t + (1-g)*f` only into the prover specification.
+The IR, candidate text, export and cost remain the original conditional form.
+Each branch occurs once in the specification, avoiding exponential growth for
+nested conditionals. This can handle multiple independent controls without
+enumerating all control assignments.
+
+Wide nonzero tests, signed one-bit casts (whose value may be -1), general
+comparisons and narrower arithmetic truncation are not silently interpreted as
+Boolean bits or polynomial branches. Existing independent fallback proofs may
+still handle them. Arithmetic success must still be proved on the actual
+original and emitted outputs; normalization alone is never a certificate.

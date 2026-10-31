@@ -47,10 +47,39 @@ def _input_view(e: ast.Expr, widths: dict[str, int]) -> bool:
     return 0 <= e.lo <= e.hi < native
 
 
+def _boolean_value(e: ast.Expr, widths: dict[str, int]) -> bool:
+    """Only expressions whose *integer value* is exactly zero or one."""
+    if isinstance(e, ast.Var):
+        return widths.get(e.name) == 1
+    if not _input_view(e, widths):
+        return False
+    return ((isinstance(e, ast.Slice) and e.hi == e.lo) or
+            (isinstance(e, ast.Mod2k) and e.k == 1 and not e.signed) or
+            (isinstance(e, ast.BitAnd) and e.b.val == 1))
+
+
+def _boolean_guard(e: ast.Expr, widths: dict[str, int]) -> ast.Expr | None:
+    """Exact nonzero predicate, without treating a wide word as a Boolean bit."""
+    if isinstance(e, ast.Const):
+        return ast.Const(int(e.val != 0))
+    if _boolean_value(e, widths):
+        return e
+    if isinstance(e, (ast.Eq, ast.Ne)):
+        for bit, constant in ((e.a, e.b), (e.b, e.a)):
+            if (_boolean_value(bit, widths) and isinstance(constant, ast.Const)
+                    and constant.val in (0, 1)):
+                positive = (constant.val == 1) == isinstance(e, ast.Eq)
+                return bit if positive else ast.Sub(ast.Const(1), bit)
+    return None
+
+
 def _polynomial(e: ast.Expr, width: int, widths: dict[str, int] | None = None) -> bool:
     widths = widths or {}
     if isinstance(e, (ast.Var, ast.Const)) or _input_view(e, widths):
         return True
+    if isinstance(e, ast.Ite):
+        return (_boolean_guard(e.c, widths) is not None and
+                _polynomial(e.t, width, widths) and _polynomial(e.f, width, widths))
     if isinstance(e, (ast.Add, ast.Sub, ast.Mul)):
         return _polynomial(e.a, width, widths) and _polynomial(e.b, width, widths)
     if isinstance(e, (ast.Neg, ast.Pow)):
@@ -104,6 +133,14 @@ def _spec(e: ast.Expr, offsets: dict[str, tuple[int, int]], signed: set[str]) ->
         return f"({unsigned}-{1 << e.k}*[1:{offset+e.k-1}])" if e.signed else unsigned
     if isinstance(e, ast.Const):
         return f"({e.val})" if e.val >= 0 else f"(-{-e.val})"
+    if isinstance(e, ast.Ite):
+        guard = _boolean_guard(e.c, {name: bits for name, (_, bits) in offsets.items()})
+        if guard is None:
+            raise ValueError('conditional guard is not a supported Boolean bit')
+        # Keep each branch once: f + g*(t-f) would exponentially duplicate
+        # nested false branches. This changes only the proof specification.
+        g = s(guard)
+        return f"(({g}*{s(e.t)})+((1-{g})*{s(e.f)}))"
     if isinstance(e, ast.Add):
         return f"({s(e.a)}+{s(e.b)})"
     if isinstance(e, ast.Sub):
