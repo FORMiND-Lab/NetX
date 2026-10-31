@@ -17,7 +17,7 @@ import itertools
 from collections import Counter
 import random
 
-from ..expr.ast import Add, Const, Expr, Mod2k, Mul, Pow, Slice, Var, evaluate, substitute
+from ..expr.ast import Add, Const, Expr, Mod2k, Mul, Pow, Shr, Slice, Sub, Var, evaluate, substitute
 from .lcf import _solve_exact
 
 
@@ -85,6 +85,53 @@ def _linear_bit_refinement(fun,names,widths,mod,signed_views,basis,coeffs,expr,m
     result=substitute(expr,replacements)
     if offset:terms.append(Const(offset))
     return _sum_terms([result,*terms]) if corrections or offset else None
+
+
+def _pair_carry_refinement(fun, names, widths, mod, expr, max_terms,
+                           max_probes=32768):
+    """Propose normalized pair-carry corrections using directed differences.
+
+    For h_k(a,b) = ((a+b)>>k) - (a>>k) - (b>>k), probing
+    (a,b)=(2**k-1,1) activates precisely h_1 through h_k. Subtracting
+    the isolated-input outputs removes arbitrary one-word bit weights;
+    successive differences then recover the carry coefficients. These
+    probes only select a hypothesis; full-domain confirmation and CEC
+    remain mandatory. Both words are explicitly read as raw unsigned bits.
+    """
+    def term_count(e):
+        return term_count(e.a)+term_count(e.b) if isinstance(e,Add) else 1
+    remaining=max_terms-term_count(expr)
+    if remaining<=0:return None
+    pairs=[];count=0
+    for a,b in itertools.combinations(names,2):
+        if widths[a]<widths[b]:a,b=b,a
+        count+=widths[a]
+        if count>max_probes:return None
+        pairs.append((a,b))
+    if not pairs:return None
+    zero=dict.fromkeys(names,0)
+    isolated={(b,1) for _,b in pairs}
+    isolated.update((a,(1<<k)-1) for a,b in pairs for k in range(1,widths[a]+1))
+    isolated=sorted(isolated)
+    def batch(rows):
+        values=[]
+        for i in range(0,len(rows),2048):values.extend(fun(rows[i:i+2048]))
+        return values
+    single_values=batch([zero,*[dict(zero,**{n:v}) for n,v in isolated]])
+    offset=single_values[0];single=dict(zip(isolated,single_values[1:]))
+    keys=[(a,b,k) for a,b in pairs for k in range(1,widths[a]+1)]
+    values=batch([dict(zero,**{a:(1<<k)-1,b:1}) for a,b,k in keys])
+    terms=[];previous={}
+    for (a,b,k),value in zip(keys,values):
+        delta=_centered(value-single[a,(1<<k)-1]-single[b,1]+offset,mod)
+        coefficient=_centered(delta-previous.get((a,b),0),mod)
+        previous[a,b]=delta
+        if not coefficient:continue
+        if len(terms)>=remaining:return None
+        av=Mod2k(Var(a),widths[a],False);bv=Mod2k(Var(b),widths[b],False)
+        carry=Sub(Sub(Shr(Add(av,bv),k),Shr(av,k)),Shr(bv,k))
+        terms.append(Mul(Const(coefficient),carry))
+    return _sum_terms([expr,*terms]) if terms else None
 
 
 def _bounded_basis(degs: dict[str, int], degree: int, max_terms: int):
@@ -236,7 +283,10 @@ def _interpolate_at(fun, names, widths, mod, rng, signed_views,
             return True
         if confirmed(e):return e
         refined=_linear_bit_refinement(fun,names,widths,mod,signed_views,basis,coeffs,e,max_terms)
-        return refined if refined is not None and confirmed(refined) else None
+        if refined is not None and confirmed(refined):return refined
+        if any(sum(m.values())>1 for m in basis):return None
+        carried=_pair_carry_refinement(fun,names,widths,mod,refined if refined is not None else e,max_terms)
+        return carried if carried is not None and confirmed(carried) else None
 
     maximum=min(total_deg,sum(degs.values()))
     for degree in range(1,maximum+1) if maximum>0 else (0,):

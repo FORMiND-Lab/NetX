@@ -79,7 +79,8 @@ def test_many_input_candidate_can_roundtrip_the_public_expression_parser():
     names=[f'x{i}' for i in range(61)];widths=dict.fromkeys(names,16);mod=1<<32
     def value(e):return sum((i+1)*e[n] for i,n in enumerate(names))%mod
     expr=word_interpolate(lambda envs:[value(e) for e in envs],names,widths,mod,random.Random(5))
-    parsed=parse_expr(to_string(expr),widths)
+    from netx.expr.simplify import simplify
+    parsed=parse_expr(to_string(simplify(expr)),widths)
     env={n:65535-i for i,n in enumerate(names)}
     assert evaluate(parsed,env)%mod==value(env)
 
@@ -104,3 +105,46 @@ def test_one_bit_probes_never_substitute_for_full_candidate_confirmation():
     names=['a','b'];widths=dict.fromkeys(names,8);mod=1<<20
     def value(e):return e['a']+e['b']+3*(e['a']>>7)*(e['b']>>7)
     assert word_interpolate(lambda envs:[value(e) for e in envs],names,widths,mod,random.Random(31)) is None
+
+
+def test_many_independent_native_carries_are_recovered_together():
+    names=[f'x{i}' for i in range(20)];widths=dict.fromkeys(names,8);mod=1<<24
+    def value(e):
+        # Pair wraps, mixed native signs, and high input-bit corrections.
+        result=7
+        for i in range(10):
+            a,b=e[names[2*i]],e[names[2*i+1]]
+            result+=(i+1)*((a+b)%256)+13*(a>>7)-17*(b>>7)
+        return result%mod
+    expr=word_interpolate(lambda envs:[value(e) for e in envs],names,widths,mod,random.Random(42))
+    assert expr is not None
+    from netx.expr.simplify import simplify
+    from netx.expr.ast import to_string
+    from netx.api.exprparse import parse_expr
+    expr=parse_expr(to_string(simplify(expr)),widths)
+    rng=random.Random(51)
+    for _ in range(512):
+        env={n:rng.getrandbits(8) for n in names}
+        assert evaluate(expr,env)%mod==value(env)
+
+
+def test_carry_refinement_keeps_signed_input_views_and_unequal_widths():
+    from netx.regress.interp import _pair_carry_refinement
+    from netx.expr.ast import Add,Const,Mul,Var
+    names=['a','b'];widths={'a':5,'b':2};mod=1<<12
+    base=Add(Mul(Const(3),Var('a')),Var('b'))
+    def raw_value(e):
+        a,b=e['a'],e['b'];signed_a=a-32 if a&16 else a
+        return (3*signed_a+b+23*(((a+b)>>5)-(a>>5)-(b>>5))-11*(((a+b)>>2)-(a>>2)-(b>>2)))%mod
+    expr=_pair_carry_refinement(lambda envs:[raw_value(e) for e in envs],names,widths,mod,base,20)
+    assert expr is not None
+    for a,b in itertools.product(range(32),range(4)):
+        assert evaluate(expr,{'a':a-32 if a&16 else a,'b':b})%mod==raw_value({'a':a,'b':b})
+
+
+def test_carry_probe_cap_is_checked_before_oracle_calls():
+    from netx.regress.interp import _pair_carry_refinement
+    from netx.expr.ast import Const
+    def forbidden(_):raise AssertionError('oversized probe family reached oracle')
+    names=[f'x{i}' for i in range(100)]
+    assert _pair_carry_refinement(forbidden,names,dict.fromkeys(names,64),1<<64,Const(0),140) is None

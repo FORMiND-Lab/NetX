@@ -172,3 +172,22 @@ enumerating every signedness subset in large mixed-view data paths. A balanced
 sum keeps large candidates round-trippable through the public expression DSL.
 Boundary probes select hypotheses only; full sample confirmation, all-output
 proof and actual artifact verification remain necessary.
+
+## Bounded word-pair carry hypotheses
+
+Small-domain polynomial interpolation can miss native-width wraps even when
+all isolated input words have linear bit weights. After a word-linear fit and
+its bit-weight refinement fail confirmation, the interpolator now probes pair
+interactions using `h_k(a,b) = ((a+b)>>k) - (a>>k) - (b>>k)` on raw unsigned
+input views. Directed `(2^k-1, 1)` inputs activate exactly the carry features
+through position k. Subtracting isolated-word outputs and taking successive
+differences proposes their coefficients without a dense regression solve.
+Unequal input widths are handled by orienting the wider word first.
+
+The family is capped at 32,768 pair probes before querying the oracle, batched
+at 2,048 vectors, and shares the 140-term hypothesis limit. Probe success is
+not evidence of equivalence: a separate random confirmation still gates
+candidate return, and the existing complete proof and actual RTL validation
+remain required for acceptance. Other interactions, including three-word
+carries, can remain unresolved. Additive expressions stay balanced through
+simplification so large candidates round-trip the public expression parser.

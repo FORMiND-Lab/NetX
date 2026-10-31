@@ -45,10 +45,13 @@ def _factor_chain(e: Expr) -> Expr:
                     break
             if changed:
                 break
-    out = terms[0]
-    for t in terms[1:]:
-        out = Add(out, t)
-    return out
+    # Integer addition is associative. Preserve logarithmic AST depth so
+    # a large recovered datapath survives the public expression parser.
+    def balanced(items):
+        if len(items)==1:return items[0]
+        middle=len(items)//2
+        return Add(balanced(items[:middle]),balanced(items[middle:]))
+    return balanced(terms)
 
 
 def _once(e: Expr) -> Expr:
