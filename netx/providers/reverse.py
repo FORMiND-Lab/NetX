@@ -2,7 +2,7 @@ from __future__ import annotations
 import random
 from netx.api.session import Session, OpError
 from netx.api.ops import run_op
-from netx.expr.ast import to_string
+from netx.expr.ast import to_string, variables
 from netx.api.exprparse import parse_expr
 from netx.circuit.netlist import Word
 
@@ -14,7 +14,34 @@ def restore(path, seed, state):
         return s
     for name, bits in state.get('words', {}).items():
         s.words[name] = Word(name, bits, False)
-    s.entries = state.get('entries', {})
+    entries = state.get('entries', {})
+    order = state.get('entry_order')
+    if order is not None:
+        if not isinstance(order,list) or any(not isinstance(n,str) for n in order) or len(order)!=len(entries) or set(order)!=set(entries):
+            raise OpError('invalid persisted word entry order')
+    else:
+        # Older snapshots used only a JSON object; canonical serialization
+        # sorted its keys and lost the replacement sequence. Recover a
+        # deterministic dependency order, never lexical forward references.
+        widths=s.widths | {n:w.width for n,w in s.words.items()}
+        pending=dict(entries);order=[]
+        while pending:
+            ready=[]
+            for n,spec in pending.items():
+                deps=(variables(parse_expr(spec['expr'],widths)) & entries.keys()) if 'expr' in spec else set()
+                deps |= set(spec.get('context',[]))
+                if deps <= set(order):ready.append(n)
+            if not ready:raise OpError('cyclic or unresolved persisted word dependencies')
+            order.extend(ready)
+            for n in ready:del pending[n]
+    seen=set();widths=s.widths | {n:w.width for n,w in s.words.items()}
+    for n in order:
+        spec=entries[n]
+        deps=(variables(parse_expr(spec['expr'],widths)) & entries.keys()) if 'expr' in spec else set()
+        deps |= set(spec.get('context',[]))
+        if not deps<=seen:raise OpError('persisted word entry order has forward dependencies')
+        seen.add(n)
+    s.entries = {n:entries[n] for n in order}
     s.proof_links = state.get('proof_links', {})
     if state.get('focus'):
         s.focus(**state['focus'])
@@ -30,7 +57,7 @@ def restore(path, seed, state):
 
 
 def snapshot(s):
-    return {'proof_links': getattr(s,'proof_links',{}), 'words': {n: w.bits for n,w in s.words.items()}, 'entries': s.entries,
+    return {'proof_links': getattr(s,'proof_links',{}), 'words': {n: w.bits for n,w in s.words.items()}, 'entries': s.entries, 'entry_order': list(s.entries),
             'focus': s.focus_spec, 'bank': s.bank, 'stats': s.stats,
             'random': s.rng.getstate(),
             'solved': {n: {**d, 'expr': to_string(d['expr'])} for n,d in s.solved.items()}}

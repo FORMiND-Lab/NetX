@@ -198,3 +198,10 @@ a high-fanout downstream copy can leave sibling copies dependent on the old
 inputs, defeating a free-word cut. This selection never crosses a primary
 input or existing word boundary. Display limits apply to the match listing,
 not to the complete candidates. All located candidates still require proof.
+
+Persistent snapshots store `entry_order` as an explicit list. Canonical JSON
+sorts object keys, so the `entries` mapping alone cannot preserve the ordered
+proof dependencies. Restore validates the order and rejects forward references;
+older snapshots recover a deterministic dependency order including proof
+contexts. This keeps multi-call MCP restoration consistent with in-memory
+word lowering and witness expansion.
