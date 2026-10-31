@@ -47,3 +47,17 @@ test24 experiment; this extra audit is reported separately. Combinational
 certificates do not establish reset-based sequential or four-state equivalence.
 Backend limits apply per proof; application workers retain the hard overall
 call deadline. Actual source RTL cost remains a separate acceptance criterion.
+
+
+Before SCA eligibility and backend invocation, a bounded integer-range pass may
+remove an explicit cast only when all possible operand values already lie
+inside its signed or unsigned range. The pass understands native input domains,
+constants, addition, subtraction, multiplication, negation, bounded powers and
+nested casts. For example, the sum of two unsigned 11-bit squares fits in 23
+bits; an explicit 23-bit cast on that sum is an integer identity. A 22-bit cast
+is not and stays explicit. The IR, persisted word definitions and emitted RTL
+keep their original casts. Native signed inputs and explicit signed one-bit
+casts have distinct semantics. Node/depth/integer-size limits and unsupported
+operations retain the original expression or an unknown range. No reachable
+cut relationship is assumed. Normalization is reported in proof diagnostics;
+it never supplies a proof without a successful bounded backend result.

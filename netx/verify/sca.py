@@ -212,16 +212,25 @@ def _product(p: ast.Expr, in_words: list[Word], width: int, signed: set[str]):
     return a, b, kinds.pop()
 
 
-def supports(expr: ast.Expr, width: int, widths: dict[str, int]) -> bool:
+def supports(expr: ast.Expr, width: int, widths: dict[str, int], signed: set[str] | None = None) -> bool:
     """Admissible arithmetic proof shape; backend success is still required."""
     from .shifted import supports as shifted_supports
+    from .range_casts import strip_proven_casts
+    expr,_ = strip_proven_casts(expr,widths,signed or set())
     return split_polynomial(expr,width,widths) is not None or shifted_supports(expr,width,widths)
 
 
 def prove(nl: Netlist, po: Word, expr: ast.Expr, signed: set[str], timeout: float,
           workdir: str | None = None) -> str | None:
     """The backend that proves po == expr modulo 2^width for every input, or None."""
-    split = split_polynomial(expr, po.width, {w.name: w.width for w in nl.in_words})
+    from .range_casts import strip_proven_casts
+    from .diagnostics import emit
+    widths = {w.name: w.width for w in nl.in_words}
+    expr, removed = strip_proven_casts(expr, widths, signed)
+    if removed:
+        emit('exact-rewrite', stage='range-cast-normalization', status='normalized',
+             removed_casts=removed, scope_basis='universal native input ranges; no sampled or reachable-cut assumptions')
+    split = split_polynomial(expr, po.width, widths)
     if split is None:
         from .shifted import prove as prove_shifted
         return prove_shifted(nl,po,expr,signed,timeout,workdir)
