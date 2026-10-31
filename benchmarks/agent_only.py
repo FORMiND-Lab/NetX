@@ -1,7 +1,8 @@
 """Version-bound Agent-without-NetX baseline with independent final grading.
 
-Only generic MCP files/programs are exposed to the model. NetX is used solely
-by the trusted evaluator after the client exits, never by the Agent tool server.
+Default baseline exposes generic MCP files/programs only. The explicit
+--netx-policy arm adds a separate bound NetX MCP server to the SAME isolated lab;
+--grader hybrid provides symmetric external final-file grading for either arm.
 """
 from __future__ import annotations
 import argparse
@@ -33,7 +34,8 @@ def evaluator_identity():
     import netx
     root=Path(netx.__file__).resolve().parents[1]
     names=['netx/verify/cec.py','netx/verify/power.py','netx/verify/source_patch.py',
-           'netx/circuit/aiger.py','netx/domain/patch_cost.py','exp/rtl_cost.py']
+           'netx/circuit/aiger.py','netx/domain/patch_cost.py','exp/rtl_cost.py',
+           'netx/providers/rtl_artifact.py','netx/verify/rtl_text.py','netx/verify/artifact.py','benchmarks/programming_grade.py']
     versions={}
     for name in ('numpy','pyslang','mcp','psutil'):
         try:versions[name]=importlib.metadata.version(name)
@@ -46,10 +48,10 @@ def evaluator_identity():
             'harness_path':str(Path(__file__).resolve()),'harness_sha256':hashlib.sha256(Path(__file__).read_bytes()).hexdigest(),
             'source_files':{name:{'path':str(root/name),'sha256':hashlib.sha256((root/name).read_bytes()).hexdigest()} for name in names},
             'tool_binaries':tools,'packages':versions,'python':sys.version,
-            'scope':'Evaluator only; inaccessible to Agent. These grading paths do not use Arisca; available Agent Arisca hash is recorded separately in the trial manifest.'}
+            'scope':'Trusted evaluator identity; inaccessible through generic lab. Raw grader does not use Arisca; optional hybrid grader may use configured arithmetic backends. NetX policy controls the separate symbolic MCP server.'}
 
 
-def configuration(root,anonymous,out,deadline,programs,reasoning,suite=None,started=None):
+def configuration(root,anonymous,out,deadline,programs,reasoning,suite=None,started=None,netx_binding=None):
     config={'model_reasoning_effort':reasoning,'features.shell_tool':False,'features.apps':False,
             'features.plugins':False,'agents.enabled':False,'features.memories':False,
             'features.request_permissions_tool':False,'web_search':'disabled',
@@ -63,10 +65,15 @@ def configuration(root,anonymous,out,deadline,programs,reasoning,suite=None,star
                 'AGENT_ONLY_ARTIFACT':('candidate.v' if suite=='reverse' else 'patch.v') if suite else '',
                 'AGENT_ONLY_STARTED_MONOTONIC':str(started) if started is not None else ''}}
     for tool in TOOLS:config[f'mcp_servers.lab.tools.{tool}.approval_mode']='approve'
+    if netx_binding is not None:
+        from benchmarks.gpt_agent import configuration as netx_configuration
+        bound=netx_configuration(root,out,netx_binding['session_id'],deadline,reasoning,
+                                 netx_binding['policy'],'focused',True,netx_binding['runtime_root'])
+        config.update({k:v for k,v in bound.items() if k.startswith('mcp_servers.netx.')})
     return config
 
 
-def audit_trajectory(path):
+def audit_trajectory(path,netx_policy=None):
     usage={};calls=[];violations=[];errors=[];diagnostics=[];completed_turns=0
     for line in path.read_text().splitlines():
         try:event=json.loads(line)
@@ -79,7 +86,8 @@ def audit_trajectory(path):
         if kind=='error':diagnostics.append(event)
         if kind=='item.completed' and item.get('type')=='mcp_tool_call':
             calls.append({k:item.get(k) for k in ('server','tool','arguments','status','error')})
-            if item.get('server')!='lab' or item.get('tool') not in TOOLS:violations.append(item.get('id'))
+            allowed=(item.get('server')=='lab' and item.get('tool') in TOOLS) or (netx_policy in ('atomic','mixed') and item.get('server')=='netx' and item.get('tool') in ('operation_schemas','invoke','invoke_batch','read_evidence'))
+            if not allowed:violations.append(item.get('id'))
         elif kind=='item.completed' and item.get('type')=='error':diagnostics.append(event)
         elif kind=='item.completed' and item.get('type') not in ('agent_message','reasoning','plan','todo_list',None):violations.append(item.get('type'))
     return {'usage':usage,'completed_turns':completed_turns,'calls':calls,'policy_violations':violations,
@@ -113,21 +121,40 @@ def isolation_probe(anonymous,out,programs,forbidden_source):
     (out/'isolation.json').write_text(json.dumps(record,indent=2));return record
 
 
-def instructions(suite,budget):
+def instructions(suite,budget,netx_policy=None,grader='raw'):
     if suite=='reverse':
         task='Recover compact synthesizable Verilog for every original output of inputs/circuit.v. Write your final module top with exactly the original port names and widths to work/candidate.v. The candidate Appendix A/B source-operator cost must be at most 30 percent of the primitive-gate count in the original input netlist (at least 70 percent reduction). Input pin selectors do not add primitive gates to that denominator. Plainly copying the original gates can be functionally correct but fails the quality threshold.'
     else:
         task='Repair inputs/G1.v to match inputs/R2.v; inputs/R1.v is the old specification. Write a final scalar-primitive module top_eco to work/patch.v, using original G1 signal names as its scalar input/output ports. Escape vector-bit names as Verilog identifiers. Patch output names identify rectification points; every original fanout uses the new value, including primary-input rectification. A patch input TARGET_in reads the original driver value of rectified TARGET (whose own fanins also receive rectifications). Use primitive and/nand/or/nor/xor/xnor/not/buf gates or scalar wire/constant assignments. Minimize published patch cost: number of declared/used wires including ports plus distinct constant nodes plus sum(gate_input_count - 2); gate count alone is not the objective.'
-    return (f'Investigate one anonymous circuit with the lab MCP tools only. {task} '
+    prompt=(f'Investigate one anonymous circuit with the lab MCP tools only. {task} '
         f'You have {budget:g} seconds total including model and tool time. Read README.txt for the generic environment. '
         'You may write your own analysis, simulation, transformation and verification scripts, and call standard EDA programs. '
         'No prebuilt NetX recovery, IR, patching or verification APIs are available. Do not use prior benchmark answers or inspect data outside the anonymous case. '
         'Use evidence; simulation alone is not proof. Produce the smallest correct artifact you can and describe any unresolved issues. '
         'An independent evaluator will verify and score the final file after the run; your text alone cannot establish success.')
+    if grader=='hybrid' and suite=='reverse':
+        prompt+=(' Optionally write work/witnesses.json with exactly {"artifact_sha256":"SHA256 of final candidate.v","outputs":{"OUTPUT":"PI-only expression"}}. '
+                 'Expressions may use original input names, arithmetic/Boolean operators, fixed shifts, slices, concatenation and ternary conditionals. '
+                 'These are untrusted proof hints checked against both original and final RTL; omit outputs without a witness. Simulation or a witness alone cannot prove correctness.')
+    if netx_policy is not None:
+        if netx_policy not in ('atomic','mixed'):raise ValueError('invalid NetX policy')
+        prompt=prompt.replace('with the lab MCP tools only.','with the lab and target-bound netx MCP tools.').replace(
+            'No prebuilt NetX recovery, IR, patching or verification APIs are available.',
+            'The netx MCP server adds schema-discovered symbolic analysis and proof operations for this same snapshot; the lab still cannot import NetX source.')
+        prompt+=(' Discover netx operation_schemas. You may combine your own programs with the NetX tools. '
+                 'For reverse RTL use check_artifact(verilog=TEXT,witnesses=OPTIONAL_PI_EXPRESSIONS) to check all original outputs; candidate or unknown is not proof. '
+                 'For ECO use propose_patch and combine. A NetX result does not submit a file: write the final candidate.v or patch.v under work/. '
+                 'Only the final file is graded, with the same evaluator used for the lab-only arm; earlier proved files are not substituted.')
+    return prompt
 
 
-def grade(suite,case,anonymous,out,timeout=120):
+
+def grade(suite,case,anonymous,out,timeout=120,mode='raw'):
     """Trusted evaluator only; no result from this function is returned to Agent."""
+    if mode not in ('raw','hybrid'):raise ValueError('unknown final grader')
+    if mode=='hybrid' and suite=='reverse':
+        from benchmarks.programming_grade import grade_final_rtl
+        return grade_final_rtl(case,anonymous,out,timeout)
     from netx.verify.cec import _to_aig,_abc_cec
     from netx.circuit.aiger import parse_aiger
     artifact=anonymous/'work'/('candidate.v' if suite=='reverse' else 'patch.v')
@@ -165,6 +192,8 @@ def grade(suite,case,anonymous,out,timeout=120):
 
 def run_trial(args,suite,case_name,trial_out,anonymous):
     case,provenance=public_input(suite,case_name);root=Path(__file__).resolve().parents[1]
+    netx_policy=getattr(args,'netx_policy',None);grader=getattr(args,'grader','raw')
+    if netx_policy not in (None,'atomic','mixed'):raise ValueError('invalid NetX policy')
     trial_out.mkdir(parents=True,exist_ok=False);anonymous.mkdir(parents=True,exist_ok=False)
     for name in ('inputs','work','tmp'):(anonymous/name).mkdir()
     programs={'python':str(Path(args.python).resolve()),'yosys':str(Path(args.yosys).resolve()),
@@ -173,6 +202,7 @@ def run_trial(args,suite,case_name,trial_out,anonymous):
     if not isolation['passed']:
         report={'status':'infrastructure-error','quality_accepted':False,'reason':'isolation probe failed','seconds':0.,'usage':{}}
         (trial_out/'report.json').write_text(json.dumps(report,indent=2));return report
+    if netx_policy or grader=='hybrid':os.environ.update(NETX_ARISCA=programs['arisca'],NETX_ARISCA_MODE='single')
     budget=PROFILES[suite]['seconds'];started=time.monotonic();deadline=time.time()+budget
     files={'top_primitive.v':'circuit.v'} if suite=='reverse' else {'g1.v':'G1.v','r1.v':'R1.v','r2.v':'R2.v'}
     for original,anonymous_name in files.items():shutil.copyfile(case/original,anonymous/'inputs'/anonymous_name)
@@ -182,19 +212,31 @@ def run_trial(args,suite,case_name,trial_out,anonymous):
         'Tool subprocesses cannot use the network or read other user directories. Case inputs are read-only. '
         'Some published examples use uppercase gate primitive names; interpret them as the corresponding Boolean primitives. '
         'No task-specific helper algorithms, reference outputs, NetX package or NetX MCP are available.\n')
+    if netx_policy:readme=readme.replace('No task-specific helper algorithms, reference outputs, NetX package or NetX MCP are available.',
+        'This lab has no task-specific helpers, reference outputs or importable NetX package. A separate bound NetX MCP server supplies symbolic tools for this same input snapshot.')
     (anonymous/'README.txt').write_text(readme)
-    config=configuration(root,anonymous,trial_out,deadline,programs,args.reasoning,suite,started)
+    binding=None;netx_app=None
+    if netx_policy:
+        from netx.application.service import Investigation
+        netx_app=Investigation(trial_out/'netx-runtime/workspace')
+        spec={'path':str(anonymous/'inputs/circuit.v')} if suite=='reverse' else {'task':'eco2021','path':str(anonymous/'inputs/G1.v'),'old_spec':str(anonymous/'inputs/R1.v'),'golden':str(anonymous/'inputs/R2.v')}
+        opened=netx_app.open(spec,timeout=min(60.,max(.001,budget-(time.monotonic()-started))))
+        if opened['status']=='error':raise RuntimeError('NetX target opening failed')
+        binding={'session_id':opened['session_id'],'policy':netx_policy,'runtime_root':trial_out/'netx-runtime'}
+        (trial_out/'netx-opened.json').write_text(json.dumps(opened,indent=2))
+    config=configuration(root,anonymous,trial_out,deadline,programs,args.reasoning,suite,started,binding)
     manifest={'schema':'agent-only-baseline.v1','suite':suite,'case':case_name,'model':args.model,'reasoning':args.reasoning,'budget_seconds':budget,
         'client_version':subprocess.run([args.client,'--version'],capture_output=True,text=True,check=True,timeout=10).stdout.strip(),
         'host':platform.platform(),'programs':{k:{'path':v,'sha256':hashlib.sha256(Path(v).read_bytes()).hexdigest()} for k,v in programs.items()},
         'source_provenance':provenance,'configuration':config,'isolation_profile_sha256':isolation['profile_sha256'],
         'harness_sha256':hashlib.sha256(Path(__file__).read_bytes()).hexdigest(),'tools_sha256':hashlib.sha256(Path(__file__).with_name('agent_only_tools.py').read_bytes()).hexdigest(),
-        'allowed_capabilities':'anonymous case files + own scripts + standard Python/system/EDA programs; no NetX APIs/IR/answers; tool subprocess network denied',
+        'allowed_capabilities':('anonymous case files + own scripts + standard programs' + (' + bound NetX '+netx_policy if netx_policy else '; no NetX APIs/IR') + '; no reference answers; lab subprocess network denied'),
+        'netx_policy':netx_policy,'final_grader':grader,'artifact_selection':'last regular work/ artifact only; no earlier-proof/best-of substitution',
         'grading':'independent final artifact evaluator, inaccessible during Agent run','evaluator_provenance':evaluator_identity(),'resource_compliance':'contest wall deadlines only; cloud inference/macOS/concurrent host load are not original competition hardware compliance','sota_claim':False}
     (trial_out/'manifest.json').write_text(json.dumps(manifest,indent=2))
     command=[args.client,'exec','--ignore-user-config','--ephemeral','--skip-git-repo-check','--json','--sandbox','read-only','-C',str(anonymous/'work'),'-m',args.model]
     for key,value in config.items():command+=['-c',key+'='+toml(value)]
-    command.append(instructions(suite,budget));timed_out=False;transport_abort=None
+    command.append(instructions(suite,budget,netx_policy,grader));timed_out=False;transport_abort=None
     with (trial_out/'events.jsonl').open('w') as stdout,(trial_out/'stderr.log').open('w') as stderr:
         process=subprocess.Popen(command,stdin=subprocess.DEVNULL,stdout=stdout,stderr=stderr,cwd=anonymous/'work',env=os.environ,start_new_session=True)
         watch=TransportWatch()
@@ -205,9 +247,10 @@ def run_trial(args,suite,case_name,trial_out,anonymous):
             except subprocess.TimeoutExpired:
                 transport_abort=watch.observe(trial_out/'events.jsonl',time.monotonic())
                 if transport_abort:kill_tree(process);break
-    elapsed=time.monotonic()-started;audit=audit_trajectory(trial_out/'events.jsonl')
+    elapsed=time.monotonic()-started;audit=audit_trajectory(trial_out/'events.jsonl',netx_policy)
     # Final grading time is reported separately and never folded into model time.
-    evaluation=grade(suite,case,anonymous,trial_out)
+    if netx_app:netx_app.export(binding['session_id'],trial_out/'netx-evidence.json')
+    evaluation=grade(suite,case,anonymous,trial_out,mode=grader)
     cost=evaluation.get('cost_audit',{});proof=[evaluation] if evaluation['status']=='proved' else []
     status=run_status(proof,timed_out,process.returncode,audit['turn_errors'],'opened',transport_abort)
     if evaluation['status'] in ('refuted','invalid-artifact'):status=evaluation['status']
@@ -219,6 +262,7 @@ def run_trial(args,suite,case_name,trial_out,anonymous):
         'first_valid_artifact_note':'Timestamped post-tool snapshots, when present, permit offline first-valid observation analysis; final mtime is never used to infer it.',
         'artifact_observations_available':(trial_out/'artifact-observations.jsonl').exists(),
         'timed_out':timed_out,'exit_code':process.returncode,'transport_abort':transport_abort,
+        'within_case_deadline':not timed_out and elapsed<=budget,'netx_policy':netx_policy,'final_grader':grader,
         'evaluation':evaluation,'cost_audit':cost,'artifact_sha256':evaluation.get('artifact_sha256'),**audit,
         'usage_complete':audit['completed_turns']>0 and not timed_out and not transport_abort,
         'token_convention':'raw provider usage; cached_input is included in input, reasoning_output is included in output; do not add subsets again',
@@ -234,12 +278,12 @@ def run_trial(args,suite,case_name,trial_out,anonymous):
 def main():
     parser=argparse.ArgumentParser(description=__doc__);parser.add_argument('--client',required=True);parser.add_argument('--model',required=True);parser.add_argument('--reasoning',default='high')
     parser.add_argument('--python',default='/opt/homebrew/bin/python3');parser.add_argument('--yosys',default='/usr/local/bin/yosys');parser.add_argument('--abc',default='/usr/local/bin/yosys-abc');parser.add_argument('--arisca',required=True)
-    parser.add_argument('--out',required=True);parser.add_argument('--pilot',action='store_true');parser.add_argument('--suite',choices=['reverse','eco2021']);parser.add_argument('--case');args=parser.parse_args()
+    parser.add_argument('--netx-policy',choices=['atomic','mixed'],help='Explicit additive arm: identical isolated lab plus bound NetX MCP');parser.add_argument('--grader',choices=['raw','hybrid'],default='raw');parser.add_argument('--out',required=True);parser.add_argument('--pilot',action='store_true');parser.add_argument('--suite',choices=['reverse','eco2021']);parser.add_argument('--case');args=parser.parse_args()
     planned=PILOT if args.pilot else [(args.suite,args.case)]
     if not all(s and c for s,c in planned):parser.error('select --pilot or both --suite and --case')
     out=Path(args.out).resolve();out.mkdir(parents=True,exist_ok=False)
     plan={'schema':'agent-only-plan.v1','planned':[{'suite':s,'case':c,'id':s+'-'+c} for s,c in planned],
-          'model':args.model,'reasoning':args.reasoning,'case_budgets':{s:PROFILES[s]['seconds'] for s,c in planned},'repeats':1,
+          'model':args.model,'reasoning':args.reasoning,'netx_policy':args.netx_policy,'final_grader':args.grader,'case_budgets':{s:PROFILES[s]['seconds'] for s,c in planned},'repeats':1,
           'scope':'predeclared small pilot, not a whole-corpus comparison','no_reference_answers':True,'sota_claim':False}
     (out/'plan.json').write_text(json.dumps(plan,indent=2));rows={}
     def save():

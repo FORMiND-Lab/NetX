@@ -241,3 +241,42 @@ canonical bundle validation remains separate. Support-validity records are not
 interpreted as whole-artifact proofs. Include these reads in the case budget.
 Keep a frozen run that missed these fields intact; distinguish subsequent
 full-ledger reconciliation from a fresh corrected evaluation.
+
+
+## Same programming lab with optional NetX
+
+`benchmarks.agent_only` retains its default lab-only/raw-grader behavior. An
+explicit `--netx-policy atomic|mixed` adds the target-bound NetX MCP server to
+the same generic file/program lab. Both arms receive identical anonymous input
+bytes, sandbox rules, standard programs, model settings and contest deadlines.
+Opening the NetX target is charged to that arm's case budget. The lab cannot
+import NetX or read the private evidence workspace in either arm. The symbolic
+server can only operate on its bound snapshot; it has no file/program tool.
+
+For a fresh controlled cohort, set `--grader hybrid` in BOTH arms. This optional
+external grader uses the same closed-text/full-output checker on the final
+`work/candidate.v`. Both agents may provide `work/witnesses.json` containing
+`artifact_sha256` and an `outputs` dictionary of PI-only expression proposals.
+Hints are SHA-bound to the final bytes and independently checked on both sides.
+Malformed hints are ignored; they never certify a file or change its semantics.
+An earlier NetX proof for a different artifact cannot rescue the last file.
+ECO uses the common raw-source patch checker in either mode.
+
+Post-run grading time is reported separately from the model/tool case clock.
+`within_case_deadline` must also hold for an end-to-end timely-success claim;
+a correct late artifact is not a contest-time success. Trial manifests retain
+the policy, grader, exact capabilities, evaluator identity and file-selection
+rule. This optional cohort changes the prompt/capabilities/grader from old
+frozen trials; never relabel or splice those old results into it.
+
+Example additive arm (omit `--netx-policy` for its lab-only counterpart):
+
+```sh
+python -m benchmarks.agent_only --client /path/to/codex --model gpt-6-astra \
+  --reasoning high --arisca /path/to/arisca --suite reverse --case test01 \
+  --netx-policy mixed --grader hybrid --out results/new-lab-plus-netx
+```
+
+Cloud reasoning/macOS sandbox trials match case wall deadlines only. Shared-host
+load, model variability and the lab's ability to launch tools indirectly remain
+resource-control limitations, rather than original contest CPU compliance.

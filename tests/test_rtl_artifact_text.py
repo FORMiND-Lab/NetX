@@ -1,0 +1,115 @@
+import asyncio
+import hashlib
+import json
+from pathlib import Path
+import subprocess
+import pytest
+from netx.api.session import Session
+from netx.providers.rtl_artifact import check_artifact
+from netx.verify.rtl_text import lower_text,validate_text
+from netx.verify.artifact import verify_hybrid_public
+from netx.circuit.verilog import parse_verilog_netlist
+from netx.expr.ast import Var
+
+ORIGINAL='module original(a,b,y,z);input a,b;output y,z;xor(y,a,b);and(z,a,b);endmodule'
+RTL='module top(input a,b,output y,z);assign y=a^b;assign z=a&b;endmodule'
+
+
+def test_real_mcp_text_proof_complete_interface_and_immutable_identity(tmp_path):
+    from mcp import ClientSession,StdioServerParameters
+    from mcp.client.stdio import stdio_client
+    from netx.domain.identity import digest
+    import os,sys
+    source=tmp_path/'original.v';source.write_text(ORIGINAL)
+    def value(reply):
+        assert not reply.isError,str(reply.content)
+        return reply.structuredContent or json.loads(reply.content[0].text)
+    async def run():
+        params=StdioServerParameters(command=sys.executable,args=['-m','netx.server.mcp'],env=dict(os.environ,NETX_WORKSPACE=str(tmp_path/'db')))
+        async with stdio_client(params) as (reader,writer):
+            async with ClientSession(reader,writer) as c:
+                await c.initialize()
+                opened=value(await c.call_tool('open_target',{'path':str(source)}));sid=opened['session_id']
+                schema=value(await c.call_tool('operations',{'session_id':sid}))
+                assert 'check_artifact' in schema and 'check_candidate' not in schema
+                reply=await c.call_tool('invoke',{'session_id':sid,'operation':'check_artifact','arguments':{'verilog':RTL,'witnesses':{'y':'a^b'}},'timeout':30})
+                assert not reply.isError;rec=value(reply)
+                canonical=value(await c.call_tool('inspect_evidence',{'evidence_id':rec['evidence_id']}))
+                assert digest({k:v for k,v in canonical.items() if k!='evidence_id'})==canonical['evidence_id']
+                return canonical
+    r=asyncio.run(run());q=r['result'];assert r['status']==q['artifact_status']=='proved'
+    assert q['outputs_total']==q['proved_outputs']==2 and q['scope']=='combinational-all-original-outputs'
+    assert q['artifact_proof']['artifact_sha256']==hashlib.sha256(RTL.encode()).hexdigest()
+    assert q['original_source_sha256']==hashlib.sha256(ORIGINAL.encode()).hexdigest()
+    assert {o['method'] for o in q['artifact_proof']['outputs']}=={'shared-expression-certificate','direct-output-miter'}
+
+
+def test_wrong_witness_does_not_refute_correct_artifact_and_wrong_artifact_fails(tmp_path):
+    source=tmp_path/'original.v';source.write_text(ORIGINAL);s=Session(str(source))
+    # Both graphs disagree with this witness. Direct CEC must decide instead.
+    r=check_artifact(s,RTL,{'y':'a'});assert r['status']=='proved'
+    assert r['artifact_proof']['outputs'][0]['method']=='witness-fallback-output-miter'
+    assert check_artifact(s,RTL.replace('a^b','a|b'),{'y':'a|b'})['status']=='refuted'
+    assert check_artifact(s,RTL.replace('output y,z','output [1:0] y,z'))['status']=='refuted'
+    with pytest.raises(ValueError,match='original output'):check_artifact(s,RTL,{'unknown':'a'})
+    with pytest.raises(ValueError,match='primary inputs'):check_artifact(s,RTL,{'y':'old_word'})
+
+
+def test_restored_overlay_or_corrupt_parser_graph_cannot_certify_source(tmp_path):
+    source=tmp_path/'original.v';source.write_text(ORIGINAL);s=Session(str(source))
+    before=dict(s.solved);s.solved['y']={'expr':Var('a'),'signed':[],'status':'verified'}
+    s.entries['fake']={'expr':'a','status':'verified','bits':[0]}
+    # A different same-interface base graph cannot replace raw-source semantics.
+    s.base=parse_verilog_netlist(ORIGINAL.replace('xor(y,a,b)','or(y,a,b)'))
+    assert check_artifact(s,RTL)['status']=='proved'
+    assert check_artifact(s,RTL.replace('a^b','a|b'))['status']=='refuted'
+    assert 'fake' in s.entries and 'y' in s.solved and before=={}
+    s.focus_spec={'outputs':['y']};assert check_artifact(s,RTL)['status']=='unsupported'
+
+
+@pytest.mark.parametrize('text',[
+    '`include "/etc/passwd"\nmodule top;endmodule',
+    'module top;initial $readmemh("/etc/passwd",data);endmodule',
+    'module top(input clk,output reg y);always @(posedge clk) y<=1;endmodule',
+    "module top(input a,output y);assign y=1'bx;endmodule",
+    'module top(input a,output y);wire missing;assign y=missing;endmodule',
+    'module top(input a,output y);assign y=~y;endmodule',
+    '(* blackbox *) module thing(input a,output y);endmodule module top(input a,output y);thing u(a,y);endmodule'])
+def test_state_undefined_external_files_and_loops_are_never_lowered(text,tmp_path):
+    with pytest.raises((ValueError,subprocess.SubprocessError,TimeoutError)):
+        lower_text(text,tmp_path/'candidate.aig',5)
+
+
+def test_safe_system_casts_constants_and_unknown_frontend(tmp_path,monkeypatch):
+    text='module top(input [1:0] a,output [2:0] y);assign y=$unsigned(a);endmodule'
+    assert lower_text(text,tmp_path/'candidate.aig',5).out_words[0].width==3
+    validate_text('// $readmemh and `include are comments\n'+text)
+    from netx.verify import rtl_text
+    def expired(*a,**k):raise subprocess.TimeoutExpired('yosys',1)
+    monkeypatch.setattr(rtl_text,'lower_text',expired)
+    original=parse_verilog_netlist('module top(a,y);input a;output y;buf(y,a);endmodule')
+    r=verify_hybrid_public(original,'module top(input a,output y);assign y=a;endmodule',{},strict_source=True)
+    assert r['status']=='unknown' and r['outputs']==[]
+
+
+def test_zero_input_literal_and_uppercase_original_primitives(tmp_path):
+    p=tmp_path/'source.v';p.write_text("module original(y);output y;BUF(y,1'b1);endmodule")
+    s=Session(str(p));text="module top(output y);assign y=1'b1;endmodule"
+    q=check_artifact(s,text);assert q['status']=='proved' and q['original_primitive_case_normalization']==['BUF']
+
+
+def test_bound_original_can_exceed_candidate_text_cap(tmp_path):
+    p=tmp_path/'large-original.v';p.write_text('// padding\n'*200_001+ORIGINAL)
+    with pytest.raises(ValueError,match='2000000'):validate_text(p.read_text())
+    assert check_artifact(Session(str(p)),RTL)['status']=='proved'
+
+
+def test_hierarchical_word_addition_preserves_carry_and_actual_cost(tmp_path):
+    p=tmp_path/'adder.v';p.write_text('''module original(a,b,y);input [1:0] a,b;output [2:0] y;
+wire c0,s1,c1,t;xor(y[0],a[0],b[0]);and(c0,a[0],b[0]);xor(s1,a[1],b[1]);xor(y[1],s1,c0);and(c1,a[1],b[1]);and(t,s1,c0);or(y[2],c1,t);endmodule''')
+    text='''module carry(input [1:0] a,b,output [2:0] y);assign y=a+b;endmodule
+module top(input [1:0] a,b,output [2:0] y);carry u(a,b,y);endmodule'''
+    q=check_artifact(Session(str(p)),text,{'y':'a+b'});assert q['status']=='proved'
+    assert q['rtl_cost_audit']['candidate_cost']==1 and q['rtl_cost_audit']['original_gate_count']==7
+    assert q['quality_accepted'] is True
+    assert check_artifact(Session(str(p)),text.replace('assign y=a+b','assign y=(a+b)&3'))['status']=='refuted'

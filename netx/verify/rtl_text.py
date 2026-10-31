@@ -1,0 +1,72 @@
+"""Closed, two-state combinational RTL text lowering for external candidates."""
+from __future__ import annotations
+import json
+from pathlib import Path
+import re
+import subprocess
+import tempfile
+import time
+from .cec import YOSYS
+from .power import CONSTANT_POWER_MAP
+from netx.circuit.aiger import parse_aiger
+
+
+MAX_SOURCE_BYTES = 2_000_000
+_SAFE_FUNCTIONS = {'$signed', '$unsigned', '$clog2', '$bits', '$size', '$left', '$right', '$low', '$high'}
+_COMBINATIONAL = {'$pos','$not','$neg','$and','$or','$xor','$xnor','$reduce_and','$reduce_or','$reduce_xor','$reduce_xnor','$reduce_bool','$logic_not','$logic_and','$logic_or','$shl','$shr','$sshl','$sshr','$shift','$shiftx','$lt','$le','$eq','$ne','$eqx','$nex','$ge','$gt','$add','$sub','$mul','$div','$mod','$divfloor','$modfloor','$pow','$mux','$pmux','$bmux','$demux','$bwmux','$lut','$sop','$concat','$slice','$fa','$lcu','$alu','$macc','$macc_v2'}
+_PRIMITIVES = {'$_AND_', '$_OR_', '$_XOR_', '$_XNOR_', '$_NOT_', '$_BUF_', '$_NAND_', '$_NOR_', '$_MUX_', '$_NMUX_', '$_ANDNOT_', '$_ORNOT_'}
+
+
+def validate_text(text,max_bytes=MAX_SOURCE_BYTES):
+    if not isinstance(text,str) or not text or len(text.encode())>max_bytes:
+        raise ValueError(f'RTL text must contain1..{max_bytes} UTF-8 bytes')
+    # This endpoint is one closed compilation unit: no preprocessor includes,
+    # macros, file-reading tasks or external frontend plugins are accepted.
+    # Comment/string tokens are kept distinct to avoid matching task spellings
+    # in ordinary comments and attribute string values.
+    tokens=re.findall(r'//[^\n]*|/\*.*?\*/|"(?:\\.|[^"\\])*"|\\[^\s]+|`|\$[A-Za-z_][\w$]*|[^/"\\`$]+|.',text,re.S)
+    code=''.join(' ' if token.startswith(('//','/*','"','\\')) else token for token in tokens)
+    if '`' in code:raise ValueError('preprocessor directives/macros are outside closed RTL text')
+    for name in re.findall(r'(?<![\w$])\$[A-Za-z_][\w$]*',code):
+        if name not in _SAFE_FUNCTIONS:raise ValueError('unsupported system identifier '+name)
+
+
+
+def _binary(design,allowed):
+    for module in design['modules'].values():
+        if any(c['type'] not in allowed for c in module['cells'].values()):
+            raise ValueError('state, memory, formal cells or black boxes are unsupported')
+        if any('init' in w.get('attributes',{}) for w in module['netnames'].values()):
+            raise ValueError('initialized state is unsupported')
+        groups=[p['bits'] for p in module['ports'].values()]
+        groups += [w['bits'] for w in module['netnames'].values()]
+        groups += [bits for c in module['cells'].values() for bits in c['connections'].values()]
+        if any(type(bit) is not int and bit not in ('0','1') for bits in groups for bit in bits):
+            raise ValueError('four-state or undefined RTL values are unsupported')
+        if any(p['direction'] not in ('input','output') for p in module['ports'].values()):
+            raise ValueError('bidirectional ports are unsupported')
+
+
+def lower_text(text,aig_path,timeout,top='top',*,max_source_bytes=MAX_SOURCE_BYTES):
+    """Reject state/undef/undriven/black-box logic before accepting an AIG.
+
+    Caller owns the hard process-group deadline. Individual frontend steps
+    share this local timeout; no source paths or scripts come from the caller.
+    """
+    validate_text(text,max_source_bytes)
+    if not re.fullmatch(r'[A-Za-z_$][\w$]*',top):raise ValueError('unsupported top module identifier')
+    deadline=time.monotonic()+timeout
+    def execute(script,cwd):
+        left=deadline-time.monotonic()
+        if left<=0:raise TimeoutError('RTL frontend deadline')
+        try:subprocess.run([YOSYS,'-Q','-q','-p',script],cwd=cwd,check=True,capture_output=True,timeout=left)
+        except subprocess.CalledProcessError as exc:
+            raise ValueError('RTL frontend: '+exc.stderr.decode(errors='replace')[-2000:]) from exc
+    with tempfile.TemporaryDirectory(prefix='netx-rtl-text-') as directory:
+        root=Path(directory);(root/'candidate.v').write_text(text);(root/'power.v').write_text(CONSTANT_POWER_MAP)
+        execute(f'read_verilog -sv candidate.v; hierarchy -check -top {top}; proc; flatten -noscopeinfo; check -assert; write_json pre.json; write_rtlil pre.il',root)
+        _binary(json.loads((root/'pre.json').read_text()),_COMBINATIONAL)
+        execute('read_rtlil pre.il; opt_expr; opt_clean; techmap -autoproc -map power.v; opt_expr; opt_clean; techmap; opt; check -assert; write_json mapped.json; aigmap; check -assert; write_aiger -symbols candidate.aig',root)
+        mapped=json.loads((root/'mapped.json').read_text());_binary(mapped,_PRIMITIVES)
+        data=(root/'candidate.aig').read_bytes();Path(aig_path).write_bytes(data)
+    return parse_aiger(str(aig_path))

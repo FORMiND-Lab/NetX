@@ -19,6 +19,20 @@ Reference inspected: `morluto/rea@40b9c03f996270e944ff07cafb63be15ce903708`.
 
 This is an architectural adaptation, not a fork of REA and not an assertion of feature parity with its many binary/runtime providers. NetX now retains both historical unknown observations and a separate revisioned analyst-question graph. Its scoped proof qualification is adapted to circuit evidence; REA's binary/runtime authority and environment taxonomy is not reproduced. The database is a local integrity/audit mechanism, not a cryptographic attestation against a malicious machine owner.
 
+## External RTL candidates
+
+`check_artifact` accepts one bounded RTL text unit, with no filesystem path or
+state map. It independently lowers the original source through Yosys, then
+checks every original public output of the actual candidate. Optional PI-only
+expressions are proposals: the hybrid checker proves each on both graphs or
+falls back to a direct output miter. Restored words and solved-expression labels
+are ignored. Results bind the candidate SHA, original source SHA, complete output
+coverage, proof methods, legal domain and actual source-cost audit. Inspection
+never stages a word or replacement. State, undefined/four-state values, undriven
+logic, external file tasks, preprocessor directives and black boxes remain
+outside this closed, two-state combinational endpoint. The application owns the
+hard total deadline; `abc_timeout` is a backend limit.
+
 ## Mixed bit/word representation
 
 The immutable bit graph remains the canonical semantics. A word is an ordered list of bit-net identities, least-significant bit first. Grouping is an explicit hypothesis about organization, not a functional proof. A replacement adds a word expression with modulo-width semantics, signed operand views, dependencies and any proof context. Only a proved replacement enters the active overlay.

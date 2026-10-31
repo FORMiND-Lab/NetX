@@ -67,7 +67,7 @@ def verify_export(original, text, outputs, signed_inputs, legal=None, timeout=30
     return {'status':status,**proof}
 
 
-def verify_hybrid_public(original, text, expressions, legal=None, timeout=30.0):
+def verify_hybrid_public(original, text, expressions, legal=None, timeout=30.0, *, strict_source=False):
     """Prove every actual public output, with optional expression witnesses.
 
     A witness is checked against BOTH the original gates and the emitted AIG.
@@ -81,7 +81,11 @@ def verify_hybrid_public(original, text, expressions, legal=None, timeout=30.0):
     with tempfile.TemporaryDirectory(prefix='netx-hybrid-artifact-') as tmp:
         source,aig=Path(tmp)/'candidate.v',Path(tmp)/'candidate.aig';source.write_text(text)
         try:
-            _to_aig(str(source),str(aig),'top',max(timeout,1.0));candidate=parse_aiger(str(aig))
+            if strict_source:
+                from .rtl_text import lower_text
+                candidate=lower_text(text,aig,timeout)
+            else:
+                _to_aig(str(source),str(aig),'top',max(timeout,1.0));candidate=parse_aiger(str(aig))
         except (OSError,ValueError,subprocess.SubprocessError) as exc:
             return {'status':'unknown','reason':f'artifact synthesis: {exc}',**proof}
         for actual,expected in ((candidate.in_words,original.in_words),(candidate.out_words,original.out_words)):

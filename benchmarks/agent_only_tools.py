@@ -170,7 +170,7 @@ def main():
     lab=Lab(root,float(os.environ['AGENT_ONLY_DEADLINE']),programs,os.environ['AGENT_ONLY_LOG'],
             artifact=os.environ.get('AGENT_ONLY_ARTIFACT') or None,
             started=float(os.environ['AGENT_ONLY_STARTED_MONOTONIC']) if os.environ.get('AGENT_ONLY_STARTED_MONOTONIC') else None)
-    server=FastMCP('generic-circuit-lab',instructions='Plain files and standard programs in one anonymous case. No NetX APIs or benchmark answers are available.')
+    server=FastMCP('generic-circuit-lab',instructions='Plain files and standard programs in one anonymous case. This generic lab exposes no NetX APIs or benchmark answers.')
     @server.tool()
     def list_files(path:str='.') -> list:
         """List files inside the anonymous case. Paths are relative to its root."""
