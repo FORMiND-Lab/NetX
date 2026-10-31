@@ -111,6 +111,12 @@ class Investigation:
             raise ValueError('configured toolchain changed; open a fresh session')
         if digest(target['files'])!=target['target_digest']:raise ValueError('target snapshot integrity failure')
         validate(target['task'],call.operation,call.arguments)
+        selected_artifact=None
+        if call.operation=='improve_patch':
+            from .artifacts import improvement_input
+            selected_revision,selected_artifact=improvement_input(self.ledger,call.session_id,
+                call.arguments['evidence_id'],call.arguments['artifact_sha256'])
+            if selected_revision!=rev:raise Conflict('session changed while selecting the baseline artifact')
         started=time.monotonic()
         check_proofs=[]
         if target['task']=='reverse' and call.operation=='commit':
@@ -123,7 +129,7 @@ class Investigation:
                                      'evidence_id':proof['evidence_id'],
                                      'method':proof['result'].get('method')})
         with tempfile.TemporaryDirectory(prefix='call-',dir=self.ledger.root) as directory:
-            answer=run({'target':target,'state':state,'operation':call.operation,'arguments':call.arguments,'check_proofs':check_proofs},directory,call.timeout)
+            answer=run({'target':target,'state':state,'operation':call.operation,'arguments':call.arguments,'check_proofs':check_proofs,'selected_artifact':selected_artifact},directory,call.timeout)
         result=answer.get('result',{})
         if answer.get('timeout'):status='unknown'
         elif answer.get('error'):status='error'

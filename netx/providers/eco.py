@@ -65,16 +65,8 @@ def invoke(task, directory, seed, state, operation, arguments):
         try:result['patch_cost_audit']=eco_patch_cost(result['patch_v'])
         except ValueError as exc:result['patch_cost_audit']={'status':'unsupported','reason':str(exc)}
     if result.get('cec')=='equiv' and result.get('patch_v') and 'module top_eco' in result['patch_v']:
-        from netx.eco.patch_artifact import verify
-        try:
-            proof=verify(Case2021(str(directory)),result['patch_v'],arguments.get('abc_timeout',30.0))
-            if proof['status']=='proved':
-                from netx.verify.source_patch import verify as verify_source
-                raw=verify_source(directory/'g1.v',directory/'r2.v',result['patch_v'],arguments.get('abc_timeout',30.0))
-                proof=dict(proof,status=raw['status'],raw_source=raw,
-                           method='parsed-graph CEC + independent raw-source Yosys CEC')
-        except Exception as exc:
-            proof={'status':'unknown','reason':f'{type(exc).__name__}: {exc}'}
+        from netx.providers.eco_proof import prove
+        proof=prove(Case2021(str(directory)),result['patch_v'],arguments.get('abc_timeout',30.0))
         result['artifact_application']=proof
         if proof['status']!='proved':
             result['status']=proof['status']

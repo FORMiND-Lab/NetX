@@ -9,7 +9,7 @@ from pathlib import Path
 import psutil
 
 
-def kill_tree(process):
+def kill_tree(process,*,own_group=True):
     # Prefer a descendant walk (covers tools that create their own groups).
     # Sandboxed macOS can deny process enumeration; the worker owns a separate
     # process group, so group termination still covers its supported backends.
@@ -20,15 +20,18 @@ def kill_tree(process):
     for child in reversed(children):
         try: child.kill()
         except (psutil.Error, PermissionError): pass
-    try: os.killpg(process.pid,signal.SIGKILL)
+    try:
+        if own_group:os.killpg(process.pid,signal.SIGKILL)
+        else:process.kill()
     except ProcessLookupError: pass
     process.wait()
 
 
-def run(request,directory,timeout):
+def run(request,directory,timeout,*,own_group=True):
+    started=time.monotonic()
     directory=Path(directory)
     inp,out,log=directory/'request.json',directory/'response.json',directory/'worker.log'
-    inp.write_text(json.dumps(request))
+    inp.write_text(json.dumps(dict(request,worker_deadline_monotonic=started+timeout)))
     env=dict(os.environ)
     source=Path(__file__).parents[2]
     env['PYTHONPATH']=str(source)+os.pathsep+env.get('PYTHONPATH','')
@@ -36,19 +39,21 @@ def run(request,directory,timeout):
     env['TMPDIR']=str(directory)
     env['NETX_WORKER_GROUP']='1'
     env['PATH']=str(Path(sys.executable).parent)+os.pathsep+env.get('PATH','')
-    started=time.monotonic()
+    def stop(p):
+        if own_group:kill_tree(p)
+        else:kill_tree(p,own_group=False)
     with log.open('wb') as stream:
         p=subprocess.Popen([sys.executable,'-m','netx.application.worker',str(inp),str(out)],
-                           cwd=directory,env=env,stdout=stream,stderr=stream,start_new_session=True)
+                           cwd=directory,env=env,stdout=stream,stderr=stream,start_new_session=own_group)
         while p.poll() is None:
             if time.monotonic()-started>=timeout:
-                kill_tree(p)
+                stop(p)
                 return {'timeout':True,'reason':'wall-clock deadline exceeded; state not applied'}
             if log.stat().st_size>4*1024*1024:
-                kill_tree(p)
+                stop(p)
                 return {'error':'OutputLimit','reason':'provider log limit exceeded; state not applied'}
             time.sleep(.02)
-    kill_tree(p)  # reap any provider descendants after normal completion too
+    stop(p)  # reap any provider descendants after normal completion too
     if not out.is_file():
         detail=log.read_bytes()[-2000:].decode(errors='replace')
         return {'error':'ProviderFailure','reason':f'provider exited {p.returncode} without a response; '+detail}

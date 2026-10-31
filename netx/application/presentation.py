@@ -29,6 +29,7 @@ def evidence_view(record, read_tool='inspect_evidence'):
 PAGED_PATHS = (
     ('candidate_verilog',), ('patch_v',), ('patched_verilog',),
     ('patch_before_optimization',), ('input_optimization', 'attempts'),
+    ('improvement', 'attempts'),
 )
 
 

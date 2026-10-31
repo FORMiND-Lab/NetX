@@ -325,3 +325,21 @@ applied to old model runs or their token totals. Existing post-lab-tool snapshot
 remain observations at their original collection points, not inferred creation
 times. An export receipt reports completion and exact selected-source hashes;
 final validity still requires the separate actual-file check.
+
+
+Future-source ECO comparisons may expose explicit `improve_patch` after a whole
+original-source artifact proof. Both programming arms receive the same generic
+instruction to save a correct candidate before exploring lower actual cost with
+remaining time. The NetX arm additionally learns the tool's evidence/SHA selector
+and explicit result-selection semantics. This is a new tool/prompt version, not
+a retroactive change to an existing cohort. In particular the already frozen
+52bd0f5 paired88 cohort remains unchanged and never receives this operation or
+its new guidance.
+
+An unchanged proved incumbent after unsuccessful improvement is not a new solve
+or an improvement. Report strict reductions, baseline/selected costs, candidate
+failures, phase timeouts and total wall time separately. Offline optimization of
+previous model artifacts must be labeled posthoc and cannot replace that model's
+original final file, token count, score or completion time. Fresh deterministic
+fixed flows must generate and authenticate their own incumbents. A synthetic
+example moving cost5 to3 demonstrates a mechanism, not contest SOTA.

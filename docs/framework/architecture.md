@@ -697,3 +697,44 @@ than certifying mismatching bytes. Exporting reverse RTL without hints removes
 the old witness slot. ECO export touches only its patch slot. Concurrent edits
 by a caller after export can change the final file; receipts do not authenticate
 that later file. The independent grader always reads and proves its actual bytes.
+
+
+### Explicit incumbent patch improvement
+
+ECO2021 `improve_patch` accepts only a selected evidence ID, exact artifact SHA
+and bounded search/proof settings. Artifact selection shares the export action's
+read-only target/provider/implementation/toolchain authentication. The host
+additionally requires a proved record containing the complete graph plus raw
+G1/R2 certificate for these exact bytes and original source hashes. Selected
+bytes and this authenticated certificate enter the worker through a separate
+host-owned field; callers cannot submit certificate labels, patch text, paths or
+a cost bound through this operation. A new session is required after source or
+tool changes. Whole-original-source proof reuse is independent of mutable patch
+staging, and the result identifies the exact incumbent evidence/revision.
+
+The provider recomputes published source cost and tries strictly cheaper unary
+or binary-library proposals at the incumbent points and then an automatic
+pool. Each child search owns a separate time slice, inherits the outer worker's
+process group and is stopped directly on timeout. The application composition
+root injects that runner; the provider does not own detached process lifecycles.
+The full call deadline includes request preparation and is passed to the worker
+as a monotonic deadline. Local phase limits reserve time for candidate checking;
+the outer worker still provides the hard whole-operation limit.
+
+Programmed SAT results are proposals. A cheaper selection must pass the shared
+actual-application graph proof and independent raw-G1/R2 all-output CEC, with
+matching artifact/source hashes, before its phase budget expires. Any candidate
+failure, timeout, higher actual cost or mismatching proof retains the incumbent
+(or the already independently proved improvement from an earlier phase). The
+returned selected artifact remains proved; `improvement.improved` and both costs
+separately report whether anything improved. Library bounds (at most8 targets,
+32 cost and configured target/support pools) establish no global optimum. The
+operation never changes patch staging; explicitly export the desired result, or
+stage it through existing APIs if further composition is needed. If the outer
+worker itself times out, no state is applied and the original immutable evidence
+remains available.
+
+Focused presentation pages large `improvement.attempts` lists by exact immutable
+result pointer and text hash, retaining selected proof scope, baseline reference
+and both actual costs inline. Candidate source hashes must agree with the
+authenticated incumbent certificate, even if another input path changes.

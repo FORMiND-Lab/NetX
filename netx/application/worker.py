@@ -17,7 +17,22 @@ def main():
     for name,text in target['files'].items(): (inputs/name).write_bytes(base64.b64decode(text))
     op,args=request['operation'],request['arguments']
     try:
-        if target['task']=='reverse':
+        if request.get('internal_job')=='eco-improvement-search' and target['task']=='eco2021':
+            from netx.eco.iccad21 import Case2021
+            from netx.eco.joint_resubstitution import search
+            result=search(Case2021(str(inputs)),**args)
+        elif op=='improve_patch' and target['task']=='eco2021':
+            from netx.providers.patch_improvement import improve
+            from netx.application.process import run
+            def search_runner(settings,seconds):
+                with tempfile.TemporaryDirectory(prefix='improve-search-',dir=root) as phase:
+                    return run({'target':target,'state':{},'operation':'_improvement_search',
+                                'arguments':settings,'internal_job':'eco-improvement-search'},
+                               phase,seconds,own_group=False)
+            options={k:v for k,v in args.items() if k not in ('evidence_id','artifact_sha256')}
+            result=improve(inputs,request['selected_artifact'],search_runner,
+                           deadline_monotonic=request['worker_deadline_monotonic'],**options)
+        elif target['task']=='reverse':
             from netx.providers.reverse import restore,snapshot,invoke
             s=restore(inputs/target['primary'],target['seed'],state)
             if op=='inspect_ir':

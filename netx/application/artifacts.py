@@ -87,8 +87,7 @@ def _hints(record,sha,include_decomposition):
     return data
 
 
-def export_artifact(ledger,session_id,evidence_id,artifact_sha256,directory,*,deadline=None,include_decomposition=True):
-    _deadline(deadline)
+def select_artifact(ledger,session_id,evidence_id,artifact_sha256):
     if not isinstance(artifact_sha256,str) or len(artifact_sha256)!=64 or any(c not in '0123456789abcdef' for c in artifact_sha256):
         raise ValueError('expected a lowercase artifact SHA256')
     revision,target,_=ledger.get(session_id);record=ledger.evidence(evidence_id)
@@ -106,6 +105,27 @@ def export_artifact(ledger,session_id,evidence_id,artifact_sha256,directory,*,de
     data=text.encode()
     if len(data)>2_000_000:raise ValueError('artifact exceeds2MB')
     if hashlib.sha256(data).hexdigest()!=artifact_sha256:raise ValueError('selected artifact SHA mismatch')
+    return revision,target,record,text
+
+
+def improvement_input(ledger,session_id,evidence_id,artifact_sha256):
+    import base64
+    revision,target,record,text=select_artifact(ledger,session_id,evidence_id,artifact_sha256)
+    proof=record['result'].get('artifact_application',{});raw=proof.get('raw_source',{})
+    sources={n:hashlib.sha256(base64.b64decode(target['files'][n])).hexdigest() for n in ('g1.v','r2.v')} if target['task']=='eco2021' else {}
+    if (target['task']!='eco2021' or record['status']!='proved' or record['result'].get('cec')!='equiv'
+        or proof.get('status')!='proved' or proof.get('artifact_sha256')!=artifact_sha256
+        or raw.get('status')!='proved' or raw.get('artifact_sha256')!=artifact_sha256
+        or raw.get('source_sha256')!=sources):
+        raise ValueError('improvement requires an authenticated complete original-G1/R2 patch proof')
+    return revision,{'patch_v':text,'artifact_application':proof,'source_evidence_id':evidence_id,
+                     'artifact_sha256':artifact_sha256,'source_revision':record['revision']}
+
+
+def export_artifact(ledger,session_id,evidence_id,artifact_sha256,directory,*,deadline=None,include_decomposition=True):
+    _deadline(deadline)
+    revision,target,record,text=select_artifact(ledger,session_id,evidence_id,artifact_sha256)
+    task=target['task'];name='candidate.v' if task=='reverse' else 'patch.v';data=text.encode()
     files={name:data}
     if task=='reverse':
         hints=_hints(record,artifact_sha256,include_decomposition)
