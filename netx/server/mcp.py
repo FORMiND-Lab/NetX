@@ -30,6 +30,16 @@ def create_server(workspace=None,response_view='compact'):
         return view(app.call(dict(session_id=session_id,operation=operation,arguments=arguments,timeout=timeout,expected_revision=expected_revision)))
 
     @server.tool()
+    def invoke_batch(session_id:str,calls:list[dict],timeout:float=60.0,expected_revision:int|None=None)->dict:
+        """Run 1–8 already planned calls in order. Items: operation, arguments, optional timeout.
+        Stop on unknown/refuted/error; committed prefixes remain. Each item has
+        its own evidence, not a batch proof. No dynamic references or branching.
+        """
+        result=app.batch(dict(session_id=session_id,calls=calls,timeout=timeout,expected_revision=expected_revision))
+        result['records']=[view(r) for r in result['records']]
+        return result
+
+    @server.tool()
     def inspect_evidence(evidence_id:str,field:str|None=None,offset:int=0,limit:int=100000)->dict:
         """Read evidence; field is an exact result key or /nested/JSON/pointer, paged in characters."""
         return app.evidence(evidence_id,field,offset,limit)

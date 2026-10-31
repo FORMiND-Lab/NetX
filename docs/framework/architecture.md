@@ -388,3 +388,32 @@ unsigned value `3*x`, and signed value `-x`, not the last bit's weight alone.
 The correction applies to polynomial candidate extraction and backward rewriting;
 final proof requirements remain unchanged. Gate simulation truth tables cover
 repeated output nets in addition to the word-level integer interpretation.
+
+
+### Bounded explicit call sequences
+
+`Investigation.batch` is an application workflow shared by the CLI `batch`
+command and MCP `invoke_batch`. It accepts 1–8 fully specified operations; it
+has no scripting, branching, result interpolation or implicit solver strategy.
+This is a NetX scheduling extension following REA's shared CLI/MCP application
+and application-owned evidence boundaries, not a claim that REA has this exact
+batch tool.
+
+All operation schemas are checked before the first mutation. Each operation
+then uses the ordinary isolated worker, proof admission, immutable evidence
+record and optimistic revision guard. Unknown, refuted, unsupported and error
+results stop the sequence. Concurrent edits stop it rather than silently
+rebasing the next operation. Successfully committed prefixes remain durable;
+the sequence is not an all-or-nothing transaction. `execution_status` only
+reports scheduling, never equivalence. Every proof still names its own record
+and scope; the batch wrapper is not proof evidence.
+
+The shared monotonic deadline bounds the remaining worker allowance for each
+step. Preflight, worker startup/cleanup and ledger bookkeeping may add overhead;
+the evaluation client's outer case deadline still owns hard trial termination.
+The normal bounded result presentation applies separately to each record.
+Bound evaluation keeps this tool disabled by default; `--batch-calls` enables a
+separate transport experiment, records it in the manifest/resume contract and
+applies the same operation allowlist to every item before executing any of them.
+Existing frozen experiments are unchanged. Fewer network turns or tokens are a
+hypothesis to test with same-version model runs, not a consequence of unit tests.

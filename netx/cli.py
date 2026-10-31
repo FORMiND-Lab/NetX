@@ -12,6 +12,7 @@ def main(argv=None):
     op=commands.add_parser('open');op.add_argument('path');op.add_argument('--task',choices=['reverse','eco2017','eco2021'],default='reverse')
     op.add_argument('--golden');op.add_argument('--old-spec');op.add_argument('--weights');op.add_argument('--seed',type=int,default=0)
     cp=commands.add_parser('call');cp.add_argument('session_id');cp.add_argument('operation');cp.add_argument('--args',default='{}');cp.add_argument('--timeout',type=float,default=60);cp.add_argument('--revision',type=int)
+    bp=commands.add_parser('batch');bp.add_argument('session_id');bp.add_argument('--calls',required=True);bp.add_argument('--timeout',type=float,default=60);bp.add_argument('--revision',type=int)
     for name in ('operations','unknowns'):
         commands.add_parser(name).add_argument('session_id')
     ep=commands.add_parser('evidence');ep.add_argument('evidence_id');ep.add_argument('--field');ep.add_argument('--offset',type=int,default=0);ep.add_argument('--limit',type=int,default=100000)
@@ -21,6 +22,7 @@ def main(argv=None):
     try:
         if a.command=='open':result=app.open({k:getattr(a,k) for k in ('path','task','golden','old_spec','weights','seed')})
         elif a.command=='call':result=app.call({'session_id':a.session_id,'operation':a.operation,'arguments':json.loads(a.args),'timeout':a.timeout,'expected_revision':a.revision})
+        elif a.command=='batch':result=app.batch({'session_id':a.session_id,'calls':json.loads(a.calls),'timeout':a.timeout,'expected_revision':a.revision})
         elif a.command=='operations':result=app.operations(a.session_id)
         elif a.command=='sessions':result=app.ledger.sessions()
         elif a.command=='unknowns':result=app.ledger.unknowns(a.session_id)

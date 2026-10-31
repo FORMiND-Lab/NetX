@@ -91,3 +91,21 @@ until null to recover the exact text. `/input_optimization/attempts` selects a
 nested field; offsets count characters. A reference is not the omitted artifact
 or a proof. Its status-count summary concerns only optimization attempts; final
 acceptance still requires the full artifact/interface proof and cost gate.
+
+
+### Submitting an already planned sequence
+
+When the next operations and all their arguments are known, `invoke_batch`
+accepts up to eight `{operation, arguments, timeout}` objects, a shared
+`timeout`, and (on the general server) a session and optional expected revision.
+For example, stage a fully specified ECO patch and then `combine` in one tool
+request. Inspect each returned record; successful scheduling does not certify a
+patch. An unknown or failed step stops the remaining sequence, while the
+completed prefix remains committed. Read its evidence before deciding what to
+do next. Use separate calls when the next arguments depend on a result.
+
+The CLI equivalent is `netx batch SESSION --calls '[{"operation":"status"}]'
+--timeout 60`. GPT experiment runners require explicit `--batch-calls`; this is
+an optional transport ablation and must not be silently mixed with earlier
+single-call results. It does not enable excluded `solve`, `recover`,
+`rectify_all`, or atomic-policy overlay operations.

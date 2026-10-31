@@ -45,7 +45,7 @@ def public_input(suite,case):
     return directory,row
 
 
-def configuration(root,out,sid,deadline,reasoning,policy,response_view='compact'):
+def configuration(root,out,sid,deadline,reasoning,policy,response_view='compact',batch_calls=False):
     if response_view not in ('full','compact','focused'):raise ValueError('unknown response view')
     config={'model_reasoning_effort':reasoning,'features.shell_tool':False,'features.apps':False,
             'features.plugins':False,'agents.enabled':False,'features.memories':False,
@@ -56,16 +56,17 @@ def configuration(root,out,sid,deadline,reasoning,policy,response_view='compact'
             'mcp_servers.netx.startup_timeout_sec':30,
             'mcp_servers.netx.env':{'PYTHONPATH':str(root),'NETX_EVAL_WORKSPACE':str(out/'workspace'),
                                     'NETX_EVAL_SESSION':sid,'NETX_EVAL_DEADLINE':str(deadline),'NETX_EVAL_POLICY':policy,'NETX_EVAL_RESPONSE_VIEW':response_view}}
+    if batch_calls:config['mcp_servers.netx.env']['NETX_EVAL_BATCH_CALLS']='1'
     for key in ('NETX_ARISCA','NETX_ARISCA_MODE','NETX_YOSYS','NETX_ABC'):
         if key in os.environ:config['mcp_servers.netx.env'][key]=os.environ[key]
-    # These three tools are explicitly scoped to the authorized local experiment.
+    # These tools are explicitly scoped to the authorized local experiment.
     # No global approval setting or user configuration is modified.
-    for tool in ('operation_schemas','invoke','read_evidence'):
+    for tool in ('operation_schemas','invoke','read_evidence')+(('invoke_batch',) if batch_calls else ()):
         config[f'mcp_servers.netx.tools.{tool}.approval_mode']='approve'
     return config
 
 
-def trajectory(path):
+def trajectory(path,batch_calls=False):
     usage={};calls=[];violations=[];errors=[];diagnostics=[]
     for line in path.read_text().splitlines():
         try:event=json.loads(line)
@@ -78,7 +79,7 @@ def trajectory(path):
         if event['type']=='item.completed' and item.get('type')=='mcp_tool_call':
             calls.append({'server':item.get('server'),'tool':item.get('tool'),'arguments':item.get('arguments'),
                           'status':item.get('status'),'error':item.get('error')})
-            if item.get('server')!='netx' or item.get('tool') not in ('operation_schemas','invoke','read_evidence'):
+            if item.get('server')!='netx' or item.get('tool') not in ('operation_schemas','invoke','read_evidence')+(('invoke_batch',) if batch_calls else ()):
                 violations.append(item.get('id'))
         elif event['type']=='item.completed' and item.get('type')=='error':
             diagnostics.append(event)
@@ -109,8 +110,9 @@ def run(args):
     opened=app.open(spec,timeout=min(60.0,budget));sid=opened['session_id']
     response_view=getattr(args,'response_view','compact')
     if response_view not in ('full','compact','focused'):raise ValueError('unknown response view')
-    config=configuration(root,out,sid,deadline,args.reasoning,args.policy,response_view)
-    manifest={'suite':args.suite,'case':args.case,'policy':args.policy,'response_view':response_view,'model':args.model,'reasoning':args.reasoning,
+    batch_calls=getattr(args,'batch_calls',False)
+    config=configuration(root,out,sid,deadline,args.reasoning,args.policy,response_view,batch_calls)
+    manifest={'suite':args.suite,'case':args.case,'policy':args.policy,'response_view':response_view,'batch_calls':batch_calls,'model':args.model,'reasoning':args.reasoning,
               'budget_seconds':budget,'budget_profile':'contest-time' if args.budget is None else 'diagnostic',
               'contest':PROFILES[args.suite],'resource_profile':'cloud GPT + local tools; NOT original contest hardware compliance',
               'client':version,'host':platform.platform(),'implementation':implementation_id(),
@@ -133,6 +135,7 @@ def run(args):
     prompt=(f'Investigate one anonymous circuit using only the netx MCP tools. Discover schemas first. {task} '
             f'You have {budget:g} seconds total including model and tool time. Use evidence, not prior benchmark answers. '
             'Simulation is not proof; unknown and candidate must never be promoted. End with proof evidence IDs and unresolved outputs.')
+    if batch_calls:prompt+=' When operations and arguments are already known, invoke_batch can submit up to eight in order; inspect each result, and do not treat batch completion as proof.'
     command.append(prompt)
     timed_out=False;exit_code=None;transport_abort=None
     with (out/'events.jsonl').open('w') as stdout,(out/'stderr.log').open('w') as stderr:
@@ -154,7 +157,7 @@ def run(args):
     elapsed=time.monotonic()-started
     app.export(sid,out/'evidence.json')
     bundle=json.loads((out/'evidence.json').read_text())
-    audit=trajectory(out/'events.jsonl')
+    audit=trajectory(out/'events.jsonl',batch_calls)
     # The model's final message is never a success criterion.
     terminal='finalize' if args.suite=='reverse' else 'combine'
     proved=[r for r in bundle['records'] if r['operation']==terminal and r['status']=='proved']
@@ -191,6 +194,7 @@ def main():
     p.add_argument('--suite',choices=['reverse','eco2021'],default='reverse')
     p.add_argument('--case',required=True);p.add_argument('--policy',choices=['atomic','mixed'],default='mixed')
     p.add_argument('--response-view',choices=['full','compact','focused'],default='compact',help='Agent response presentation; full immutable evidence is retained in either mode')
+    p.add_argument('--batch-calls',action='store_true',help='Explicit sequential-call transport ablation; default off')
     p.add_argument('--budget',type=float,help='Diagnostic override; default is official per-case time limit')
     p.add_argument('--out',required=True);args=p.parse_args()
     if args.budget is not None and not 0<args.budget<=PROFILES[args.suite]['seconds']:p.error('invalid budget')

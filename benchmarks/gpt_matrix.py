@@ -51,6 +51,7 @@ def run(args):
     policies=args.policies.split(',')
     if len(set(policies))!=len(policies) or set(policies)-{'atomic','mixed'}:raise ValueError('invalid policies')
     if args.repeats<1:raise ValueError('positive repeats required')
+    batch_calls=getattr(args,'batch_calls',False)
     response_view=getattr(args,'response_view','compact')
     if response_view not in ('full','compact','focused'):raise ValueError('unknown response view')
     planned=plan(suites,policies,args.repeats)
@@ -67,7 +68,7 @@ def run(args):
               'model':args.model,'reasoning':args.reasoning,'client':str(Path(args.client).resolve()),
               'client_version':subprocess.run([args.client,'--version'],capture_output=True,text=True,check=True,timeout=10).stdout.strip(),
               'arisca':str(Path(args.arisca).resolve()) if args.arisca else None,
-              'arisca_mode':os.environ.get('NETX_ARISCA_MODE','single'),'response_view':response_view,'policies':policies,'repeats':args.repeats,
+              'arisca_mode':os.environ.get('NETX_ARISCA_MODE','single'),'response_view':response_view,'batch_calls':batch_calls,'policies':policies,'repeats':args.repeats,
               'budgets':{s:PROFILES[s]['seconds'] for s in suites},'planned':planned,
               'resource_profile':'cloud GPT and local tools; contest deadlines only; not certified hardware compliance',
               'sota_claim':False,'stop_after_consecutive_infrastructure_errors':3}
@@ -93,6 +94,7 @@ def run(args):
         save();started=time.monotonic()
         cmd=[sys.executable,'-m','benchmarks.gpt_agent','--client',args.client,'--model',args.model,
              '--reasoning',args.reasoning,'--suite',item['suite'],'--case',item['case'],'--policy',item['policy'],'--response-view',response_view,'--out',str(case_out)]
+        if batch_calls:cmd+=['--batch-calls']
         if args.arisca:cmd+=['--arisca',args.arisca]
         with (out/(item['id']+'.log')).open('w') as stream:
             # gpt_agent owns the hard per-case wall clock and its process tree.
@@ -117,6 +119,7 @@ def main():
     parser.add_argument('--reasoning',default='high',choices=['low','medium','high','xhigh'])
     parser.add_argument('--arisca');parser.add_argument('--suite',choices=['reverse','eco2021','both'],default='both')
     parser.add_argument('--policies',default='atomic,mixed');parser.add_argument('--repeats',type=int,default=1)
+    parser.add_argument('--batch-calls',action='store_true')
     parser.add_argument('--response-view',choices=['full','compact','focused'],default='compact')
     parser.add_argument('--out',required=True);parser.add_argument('--resume',action='store_true')
     run(parser.parse_args())

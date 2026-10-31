@@ -132,6 +132,51 @@ class Investigation:
         record=self.ledger.commit(call.session_id,rev,new_state,evidence)
         return self.compact(record)
 
+    def batch(self, request):
+        """Run a bounded explicit sequence; completed prefixes remain committed.
+
+        This is scheduling, not a combined proof or an all-or-nothing transaction.
+        All schemas are preflighted; each call retains its normal worker, proof,
+        evidence and optimistic revision boundaries. No result interpolation.
+        """
+        from netx.contracts.models import BatchCall
+        spec = BatchCall.model_validate(request)
+        started = time.monotonic()
+        deadline = started + spec.timeout
+        revision, target, _ = self.ledger.get(spec.session_id)
+        if spec.expected_revision is not None and revision != spec.expected_revision:
+            raise Conflict('stale expected_revision')
+        for item in spec.calls:
+            validate(target['task'], item.operation, item.arguments)
+        result = {'execution_status': 'completed', 'planned': len(spec.calls),
+                  'completed': 0, 'records': [], 'next_index': None,
+                  'input_revision': revision, 'last_committed_revision': revision,
+                  'scope': 'ordered calls; separate per-call evidence; no batch equivalence claim'}
+        for index, item in enumerate(spec.calls):
+            left = deadline - time.monotonic()
+            if left <= 0:
+                result.update(execution_status='deadline', next_index=index)
+                break
+            try:
+                record = self.call({'session_id': spec.session_id,
+                                    'operation': item.operation, 'arguments': item.arguments,
+                                    'timeout': min(item.timeout, left), 'expected_revision': revision})
+            except Exception as exc:
+                result.update(execution_status='stopped', next_index=index,
+                              reason=f'{type(exc).__name__}: {exc}'[:1500])
+                break
+            result['records'].append(record)
+            result['completed'] += 1
+            revision = record['revision']
+            result['last_committed_revision'] = revision
+            if record['status'] in ('unknown', 'error', 'unsupported', 'refuted'):
+                result.update(execution_status='stopped',
+                              next_index=index + 1 if index + 1 < len(spec.calls) else None,
+                              stopped_at=index, reason='inspect non-success evidence before continuing')
+                break
+        result['seconds'] = time.monotonic() - started
+        return result
+
     @staticmethod
     def compact(record):
         text=json.dumps(record['result'])
