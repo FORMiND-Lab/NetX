@@ -82,3 +82,29 @@ def test_control_partition_requires_both_shifted_arithmetic_leaves(tmp_path,monk
     assert len(checks)==2 and all(isinstance(e,ast.Shr) for e in checks)
     monkeypatch.setattr(sca,'prove',lambda *args:None)
     assert cofactor.prove(nl,nl.out_words[0],expr,set(),10) is None
+
+
+def test_output_width_casts_preserve_shifted_proof(tmp_path,monkeypatch):
+    p=ast.Sub(ast.Mul(ast.Var('a'),ast.Var('b')),ast.Const(5));expr=ast.Shr(p,2)
+    nl=synthesize(tmp_path,expr,5,{'a'});monkeypatch.setattr(sca,'prove',exhaustive_backend)
+    wrappers=[ast.Mod2k(expr,5,False),ast.Mod2k(expr,5,True),ast.Mod2k(expr,9,True),
+              ast.Slice(expr,4,0),ast.Slice(ast.Mod2k(expr,8,True),5,0)]
+    for wrapped in wrappers:
+        assert shifted.supports(wrapped,5,{'a':4,'b':4})
+        assert shifted.prove(nl,nl.out_words[0],wrapped,{'a'},10)=='shifted-polynomial(2 bits; complete-enumeration)'
+
+
+def test_narrow_or_shifted_slices_are_not_transparent(tmp_path,monkeypatch):
+    expr=ast.Shr(ast.Mul(ast.Var('a'),ast.Var('b')),2);nl=synthesize(tmp_path,expr,5,set())
+    from netx.verify import cec
+    monkeypatch.setattr(cec,'_to_aig',lambda *a,**k:(_ for _ in ()).throw(AssertionError('must not synthesize')))
+    for wrapped in [ast.Mod2k(expr,4,False),ast.Mod2k(expr,4,True),ast.Slice(expr,3,0),ast.Slice(expr,5,1)]:
+        assert not shifted.supports(wrapped,5,{'a':4,'b':4})
+        assert shifted.prove(nl,nl.out_words[0],wrapped,set(),10) is None
+
+
+def test_wrong_wrapped_shift_cannot_be_proved(tmp_path,monkeypatch):
+    expr=ast.Shr(ast.Mul(ast.Var('a'),ast.Var('b')),2)
+    nl=synthesize(tmp_path,ast.Add(expr,ast.Const(1)),5,{'a'})
+    monkeypatch.setattr(sca,'prove',exhaustive_backend)
+    assert shifted.prove(nl,nl.out_words[0],ast.Mod2k(expr,5,True),{'a'},10) is None

@@ -39,9 +39,18 @@ def _adjoin(nl, po, low):
     return view,target
 
 
+def _unwrapped(expr,width):
+    """Remove only output-width-preserving casts; narrow truncation is semantic."""
+    from .sca import _transparent
+    while _transparent(expr,width):
+        expr=expr.a
+    return expr
+
+
 def supports(expr,width,widths,max_shift=64):
     """Recognize a bounded root shift of a polynomial, without claiming proof."""
     from . import sca
+    expr=_unwrapped(expr,width)
     return (isinstance(expr,ast.Shr) and 0<expr.k<=max_shift and
             sca.split_polynomial(expr.a,width+expr.k,widths) is not None)
 
@@ -51,6 +60,7 @@ def prove(nl,po,expr,signed,timeout,workdir=None,max_shift=64):
     from . import sca
     from .cec import _to_aig
     widths={w.name:w.width for w in nl.in_words}
+    expr=_unwrapped(expr,po.width)
     if timeout<=0 or not supports(expr,po.width,widths,max_shift):return None
     started=time.monotonic()
     def remaining():

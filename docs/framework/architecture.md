@@ -320,3 +320,16 @@ limit; an interrupted worker commits no replacement state and returns unknown.
 Agents must allocate an enclosing call timeout appropriate to the work rather
 than assuming that setting `abc_timeout` extends the call. Invalid, nonpositive,
 nonfinite and boolean budgets are rejected by kernel operation dispatch.
+
+### Transparent output casts and shifted certificates
+
+Mixed output witnesses retain explicit native-width casts. A root `mod2k` cast
+or a zero-based slice retaining every output bit is transparent modulo that
+output width, including signed casts. The shifted-polynomial proof route strips
+only these root wrappers before checking its supported right-shift shape. This
+keeps a typed mixed-IR witness on the same exact augmented high/low-bit proof
+path as its unwrapped expression. Narrow casts, slices starting above bit zero,
+and truncations inside the arithmetic polynomial remain semantic operations;
+they are not stripped or silently accepted. The augmented circuit still requires
+an actual arithmetic proof, and the original and emitted artifacts are checked
+independently against the witness.
