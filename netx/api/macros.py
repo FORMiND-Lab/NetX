@@ -416,3 +416,38 @@ def residual(sess, po: str, expr: str, n: int = 2048,
             "diff_distribution": dict(sorted(diffs.items(),
                                              key=lambda kv: -kv[1])[:8]),
             "correlations": corr[:5]}
+
+
+
+def probe_shifted_quadratic(sess, po: str, names: list[str] | None = None,
+                            fixed: dict | None = None, signed: list[str] | None = None,
+                            max_shift: int = 16, coefficient_bound: int = 64,
+                            n_check: int = 512, max_probes: int = 32768) -> dict:
+    """Propose compact floor(quadratic/2**shift) expressions using bounded
+    directed finite differences and validation samples, including modular
+    outputs and an unknown constant remainder. Candidates are NOT proofs:
+    check/commit/finalize separately. Scope is this view and fixed inputs.
+    At most 32 selected words, shifts 0..32, 1024 validation samples and 32768
+    total oracle probes; narrow words can limit identifiable shifts. Signed
+    interpretations must be selected explicitly. Returns up to 8 candidates.
+    """
+    from ..regress.shifted import fit
+    w=sess._po(po);fixed=sess._fixed_norm(fixed)
+    if not 2<=w.width<=4096:
+        return {'status':'unsupported','reason':'shifted quadratic output width must be 2..4096'}
+    if not 1<=n_check<=1024:raise ValueError('n_check must be 1..1024')
+    if names is None:
+        names=[x.name for x in sess._support(w) if x.name not in fixed]
+        if not 1<=len(names)<=32:
+            return {'status':'unsupported','reason':'automatic support has outside 1..32 words; select a bounded subset or use another method','support_words':len(names)}
+    if set(names)&fixed.keys():raise ValueError('selected words cannot also be fixed')
+    validation=sess._full_envs(fixed,n_check,seed=sess.seed+1984)
+    # Zero-filled directed probes fix the other inputs. Random validation
+    # varies every non-fixed input, so omitted dependencies can reject a fit.
+    result=fit(lambda vectors:_batch(sess,w,vectors,fixed),sess.widths,w.width,names,validation,
+               signed=signed or (),max_shift=max_shift,coefficient_bound=coefficient_bound,max_probes=max_probes)
+    sess.stats['fit_calls']+=1
+    result.update(po=po,fixed=fixed,signed=list(signed or []),legal_domain=sess.legal,
+                  limitations=['finite samples cannot certify equivalence or completeness; every candidate requires an independent check',
+                               'small centered coefficients and sufficiently wide probe axes are search restrictions'])
+    return result

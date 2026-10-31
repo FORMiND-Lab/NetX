@@ -417,3 +417,30 @@ separate transport experiment, records it in the manifest/resume contract and
 applies the same operation allowlist to every item before executing any of them.
 Existing frozen experiments are unchanged. Fewer network turns or tokens are a
 hypothesis to test with same-version model runs, not a consequence of unit tests.
+
+
+### Shifted quadratic hypotheses and structural input connections
+
+`probe_shifted_quadratic` fits a bounded family of integer quadratics followed
+by a constant right shift, modulo the output width. Directed probes at multiples
+of each candidate divisor isolate linear, square and cross coefficients. Full
+word validation samples constrain the remaining constant residue by interval
+intersection, without enumerating all possible residues. Explicit signed input
+views and fixed cofactors remain part of the candidate scope. Small centered
+coefficients, at most 32 words and 32768 oracle probes restrict the search; up
+to eight candidates are returned. No fit, even one matching every sample, is
+admitted as proof. Independent check/commit and actual exported-artifact proofs
+remain necessary. The fitter is a general derived operation, not a benchmark
+answer template or a complete mixed-IR algebraic minimizer.
+
+The structural Verilog frontend resolves descending vector declarations before
+connections. Plain vector assignments, fixed part-selects, unsigned truncation/
+zero extension and explicit constants lower to bit buffers. Literal brackets
+in escaped scalar names remain literal. Unsupported expressions, vector gate
+ports, out-of-range selections, duplicate drivers, cycles and undriven outputs
+fail closed instead of inventing disconnected scalar nets. ECO's implementation
+parser alone explicitly permits undriven repair holes; its golden circuit and
+ordinary reverse inputs still require closed combinational graphs. This is a
+structural subset, not general RTL elaboration. New connection fixtures are
+checked against their original Verilog with Yosys/ABC, independently of the
+parser's simulation.

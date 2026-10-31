@@ -92,6 +92,9 @@ _ROLE = {
 
 # derived ops: name -> (macro function, {arg: schema-key}, required args)
 _MACROS: dict[str, tuple] = {
+    "probe_shifted_quadratic": (macros.probe_shifted_quadratic,
+                              {"po":"str","names":"strs","fixed":"dict","signed":"strs",
+                               "max_shift":"int","coefficient_bound":"int","n_check":"int","max_probes":"int"},["po"]),
     "probe_affine": (macros.probe_affine,
                      {"po": "str", "fixed": "dict", "words": "strs",
                       "signed": "bool", "carry": "bool", "n_check": "int"},
