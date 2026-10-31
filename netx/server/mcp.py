@@ -1,16 +1,18 @@
 from mcp.server.fastmcp import FastMCP
 from netx.application.service import Investigation
-from netx.application.presentation import evidence_view
+from netx.application.presentation import present_evidence
 
 
-def create_server(workspace=None):
+def create_server(workspace=None,response_view='compact'):
+    if response_view not in ('full','compact','focused'):raise ValueError('unknown response view')
     app=Investigation(workspace)
-    server=FastMCP('netx',instructions='Inspect operations after opening a target. Candidate and unknown results are never proofs. Every operation has immutable evidence. Use expected_revision to detect concurrent edits. Responses may omit repeated audit metadata; inspect_evidence with no field restores omitted metadata; large result fields may still require pagination.')
+    def view(record):return present_evidence(app,record,response_view)
+    server=FastMCP('netx',instructions='Inspect operations after opening a target. Candidate and unknown results are never proofs. Every operation has immutable evidence. Use expected_revision to detect concurrent edits. Responses may omit repeated audit metadata; inspect_evidence with no field restores omitted metadata; large result fields may still require pagination. Retained-result-field references carry exact inspect_evidence arguments.')
 
     @server.tool()
     def open_target(path:str,task:str='reverse',golden:str|None=None,old_spec:str|None=None,weights:str|None=None,seed:int=0)->dict:
         """Snapshot a reverse/ECO target and bind an explicit provider. ECO2021 needs old_spec and golden."""
-        return evidence_view(app.open(dict(path=path,task=task,golden=golden,old_spec=old_spec,weights=weights,seed=seed)))
+        return view(app.open(dict(path=path,task=task,golden=golden,old_spec=old_spec,weights=weights,seed=seed)))
 
     @server.tool()
     def list_sessions()->list[dict]:
@@ -25,18 +27,18 @@ def create_server(workspace=None):
     @server.tool()
     def invoke(session_id:str,operation:str,arguments:dict,timeout:float=60.0,expected_revision:int|None=None)->dict:
         """Execute a validated symbolic operation with a hard deadline and atomic snapshot commit."""
-        return evidence_view(app.call(dict(session_id=session_id,operation=operation,arguments=arguments,timeout=timeout,expected_revision=expected_revision)))
+        return view(app.call(dict(session_id=session_id,operation=operation,arguments=arguments,timeout=timeout,expected_revision=expected_revision)))
 
     @server.tool()
     def inspect_evidence(evidence_id:str,field:str|None=None,offset:int=0,limit:int=100000)->dict:
-        """Read evidence, or page through one result field (e.g. candidate_verilog)."""
+        """Read evidence; field is an exact result key or /nested/JSON/pointer, paged in characters."""
         return app.evidence(evidence_id,field,offset,limit)
 
     @server.tool()
     def list_evidence(session_id:str,offset:int=0,limit:int=20)->dict:
         """Page through chronological immutable evidence."""
         page=app.ledger.page(session_id,offset,limit)
-        page['items']=[evidence_view(app.compact(r)) for r in page['items']]
+        page['items']=[view(app.compact(r)) for r in page['items']]
         return page
 
     @server.tool()
@@ -52,7 +54,9 @@ def create_server(workspace=None):
     return server
 
 
-def main():create_server().run()
+def main():
+    import os
+    create_server(response_view=os.environ.get('NETX_RESPONSE_VIEW','compact')).run()
 
 
 if __name__=='__main__':main()

@@ -52,7 +52,7 @@ def run(args):
     if len(set(policies))!=len(policies) or set(policies)-{'atomic','mixed'}:raise ValueError('invalid policies')
     if args.repeats<1:raise ValueError('positive repeats required')
     response_view=getattr(args,'response_view','compact')
-    if response_view not in ('full','compact'):raise ValueError('unknown response view')
+    if response_view not in ('full','compact','focused'):raise ValueError('unknown response view')
     planned=plan(suites,policies,args.repeats)
     for suite in suites:
         for number in range(1,(30 if suite=='reverse' else 14)+1):public_input(suite,f'test{number:02d}')
@@ -117,7 +117,7 @@ def main():
     parser.add_argument('--reasoning',default='high',choices=['low','medium','high','xhigh'])
     parser.add_argument('--arisca');parser.add_argument('--suite',choices=['reverse','eco2021','both'],default='both')
     parser.add_argument('--policies',default='atomic,mixed');parser.add_argument('--repeats',type=int,default=1)
-    parser.add_argument('--response-view',choices=['full','compact'],default='compact')
+    parser.add_argument('--response-view',choices=['full','compact','focused'],default='compact')
     parser.add_argument('--out',required=True);parser.add_argument('--resume',action='store_true')
     run(parser.parse_args())
 

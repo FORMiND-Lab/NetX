@@ -15,6 +15,7 @@ from .ledger import Ledger,Conflict
 from .registry import operations,validate
 from .process import run
 from .toolchain import fingerprints
+from .presentation import field_text, result_field
 
 
 def status_of(operation,result):
@@ -143,8 +144,8 @@ class Investigation:
         if offset<0 or not 1<=limit<=100000:raise ValueError('invalid evidence range')
         record=self.ledger.evidence(evidence_id)
         if field:
-            value=record['result'][field]
-            text=value if isinstance(value,str) else json.dumps(value,sort_keys=True)
+            value=result_field(record['result'],field)
+            text=field_text(value)
             return {'evidence_id':evidence_id,'field':field,'text':text[offset:offset+limit],
                     'total':len(text),'next_offset':offset+limit if offset+limit<len(text) else None}
         return self.compact(record)

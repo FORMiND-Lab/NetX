@@ -4,7 +4,7 @@ import os
 import time
 from mcp.server.fastmcp import FastMCP
 from netx.application.service import Investigation
-from netx.application.presentation import evidence_view
+from netx.application.presentation import present_evidence
 
 OVERLAY_OPS={'group','locate','replace','retract','inspect_ir','export_ir','verify_ir'}
 
@@ -18,8 +18,8 @@ def available(app,sid,policy):
 
 def create_server(app,sid,deadline,policy,response_view='compact'):
     if policy not in ('atomic','mixed'):raise ValueError('unknown tool policy')
-    if response_view not in ('full','compact'):raise ValueError('unknown response view')
-    server=FastMCP('netx-evaluation',instructions='One anonymous target. Candidate, observed and unknown are not equivalence proofs. Discover schemas first. Responses may omit repeated audit metadata; read_evidence with no field restores omitted metadata; large result fields may still require pagination.')
+    if response_view not in ('full','compact','focused'):raise ValueError('unknown response view')
+    server=FastMCP('netx-evaluation',instructions='One anonymous target. Candidate, observed and unknown are not equivalence proofs. Discover schemas first. Responses may omit repeated audit metadata; read_evidence with no field restores omitted metadata; large result fields may still require pagination. Retained-result-field references carry exact read_evidence arguments.')
     def remaining():
         left=deadline-time.time()
         if left<=0:raise ValueError('case wall-clock deadline reached')
@@ -35,10 +35,10 @@ def create_server(app,sid,deadline,policy,response_view='compact'):
         if operation not in available(app,sid,policy):raise ValueError('operation excluded by this experiment policy')
         if timeout<=0:raise ValueError('positive timeout required')
         result=app.call({'session_id':sid,'operation':operation,'arguments':arguments,'timeout':min(timeout,left,1800)})
-        return evidence_view(result,'read_evidence') if response_view=='compact' else result
+        return present_evidence(app,result,response_view,'read_evidence')
     @server.tool()
     def read_evidence(evidence_id:str,field:str|None=None,offset:int=0,limit:int=10000)->dict:
-        """Read only evidence from the bound target, optionally paginated."""
+        """Read bound-target evidence; field is an exact result key or /nested/JSON/pointer, with character pagination."""
         remaining()
         if app.ledger.evidence(evidence_id)['session_id']!=sid:raise ValueError('other sessions are unavailable')
         return app.evidence(evidence_id,field,offset,limit)

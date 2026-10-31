@@ -343,3 +343,38 @@ permuted bit lists are never treated as identical words. A public output that
 covers the entire packed output bus also uses a direct vector assignment.
 This removes artificial source-level selection cost while preserving component
 modules, interfaces, bit order, and the independent artifact proof obligations.
+
+### Optional retained-field delivery
+
+`NETX_RESPONSE_VIEW=focused` opts the public MCP server into a retained-field
+view; the default stays `compact`. The GPT runner/matrix accept the same choice
+with `--response-view focused`, binding it into the experiment manifest and
+resume checks. Tool permissions, provider requests, proofs and canonical evidence
+are identical across delivery modes. This is an explicit adaptation of REA's
+[retained analysis views](https://github.com/morluto/rea/blob/40b9c03f996270e944ff07cafb63be15ce903708/docs/mcp-contracts.md):
+NetX marks a delivery projection with its parent evidence ID rather than creating
+a new canonical proof record for the summary.
+
+Only artifacts (`candidate_verilog`, `patch_v`, `patched_verilog`,
+`patch_before_optimization`) and the `input_optimization.attempts` trace exceeding
+4096 characters are replaced by references. Final status, scope, legal domain,
+counterexamples, cost, quality, optimization status and budget exhaustion remain
+inline. Trace references retain item counts and nested status counts, explicitly
+scoped to optimization attempts, not final-artifact proof. Arbitrary simulation
+rows and provider data are not silently summarized. This is not a universal bound
+on context size; the existing 128,000-character application result cap still
+applies after projection.
+
+References include an exact reader call, a SHA-256 of UTF-8 pagination text,
+character count and serialization. The evidence reader accepts either an existing
+exact result key or an RFC 6901 pointer such as `/input_optimization/attempts`.
+Exact keys take precedence for compatibility; pointers address result data only.
+Pagination offsets count Unicode characters. A consumer must resolve the complete
+parent evidence before treating a delivery projection as a canonical proof.
+Stored records, evidence IDs and exported bundles are unchanged by projection.
+Older records capped by the application are authenticated from the ledger before
+projection; the bound evaluation reader still rejects other sessions.
+
+This mode requires a controlled model comparison before any claim about reduced
+token use, faster completion or better solutions. Smaller serialized responses
+alone do not establish those outcomes.

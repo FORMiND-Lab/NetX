@@ -46,7 +46,7 @@ def public_input(suite,case):
 
 
 def configuration(root,out,sid,deadline,reasoning,policy,response_view='compact'):
-    if response_view not in ('full','compact'):raise ValueError('unknown response view')
+    if response_view not in ('full','compact','focused'):raise ValueError('unknown response view')
     config={'model_reasoning_effort':reasoning,'features.shell_tool':False,'features.apps':False,
             'features.plugins':False,'agents.enabled':False,'features.memories':False,
             'features.request_permissions_tool':False,'web_search':'disabled',
@@ -108,7 +108,7 @@ def run(args):
         'path':str(case/'g1.v'),'task':'eco2021','golden':str(case/'r2.v'),'old_spec':str(case/'r1.v')}
     opened=app.open(spec,timeout=min(60.0,budget));sid=opened['session_id']
     response_view=getattr(args,'response_view','compact')
-    if response_view not in ('full','compact'):raise ValueError('unknown response view')
+    if response_view not in ('full','compact','focused'):raise ValueError('unknown response view')
     config=configuration(root,out,sid,deadline,args.reasoning,args.policy,response_view)
     manifest={'suite':args.suite,'case':args.case,'policy':args.policy,'response_view':response_view,'model':args.model,'reasoning':args.reasoning,
               'budget_seconds':budget,'budget_profile':'contest-time' if args.budget is None else 'diagnostic',
@@ -190,7 +190,7 @@ def main():
     p.add_argument('--reasoning',default='high',choices=['low','medium','high','xhigh'])
     p.add_argument('--suite',choices=['reverse','eco2021'],default='reverse')
     p.add_argument('--case',required=True);p.add_argument('--policy',choices=['atomic','mixed'],default='mixed')
-    p.add_argument('--response-view',choices=['full','compact'],default='compact',help='Agent response presentation; full immutable evidence is retained in either mode')
+    p.add_argument('--response-view',choices=['full','compact','focused'],default='compact',help='Agent response presentation; full immutable evidence is retained in either mode')
     p.add_argument('--budget',type=float,help='Diagnostic override; default is official per-case time limit')
     p.add_argument('--out',required=True);args=p.parse_args()
     if args.budget is not None and not 0<args.budget<=PROFILES[args.suite]['seconds']:p.error('invalid budget')
