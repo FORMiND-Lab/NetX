@@ -211,4 +211,23 @@ def finalize_public(session,abc_timeout=30.0):
             'limitations':['semantic proof does not imply the contest cost-reduction threshold is met']}
 
     from netx.providers.rtl_cost import audit_result
+    try:result['verification_hints']=verification_hints(session,candidate)
+    except (ValueError,KeyError,TypeError) as exc:result['verification_hints_unavailable']=str(exc)[:500]
     return audit_result(session,result)
+
+
+def verification_hints(session,text):
+    """Portable untrusted definitions for this native hierarchy's actual bytes."""
+    import hashlib
+    from netx.contracts.decomposition import validate
+    entries=[];widths={w.name:w.width for w in session.base.in_words}
+    for index,(name,spec) in enumerate(session.entries.items()):
+        if 'group' in spec:entry={'name':name,'group':list(spec['group'])}
+        else:
+            expr=parse_expr(spec['expr'],widths);read=sorted(variables(expr))
+            entry={'name':name,**{k:spec[k] for k in ('bits','expr','signed','context','bound_context') if k in spec},
+                   'component':{'instance_path':['recovered','r'+str(index)],'output':ast.verilog_name(name),
+                                'inputs':{n:ast.verilog_name(n) for n in read}}}
+        entries.append(entry);widths[name]=session.words[name].width
+    proposal=validate({'schema':'netx.decomposition.v1','entries':entries})
+    return {'artifact_sha256':hashlib.sha256(text.encode()).hexdigest(),'outputs':{},'decomposition':proposal}

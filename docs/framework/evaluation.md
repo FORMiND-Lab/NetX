@@ -280,3 +280,18 @@ python -m benchmarks.agent_only --client /path/to/codex --model gpt-6-astra \
 Cloud reasoning/macOS sandbox trials match case wall deadlines only. Shared-host
 load, model variability and the lab's ability to launch tools indirectly remain
 resource-control limitations, rather than original contest CPU compliance.
+
+
+The optional common hybrid grader now also accepts a `decomposition` object in
+`work/witnesses.json`, alongside the exact `artifact_sha256` and optional
+`outputs` PI-expression dictionary. The schema is
+`netx/contracts/decomposition.py`; no evidence IDs or saved proof labels are
+accepted. Both arms receive the same format and full rechecking path. Native
+mixed finalization may supply the data through `verification_hints`, while a
+lab-only agent may construct the same JSON from its own analysis.
+
+Selecting a valid hierarchy is part of the algorithm. The checker does not
+select a better prior artifact, copy another arm's cuts into a model context or
+assume that the given definitions hold. An offline diagnostic that extracts old
+native definitions must remain labeled posthoc, with original scores and
+model-time accounting untouched. Backend/outer grading times are separate.

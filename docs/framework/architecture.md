@@ -643,3 +643,29 @@ unknown outcomes, zero-PI designs, and deliberately wrong lowering. Search
 budgets are cooperative between SAT calls; the application worker enforces the
 hard deadline. Failed searches leave previous staged state without claiming it
 as a new result.
+
+
+## Untrusted external decomposition witnesses
+
+`check_artifact(decomposition=...)` accepts the public
+`netx.decomposition.v1` contract: ordered one-bit PI groups and gate-driven word
+cuts, with expressions and explicit bindings to actual candidate instance paths.
+Every selected instance has one result bus and exactly the expression's input
+ports. Paths must be distinct and nonoverlapping; repeated uses of a source
+module are independently specialized after actual parameter elaboration.
+
+The checker creates a fresh source session, without importing the caller's words
+or solved/proof labels. A whole-output CEC first bridges the named canonical bit
+graph to an independently lowered original source. Each proposed original word
+is then reproved in dependency order. Actual instance bodies are checked on free
+input bits. Finally, all selected component outputs are universally abstracted
+and every component input connection, residual gate and original output is
+checked together. A failed local proposal remains unknown, rather than refuting
+the full artifact; the independent PI/direct-output checker remains a fallback.
+
+The native mixed finalizer exports `verification_hints` in the same optional
+final-file format. These are untrusted definitions tied to the exact artifact
+SHA, not a portable proof label. The common final-file grader accepts this
+format in either programming arm. Existing IR and historical results are never
+mutated by rechecking an external decomposition. Backend limits remain per
+stage; the application owns the hard total operation deadline.

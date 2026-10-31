@@ -11,7 +11,7 @@ from netx.verify.rtl_text import lower_text,validate_text
 from netx.verify.source_patch import _primitive_keywords
 
 
-def check_artifact(session,verilog,witnesses=None,abc_timeout=30.0):
+def check_artifact(session,verilog,witnesses=None,abc_timeout=30.0,decomposition=None):
     """Full original-interface check of independent candidate text.
 
     Optional PI-only expressions are untrusted witnesses, independently checked
@@ -44,15 +44,22 @@ def check_artifact(session,verilog,witnesses=None,abc_timeout=30.0):
         interface=lambda nl:{(w.name,w.width,w.is_input) for w in nl.in_words+nl.out_words}
         if interface(original)!=interface(session.base):
             return {'status':'unknown','reason':'independent original frontend interface disagrees with bound target'}
-        proof=verify_hybrid_public(original,verilog,expressions,legal=session.legal,
-                                   timeout=abc_timeout,strict_source=True)
+        attempt=None
+        if decomposition is not None:
+            from netx.verify.decomposition import verify as verify_decomposition
+            attempt=verify_decomposition(session,verilog,decomposition,original,abc_timeout)
+        if attempt is not None and attempt['status'] in ('proved','refuted'):proof=attempt
+        else:
+            proof=verify_hybrid_public(original,verilog,expressions,legal=session.legal,
+                                       timeout=abc_timeout,strict_source=True)
+            if attempt is not None:proof['decomposition_attempt']=attempt
     out={'status':proof['status'],'artifact_status':proof['status'],'artifact_proof':proof,
          'candidate_verilog':verilog,'scope':'combinational-all-original-outputs',
          'original_source_sha256':hashlib.sha256(raw).hexdigest(),
          'original_frontend':'independent closed Yosys RTL lowering' if original_path.suffix=='.v' else 'bound combinational AIGER',
          'original_primitive_case_normalization':normalization,'legal_domain':session.legal,
          'outputs_total':len(original.out_words),'proved_outputs':sum(o['status']=='proved' for o in proof['outputs']),
-         'witness_policy':'PI-only proposals checked against both original and actual artifact; no overlay assertions',
+         'witness_policy':'PI proposals or explicit untrusted cut/component definitions; full source bridge and actual artifact required; no saved overlay assertions',
          'limitations':['two-state combinational RTL, one closed compilation unit; no preprocessor directives, external file tasks, state or black boxes',
                         'abc_timeout limits each proof backend; the application operation deadline bounds total work']}
     return audit_result(session,out)

@@ -35,7 +35,8 @@ def evaluator_identity():
     root=Path(netx.__file__).resolve().parents[1]
     names=['netx/verify/cec.py','netx/verify/power.py','netx/verify/source_patch.py',
            'netx/circuit/aiger.py','netx/domain/patch_cost.py','exp/rtl_cost.py',
-           'netx/providers/rtl_artifact.py','netx/verify/rtl_text.py','netx/verify/artifact.py','benchmarks/programming_grade.py']
+           'netx/providers/rtl_artifact.py','netx/verify/rtl_text.py','netx/verify/artifact.py','benchmarks/programming_grade.py',
+           'netx/contracts/decomposition.py','netx/verify/decomposition.py','netx/verify/compositional.py']
     versions={}
     for name in ('numpy','pyslang','mcp','psutil'):
         try:versions[name]=importlib.metadata.version(name)
@@ -135,7 +136,13 @@ def instructions(suite,budget,netx_policy=None,grader='raw'):
     if grader=='hybrid' and suite=='reverse':
         prompt+=(' Optionally write work/witnesses.json with exactly {"artifact_sha256":"SHA256 of final candidate.v","outputs":{"OUTPUT":"PI-only expression"}}. '
                  'Expressions may use original input names, arithmetic/Boolean operators, fixed shifts, slices, concatenation and ternary conditionals. '
-                 'These are untrusted proof hints checked against both original and final RTL; omit outputs without a witness. Simulation or a witness alone cannot prove correctness.')
+                 'These are untrusted proof hints checked against both original and final RTL; omit outputs without a witness. Simulation or a witness alone cannot prove correctness. '
+                 'The same JSON may also contain a decomposition object with schema netx.decomposition.v1 and ordered entries. '
+                 'A group entry has name and group (distinct one-bit original input names, LSB first). '
+                 'A word entry has name, bits (original gate-driven net names, LSB first), expr (over original inputs/groups/earlier words), optional signed/context/bound_context, '
+                 'and component with instance_path (array of actual instance names from top), output (single result port), inputs (expression-variable to actual-input-port mapping). '
+                 'Selected component instances must not overlap; each actual single-output component, every input connection, residual logic and every original output is rechecked. '
+                 'These definitions are optional hypotheses, not saved proofs; the checker also independently bridges the original source to its named bit graph.')
     if netx_policy is not None:
         if netx_policy not in ('atomic','mixed'):raise ValueError('invalid NetX policy')
         prompt=prompt.replace('with the lab MCP tools only.','with the lab and target-bound netx MCP tools.').replace(

@@ -25,7 +25,7 @@ class Unproved(ValueError):
     pass
 
 
-def verify(session,text,timeout=30.0):
+def verify(session,text,timeout=30.0,*,component_bindings=None,frontend=None,composition_loader=None):
     base=session.base
     report={'status':'unknown','method':'actual-hierarchy-compositional-certificate',
             'artifact_sha256':hashlib.sha256(text.encode()).hexdigest(),
@@ -38,23 +38,29 @@ def verify(session,text,timeout=30.0):
         if session.states or session.focus_spec:raise Unproved('requires original combinational view')
         fresh=copy.deepcopy(session);fresh.words={};fresh.entries={};fresh.proof_links={};fresh.fold_path=None;fresh._view(fresh.base)
         widths=dict(fresh.widths);components=[]
-        frontend=affine_rtl.ComponentFrontend(text)
+        frontend=frontend or affine_rtl.ComponentFrontend(text)
+        if frontend.artifact_sha256!=report['artifact_sha256']:raise Unproved('component frontend artifact identity mismatch')
+        if component_bindings is not None and set(component_bindings)!={n for n,e in session.entries.items() if 'expr' in e}:
+            raise Unproved('component bindings do not match replacement definitions')
         for index,(name,spec) in enumerate(session.entries.items()):
             if 'group' in spec:
                 fresh.group(name,spec['group']);widths[name]=fresh.words[name].width;continue
             if 'bits' not in spec or 'expr' not in spec:raise Unproved('invalid replacement definition')
             binding={'bound_context':spec['bound_context']} if 'bound_context' in spec else {}
-            proof=fresh._replace(name,spec['bits'],spec['expr'],spec.get('signed',[]),timeout,context=spec.get('context',[]),**binding)
+            proof=fresh._replace(name,spec['bits'],spec['expr'],spec.get('signed',[]),timeout,context=spec.get('context',[] if component_bindings is None else None),**binding)
             report['original_replays'].append(proof)
             if proof['status']!='equiv':raise Unproved('original replacement did not reprove: '+name)
-            expr=parse_expr(spec['expr'],widths);read=sorted(ast.variables(expr));port_names={n:ast.verilog_name(n) for n in read}
+            expr=parse_expr(spec['expr'],widths);read=sorted(ast.variables(expr))
+            selected=component_bindings.get(name) if component_bindings is not None else None
+            port_names=dict(selected['inputs']) if selected is not None else {n:ast.verilog_name(n) for n in read}
+            if set(port_names)!=set(read):raise Unproved('component input binding must match expression variables')
             if len(set(port_names.values()))!=len(read):raise Unproved('encoded input collision')
-            target=ast.verilog_name(name)
+            target=selected['output'] if selected is not None else ast.verilog_name(name)
             if target in port_names.values():raise Unproved('encoded component output collision')
             actual_widths={port_names[n]:widths[n] for n in read}
             actual_expr=ast.substitute(expr,{n:ast.Var(port_names[n]) for n in read})
             signed={port_names[n] for n in spec.get('signed',[]) if n in port_names}
-            width=len(spec['bits']);module=f'netx_r{index}'
+            width=len(spec['bits']);module=selected['module'] if selected is not None else f'netx_r{index}'
             actual=affine_rtl.prove(text,module,target,width,actual_widths,actual_expr,signed,timeout,frontend=frontend)
             row={'word':name,'module':module,'affine_attempt':actual}
             if actual['status']!='proved':
@@ -68,15 +74,17 @@ def verify(session,text,timeout=30.0):
                     actual={'status':'proved' if result.status=='equiv' else 'unknown'}
             row['status']=actual['status'];report['components'].append(row)
             if row['status']!='proved':raise Unproved('actual component did not prove: '+name)
-            components.append((module,name,spec,read,port_names));widths[name]=width
+            components.append((module,name,spec,read,port_names,target));widths[name]=width
         if not components:raise Unproved('no replacement components')
         with tempfile.TemporaryDirectory(prefix='netx-composition-') as tmp:
             tmp=Path(tmp);source=tmp/'actual.v';raw=tmp/'graph.json';source.write_text(text)
             def yosys(script):
                 subprocess.run([YOSYS,'-Q','-T','-p',script],capture_output=True,text=True,check=True,timeout=timeout)
-            modules={module for module,_,_,_,_ in components}
-            yosys(f'read_verilog {source}; hierarchy -top top; proc; blackbox '+ ' '.join(sorted(modules))+f'; flatten -noscopeinfo; check -assert; scc -expect 0; write_json {raw}')
-            top=json.loads(raw.read_text())['modules']['top']
+            modules={module for module,_,_,_,_,_ in components}
+            if composition_loader is None:
+                yosys(f'read_verilog {source}; hierarchy -top top; proc; blackbox '+ ' '.join(sorted(modules))+f'; flatten -noscopeinfo; check -assert; scc -expect 0; write_json {raw}')
+                top=json.loads(raw.read_text())['modules']['top']
+            else:top=composition_loader(tmp,modules,timeout)
             public={w.name:('input' if w.is_input else 'output',w.width) for w in base.in_words+base.out_words}
             if {n:(p['direction'],len(p['bits'])) for n,p in top['ports'].items()}!=public:raise Unproved('public interface mismatch')
             if any(p.get('offset',0)!=0 or p.get('upto',0)!=0 for p in top['ports'].values()):
@@ -93,8 +101,8 @@ def verify(session,text,timeout=30.0):
             def port(stem):
                 while stem in used:stem+='x'
                 used.add(stem);return stem
-            for i,(module,name,spec,read,port_names) in enumerate(components):
-                cellname,cell=instances[module][0];target=ast.verilog_name(name)
+            for i,(module,name,spec,read,port_names,target) in enumerate(components):
+                cellname,cell=instances[module][0]
                 if set(cell['connections'])!=set(port_names.values())|{target}:raise Unproved('component connection interface mismatch')
                 bits=cell['connections'][target]
                 if cell['port_directions'][target]!='output' or len(bits)!=len(spec['bits']) or any(type(b) is not int for b in bits):raise Unproved('invalid cut output bits')
@@ -107,7 +115,7 @@ def verify(session,text,timeout=30.0):
                     observed=port(f'certificate_input_{i}_{j}')
                     top['ports'][observed]={'direction':'output','bits':bits};outputs.append(Word(observed,allwords[n].bits,False))
                 del top['cells'][cellname]
-            cuts={b for _,name,_,_,_ in components for b in fresh.words[name].bits}
+            cuts={b for _,name,_,_,_,_ in components for b in fresh.words[name].bits}
             expected=Netlist(name='top',n_nets=base.n_nets,net_names=base.net_names,gates=[g for g in base.gates if g.out not in cuts],
                 in_words=inputs,out_words=outputs,pis=[b for w in inputs for b in w.bits],pos=[b for w in outputs for b in w.bits],const0=base.const0,const1=base.const1)
             (tmp/'expected.v').write_text(netlist_to_verilog(expected,outputs,'top'))
