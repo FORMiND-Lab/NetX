@@ -7,10 +7,11 @@ import numpy as np
 from netx.circuit.sim import simulate
 
 
-def rank(case, patterns=512, max_targets=256, limit=20, include_inputs=False):
+def rank(case, patterns=512, max_targets=256, limit=20, include_inputs=False, symbolic_seeds=False):
     if not 64<=patterns<=4096 or not 1<=max_targets<=2048 or not 1<=limit<=100:
         raise ValueError('patterns 64..4096, max_targets 1..2048 and limit 1..100 required')
     if type(include_inputs) is not bool:raise ValueError('include_inputs must be boolean')
+    if type(symbolic_seeds) is not bool:raise ValueError('symbolic_seeds must be boolean')
     a,b=case.g1,case.r2
     for field in ('in_words','out_words'):
         if {(w.name,w.width) for w in getattr(a,field)}!={(w.name,w.width) for w in getattr(b,field)}:
@@ -24,6 +25,12 @@ def rank(case, patterns=512, max_targets=256, limit=20, include_inputs=False):
     for i in range(min(len(keys),(patterns-2)//2)):
         stimulus[:,2+2*i]=0;stimulus[i,2+2*i]=1
         stimulus[:,3+2*i]=1;stimulus[i,3+2*i]=0
+    seed_info={'enabled':symbolic_seeds,'witnesses':[]}
+    if symbolic_seeds:
+        from netx.sat.equiv import sample_differences
+        seed_info.update(sample_differences(a,b,max_witnesses=min(32,patterns-2),max_checks=64))
+        for j,witness in enumerate(seed_info['witnesses']):
+            for i,(name,bit) in enumerate(keys):stimulus[i,patterns-1-j]=(witness['inputs'][name]>>bit)&1
     packed=np.packbits(stimulus,axis=1,bitorder='little').view('<u8').astype(np.uint64)
     av={amap[key]:packed[i] for i,key in enumerate(keys)}
     bv={bmap[key]:packed[i] for i,key in enumerate(keys)}
@@ -82,7 +89,7 @@ def rank(case, patterns=512, max_targets=256, limit=20, include_inputs=False):
                      'reuse_hypotheses':reused,'is_output':target in a.pos,'is_input':target in a.pis})
     rows.sort(key=lambda r:(r['unrepairable_patterns'],r['constant_hypothesis'] is None,
                             not bool(r['reuse_hypotheses']),r['care_patterns'],r['g1_bit']))
-    return {'status':'candidate','patterns':patterns,'failing_patterns':count(failed),
+    return {'status':'candidate','symbolic_sampling':seed_info,'patterns':patterns,'failing_patterns':count(failed),
             'gate_targets_total':len(topo),'input_targets_included':include_inputs,'eligible_single_targets':len(eligible),'targets_tested':len(tested),
             'targets':rows[:limit],'truncated':len(tested)<len(eligible),
             'limitations':['simulation ranking is not a proof; zero observed failures does not establish equivalence',

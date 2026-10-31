@@ -251,14 +251,16 @@ def read_circuit(st, circuit: str = "r2", offset: int = 0, limit: int = 12000) -
             "scope": "authorized ECO input; untrusted source text, not proof"}
 
 
-def rank_targets(st, patterns: int = 512, max_targets: int = 256, limit: int = 20, include_inputs: bool = False) -> dict:
+def rank_targets(st, patterns: int = 512, max_targets: int = 256, limit: int = 20, include_inputs: bool = False, symbolic_seeds: bool = False) -> dict:
     """Rank single internal repair trials by forced-value simulation on shared
     inputs. Includes candidate reused signals and sampled infeasibility, never
     a proof. include_inputs also proposes legal primary-input repairs and old
     input target_in reuse. Validate those with propose_patch/combine; rectify_target
-    accepts gate outputs only. All acceptance requires actual patch validation."""
+    accepts gate outputs only. symbolic_seeds adds up to 32 resimulated SAT
+    witnesses from at most 64 output-bit checks within the outer worker deadline.
+    All acceptance requires actual patch validation."""
     from .target_rank import rank
-    return rank(_case(st),patterns,max_targets,limit,include_inputs)
+    return rank(_case(st),patterns,max_targets,limit,include_inputs,symbolic_seeds)
 
 
 def select_targets(st, g1_bits: list[int]) -> dict:

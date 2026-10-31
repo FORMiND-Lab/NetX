@@ -73,3 +73,43 @@ def differing_outputs(a: Netlist, b: Netlist) -> list[str]:
 def equivalent(a: Netlist, b: Netlist) -> bool:
     """True iff `a` and `b` are combinationally equivalent on shared outputs."""
     return not differing_bits(a, b)
+
+
+def sample_differences(a: Netlist, b: Netlist, max_witnesses=32, max_checks=64):
+    """Bounded SAT-guided samples, never an equivalence verdict.
+
+    Query at most max_checks output bits and retain distinct raw-input models.
+    SAT calls run within the enclosing application worker deadline. Every model
+    is independently simulated before it can become a ranking sample.
+    """
+    if (type(max_witnesses) is not int or not 1 <= max_witnesses <= 256 or
+            type(max_checks) is not int or not 1 <= max_checks <= 256):
+        raise ValueError('witness and output-check limits must be in 1..256')
+    for field in ('in_words','out_words'):
+        if {(w.name,w.width) for w in getattr(a,field)} != {(w.name,w.width) for w in getattr(b,field)}:
+            raise ValueError('interface mismatch')
+    enc=Tseitin();names,api,bpi=_shared_pi(enc,a,b)
+    al,bl=enc.encode(a,api),enc.encode(b,bpi)
+    bmap={w.name:w for w in b.out_words};checks=[]
+    for w in a.out_words:
+        for i,(x,y) in enumerate(zip(w.bits,bmap[w.name].bits)):
+            d=enc.cnf.new_var();enc.cnf.gate_xor2(d,al[x],bl[y]);checks.append((w.name,i,d))
+    solver=SatSolver(enc.cnf);witnesses=[];seen=set();checked=0;unknown=0
+    from netx.circuit.sim import sim_words
+    for name,bit,d in checks[:max_checks]:
+        verdict=solver.solve([d]);checked+=1
+        if verdict is None:unknown+=1;continue
+        if not verdict:continue
+        inputs={w.name:sum(int(solver.value(names[w.name,i]))<<i for i in range(w.width)) for w in a.in_words}
+        key=tuple(sorted(inputs.items()))
+        if key in seen:continue
+        av=sim_words(a,{n:[v] for n,v in inputs.items()})
+        bv=sim_words(b,{n:[v] for n,v in inputs.items()})
+        if ((av[name][0]^bv[name][0])>>bit)&1 != 1:
+            raise ValueError('SAT difference model failed independent simulation')
+        seen.add(key);witnesses.append({'inputs':inputs,'output_bit':[name,bit]})
+        if len(witnesses)>=max_witnesses:break
+    return {'status':'candidate','witnesses':witnesses,'checked_output_bits':checked,
+            'total_output_bits':len(checks),'unknown_checks':unknown,
+            'truncated':checked<len(checks),'resimulation_checked':True,
+            'scope':'SAT-guided concrete samples only; no equivalence or patch-feasibility proof'}

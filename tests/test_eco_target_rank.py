@@ -89,3 +89,72 @@ def test_real_mcp_primary_input_old_value_patch_proves_all_outputs(tmp_path):
                 assert (await invoke('propose_patch',{'verilog':wrong}))['status']=='candidate'
                 assert (await invoke('combine',{'abc_timeout':5}))['status']=='refuted'
     asyncio.run(exercise())
+
+
+def rare_case():
+    implementation="module top(x,y); input [19:0] x; output y; buf z(y,1'b0); endmodule"
+    terms=[];gates=[]
+    for i in range(20):
+        if i%2:
+            gates.append(f'not i{i}(n{i},x[{i}]);');terms.append(f'n{i}')
+        else:terms.append(f'x[{i}]')
+    reference='module top(x,y); input [19:0] x; output y; wire '+','.join(f'n{i}' for i in range(1,20,2))+';'+''.join(gates)+'and g(y,'+','.join(terms)+');endmodule'
+    return SimpleNamespace(g1=parse_verilog_netlist(implementation),r2=parse_verilog_netlist(reference)),implementation,reference
+
+
+def test_sat_seed_recovers_a_rare_difference_without_proving_a_repair():
+    case,_,_=rare_case()
+    assert rank(case,patterns=512)['failing_patterns']==0
+    result=rank(case,patterns=512,symbolic_seeds=True)
+    assert result['status']=='candidate' and result['failing_patterns']>0
+    seed=result['symbolic_sampling'];assert seed['checked_output_bits']==1 and seed['resimulation_checked']
+    assert seed['witnesses'][0]['inputs']=={'x':0x55555}
+    assert result['targets'][0]['name']=='y' and result['targets'][0]['sample_feasible']
+    assert result['targets'][0]['constant_hypothesis'] is None
+
+
+def test_sat_seed_limits_unknowns_and_bad_model_never_create_a_proof(monkeypatch):
+    import pytest
+    from netx.sat import equiv
+    case,_,_=rare_case()
+    with monkeypatch.context() as m:
+        m.setattr(equiv.SatSolver,'solve',lambda *a:None)
+        result=equiv.sample_differences(case.g1,case.r2)
+        assert result['status']=='candidate' and result['unknown_checks']==1 and not result['witnesses']
+    with monkeypatch.context() as m:
+        m.setattr(equiv.SatSolver,'value',lambda *a:False)
+        with pytest.raises(ValueError,match='independent simulation'):equiv.sample_differences(case.g1,case.r2)
+    same=parse_verilog_netlist('module top(a,y,z);input a;output y,z;buf g(y,a);buf h(z,a);endmodule')
+    result=equiv.sample_differences(same,same,max_checks=1)
+    assert result['status']=='candidate' and result['truncated'] and result['checked_output_bits']==1
+    with pytest.raises(ValueError):equiv.sample_differences(same,same,max_witnesses=True)
+    with pytest.raises(ValueError):rank(case,symbolic_seeds=1)
+
+
+def test_real_mcp_sat_seed_is_candidate_and_wrong_rare_patch_is_refuted(tmp_path):
+    import asyncio,json,os,sys
+    from pathlib import Path
+    from mcp import ClientSession,StdioServerParameters
+    from mcp.client.stdio import stdio_client
+    from netx.application.registry import validate
+    from netx.domain.identity import digest
+    _,implementation,reference=rare_case()
+    for n,text in [('g1.v',implementation),('r1.v',implementation),('r2.v',reference)]: (tmp_path/n).write_text(text)
+    validate('eco2021','rank_targets',{'symbolic_seeds':True})
+    def value(r):
+        assert not r.isError
+        return r.structuredContent or json.loads(r.content[0].text)
+    async def exercise():
+        params=StdioServerParameters(command=sys.executable,args=['-m','netx.server.mcp'],env=dict(os.environ,NETX_WORKSPACE=str(tmp_path/'db'),PYTHONPATH=str(Path(__file__).parents[1])))
+        async with stdio_client(params) as (reader,writer):
+            async with ClientSession(reader,writer) as c:
+                await c.initialize()
+                sid=value(await c.call_tool('open_target',{'path':str(tmp_path/'g1.v'),'task':'eco2021','golden':str(tmp_path/'r2.v'),'old_spec':str(tmp_path/'r1.v')}))['session_id']
+                async def invoke(op,args):return value(await c.call_tool('invoke',{'session_id':sid,'operation':op,'arguments':args,'timeout':30}))
+                result=await invoke('rank_targets',{'patterns':512,'symbolic_seeds':True})
+                assert result['status']=='candidate' and result['result']['failing_patterns']>0
+                record=value(await c.call_tool('inspect_evidence',{'evidence_id':result['evidence_id']}));assert digest({k:v for k,v in record.items() if k!='evidence_id'})==record['evidence_id']
+                patch="module top_eco(y);output y;assign y=1'b0;endmodule"
+                assert (await invoke('propose_patch',{'verilog':patch}))['status']=='candidate'
+                assert (await invoke('combine',{'abc_timeout':5}))['status']=='refuted'
+    asyncio.run(exercise())

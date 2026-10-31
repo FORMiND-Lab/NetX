@@ -545,3 +545,12 @@ The default remains gate-output ranking. These results are sampled candidates;
 `propose_patch` and `combine` must validate the actual all-fanout patch against
 all reference outputs, including the independent original-source checker.
 `rectify_target` and joint cut selection retain their gate-output restriction.
+
+`rank_targets(symbolic_seeds=True)` supplements directed/random stimuli with
+up to 32 distinct SAT difference witnesses, checking at most 64 original output
+bits. Each witness is independently simulated before being added. The original
+input words are shared by the implementation and reference miter; forcing a
+repair target later only changes the implementation. Results report truncated
+or unknown checks, and remain candidates even when no witness is found. SAT
+calls share the enclosing application's hard worker deadline. This is a search
+improvement, not a patch-feasibility or equivalence certificate.

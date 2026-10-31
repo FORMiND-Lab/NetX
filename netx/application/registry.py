@@ -8,7 +8,7 @@ from netx.api.session import MAX_PROOF_TIMEOUT
 def function_schema(fn, skip=1):
     props, required = {}, []
     for name, p in list(inspect.signature(fn).parameters.items())[skip:]:
-        types = {'stimuli':'array','g1_bits':'array','support': 'array', 'forbid': 'array', 'cheapest': 'boolean','include_inputs':'boolean',
+        types = {'stimuli':'array','g1_bits':'array','support': 'array', 'forbid': 'array', 'cheapest': 'boolean','include_inputs':'boolean','symbolic_seeds':'boolean',
                  'patterns':'integer','offset':'integer','limit':'integer','top':'integer','bit':'integer','g1_bit':'integer','max_patterns':'integer',
                  'pool_cap':'integer','max_targets':'integer','budget_s':'number','abc_timeout':'number'}
         field = {'type':types.get(name,'string')}
