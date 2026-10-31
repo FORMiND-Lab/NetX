@@ -28,6 +28,7 @@ from ..circuit.sim import sim_words, simulate
 from ..expr import ast
 from ..expr.ast import Expr, evaluate, expr_to_verilog, variables, verilog_name
 from . import sca
+from .diagnostics import stage, traced
 
 YOSYS = os.environ.get("NETX_YOSYS", "yosys")
 ABC = os.environ.get("NETX_ABC", "yosys-abc")
@@ -38,6 +39,7 @@ class CecResult:
     status: str                      # 'equiv' | 'cex' | 'presumed' | 'error'
     cex: dict[str, int] | None = None
     detail: str = ""
+    proof_diagnostics: dict = field(default_factory=dict)
 
     @property
     def ok(self) -> bool:
@@ -368,6 +370,7 @@ def _exhaustive(nl: Netlist, po: Word, expr: Expr, signed_inputs: set[str],
     return CecResult("equiv", None, "exhaustive")
 
 
+@traced
 def check_expr(nl: Netlist, po: Word, expr: Expr, signed_out: bool = False,
                signed_inputs: set[str] | None = None,
                rng: random.Random | None = None,
@@ -380,23 +383,33 @@ def check_expr(nl: Netlist, po: Word, expr: Expr, signed_out: bool = False,
     amulet or abc."""
     rng = rng or random.Random(12345)
     legal = {nm: v for nm, v in (legal or {}).items() if nm in {w.name for w in nl.in_words}}
-    cex = sim_refute(nl, po, expr, signed_out, rng, n_random=sim_patterns,
-                     signed_inputs=signed_inputs, legal=legal)
+    with stage('simulation') as observation:
+        cex = sim_refute(nl, po, expr, signed_out, rng, n_random=sim_patterns,
+                         signed_inputs=signed_inputs, legal=legal)
+        observation['status'] = 'counterexample' if cex is not None else 'no-counterexample-in-samples'
     if cex is not None:
         return CecResult("cex", cex, "simulation")
     if _cases(nl.in_words, legal) <= EXHAUSTIVE_CASES:
-        decided = _exhaustive(nl, po, expr, signed_inputs or set(), legal)
+        with stage('exhaustive') as observation:
+            decided = _exhaustive(nl, po, expr, signed_inputs or set(), legal)
+            observation['status'] = decided.status if decided is not None else 'unknown'
         if decided is not None:
             return decided
     # A proof for every input also covers the legal ones.
-    proof = sca.prove(nl, po, expr, signed_inputs or set(), abc_timeout, workdir)
+    with stage('arithmetic', abc_timeout) as observation:
+        proof = sca.prove(nl, po, expr, signed_inputs or set(), abc_timeout, workdir)
+        observation.update(status='equiv' if proof else 'unknown', method=proof)
     if not proof:
         from .cofactor import prove as prove_cofactors
-        proof = prove_cofactors(nl, po, expr, signed_inputs or set(), abc_timeout, workdir)
+        with stage('control-cofactors', abc_timeout) as observation:
+            proof = prove_cofactors(nl, po, expr, signed_inputs or set(), abc_timeout, workdir)
+            observation.update(status='equiv' if proof else 'unknown', method=proof)
     if proof:
         return CecResult("equiv", None, proof)
     candidate = expr_to_verilog("top", nl.in_words, {po.name: (expr, po.width, signed_out)}, signed_inputs)
-    status, out = _miter(nl, po, candidate, legal, abc_timeout, workdir)
+    with stage('abc-miter-including-preprocessing', abc_timeout) as observation:
+        status, out = _miter(nl, po, candidate, legal, abc_timeout, workdir)
+        observation.update(status=status, reason=out[-500:] if status in ('presumed', 'error') else '')
     if status == "cex":
         cex = _parse_cex(out, nl.in_words)
         if cex is None:
@@ -436,6 +449,7 @@ def miter_texts(original: str, candidate: str, in_words: list[Word], po: Word, l
     return _abc_cec(a1, a2, abc_timeout)
 
 
+@traced
 def check_expr_bound(nl: Netlist, po: Word, expr: Expr, bound: list[Word],
                      signed_out: bool = False, signed_inputs: set[str] | None = None,
                      rng: random.Random | None = None, sim_patterns: int = 1 << 12,
@@ -475,7 +489,9 @@ def check_expr_bound(nl: Netlist, po: Word, expr: Expr, bound: list[Word],
         f"  netx_bound bound({', '.join(links)});",
         f"  netx_expr candidate({', '.join(links + [f'.{out}({out})'])});",
         "endmodule"])
-    status, text = _miter(nl, po, candidate, legal, abc_timeout, workdir)
+    with stage('abc-bound-miter-including-preprocessing', abc_timeout) as observation:
+        status, text = _miter(nl, po, candidate, legal, abc_timeout, workdir)
+        observation.update(status=status, reason=text[-500:] if status in ('presumed', 'error') else '')
     if status == "cex":
         return CecResult("cex", _parse_cex(text, nl.in_words), "abc")
     return CecResult(status, None, text[-200:] if status == "error" else "abc")

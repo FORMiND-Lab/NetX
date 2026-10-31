@@ -86,7 +86,11 @@ def prove(nl,po,expr,signed,timeout,workdir=None,max_control_bits=4):
     used=ast.variables(expr)
     controls=[w for w in nl.in_words if w.name in used and w.width<=max_control_bits]
     bits=sum(w.width for w in controls)
-    if not controls or bits>max_control_bits:return None
+    if not controls or bits>max_control_bits:
+        from .diagnostics import emit
+        emit('eligibility', stage='control-cofactors', status='unsupported',
+             reason=f'control input bits {bits}; supported range 1..{max_control_bits}')
+        return None
     started=time.monotonic();cases=[]
     widths={w.name:w.width for w in nl.in_words if w not in controls}
     for values in product(*(range(1<<w.width) for w in controls)):

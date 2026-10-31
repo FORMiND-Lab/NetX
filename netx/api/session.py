@@ -501,6 +501,9 @@ class Session:
         # No counterexample within the ABC budget is not a proof: undecided.
         out = {"word": name, "status": "undecided" if res.status == "presumed" else res.status, "width": len(nets),
                "inputs": sorted(bounding), "block_gates": len(view.gates)}
+        if getattr(res, 'proof_diagnostics', None):
+            out['proof_diagnostics'] = dict(res.proof_diagnostics,
+                view_scope='selected final bound view; intermediate widening/context-reduction checks are not included')
         if expanded:
             out |= {"context": sorted(expanded), "context_gates": len(wide.gates)}
         if res.status == "equiv":
@@ -1129,7 +1132,12 @@ class Session:
     def check(self, po: str, expr: str,
               signed: list[str] | None = None,
               abc_timeout: float = 30.0) -> dict:
-        """Full CEC (simulation + yosys/abc) of a candidate against the PO.
+        """Full CEC (simulation, arithmetic and yosys/abc) against the PO.
+        proof_diagnostics records observed attempts, reasons and times; these
+        are not verdicts. Unknown may reflect a timeout or unsupported shape,
+        not a wrong candidate. abc_timeout is a per-backend/stage limit; outer
+        call and case deadlines still apply. Inspect diagnostics before choosing
+        a larger budget or a different decomposition. Nested times overlap.
         In the base view the expression may use groups and replacements; they
         are bound to their nets, so the verdict is exact. On a counterexample,
         it is added to the sample bank so later fits and searches see it."""
@@ -1153,6 +1161,8 @@ class Session:
             verdicts[self._proof_key(po, e, signed_v)] = \
                 "verified" if res.status == "equiv" else "presumed"
         out = {"po": po, "status": res.status, "cost": cost(e), "method": res.detail}
+        if getattr(res, 'proof_diagnostics', None):
+            out['proof_diagnostics'] = res.proof_diagnostics
         if res.cex is not None:
             out["cex"] = res.cex
             if self.focus_spec.get("cuts"):

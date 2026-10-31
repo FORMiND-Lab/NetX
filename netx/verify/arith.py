@@ -40,6 +40,7 @@ import time
 from pathlib import Path
 
 from .sequential import EDA, execute, write_log
+from .diagnostics import emit
 
 ARISCA_REVISION = "ba259cd574a38e1770acd5edca18f4658183bb03"
 AMULET_REVISION = "cff5957454c84a223b766b40fd493d753a8d6c76"
@@ -159,9 +160,16 @@ def prove_aig(aig, spec, signed, work, timeout, backend="auto"):
     product = re.fullmatch(r"\[(\d+)\]\*\[(\d+)\]", spec.replace(" ", ""))
     order = {"auto": ["arisca", "amulet"], "arisca": ["arisca"], "amulet": ["amulet"]}[backend]
     for name in order:
+        attempt_started = time.monotonic()
+        budget = None
+        def remember(row):
+            row.update(seconds=time.monotonic() - attempt_started, budget_seconds=budget)
+            attempts.append(row)
+            # A backend "different" report is diagnostic, not a replayed CEX.
+            emit('backend', **row)
         tool = binary(name)
         if tool is None:
-            attempts.append({"backend": name, "status": "unavailable"})
+            remember({"backend": name, "status": "unavailable"})
             continue
         if name == "arisca":
             mode = os.environ.get("NETX_ARISCA_MODE", "single")
@@ -175,18 +183,19 @@ def prove_aig(aig, spec, signed, work, timeout, backend="auto"):
             status = ("equiv" if output and "Verification success" in output
                       else "different" if output and "Verification failed" in output else "unknown")
             residue = re.search(r"Residue polynomial: (.*)", output or "")
-            attempts.append({"backend": name, "revision": ARISCA_REVISION, "status": status,
+            remember({"backend": name, "revision": ARISCA_REVISION, "status": status,
                              "mode": mode, "reason": reason or (residue.group(1)[:500] if residue else output[-300:] if status == "unknown" else "")})
         else:
             # AMulet assumes an n x n multiplier with a full 2n-bit product.
             if not product or product.group(1) != product.group(2):
-                attempts.append({"backend": name, "status": "unsupported", "reason": "AMulet checks n x n products only"})
+                remember({"backend": name, "status": "unsupported", "reason": "AMulet checks n x n products only"})
                 continue
             argv = [str(tool), "-verify", str(aig), "-no-counter-examples"] + (["-signed"] if signed else [])
-            output, reason = run_backend(argv, work, remaining(), "amulet.log")
+            budget = remaining()
+            output, reason = run_backend(argv, work, budget, "amulet.log")
             status = ("different" if output and "INCORRECT" in output
                       else "equiv" if output and "CORRECT MULTIPLIER" in output else "unknown")
-            attempts.append({"backend": name, "revision": AMULET_REVISION, "status": status, "reason": reason})
+            remember({"backend": name, "revision": AMULET_REVISION, "status": status, "reason": reason})
         if attempts[-1]["status"] in ("equiv", "different"):
             break
     final = next((a for a in attempts if a["status"] in ("equiv", "different")), None)

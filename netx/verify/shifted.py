@@ -61,7 +61,11 @@ def prove(nl,po,expr,signed,timeout,workdir=None,max_shift=64):
     from .cec import _to_aig
     widths={w.name:w.width for w in nl.in_words}
     expr=_unwrapped(expr,po.width)
-    if timeout<=0 or not supports(expr,po.width,widths,max_shift):return None
+    if timeout<=0 or not supports(expr,po.width,widths,max_shift):
+        from .diagnostics import emit
+        emit('eligibility', stage='shifted-polynomial', status='unsupported',
+             reason='nonpositive budget or expression outside supported polynomial/shift shapes')
+        return None
     started=time.monotonic()
     def remaining():
         left=timeout-(time.monotonic()-started)
@@ -80,6 +84,9 @@ def prove(nl,po,expr,signed,timeout,workdir=None,max_shift=64):
             view,target=_adjoin(nl,po,low)
             method=sca.prove(view,target,expr.a,signed,remaining(),workdir)
             if method and remaining()>0:return f'shifted-polynomial({expr.k} bits; {method})'
-    except (OSError,ValueError,KeyError,subprocess.SubprocessError):
+    except (OSError,ValueError,KeyError,subprocess.SubprocessError) as exc:
+        from .diagnostics import emit
+        emit('preprocessing', stage='shifted-polynomial', status='unknown',
+             reason=f'{type(exc).__name__}: {exc}'[:500])
         return None
     return None

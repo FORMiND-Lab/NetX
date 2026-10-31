@@ -444,3 +444,30 @@ ordinary reverse inputs still require closed combinational graphs. This is a
 structural subset, not general RTL elaboration. New connection fixtures are
 checked against their original Verilog with Yosys/ABC, independently of the
 parser's simulation.
+
+
+### Proof-attempt feedback
+
+`check` and `replace` retain bounded `proof_diagnostics` in the application-owned
+immutable evidence and the ordinary CLI/MCP result. These are observations, not
+admission certificates. Arithmetic backend reports that previously vanished
+before the ABC fallback now retain status, reason, allocated budget and elapsed
+time. Simulation, exhaustive enumeration, arithmetic/cofactor phases and the
+ABC miter are distinguished. A backend `different` report without a replayed
+counterexample does not by itself change the enclosing check verdict.
+
+The context-local trace keeps at most 64 entries and reports an omitted count.
+Nested durations overlap; never sum them as whole-call time. Per-backend limits
+are not a total proof budget: preprocessing can have separate limits, while the
+outer worker/case deadline remains authoritative. A forcibly killed worker may
+not return a completed trace. `replace` reports the selected final bound view;
+intermediate widening and context-minimization checks are not included in that
+trace. Concurrent and nested checks have independent collectors, and no trace
+is used as input to proof admission or cache keys.
+
+This follows REA's shared application/evidence boundary; the circuit proof
+attempt vocabulary is a NetX extension. Tests cover real subprocess failure and
+timeout, actual ABC fallback, non-admission of an un-replayed backend difference,
+context isolation, bounded retention, and target-bound MCP delivery with the
+same immutable evidence digest. More diagnostics do not establish lower model
+cost or better benchmark scores; those require fixed model experiments.
