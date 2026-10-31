@@ -158,13 +158,15 @@ def netlist_to_verilog(nl: Netlist, po_words: list[Word], module: str = "orig") 
     return "\n".join(lines)
 
 
-def _to_aig(vpath: str, apath: str, module: str, timeout: float) -> None:
+def _to_aig(vpath: str, apath: str, module: str, timeout: float, *, source_format: str = "verilog") -> None:
+    if source_format not in {"verilog", "json"}:
+        raise ValueError("unsupported Yosys input format")
     from .power import CONSTANT_POWER_MAP
     with tempfile.TemporaryDirectory(prefix="netx-power-map-") as directory:
         mapping = Path(directory) / "constant_power.v"
         mapping.write_text(CONSTANT_POWER_MAP)
         cmd = [YOSYS, "-q", "-p",
-               f"read_verilog {vpath}; hierarchy -top {module}; proc; flatten; "
+               f"read_{source_format} {vpath}; hierarchy -top {module}; proc; flatten; "
                f"opt_expr; opt_clean; techmap -autoproc -map {mapping}; opt_expr; opt_clean; "
                f"techmap; opt; aigmap; write_aiger -symbols {apath}"]
         subprocess.run(cmd, check=True, capture_output=True, timeout=timeout)

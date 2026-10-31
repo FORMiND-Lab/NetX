@@ -72,3 +72,20 @@ packed proof boundary remains available through compose's default mode.
 Escaped public identifiers, scalar/vector widths and bit order still undergo
 the same actual artifact and every-component-input wiring certificate. Source
 cost is measured on the resulting RTL; concatenations are not assumed free.
+
+## Reusing actual-source frontend work
+
+A composition attempt owns one source-bound component frontend. It resolves
+Verilog hierarchy before processing and optimizing modules, then retains that
+Yosys representation for this attempt only. Affine checks still interpret each
+actual component independently; nonlinear checks lower the selected actual
+module JSON to AIG and run the existing verifier. Parameterized or hierarchical
+components retain standalone elaboration. A changed source string cannot use
+the cached frontend, and neither the cache nor its module names are proof.
+
+Original replacement replays, every actual component certificate, all component
+input connections, residual gates and public outputs remain required. The final
+certificate records the actual source SHA and the shared/standalone frontend
+counts. Backend stage timeouts and the outer worker deadline remain unchanged.
+This avoids repeatedly parsing the whole candidate for each component; it does
+not reuse semantic proof results across sessions or change emitted RTL/cost.

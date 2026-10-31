@@ -38,6 +38,7 @@ def verify(session,text,timeout=30.0):
         if session.states or session.focus_spec:raise Unproved('requires original combinational view')
         fresh=copy.deepcopy(session);fresh.words={};fresh.entries={};fresh.fold_path=None;fresh._view(fresh.base)
         widths=dict(fresh.widths);components=[]
+        frontend=affine_rtl.ComponentFrontend(text)
         for index,(name,spec) in enumerate(session.entries.items()):
             if 'group' in spec:
                 fresh.group(name,spec['group']);widths[name]=fresh.words[name].width;continue
@@ -53,13 +54,13 @@ def verify(session,text,timeout=30.0):
             actual_expr=ast.substitute(expr,{n:ast.Var(port_names[n]) for n in read})
             signed={port_names[n] for n in spec.get('signed',[]) if n in port_names}
             width=len(spec['bits']);module=f'netx_r{index}'
-            actual=affine_rtl.prove(text,module,target,width,actual_widths,actual_expr,signed,timeout)
+            actual=affine_rtl.prove(text,module,target,width,actual_widths,actual_expr,signed,timeout,frontend=frontend)
             row={'word':name,'module':module,'affine_attempt':actual}
             if actual['status']!='proved':
                 # General bounded fallback for non-affine component functions.
                 with tempfile.TemporaryDirectory(prefix='netx-component-') as tmp:
-                    source=Path(tmp)/'actual.v';aig=Path(tmp)/'actual.aig';source.write_text(text)
-                    _to_aig(str(source),str(aig),module,timeout);nl=parse_aiger(str(aig))
+                    aig=Path(tmp)/'actual.aig'
+                    frontend.to_aig(text,module,aig,timeout);nl=parse_aiger(str(aig))
                     if {w.name:w.width for w in nl.in_words}!=actual_widths or [(w.name,w.width) for w in nl.out_words]!=[(target,width)]:raise Unproved('component interface mismatch')
                     result=check_expr(nl,nl.out_words[0],actual_expr,signed_inputs=signed,abc_timeout=timeout)
                     row['fallback']={'status':result.status,'method':result.detail,'counterexample':result.cex}
@@ -116,6 +117,8 @@ def verify(session,text,timeout=30.0):
             report['composition']={'status':result,'detail':detail[-2000:],'cut_input_bits':len(driven),
                                    'observed_component_input_buses':len(outputs)-len(base.out_words)}
             if result!='equiv':raise Unproved('universal wiring/residual check did not prove; a free-cut counterexample may be unreachable')
+        report['component_frontend']={'artifact_sha256':frontend.artifact_sha256,
+            'shared_lowerings':frontend.shared_lowerings,'standalone_lowerings':frontend.standalone_lowerings}
         report['status']='proved'
         for row in report['outputs']:row['status']='proved'
     except (Unproved,ValueError,KeyError,TypeError,RecursionError,subprocess.SubprocessError,OSError) as exc:

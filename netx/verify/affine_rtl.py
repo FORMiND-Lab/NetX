@@ -150,7 +150,62 @@ class _RTL:
         self.visiting.remove(key);self.cache[key]=out;return out
 
 
-def prove(text,module,output,width,widths,expr,signed_inputs=None,timeout=30.0):
+def _lower_module(text, module, timeout):
+    with tempfile.TemporaryDirectory(prefix='netx-affine-rtl-') as tmp:
+        source=Path(tmp)/'actual.v';result=Path(tmp)/'actual.json';source.write_text(text)
+        subprocess.run([YOSYS,'-Q','-T','-p',f'read_verilog {source}; hierarchy -top {module}; proc; flatten -noscopeinfo; opt_expr; opt_clean; check -assert; scc -expect 0; write_json {result}'],capture_output=True,text=True,check=True,timeout=timeout)
+        return json.loads(result.read_text())['modules'][module]
+
+
+class ComponentFrontend:
+    """One actual-source lowering per composition attempt, never across runs.
+
+    Pure component modules share the Verilog frontend result. Hierarchical or
+    parameterized modules retain the standalone elaboration path. This object
+    is only a lowering cache, not an equivalence certificate.
+    """
+    def __init__(self, text):
+        self.text=text
+        self.artifact_sha256=hashlib.sha256(text.encode()).hexdigest()
+        self._modules=None
+        self._standalone={}
+        self.shared_lowerings=0
+        self.standalone_lowerings=0
+
+    def module(self, text, module, timeout):
+        if text!=self.text:raise Unsupported('component frontend source mismatch')
+        if not re.fullmatch(r'[A-Za-z_][A-Za-z0-9_$]*',module):raise Unsupported('unsupported module identifier')
+        if self._modules is None:
+            with tempfile.TemporaryDirectory(prefix='netx-components-') as tmp:
+                source=Path(tmp)/'actual.v';result=Path(tmp)/'actual.json';source.write_text(text)
+                subprocess.run([YOSYS,'-Q','-T','-p',f'read_verilog {source}; hierarchy -check; proc; opt_expr; opt_clean; write_json {result}'],capture_output=True,text=True,check=True,timeout=timeout)
+                self._modules=json.loads(result.read_text())['modules']
+                self.shared_lowerings+=1
+        if module not in self._modules:
+            if module not in self._standalone:
+                self._standalone[module]=_lower_module(text,module,timeout)
+                self.standalone_lowerings+=1
+            return self._standalone[module]
+        rtl=self._modules[module]
+        # Unresolved hierarchy/parameters require Yosys elaboration, not a
+        # guessed closure or an interpretation of a black-box instance.
+        if rtl.get('parameter_default_values') or any(c['type'] in self._modules or not c['type'].startswith('$') for c in rtl.get('cells',{}).values()):
+            if module not in self._standalone:
+                self._standalone[module]=_lower_module(text,module,timeout)
+                self.standalone_lowerings+=1
+            rtl=self._standalone[module]
+        return rtl
+
+    def to_aig(self, text, module, path, timeout):
+        from netx.verify.cec import _to_aig
+        rtl=self.module(text,module,timeout)
+        with tempfile.TemporaryDirectory(prefix='netx-component-aig-') as tmp:
+            source=Path(tmp)/'actual.json'
+            source.write_text(json.dumps({'modules':{module:rtl}}))
+            _to_aig(str(source),str(path),module,timeout,source_format='json')
+
+
+def prove(text,module,output,width,widths,expr,signed_inputs=None,timeout=30.0,*,frontend=None):
     """Prove ONE actual module/output against a direct integer-AST spec.
 
     No legal-input assumptions: every input bit is independently quantified.
@@ -164,10 +219,7 @@ def prove(text,module,output,width,widths,expr,signed_inputs=None,timeout=30.0):
         marked=set(signed_inputs or [])
         if marked-widths.keys() or ast.variables(expr)-widths.keys():raise Unsupported('unknown specification input')
         expected=_spec(expr,widths,width,marked)
-        with tempfile.TemporaryDirectory(prefix='netx-affine-rtl-') as tmp:
-            source=Path(tmp)/'actual.v';result=Path(tmp)/'actual.json';source.write_text(text)
-            subprocess.run([YOSYS,'-Q','-T','-p',f'read_verilog {source}; hierarchy -top {module}; proc; flatten -noscopeinfo; opt_expr; opt_clean; check -assert; scc -expect 0; write_json {result}'],capture_output=True,text=True,check=True,timeout=timeout)
-            data=json.loads(result.read_text());rtl=data['modules'][module]
+        rtl=frontend.module(text,module,timeout) if frontend is not None else _lower_module(text,module,timeout)
         expected_ports={n:('input',w) for n,w in widths.items()}|{output:('output',width)}
         if output in widths or {n:(p['direction'],len(p['bits'])) for n,p in rtl['ports'].items()}!=expected_ports:raise Unsupported('actual module interface mismatch')
         if any(int(rtl.get('attributes',{}).get(n,'0'),2) for n in ('blackbox','whitebox')):raise Unsupported('opaque module')
