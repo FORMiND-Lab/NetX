@@ -40,7 +40,7 @@ def test_bound_full_and_compact_modes_have_same_operations_and_full_reader():
             def evidence(self,key):return record if key=='e' else dict(record,session_id='foreign')
         class App:
             ledger=Ledger()
-            def operations(self,sid):return {'check':{}}
+            def operations(self,sid):return {'check':{'schema':{'type':'object','additionalProperties':False}}}
             def call(self,request):return copy.deepcopy(record)
             def evidence(self,*args):return copy.deepcopy(record)
         # The actual FastMCP registry methods serialize through the tool contract.

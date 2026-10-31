@@ -2,6 +2,7 @@
 from __future__ import annotations
 import os
 import time
+from jsonschema import Draft202012Validator
 from mcp.server.fastmcp import FastMCP
 from netx.application.service import Investigation
 from netx.application.presentation import present_evidence
@@ -13,6 +14,9 @@ def available(app,sid,policy):
     result=app.operations(sid)
     for operation in {'recover','solve','rectify_all'} | (OVERLAY_OPS if policy=='atomic' else set()):
         result.pop(operation,None)
+    if policy=='atomic' and 'check_artifact' in result:
+        result['check_artifact']['schema']['properties'].pop('decomposition',None)
+        result['check_artifact']['description']='Check complete external RTL with optional PI-only witnesses; internal word/cut decomposition proofs require the mixed policy.'
     return result
 
 
@@ -32,7 +36,9 @@ def create_server(app,sid,deadline,policy,response_view='compact',batch_calls=Fa
     def invoke(operation:str,arguments:dict,timeout:float=30.0)->dict:
         """Execute one schema-validated operation and persist its evidence."""
         left=remaining()
-        if operation not in available(app,sid,policy):raise ValueError('operation excluded by this experiment policy')
+        allowed=available(app,sid,policy)
+        if operation not in allowed:raise ValueError('operation excluded by this experiment policy')
+        Draft202012Validator(allowed[operation]['schema']).validate(arguments)
         if timeout<=0:raise ValueError('positive timeout required')
         result=app.call({'session_id':sid,'operation':operation,'arguments':arguments,'timeout':min(timeout,left,1800)})
         return present_evidence(app,result,response_view,'read_evidence')
@@ -49,6 +55,7 @@ def create_server(app,sid,deadline,policy,response_view='compact',batch_calls=Fa
             allowed=available(app,sid,policy)
             if any(item.operation not in allowed for item in spec.calls):
                 raise ValueError('operation excluded by this experiment policy')
+            for item in spec.calls:Draft202012Validator(allowed[item.operation]['schema']).validate(item.arguments)
             request=spec.model_dump()
             request['timeout']=min(spec.timeout,left,1800)
             result=app.batch(request)

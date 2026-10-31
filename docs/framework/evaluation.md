@@ -295,3 +295,11 @@ select a better prior artifact, copy another arm's cuts into a model context or
 assume that the given definitions hold. An offline diagnostic that extracts old
 native definitions must remain labeled posthoc, with original scores and
 model-time accounting untouched. Backend/outer grading times are separate.
+
+
+The bound NetX `atomic` tool policy excludes the `check_artifact.decomposition`
+argument, in addition to persistent overlay operations. Single and batch calls
+validate the policy-specific argument schema before any operation is executed.
+The `mixed` policy exposes this proof path. The independent post-run final-file
+grader still accepts the same untrusted hint format in both programming arms;
+this does not give a lab-only model a NetX tool or feedback during its run.
