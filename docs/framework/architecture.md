@@ -217,3 +217,25 @@ Dependent mixed replacements can now retain their proof boundaries during
 actual-artifact validation. See [compositional proofs](compositional-proofs.md)
 for the exact original/component/wiring obligations, affine arithmetic scope,
 and fail-closed fallback rules.
+
+### Actual RTL cost feedback
+
+`finalize` and `recover` annotate emitted artifacts with `rtl_cost_audit` when
+the optional `scoring` extra is installed. The audit prices the actual reachable
+RTL hierarchy and the original source, including bit widths and per-instance
+operators. `quality_accepted` requires both a proved actual artifact and at least
+70% source-cost reduction under the published ICCAD 2022 formula. This is an
+independent formula implementation, not the official scoring executable.
+
+A semantic `status: proved` does not imply acceptance. `shared_cost`, expression
+cost and residual gate count are optimization heuristics, not substitutes for
+this audit. Missing dependencies, unsupported source formats/hierarchies or a
+zero original cost leave quality unavailable (`null`) for a proved artifact;
+unknown/refuted artifacts never pass quality. Scoring failure preserves the
+semantic proof. The audit binds candidate and original source hashes and exposes
+compact operator totals rather than a long diagnostic stream to the Agent.
+
+Low contiguous masks `x & (2**k-1)` are emitted as explicit unsigned low-bit
+conversions, valid also for negative integer operands. This prevents an unrelated
+comparison from widening a cheap native mask into a 128-bit cost operation.
+Noncontiguous and negative masks retain their original semantics.

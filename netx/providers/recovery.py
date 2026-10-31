@@ -1,3 +1,4 @@
+from netx.providers.rtl_cost import audit_result
 from netx.expr.ast import to_string, expr_to_verilog, variables
 from netx.flow.wolfex import _substitute_po_vars
 from netx.verify.cec import check_expr
@@ -49,7 +50,7 @@ def recover(session, flow='netx', abc_timeout=10.0, egraph=False):
             out['artifact_proof'] = artifact
             out['equivalence_argument'] = 'Every original and emitted output is proved equal to the same expanded expression, with identical input interpretation and legal domain.'
             out['status'] = artifact['status']
-    return out
+    return audit_result(session,out)
 
 
 def finalize(session, abc_timeout=30.0, mode="auto"):
@@ -103,4 +104,4 @@ def finalize(session, abc_timeout=30.0, mode="auto"):
     artifact=verify_export(original,text,outputs,set(),legal=session.legal,timeout=abc_timeout)
     out.update(status=artifact['status'],artifact_status=artifact['status'],artifact_proof=artifact,candidate_verilog=text,
                equivalence_argument='Original and actual emitted outputs are independently proved equal to identical expressions with explicit per-output signed casts.')
-    return out
+    return audit_result(session,out)

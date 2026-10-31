@@ -199,10 +199,13 @@ def finalize_public(session,abc_timeout=30.0):
         if composition:proof['compositional_attempt']=composition
     status=proof['status']
     _,residual=base.fanin_cone(base.pos,session._replaced_nets())
-    return {'status':status,'artifact_status':status,'candidate_verilog':candidate,
+    result={'status':status,'artifact_status':status,'candidate_verilog':candidate,
             'scope':'combinational-all-outputs','representation':'mixed-bit-word',
             'outputs_total':len(base.out_words),'proved_outputs':sum(row['status']=='proved' for row in proof['outputs']),
             'word_replacements':sum('expr' in e for e in session.entries.values()),
             'original_gates':len(base.gates),'residual_gates':len(residual),
             'artifact_proof':proof,
             'limitations':['semantic proof does not imply the contest cost-reduction threshold is met']}
+
+    from netx.providers.rtl_cost import audit_result
+    return audit_result(session,result)

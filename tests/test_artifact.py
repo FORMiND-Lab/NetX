@@ -97,6 +97,10 @@ def test_finalize_application(tmp_path):
     assert call('commit',{'po':'y','expr':'a'})['status']=='proved'
     result=call('finalize',{})
     assert result['status']=='proved' and result['result']['artifact_proof']['artifact_sha256']
+    audit=result['result']['rtl_cost_audit']
+    assert audit['status']=='measured' and audit['original_cost']==1 and audit['candidate_cost']==0
+    assert result['result']['quality_accepted'] is True
+    assert audit['candidate_sha256']==result['result']['artifact_proof']['artifact_sha256']
 
 
 def test_arithmetic_single_worker_default(tmp_path,monkeypatch):

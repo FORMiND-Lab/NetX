@@ -1259,7 +1259,7 @@ class Session:
     # ------------------------------------------------------------- status
     def status(self) -> dict:
         """Solve progress: per-PO expression/cost/status, shared total cost
-        (the contest metric), op-usage stats, elapsed time."""
+        (an expression heuristic, not emitted RTL cost), op-usage stats, elapsed time."""
         pos = []
         for w in self.nl.out_words:
             d = self.solved.get(w.name)
@@ -1273,6 +1273,7 @@ class Session:
         return {"case": self.nl.name, "pos": pos,
                 "all_solved": all(p["solved"] for p in pos),
                 "shared_cost": self._shared_cost(),
+                "cost_metric": "expression heuristic; use finalize.rtl_cost_audit for emitted RTL cost",
                 "bank_size": len(self.bank),
                 "stats": dict(self.stats),
                 "elapsed_s": round(time.time() - self.t0, 1)}

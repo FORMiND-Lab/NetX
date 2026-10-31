@@ -358,6 +358,13 @@ def expr_to_verilog(module: str, in_words, out_exprs: dict[str, tuple[Expr, int,
             return Concat(tuple((normalize(part),bits) for part,bits in e.parts))
         fields={name:getattr(e,name) for name in e.__dataclass_fields__}
         node=type(e)(**{name:normalize(value) if isinstance(value,Expr) else value for name,value in fields.items()})
+        # x & (2**k-1) is exactly the unsigned low-k-bit view, including
+        # negative x. Emit a width conversion rather than a W-bit mask whose
+        # source cost grows with unrelated comparisons in the same module.
+        if isinstance(node, BitAnd):
+            for value, mask in ((node.a,node.b),(node.b,node.a)):
+                if isinstance(mask,Const) and mask.val >= 0 and (mask.val & (mask.val+1)) == 0:
+                    return Const(0) if mask.val == 0 else Mod2k(value,mask.val.bit_length(),False)
         # Ring identities expose common sums without crossing an explicit
         # truncation/cast boundary. All arithmetic remains at emission width.
         if isinstance(node, Sub) and isinstance(node.a, Sub):

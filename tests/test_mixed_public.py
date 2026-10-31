@@ -19,6 +19,8 @@ and g2(z,netx_a[0],b[1]);endmodule''')
     assert result['status']=='proved',result
     r=result['result'];assert r['representation']=='mixed-bit-word' and r['residual_gates']==1
     assert r['word_replacements']==1 and r['proved_outputs']==2
+    assert r['rtl_cost_audit']['status']=='measured' and r['quality_accepted'] is False
+    assert r['rtl_cost_audit']['candidate_sha256']==r['artifact_proof']['artifact_sha256']
     assert '\\netx_a ' in r['candidate_verilog'] and '\\z ' in r['candidate_verilog']
     assert call('finalize',{'mode':'expressions'})['status']=='unknown'
 
