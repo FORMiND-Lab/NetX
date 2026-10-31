@@ -208,6 +208,11 @@ class Investigation:
                     'total':len(text),'next_offset':offset+limit if offset+limit<len(text) else None}
         return self.compact(record)
 
+    def export_artifact(self,session_id,evidence_id,artifact_sha256,directory,*,deadline=None,include_decomposition=True):
+        from .artifacts import export_artifact
+        return export_artifact(self.ledger,session_id,evidence_id,artifact_sha256,directory,
+                               deadline=deadline,include_decomposition=include_decomposition)
+
     def export(self,session_id,path):
         bundle=self.ledger.bundle(session_id)
         path=Path(path);path.parent.mkdir(parents=True,exist_ok=True)

@@ -20,7 +20,7 @@ def available(app,sid,policy):
     return result
 
 
-def create_server(app,sid,deadline,policy,response_view='compact',batch_calls=False):
+def create_server(app,sid,deadline,policy,response_view='compact',batch_calls=False,artifact_directory=None):
     if policy not in ('atomic','mixed'):raise ValueError('unknown tool policy')
     if response_view not in ('full','compact','focused'):raise ValueError('unknown response view')
     server=FastMCP('netx-evaluation',instructions='One anonymous target. Candidate, observed and unknown are not equivalence proofs. Discover schemas first. Responses may omit repeated audit metadata; read_evidence with no field restores omitted metadata; large result fields may still require pagination. Retained-result-field references carry exact read_evidence arguments.')
@@ -68,6 +68,17 @@ def create_server(app,sid,deadline,policy,response_view='compact',batch_calls=Fa
         remaining()
         if app.ledger.evidence(evidence_id)['session_id']!=sid:raise ValueError('other sessions are unavailable')
         return app.evidence(evidence_id,field,offset,limit)
+    if artifact_directory is not None:
+        @server.tool()
+        def export_artifact(evidence_id:str,artifact_sha256:str)->dict:
+            """Explicitly save one selected recorded RTL plus compatible untrusted hints.
+            Fixed candidate.v/patch.v under work/. Exact SHA; never best-of.
+            Does not prove or grade the file. Only the final file is scored.
+            """
+            remaining()
+            return app.export_artifact(sid,evidence_id,artifact_sha256,artifact_directory,
+                                       deadline=deadline,include_decomposition=policy=='mixed')
+
     return server
 
 
@@ -75,7 +86,7 @@ def main():
     app=Investigation(os.environ['NETX_EVAL_WORKSPACE'])
     create_server(app,os.environ['NETX_EVAL_SESSION'],float(os.environ['NETX_EVAL_DEADLINE']),
                   os.environ.get('NETX_EVAL_POLICY','mixed'),os.environ.get('NETX_EVAL_RESPONSE_VIEW','compact'),
-                  os.environ.get('NETX_EVAL_BATCH_CALLS','0')=='1').run()
+                  os.environ.get('NETX_EVAL_BATCH_CALLS','0')=='1',os.environ.get('NETX_ARTIFACT_DIRECTORY')).run()
 
 
 if __name__=='__main__':main()

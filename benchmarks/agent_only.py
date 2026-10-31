@@ -36,7 +36,7 @@ def evaluator_identity():
     names=['netx/verify/cec.py','netx/verify/power.py','netx/verify/source_patch.py',
            'netx/circuit/aiger.py','netx/domain/patch_cost.py','exp/rtl_cost.py',
            'netx/providers/rtl_artifact.py','netx/verify/rtl_text.py','netx/verify/artifact.py','benchmarks/programming_grade.py',
-           'netx/contracts/decomposition.py','netx/verify/decomposition.py','netx/verify/compositional.py']
+           'netx/contracts/decomposition.py','netx/verify/decomposition.py','netx/verify/compositional.py','netx/application/artifacts.py']
     versions={}
     for name in ('numpy','pyslang','mcp','psutil'):
         try:versions[name]=importlib.metadata.version(name)
@@ -71,6 +71,8 @@ def configuration(root,anonymous,out,deadline,programs,reasoning,suite=None,star
         bound=netx_configuration(root,out,netx_binding['session_id'],deadline,reasoning,
                                  netx_binding['policy'],'focused',True,netx_binding['runtime_root'])
         config.update({k:v for k,v in bound.items() if k.startswith('mcp_servers.netx.')})
+        config['mcp_servers.netx.env']['NETX_ARTIFACT_DIRECTORY']=str(anonymous/'work')
+        config['mcp_servers.netx.tools.export_artifact.approval_mode']='approve'
     return config
 
 
@@ -87,7 +89,7 @@ def audit_trajectory(path,netx_policy=None):
         if kind=='error':diagnostics.append(event)
         if kind=='item.completed' and item.get('type')=='mcp_tool_call':
             calls.append({k:item.get(k) for k in ('server','tool','arguments','status','error')})
-            allowed=(item.get('server')=='lab' and item.get('tool') in TOOLS) or (netx_policy in ('atomic','mixed') and item.get('server')=='netx' and item.get('tool') in ('operation_schemas','invoke','invoke_batch','read_evidence'))
+            allowed=(item.get('server')=='lab' and item.get('tool') in TOOLS) or (netx_policy in ('atomic','mixed') and item.get('server')=='netx' and item.get('tool') in ('operation_schemas','invoke','invoke_batch','read_evidence','export_artifact'))
             if not allowed:violations.append(item.get('id'))
         elif kind=='item.completed' and item.get('type')=='error':diagnostics.append(event)
         elif kind=='item.completed' and item.get('type') not in ('agent_message','reasoning','plan','todo_list',None):violations.append(item.get('type'))
@@ -150,7 +152,11 @@ def instructions(suite,budget,netx_policy=None,grader='raw'):
             'The netx MCP server adds schema-discovered symbolic analysis and proof operations for this same snapshot; the lab still cannot import NetX source.')
         prompt+=(' Discover netx operation_schemas. You may combine your own programs with the NetX tools. '
                  'For reverse RTL use check_artifact(verilog=TEXT,witnesses=OPTIONAL_PI_EXPRESSIONS) to check all original outputs; candidate or unknown is not proof. '
-                 'For ECO use propose_patch and combine. A NetX result does not submit a file: write the final candidate.v or patch.v under work/. '
+                 'For ECO use propose_patch and combine. A proof alone does not submit a file. '
+                 'To save a selected NetX result without copying its RTL through your text, call netx.export_artifact with that exact evidence_id and artifact_sha256 '
+                 '(available in artifact_proof, artifact_application, rtl_cost_audit.candidate_sha256 or retained-field text_sha256). '
+                 'This writes the recorded candidate.v or patch.v and compatible untrusted hints into work/; it does not choose a result or grade it. '
+                 'You may instead write or edit the final file using lab tools. '
                  'Only the final file is graded, with the same evaluator used for the lab-only arm; earlier proved files are not substituted.')
     return prompt
 

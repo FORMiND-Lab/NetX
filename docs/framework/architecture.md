@@ -669,3 +669,31 @@ SHA, not a portable proof label. The common final-file grader accepts this
 format in either programming arm. Existing IR and historical results are never
 mutated by rechecking an external decomposition. Backend limits remain per
 stage; the application owns the hard total operation deadline.
+
+
+### Explicit RTL materialization
+
+`Investigation.export_artifact` is a shared application action used by the CLI
+`export-artifact SESSION EVIDENCE SHA DIRECTORY` and the optional MCP
+`export_artifact` tool. The caller selects an exact immutable evidence record
+and the UTF-8 SHA256 of its task artifact. The action authenticates the session,
+target snapshot, provider, source implementation and configured toolchain, then
+copies the full retained `candidate_verilog` or `patch_v` bytes. It never ranks
+records or grants a proof. A candidate/refuted source remains explicitly
+candidate/refuted in the receipt; export itself has status observed. Export does
+not change session state or revisions. Retain the receipt alongside the selected
+source evidence when auditing an external write.
+
+The host supplies one existing destination directory (`NETX_ARTIFACT_DIRECTORY`
+for MCP); models cannot choose a path through the tool. Production MCP omits the
+tool unless that directory is configured. CLI callers explicitly supply it.
+Task filenames are fixed: `candidate.v` plus optional `witnesses.json`, or
+`patch.v`. Existing regular slots are replaced by temporary-file renames, never
+truncated in place; directory traversal rejects symlinks and special files.
+Artifact and hint limits match final grading (2MB and 1MB). Hints are untrusted,
+SHA-bound proposals from the selected record, never imported proof labels. New
+hints are installed before RTL; interrupted pairs fail the SHA binding rather
+than certifying mismatching bytes. Exporting reverse RTL without hints removes
+the old witness slot. ECO export touches only its patch slot. Concurrent edits
+by a caller after export can change the final file; receipts do not authenticate
+that later file. The independent grader always reads and proves its actual bytes.

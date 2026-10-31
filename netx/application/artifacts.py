@@ -1,0 +1,120 @@
+"""Explicit, bounded materialization of one selected immutable RTL record.
+
+This copies bytes, not proofs. Only the host chooses the destination directory;
+filenames follow the task. No best-of selection or external source paths.
+"""
+from __future__ import annotations
+import hashlib
+import json
+import math
+import os
+from pathlib import Path
+import stat
+import time
+import uuid
+from netx.domain.identity import digest,implementation_id
+from netx.application.toolchain import fingerprints
+
+
+def _deadline(deadline):
+    if deadline is not None and (not math.isfinite(deadline) or time.time()>=deadline):
+        raise ValueError('artifact export deadline reached')
+
+
+def _directory(path):
+    # Walk the already-existing absolute directory without following links at
+    # any level. A renamed directory stays pinned by its FD for all installs.
+    path=Path(path).absolute()
+    if '..' in path.parts:raise ValueError('destination directory may not contain ..')
+    fd=os.open(path.anchor,os.O_RDONLY|os.O_DIRECTORY|os.O_NOFOLLOW)
+    try:
+        for part in path.parts[1:]:
+            child=os.open(part,os.O_RDONLY|os.O_DIRECTORY|os.O_NOFOLLOW,dir_fd=fd)
+            os.close(fd);fd=child
+        return fd
+    except BaseException:
+        os.close(fd);raise
+
+
+def _install(directory,files,deadline,clean_hints):
+    fd=_directory(directory);pending={}
+    try:
+        for name in set(files)|({'witnesses.json'} if clean_hints else set()):
+            try:mode=os.stat(name,dir_fd=fd,follow_symlinks=False).st_mode
+            except FileNotFoundError:continue
+            if not stat.S_ISREG(mode):raise ValueError('export slots must be absent or regular files')
+        for name,data in files.items():
+            temporary='.netx-export-'+uuid.uuid4().hex
+            stream=os.open(temporary,os.O_WRONLY|os.O_CREAT|os.O_EXCL|os.O_NOFOLLOW,0o600,dir_fd=fd)
+            pending[name]=temporary
+            with os.fdopen(stream,'wb') as out:out.write(data)
+        # No file is installed if the deadline expired during preparation.
+        _deadline(deadline)
+        # Hints first, RTL last. Any interrupted pair fails the grader's SHA
+        # binding; stale hints can never certify new or old mismatching bytes.
+        if clean_hints and 'witnesses.json' not in files:
+            try:os.unlink('witnesses.json',dir_fd=fd)
+            except FileNotFoundError:pass
+        for name in sorted(files,key=lambda n:n!='witnesses.json'):
+            os.replace(pending[name],name,src_dir_fd=fd,dst_dir_fd=fd);del pending[name]
+    finally:
+        for temporary in pending.values():
+            try:os.unlink(temporary,dir_fd=fd)
+            except FileNotFoundError:pass
+        os.close(fd)
+
+
+def _hints(record,sha,include_decomposition):
+    result=record['result'];hints=result.get('verification_hints')
+    if hints is None and record['operation']=='check_artifact':
+        arguments=record['arguments']
+        hints={'artifact_sha256':sha,'outputs':arguments.get('witnesses',{})}
+        if 'decomposition' in arguments:hints['decomposition']=arguments['decomposition']
+    if hints is None:return None
+    if (not isinstance(hints,dict) or set(hints)-{'artifact_sha256','outputs','decomposition'}
+            or hints.get('artifact_sha256')!=sha):raise ValueError('verification hint artifact binding mismatch')
+    outputs=hints.get('outputs',{})
+    if not isinstance(outputs,dict) or len(outputs)>256 or any(
+        not isinstance(k,str) or not isinstance(v,str) or not 0<len(v)<=65536 for k,v in outputs.items()):
+        raise ValueError('invalid output witness shape')
+    value={'artifact_sha256':sha,'outputs':outputs}
+    if include_decomposition and 'decomposition' in hints:
+        from netx.contracts.decomposition import validate
+        value['decomposition']=validate(hints['decomposition'])
+    if not outputs and 'decomposition' not in value:return None
+    data=(json.dumps(value,sort_keys=True,ensure_ascii=False)+'\n').encode()
+    if len(data)>1_000_000:raise ValueError('verification hints exceed1MB')
+    return data
+
+
+def export_artifact(ledger,session_id,evidence_id,artifact_sha256,directory,*,deadline=None,include_decomposition=True):
+    _deadline(deadline)
+    if not isinstance(artifact_sha256,str) or len(artifact_sha256)!=64 or any(c not in '0123456789abcdef' for c in artifact_sha256):
+        raise ValueError('expected a lowercase artifact SHA256')
+    revision,target,_=ledger.get(session_id);record=ledger.evidence(evidence_id)
+    if digest(target['files'])!=target['target_digest']:raise ValueError('target snapshot integrity failure')
+    if target['implementation']!=implementation_id() or target['tool_fingerprints']!=fingerprints():
+        raise ValueError('target implementation or toolchain changed; open a fresh session')
+    if (record['session_id']!=session_id or record['target_digest']!=target['target_digest'] or
+        record['scope']['task']!=target['task'] or record['provider']!={
+            'id':'netx-'+target['task'],'implementation':target['implementation'],'tools':target['tools']}):
+        raise ValueError('selected evidence does not belong to the bound target/provider')
+    task=target['task'];field='candidate_verilog' if task=='reverse' else 'patch_v'
+    name='candidate.v' if task=='reverse' else 'patch.v'
+    text=record['result'].get(field)
+    if not isinstance(text,str) or not text:raise ValueError('selected evidence has no task RTL artifact')
+    data=text.encode()
+    if len(data)>2_000_000:raise ValueError('artifact exceeds2MB')
+    if hashlib.sha256(data).hexdigest()!=artifact_sha256:raise ValueError('selected artifact SHA mismatch')
+    files={name:data}
+    if task=='reverse':
+        hints=_hints(record,artifact_sha256,include_decomposition)
+        if hints is not None:files['witnesses.json']=hints
+    _install(directory,files,deadline,task=='reverse')
+    return {'status':'observed','proof_admission':False,'session_id':session_id,
+            'target_digest':target['target_digest'],'source_evidence_id':evidence_id,
+            'source_revision':record['revision'],'observed_session_revision':revision,
+            'source_status':record['status'],'source_operation':record['operation'],
+            'artifact_sha256':artifact_sha256,'directory':str(Path(directory).absolute()),
+            'files':{n:{'bytes':len(b),'sha256':hashlib.sha256(b).hexdigest()} for n,b in files.items()},
+            'completed_at':time.time(),'scope':'explicit selected bytes only; no new proof or IR mutation; final file requires independent grading'}

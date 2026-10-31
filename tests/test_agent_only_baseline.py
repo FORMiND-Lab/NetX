@@ -100,3 +100,17 @@ def test_artifact_capture_completion_is_recorded_after_read_and_copy(tmp_path,mo
     assert row['observed_elapsed_seconds']==row['capture_started_elapsed_seconds']==5.
     assert row['capture_completed_elapsed_seconds']==9.
     assert (reports/'artifact-snapshots'/row['snapshot']).read_text()=='captured bytes'
+
+
+def test_export_configuration_is_only_in_netx_arm_and_fixed_to_anonymous_work(tmp_path):
+    anonymous=tmp_path/'anonymous';out=tmp_path/'report'
+    config=configuration(tmp_path,anonymous,out,123,{'python':'/python'},'high',netx_binding={
+        'session_id':'s','policy':'mixed','runtime_root':tmp_path/'private-runtime'})
+    assert config['mcp_servers.netx.env']['NETX_ARTIFACT_DIRECTORY']==str(anonymous/'work')
+    assert config['mcp_servers.netx.tools.export_artifact.approval_mode']=='approve'
+    event={'type':'item.completed','item':{'type':'mcp_tool_call','server':'netx','tool':'export_artifact'}}
+    path=tmp_path/'events.jsonl';path.write_text(json.dumps(event)+'\n')
+    assert audit_trajectory(path)['policy_violations']
+    assert not audit_trajectory(path,'mixed')['policy_violations']
+    assert 'export_artifact' not in instructions('reverse',28800)
+    assert 'netx.export_artifact' in instructions('reverse',28800,'mixed','hybrid')

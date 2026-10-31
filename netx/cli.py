@@ -17,6 +17,7 @@ def main(argv=None):
         commands.add_parser(name).add_argument('session_id')
     ep=commands.add_parser('evidence');ep.add_argument('evidence_id');ep.add_argument('--field');ep.add_argument('--offset',type=int,default=0);ep.add_argument('--limit',type=int,default=100000)
     xp=commands.add_parser('export');xp.add_argument('session_id');xp.add_argument('path')
+    ax=commands.add_parser('export-artifact');ax.add_argument('session_id');ax.add_argument('evidence_id');ax.add_argument('artifact_sha256');ax.add_argument('directory')
     for name in ('record-unknown','update-unknown'):
         up=commands.add_parser(name);up.add_argument('session_id');up.add_argument('--args',required=True);up.add_argument('--revision',type=int)
     uq=commands.add_parser('unknown-registry');uq.add_argument('session_id');uq.add_argument('--status');uq.add_argument('--offset',type=int,default=0);uq.add_argument('--limit',type=int,default=50);uq.add_argument('--history',action='store_true')
@@ -33,6 +34,7 @@ def main(argv=None):
         elif a.command=='update-unknown':result=app.update_unknown(a.session_id,json.loads(a.args),a.revision)
         elif a.command=='unknown-registry':result=app.ledger.unknown_registry(a.session_id,a.status,a.offset,a.limit,a.history)
         elif a.command=='evidence':result=app.evidence(a.evidence_id,a.field,a.offset,a.limit)
+        elif a.command=='export-artifact':result=app.export_artifact(a.session_id,a.evidence_id,a.artifact_sha256,a.directory)
         else:result=app.export(a.session_id,a.path)
         print(json.dumps(result,indent=2));return 0
     except Exception as exc:

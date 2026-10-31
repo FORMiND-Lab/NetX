@@ -4,7 +4,7 @@ from netx.application.presentation import present_evidence
 from netx.domain.unknowns import RecordUnknown, UpdateUnknown, Status
 
 
-def create_server(workspace=None,response_view='compact'):
+def create_server(workspace=None,response_view='compact',artifact_directory=None):
     if response_view not in ('full','compact','focused'):raise ValueError('unknown response view')
     app=Investigation(workspace)
     def view(record):return present_evidence(app,record,response_view)
@@ -89,12 +89,21 @@ def create_server(workspace=None,response_view='compact'):
         """Export an auditable evidence bundle to a new explicit file."""
         return app.export(session_id,path)
 
+    if artifact_directory is not None:
+        @server.tool()
+        def export_artifact(session_id:str,evidence_id:str,artifact_sha256:str)->dict:
+            """Save explicitly selected recorded RTL and untrusted hints to the host-configured directory.
+            Fixed task filenames; exact SHA required. Copies bytes, never grants
+            a proof or chooses the best result. Existing regular slots replaced.
+            """
+            return app.export_artifact(session_id,evidence_id,artifact_sha256,artifact_directory)
+
     return server
 
 
 def main():
     import os
-    create_server(response_view=os.environ.get('NETX_RESPONSE_VIEW','compact')).run()
+    create_server(response_view=os.environ.get('NETX_RESPONSE_VIEW','compact'),artifact_directory=os.environ.get('NETX_ARTIFACT_DIRECTORY')).run()
 
 
 if __name__=='__main__':main()

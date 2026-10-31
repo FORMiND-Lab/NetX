@@ -303,3 +303,25 @@ validate the policy-specific argument schema before any operation is executed.
 The `mixed` policy exposes this proof path. The independent post-run final-file
 grader still accepts the same untrusted hint format in both programming arms;
 this does not give a lab-only model a NetX tool or feedback during its run.
+
+
+The equal-programming NetX arm additionally exposes explicit
+`export_artifact(evidence_id, artifact_sha256)` into its anonymous `work/`. This
+removes the need to retrieve and retype large retained RTL through model tokens;
+it adds no recovery algorithm, proof or automatic best-of selection. The same
+shared application action serves CLI and production MCP. A bound transport
+checks the case deadline before export and again before file installation. Only
+the current session's target/provider records are accepted; the chosen evidence
+revision and actual file hashes appear in the small receipt. Atomic policy
+exports allowed PI hints only; mixed may export untrusted decomposition hints.
+The lab-only arm retains its generic write/program tools, unchanged. Prompts
+explain explicit selection and final-file grading. Every NetX export call counts
+in the model trajectory and deadline. No evaluator chooses an earlier proof,
+imports old benchmark answers, substitutes artifacts or gives grader feedback.
+
+This is an additional delivery capability, so new comparisons must pin their
+source/prompt/config and label the policy change. It is not retrospectively
+applied to old model runs or their token totals. Existing post-lab-tool snapshots
+remain observations at their original collection points, not inferred creation
+times. An export receipt reports completion and exact selected-source hashes;
+final validity still requires the separate actual-file check.
