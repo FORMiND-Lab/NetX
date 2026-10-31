@@ -33,6 +33,7 @@ Local cut proofs quantify over all values at the cut. A refutation there can be 
 - Proof reuse includes target output bits, signedness, widths, focus, legal assumptions, prior replacements and solved definitions. A new view clears cached verdicts.
 - Optimization returns candidates; updating a committed pool without a new check is disabled in the framework.
 - Recovery independently rechecks expanded output expressions, so an unproved child cannot promote its parent.
+- Fixed recovery separates signed primary-input interpretations from signed recovered-output views. After output substitution, only input names reach the checker and RTL emitter; a signed output used for sharing is not an input port. Original-output and emitted-artifact proofs still run independently.
 - ECO support validity, optimal support weight, and final patch equivalence are different claims. Only whole-patch `cec=equiv` certifies the patched design.
 - SAT interface mismatch and solver unknown fail closed.
 - Operations commit atomically at one expected session revision. Timed-out work contributes an unknown record but no new analysis state.

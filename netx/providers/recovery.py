@@ -15,7 +15,10 @@ def recover(session, flow='netx', abc_timeout=10.0, egraph=False):
     rows = []
     solved = {p.po:p.expr for p in res.pos if p.expr is not None}
     outputs = {}
-    signed = getattr(engine,'signed_words',set())
+    # Flow views also include signed, recovered PO words used for sharing.
+    # After PO expansion only primary-input signedness belongs to the checker
+    # and RTL emitter; output labels are not candidate input ports.
+    signed = set(getattr(engine, 'signed_words', set())) & {w.name for w in session.nl.in_words}
     for p in res.pos:
         row = {'po':p.po,'status':p.status,'method':p.method,'cost':p.cost,
                'expr':to_string(p.expr) if p.expr is not None else None}
