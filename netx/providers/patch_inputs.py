@@ -49,8 +49,25 @@ def substitute(text, source, target):
 
 
 def samples(case,lanes=4):
+    if type(lanes) is not int or not 1<=lanes<=64:raise ValueError('lanes must be an integer in 1..64')
     rng=np.random.default_rng(93017)
-    words={w.name:rng.integers(0,2**64,size=(w.width,lanes),dtype=np.uint64) for w in case.g1.in_words}
+    flat=rng.integers(0,2**64,size=(len(case.g1.pis),lanes),dtype=np.uint64)
+    # Random-only signatures miss rare enables and deep priority inputs.
+    # Reserve at least half the existing pattern budget for random stimuli;
+    # the other half includes boundaries and bounded walking-one/zero probes.
+    directed_bits=min(len(flat),(lanes*64//2-2)//2)
+    flat[:,0]&=~np.uint64(1)
+    flat[:,0]|=np.uint64(2)
+    for i in range(directed_bits):
+        for pattern,onehot in ((2+2*i,True),(3+2*i,False)):
+            lane,bit=divmod(pattern,64);mask=np.uint64(1<<bit)
+            if onehot:
+                flat[:,lane]&=~mask;flat[i,lane]|=mask
+            else:
+                flat[:,lane]|=mask;flat[i,lane]&=~mask
+    words={};offset=0
+    for word in case.g1.in_words:
+        words[word.name]=flat[offset:offset+word.width];offset+=word.width
     def inputs(nl):
         if {(w.name,w.width) for w in nl.in_words}!={(w.name,w.width) for w in case.g1.in_words}:raise ValueError('input interface mismatch')
         return {b:words[w.name][i] for w in nl.in_words for i,b in enumerate(w.bits)}
