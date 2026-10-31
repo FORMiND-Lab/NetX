@@ -52,7 +52,7 @@ def operations(task):
         return specs
     from netx.eco import cli21 as api
     specs = {name:{'description':inspect.getdoc(fn) or name,'schema':function_schema(fn)} for name,fn in api._OPS.items()}
-    specs['improve_patch']={'description':'Explicitly improve one selected proved original-G1/R2 patch. Supply its immutable evidence_id and exact artifact SHA. Reuses that authenticated whole-artifact proof; derives a strict cheaper bound from actual source cost. Bounded local/global Boolean-library searches; every lower-cost candidate needs fresh graph and raw-source all-output proof. Unknown/timeout/refuted attempts retain baseline bytes/proof, no state staging and no global optimum claim. Export the explicitly selected result to submit it.',
+    specs['improve_patch']={'description':'Explicitly improve one selected proved original-G1/R2 patch. Supply its immutable evidence_id and exact artifact SHA. Reuses that authenticated whole-artifact proof; derives a strict cheaper bound from actual source cost. Incumbent-cone resubstitution retains any number of existing targets, followed by bounded selected-point/automatic Boolean-library searches with up to8 joint targets; every lower-cost candidate needs fresh graph and raw-source all-output proof. Unknown/timeout/refuted attempts retain baseline bytes/proof, no state staging and no global optimum claim. Export the explicitly selected result to submit it.',
         'schema':{'type':'object','properties':{
             'evidence_id':{'type':'string','pattern':'^[0-9a-f]{64}$'},
             'artifact_sha256':{'type':'string','pattern':'^[0-9a-f]{64}$'},
@@ -61,6 +61,7 @@ def operations(task):
             'max_targets':{'type':'integer','minimum':1,'maximum':8},
             'max_iterations':{'type':'integer','minimum':1,'maximum':256},
             'family':{'enum':['unary','binary']},
+            'local_resubstitution':{'type':'boolean'},
             'budget_s':{'type':'number','minimum':0.001,'maximum':1800},
             'abc_timeout':{'type':'number','minimum':0.001,'maximum':1800}},
             'required':['evidence_id','artifact_sha256'],'additionalProperties':False}}

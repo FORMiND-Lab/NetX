@@ -16,9 +16,10 @@ from .eco_proof import prove
 
 
 def improve(directory,baseline,search_runner,*,budget_s=60.,abc_timeout=30.,pool_cap=64,
-            support_cap=8,max_targets=8,max_iterations=128,family='binary',deadline_monotonic=None):
+            support_cap=8,max_targets=8,max_iterations=128,family='binary',local_resubstitution=True,deadline_monotonic=None):
     if any(type(v) not in (int,float) or not math.isfinite(v) or not 0<v<=1800 for v in (budget_s,abc_timeout)):
         raise ValueError('finite positive budget_s/abc_timeout up to1800 required')
+    if type(local_resubstitution) is not bool:raise ValueError('local_resubstitution must be boolean')
     directory=Path(directory)
     start=time.monotonic();deadline=min(start+budget_s,deadline_monotonic-.15) if deadline_monotonic is not None else start+budget_s
     text=baseline['patch_v'];original=text;cost=eco_patch_cost(text)['cost'];original_cost=cost
@@ -27,9 +28,10 @@ def improve(directory,baseline,search_runner,*,budget_s=60.,abc_timeout=30.,pool
         h=hashlib.sha256(text.encode()).hexdigest()
         report={'status':'improved' if cost<original_cost else 'not-improved','original_cost':original_cost,
                 'selected_cost':cost,'strict_cost_bound':max(0,original_cost-1),'search_cost_cap':32,
+                'search_cost_cap_scope':'joint-library phases only; incumbent-local preserves the full target set',
                 'improved':cost<original_cost,'selected_source':selected_source,'attempts':attempts,
                 'reason':reason,'seconds':time.monotonic()-start,
-                'scope':'bounded selected-point/automatic unary or binary-library search; no global optimum or infeasibility claim'}
+                'scope':'bounded incumbent-cone resubstitution plus selected-point/automatic unary or binary-library search; no global optimum or infeasibility claim'}
         return {'status':'proved','cec':'equiv','patch_v':text,'patch_cost_audit':eco_patch_cost(text),
                 'artifact_application':proof,'improvement':report,'staged':False,
                 'baseline_reference':{k:baseline[k] for k in ('source_evidence_id','source_revision','artifact_sha256')},
@@ -42,6 +44,7 @@ def improve(directory,baseline,search_runner,*,budget_s=60.,abc_timeout=30.,pool
         case=Case2021(str(directory));source_sha=baseline['artifact_application']['raw_source']['source_sha256'];patch=parse_verilog_netlist(text);names={logical(n):b for b,n in case.g1.net_names.items()}
         points=[names[logical(w.name)] for w in patch.out_words]
         modes=[('selected-points',points),('automatic',None)] if 1<=len(points)<=8 else [('automatic',None)]
+        if local_resubstitution:modes.insert(0,('incumbent-local',None))
         for index,(mode,targets) in enumerate(modes):
             left=deadline-time.monotonic()
             if cost<=1 or left<.25:break
@@ -51,24 +54,40 @@ def improve(directory,baseline,search_runner,*,budget_s=60.,abc_timeout=30.,pool
             settings={'target_bits':targets,'pool_cap':pool_cap,'support_cap':support_cap,
                       'max_targets':max_targets,'max_cost':min(32,cost-1),'family':family,
                       'max_iterations':max_iterations,'budget_s':search_seconds}
+            if mode=='incumbent-local':settings.update(strategy=mode,incumbent_patch_v=text)
             row={'mode':mode,'max_cost':settings['max_cost'],'budget_seconds':search_seconds};attempts.append(row)
             answer=search_runner(settings,search_seconds);proposal=answer.get('result',{});row['search']=proposal
             if answer.get('timeout') or answer.get('error'):
                 row.update(status='unknown',reason=answer.get('reason'));continue
-            candidate=proposal.get('patch_verilog')
-            if not proposal.get('ok') or not isinstance(candidate,str):row['status']='unknown';continue
-            candidate_cost=eco_patch_cost(candidate)['cost'];candidate_sha=hashlib.sha256(candidate.encode()).hexdigest()
-            row.update(candidate_cost=candidate_cost,artifact_sha256=candidate_sha)
-            if candidate_cost>=cost:row.update(status='not-cheaper',reason='actual source cost failed strict bound');continue
-            left=deadline-time.monotonic()
-            if left<=0:row.update(status='unknown',reason='no candidate proof budget');break
-            candidate_proof=prove(case,candidate,min(abc_timeout,left/2))
-            row['artifact_application']=candidate_proof;row['status']=candidate_proof['status']
-            if (candidate_proof['status']!='proved' or candidate_proof.get('artifact_sha256')!=candidate_sha
-                or candidate_proof.get('raw_source',{}).get('status')!='proved'
-                or candidate_proof.get('raw_source',{}).get('source_sha256')!=source_sha
-                or candidate_proof.get('raw_source',{}).get('artifact_sha256')!=candidate_sha
-                or time.monotonic()>=deadline):continue
-            text,proof,cost,selected_source=candidate,candidate_proof,candidate_cost,mode
+            candidates=proposal.get('candidates') if 'candidates' in proposal else [proposal]
+            if not proposal.get('ok') or not isinstance(candidates,list):row['status']='unknown';continue
+            row['candidate_checks']=[]
+            for candidate_proposal in candidates[:8]:
+                if not isinstance(candidate_proposal,dict):continue
+                candidate=candidate_proposal.get('patch_verilog')
+                if not isinstance(candidate,str):continue
+                try:candidate_cost=eco_patch_cost(candidate)['cost']
+                except (ValueError,TypeError,IndexError) as exc:
+                    row['candidate_checks'].append({'status':'unsupported','reason':str(exc)[:500]});continue
+                candidate_sha=hashlib.sha256(candidate.encode()).hexdigest()
+                check={'candidate_cost':candidate_cost,'artifact_sha256':candidate_sha};row['candidate_checks'].append(check)
+                if candidate_cost>=cost:check.update(status='not-cheaper',reason='actual source cost failed strict bound');continue
+                left=deadline-time.monotonic()
+                if left<=0:check.update(status='unknown',reason='no candidate proof budget');break
+                candidate_proof=prove(case,candidate,min(abc_timeout,left/2))
+                check['artifact_application']=candidate_proof;check['status']=candidate_proof['status']
+                # Legacy single-proposal fields stay available; the complete
+                # list is authoritative when a local phase emits several.
+                row.update(check)
+                if candidate_proof['status']!='proved':continue
+                if (candidate_proof.get('artifact_sha256')!=candidate_sha
+                    or candidate_proof.get('raw_source',{}).get('status')!='proved'
+                    or candidate_proof.get('raw_source',{}).get('source_sha256')!=source_sha
+                    or candidate_proof.get('raw_source',{}).get('artifact_sha256')!=candidate_sha):
+                    check.update(selection_status='rejected',selection_reason='certificate artifact/source binding mismatch');continue
+                if time.monotonic()>=deadline:
+                    check.update(selection_status='rejected',selection_reason='candidate proof completed after improvement deadline');continue
+                text,proof,cost,selected_source=candidate,candidate_proof,candidate_cost,mode
+                check.update(selected=True,selection_status='selected')
         return finish('search phases completed or budget exhausted; retained best independently proved selection')
     except Exception as exc:return finish(f'{type(exc).__name__}: {exc}'[:1500])

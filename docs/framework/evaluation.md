@@ -363,3 +363,16 @@ checker executable. New prompts explicitly request body declarations to avoid
 ambiguity, and this prompt change never reaches an already frozen cohort.
 Sources: [official problem](https://drive.google.com/file/d/1TnLgtNXpMiZfAbxwWvJv3TIiP-d6PZho/view),
 [official Q&A](https://drive.google.com/file/d/1kKSM1W27Drz0hc-OT7ONHTfOpzNf4m-4/view).
+
+
+The initial00b586d posthoc diagnostic on all14 native ECO incumbents completed
+with baseline/selected cost158/158. It imports only old patch bytes, proves them
+afresh under that diagnostic source, and leaves the original model result/time
+unchanged. This negative result motivates incumbent-preserving local
+resubstitution: the expensive incumbents have more than8 targets, whereas the
+original joint library rebuilds at most8. New local experiments must retain the
+first diagnostic separately. A synthetic12-target example reduces14 to12 while
+keeping all12 repaired outputs, beyond the from-scratch target cap; that is
+mechanism evidence, not a claim about full-corpus performance. The optional
+`local_resubstitution=false` switch preserves the joint-only phase policy for
+explicit comparisons in fresh source experiments.

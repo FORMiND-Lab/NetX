@@ -17,17 +17,29 @@ def main():
     for name,text in target['files'].items(): (inputs/name).write_bytes(base64.b64decode(text))
     op,args=request['operation'],request['arguments']
     try:
-        if request.get('internal_job')=='eco-improvement-search' and target['task']=='eco2021':
+        if request.get('internal_job') in ('eco-improvement-search','eco-incumbent-resub') and target['task']=='eco2021':
             from netx.eco.iccad21 import Case2021
-            from netx.eco.joint_resubstitution import search
-            result=search(Case2021(str(inputs)),**args)
+            if request['internal_job']=='eco-incumbent-resub':
+                from netx.eco.incumbent_resubstitution import propose
+                result=propose(Case2021(str(inputs)),request['selected_artifact']['patch_v'],**args)
+            else:
+                from netx.eco.joint_resubstitution import search
+                result=search(Case2021(str(inputs)),**args)
         elif op=='improve_patch' and target['task']=='eco2021':
             from netx.providers.patch_improvement import improve
             from netx.application.process import run
             def search_runner(settings,seconds):
                 with tempfile.TemporaryDirectory(prefix='improve-search-',dir=root) as phase:
+                    if settings.get('strategy')=='incumbent-local':
+                        arguments={'pool_cap':min(64,settings['pool_cap']),'max_candidates':8,
+                                   'max_sat_checks':min(128,settings['max_iterations']),
+                                   'budget_s':settings['budget_s'],'family':settings['family']}
+                        job='eco-incumbent-resub';selected={'patch_v':settings['incumbent_patch_v']}
+                    else:
+                        arguments={k:v for k,v in settings.items() if k!='strategy'}
+                        job='eco-improvement-search';selected=None
                     return run({'target':target,'state':{},'operation':'_improvement_search',
-                                'arguments':settings,'internal_job':'eco-improvement-search'},
+                                'arguments':arguments,'internal_job':job,'selected_artifact':selected},
                                phase,seconds,own_group=False)
             options={k:v for k,v in args.items() if k not in ('evidence_id','artifact_sha256')}
             result=improve(inputs,request['selected_artifact'],search_runner,

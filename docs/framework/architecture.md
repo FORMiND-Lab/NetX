@@ -758,3 +758,22 @@ still requires a measured cost; proof, score availability and declaration-style
 metadata are distinct. Production and experiment prompts request the published
 non-ANSI presentation for new patch outputs, while parsers also understand the
 standard ANSI presentation.
+
+
+### Incumbent-preserving local resubstitution
+
+The first optional improvement phase keeps the entire incumbent target set and
+all unaffected patch gates. It can optimize incumbents with more than8 targets;
+the8-target/32-cost bounds apply to the later from-scratch joint-library phases.
+For a bounded set of patch cones it tests constants, copies/complements and
+two-input Boolean functions over existing patch imports and nearby stable G1
+signals. Shared-import use and pruning are scored with the actual emitted RTL
+formula. Packed simulation proposes matches; incremental SAT checks node
+equality within the parsed incumbent composition before emitting up to8
+proposals. These node checks are not new-artifact proofs. Cycles and ambiguous
+old-value import mappings are rejected. Every candidate still receives the same
+parent-owned graph and raw-source all-output checks, with the incumbent's exact
+source binding, before strict cost improvement can be selected. Malformed,
+refuted or unproved proposals do not hide later valid proposals or erase the
+retained proved incumbent. This remains a finite heuristic, not global synthesis
+completeness or optimality.
