@@ -1,6 +1,7 @@
 from mcp.server.fastmcp import FastMCP
 from netx.application.service import Investigation
 from netx.application.presentation import present_evidence
+from netx.domain.unknowns import RecordUnknown, UpdateUnknown, Status
 
 
 def create_server(workspace=None,response_view='compact'):
@@ -55,6 +56,33 @@ def create_server(workspace=None,response_view='compact'):
     def list_unknowns(session_id:str)->list[dict]:
         """Unresolved-at-observation records; a later proof cannot rewrite an old timeout."""
         return app.ledger.unknowns(session_id)
+
+    @server.tool()
+    def record_unknown(session_id:str,question:RecordUnknown,expected_session_revision:int|None=None)->dict:
+        """Record a scoped analyst question with immutable history; never a circuit proof.
+        question: question, domain, optional anchor_evidence_id, severity,
+        supporting_evidence_ids, contradicting_evidence_ids, recommended_probes
+        [{operation,rationale}], relationships [{type,unknown_id}].
+        """
+        return app.record_unknown(session_id,question.model_dump(),expected_session_revision)
+
+    @server.tool()
+    def update_unknown(session_id:str,update:UpdateUnknown,expected_session_revision:int|None=None)->dict:
+        """Replace a question's mutable details with expected_revision and unknown_id.
+        status: open/investigating/blocked/contradicted/resolved. Resolved needs
+        resolution {disposition: verified/withdrawn/out-of-scope, rationale,
+        evidence_ids}. Verified needs a supporting proof matching the immutable
+        anchor's operation and semantic scope; prose alone cannot resolve it.
+        Supply all desired mutable fields; omitted collections become empty.
+        """
+        return app.update_unknown(session_id,update.model_dump(),expected_session_revision)
+
+    @server.tool()
+    def list_unknown_registry(session_id:str,status:Status|None=None,offset:int=0,limit:int=50,history:bool=False)->dict:
+        """Page current analyst questions or complete immutable revisions.
+        list_unknowns separately preserves historical operation failures.
+        """
+        return app.ledger.unknown_registry(session_id,status,offset,limit,history)
 
     @server.tool()
     def export_evidence_bundle(session_id:str,path:str)->dict:

@@ -13,11 +13,11 @@ Reference inspected: `morluto/rea@40b9c03f996270e944ff07cafb63be15ce903708`.
 | Session-owned immutable target/provider binding | Source files copied into a content-addressed target snapshot; explicit reverse / ECO2017 / ECO2021 provider; source-version binding |
 | `application/investigation/EvidenceLedger.ts`: immutable records, conflict rejection | SQLite transactions; content-addressed evidence; snapshot digests; optimistic revision conflict rejection |
 | `InvestigationRecordPort.ts`: separate evidence reads and writes | Ledger reads, bounded evidence pages and explicit bundle export; the application alone admits worker results |
-| `UnknownEvidence.ts`: analyst intent is not proof | Candidate / observed / unknown / refuted / proved / error are distinct; historical unknowns never silently become proofs |
+| `UnknownEvidence.ts`, `residualUnknown.ts`: analyst intent is not proof, revisioned questions and evidence links | Distinct result statuses; immutable question revision chains, scoped evidence qualification, acyclic dependencies; registry mutations remain observed |
 | Owned process foundation: deadlines, bounded output, cleanup | One isolated worker group per call, wall-clock timeout, bounded logs/results, discarded failed snapshots |
 | Provider evidence and limitations | Every envelope records target digest, provider source identity, observed tool versions, scope, input revision, budget, result and limitations |
 
-This is an architectural adaptation, not a fork of REA and not an assertion of feature parity with its many binary/runtime providers. In particular, NetX currently retains historical unknown records rather than REA's full revisioned unknown-resolution graph. The database is a local integrity/audit mechanism, not a cryptographic attestation against a malicious machine owner.
+This is an architectural adaptation, not a fork of REA and not an assertion of feature parity with its many binary/runtime providers. NetX now retains both historical unknown observations and a separate revisioned analyst-question graph. Its scoped proof qualification is adapted to circuit evidence; REA's binary/runtime authority and environment taxonomy is not reproduced. The database is a local integrity/audit mechanism, not a cryptographic attestation against a malicious machine owner.
 
 ## Mixed bit/word representation
 
@@ -489,3 +489,48 @@ comparisons and narrower arithmetic truncation are not silently interpreted as
 Boolean bits or polynomial branches. Existing independent fallback proofs may
 still handle them. Arithmetic success must still be proved on the actual
 original and emitted outputs; normalization alone is never a certificate.
+
+
+## Revisioned unresolved questions
+
+The immutable operation log and the analyst question registry have different
+roles. `list_unknowns` still reports historical candidate, error and unknown
+observations. `record_unknown`, `update_unknown` and `list_unknown_registry`
+manage durable questions through the same application used by CLI and MCP.
+CLI equivalents are `record-unknown`, `update-unknown`, and `unknown-registry`.
+
+Question identity includes the session, original target digest, normalized
+question/domain and optional immutable anchor evidence. Each full-state update
+requires the previous question revision; optional session revision guards also
+protect concurrent analysis. Status, severity, supporting/contradicting evidence,
+recommended probes and relationships have immutable revision digests and a
+predecessor chain. A mutation and its evidence commit together in one SQLite
+transaction, advancing the session revision without modifying analysis state.
+Missing/cross-session evidence, self-links, dependency cycles and stale revisions
+are rejected. Reads authenticate complete history and mutation evidence.
+
+A resolved question has a `verified`, `withdrawn` or `out-of-scope` disposition.
+`verified` requires a supporting **proved** observation that matches the anchor's
+provider, operation and claim. `check` claims may match by their complete semantic
+proof key; other claims require identical arguments and input-state digest.
+Contradicting evidence must be explicitly reconciled before verified resolution.
+A proof of another output, a changed focus or a different provider cannot close
+an anchored claim. Generic unanchored questions can be withdrawn, but cannot be
+marked formally verified. Matching is deliberately conservative when a failed
+operation did not record a semantic key.
+
+Registry evidence always has status `observed` and `proof_admission: false`.
+Neither a disposition nor its free-text rationale admits a word replacement,
+certifies an ECO patch, changes historical scores, or proves arbitrary prose.
+Existing provider checks remain the only admission path. Reopening a question
+adds history instead of deleting its previous resolution.
+
+The registry accepts at most 10,000 revisions per session, with bounded text,
+links and probes; list responses are paged. Export captures operation evidence,
+historical failures and all question revisions in one SQLite read snapshot,
+including during concurrent writes. Existing databases gain an empty registry;
+old observations are not automatically reclassified. This follows the inspected
+[REA question model](https://github.com/morluto/rea/blob/40b9c03f996270e944ff07cafb63be15ce903708/src/domain/residualUnknown.ts)
+and [ledger](https://github.com/morluto/rea/blob/40b9c03f996270e944ff07cafb63be15ce903708/src/application/investigation/EvidenceLedger.ts).
+Evidence bundle import and binary/runtime provider parity remain outside this
+implementation; benchmark gains require separate experiments.

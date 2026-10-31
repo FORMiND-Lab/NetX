@@ -54,6 +54,19 @@ class Investigation:
     def __init__(self,root=None):
         self.ledger=Ledger(root or os.environ.get('NETX_WORKSPACE','.netx'))
 
+    def record_unknown(self,session_id,request,expected_session_revision=None):
+        return self._unknown_mutation(session_id,request,False,expected_session_revision)
+
+    def update_unknown(self,session_id,request,expected_session_revision=None):
+        return self._unknown_mutation(session_id,request,True,expected_session_revision)
+
+    def _unknown_mutation(self,session_id,request,update,expected_session_revision):
+        metadata={'schema_version':1,'provider':{'id':'netx-unknown-registry','implementation':implementation_id(),'tools':{}},
+                  'seconds':0.0,'budget_seconds':None,
+                  'limitations':['Analyst registry intent is not a circuit proof.',
+                                 'Verified resolution links a matching scoped proof; it does not certify arbitrary question prose or admit a replacement.']}
+        return self.ledger.mutate_unknown(session_id,request,update,metadata,expected_session_revision)
+
     def open(self,request,timeout=60.0):
         spec=OpenTarget.model_validate(request)
         path=Path(spec.path).expanduser().resolve(strict=True)
@@ -196,15 +209,8 @@ class Investigation:
         return self.compact(record)
 
     def export(self,session_id,path):
-        revision,target,_=self.ledger.get(session_id)
-        records=[];offset=0
-        while True:
-            page=self.ledger.page(session_id,offset,200);records.extend(page['items'])
-            if page['next_offset'] is None:break
-            offset=page['next_offset']
-        bundle={'schema_version':1,'session_id':session_id,'revision':revision,
-                'target_digest':target['target_digest'],'records':records,'unknowns':self.ledger.unknowns(session_id)}
+        bundle=self.ledger.bundle(session_id)
         path=Path(path);path.parent.mkdir(parents=True,exist_ok=True)
         # Explicit export destination, exclusive creation; never silently replace a report.
         with path.open('x') as f:json.dump(bundle,f,indent=2)
-        return {'path':str(path.resolve()),'bundle_digest':digest(bundle),'records':len(records)}
+        return {'path':str(path.resolve()),'bundle_digest':digest(bundle),'records':len(bundle['records'])}
