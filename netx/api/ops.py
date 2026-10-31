@@ -15,7 +15,7 @@ from __future__ import annotations
 import inspect
 
 from . import macros
-from .session import OpError, Session
+from .session import OpError, Session, MAX_PROOF_TIMEOUT
 
 _S = {"str": {"type": "string"}, "int": {"type": "integer"},
       "num": {"type": "number"}, "bool": {"type": "boolean"},
@@ -123,12 +123,18 @@ def op_schemas() -> list[dict]:
     out = []
     for name, (method, args, req) in _DEFS.items():
         props = {a: dict(_S[k]) for a, k in args.items()}
+        if "abc_timeout" in props:
+            props["abc_timeout"].update(exclusiveMinimum=0, maximum=MAX_PROOF_TIMEOUT,
+                description="Per-backend proof seconds; the enclosing call and case deadlines still apply.")
         out.append({"name": name, "kind": "kernel", "role": _ROLE[name],
                     "description": _doc_method(method),
                     "input_schema": {"type": "object", "properties": props,
                                      "required": req}})
     for name, (fn, args, req) in _MACROS.items():
         props = {a: dict(_S[k]) for a, k in args.items()}
+        if "abc_timeout" in props:
+            props["abc_timeout"].update(exclusiveMinimum=0, maximum=MAX_PROOF_TIMEOUT,
+                description="Per-backend proof seconds; the enclosing call and case deadlines still apply.")
         out.append({"name": name, "kind": "derived", "role": "compose",
                     "description": _doc_fn(fn),
                     "input_schema": {"type": "object", "properties": props,
@@ -154,6 +160,10 @@ def run_op(session: Session, op: str, args: dict) -> dict:
 
 
 def _validate(op: str, args: dict, arg_schema: dict, req: list) -> None:
+    if "abc_timeout" in args:
+        value = args["abc_timeout"]
+        if isinstance(value, bool) or not isinstance(value, (int, float)) or not 0 < value <= MAX_PROOF_TIMEOUT:
+            raise OpError(f"abc_timeout must be in (0, {MAX_PROOF_TIMEOUT:g}]")
     bad = set(args) - set(arg_schema)
     if bad:
         raise OpError(f"{op}: unknown args {sorted(bad)}; "

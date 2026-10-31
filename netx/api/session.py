@@ -36,6 +36,7 @@ from ..verify.cec import check_expr, check_expr_bound, signed_env
 from .exprparse import parse_expr
 
 BANK0 = 96
+MAX_PROOF_TIMEOUT = 1800.0
 
 
 class OpError(ValueError):
@@ -426,10 +427,11 @@ class Session:
         proof enumerates every input when the block's words have at most 2^24
         values, uses SCA (Arisca, AMulet2) when the expression is a
         polynomial, and ABC otherwise, SCA and ABC each within `abc_timeout`
-        seconds; `proof` names the method. Only `equiv` replaces;
+        seconds (at most 1800 per backend); the enclosing worker/case deadline
+        may stop the call sooner. `proof` names the method. Only `equiv` replaces;
         `undecided` found neither a proof nor a counterexample."""
-        if not 0 < abc_timeout <= 120:
-            raise OpError("abc_timeout must be in (0, 120]")
+        if isinstance(abc_timeout, bool) or not isinstance(abc_timeout, (int, float)) or not 0 < abc_timeout <= MAX_PROOF_TIMEOUT:
+            raise OpError(f"abc_timeout must be in (0, {MAX_PROOF_TIMEOUT:g}]")
         return self._replace(name, bits, expr, signed, abc_timeout)
 
     def _replace(self, name, bits, expr, signed, abc_timeout, context=None) -> dict:

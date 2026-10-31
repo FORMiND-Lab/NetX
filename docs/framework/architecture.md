@@ -302,3 +302,21 @@ a later search or proof expires. Reports include attempted source/target merges,
 artifact hashes, both proofs, rejected simulations, budget exhaustion and time.
 This is a bounded local optimization, not a minimum-cost certificate. Historical
 model runs remain unchanged; applying it to an old patch is a separate diagnostic.
+
+### Interactive reverse proof budgets
+
+Interactive `check`, `commit`, `replace`, `verify_ir` and `finalize` expose a
+maximum `abc_timeout` of 1,800 seconds. The previous 120-second limit on mixed
+replacement/finalization could reject a budget that an atomic output check
+could use for the same arithmetic function. Existing defaults are unchanged.
+The fixed `recover` baseline keeps its separately declared 120-second ceiling.
+
+`abc_timeout` is a per-backend budget, not an overall wall-clock grant. Sequential
+SCA/CEC attempts and multi-output verification may require more time in total.
+The application worker's explicit call timeout remains authoritative, and the
+bound evaluation MCP server clips each call to the remaining case deadline and
+its 1,800-second call ceiling. A larger backend budget cannot bypass either
+limit; an interrupted worker commits no replacement state and returns unknown.
+Agents must allocate an enclosing call timeout appropriate to the work rather
+than assuming that setting `abc_timeout` extends the call. Invalid, nonpositive,
+nonfinite and boolean budgets are rejected by kernel operation dispatch.

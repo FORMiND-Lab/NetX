@@ -2,6 +2,7 @@ from __future__ import annotations
 import inspect
 from jsonschema import Draft202012Validator
 from netx.api.ops import op_schemas
+from netx.api.session import MAX_PROOF_TIMEOUT
 
 
 def function_schema(fn, skip=1):
@@ -30,9 +31,9 @@ def operations(task):
                          'schema':{'type':'object','properties':{},'additionalProperties':False}}
         specs['inspect_ir']['schema']['properties']={'offset':{'type':'integer','minimum':0},'limit':{'type':'integer','minimum':1,'maximum':500}}
         specs['verify_ir']={'description':'CEC of the emitted hybrid design against every original output bit; step-view scope is explicit.',
-                            'schema':{'type':'object','properties':{'abc_timeout':{'type':'number','minimum':0.001,'maximum':120}},'additionalProperties':False}}
+                            'schema':{'type':'object','properties':{'abc_timeout':{'type':'number','minimum':0.001,'maximum':MAX_PROOF_TIMEOUT}},'additionalProperties':False}}
         specs['finalize']={'description':'Prove actual emitted RTL at the original interface. Auto uses complete expressions or a proved mixed overlay with residual gates; rtl_cost_audit measures actual source RTL against the original when the scoring extra is available. quality_accepted requires proof and at least 70 percent cost reduction; shared expression/gate estimates are not this metric.',
-                           'schema':{'type':'object','properties':{'mode':{'enum':['auto','expressions','mixed']},'abc_timeout':{'type':'number','minimum':0.001,'maximum':120}},'additionalProperties':False}}
+                           'schema':{'type':'object','properties':{'mode':{'enum':['auto','expressions','mixed']},'abc_timeout':{'type':'number','minimum':0.001,'maximum':MAX_PROOF_TIMEOUT}},'additionalProperties':False}}
         specs['recover']={'description':'Bounded fixed recovery baseline; unproved candidates stay unproved. Agents can instead compose atomic operations.',
                           'schema':{'type':'object','properties':{'flow':{'enum':['netx','wolfex']},'abc_timeout':{'type':'number','minimum':0.001,'maximum':120},'egraph':{'type':'boolean'}},'additionalProperties':False}}
         return specs
