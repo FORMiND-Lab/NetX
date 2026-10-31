@@ -204,3 +204,5 @@ establish how a model or early-exit policy would behave with the corrected gate.
 Only fresh runs using the corrected source can test that behavior.
 
 Both Agent-only and NetX Agent task prompts state the same explicit inequality: candidate Appendix A/B source-operator cost must be at most 30 percent of the original primitive-gate count. Prompt revisions are experimental changes: frozen older runs retain their original wording and are not silently relabeled as runs of the new prompt.
+
+Negative literal multiplication is emitted as a positive constant product followed by negation, within the original cast/shift boundaries. The integer identity also preserves modular arithmetic. This is an RTL representation change, so artifacts and solver performance must be versioned; historical timed-out checks are retained and current-code replays reported separately. A backend counterexample is not evidence against the original circuit unless its input assignment reproduces a mismatch on the original pair.

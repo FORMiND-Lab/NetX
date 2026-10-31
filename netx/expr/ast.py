@@ -369,8 +369,23 @@ def expr_to_verilog(module: str, in_words, out_exprs: dict[str, tuple[Expr, int,
         # truncation/cast boundary. All arithmetic remains at emission width.
         if isinstance(node, Sub) and isinstance(node.a, Sub):
             node=Sub(node.a.a,normalize(Add(node.a.b,node.b)))
+        # Multiplication by a negative literal can synthesize a long signed
+        # partial-product network. Keep the same integer function as a
+        # positive constant multiply followed by negation. This ring
+        # identity also holds at every finite emission width, and stays
+        # inside surrounding casts, comparisons and right shifts.
+        negative = False
+        if isinstance(node, Mul):
+            a, b = node.a, node.b
+            if isinstance(a, Const) and a.val < 0:
+                a, negative = Const(-a.val), not negative
+            if isinstance(b, Const) and b.val < 0:
+                b, negative = Const(-b.val), not negative
+            node = Mul(a, b)
         if isinstance(node,(Add,Mul)) and to_string(node.a)>to_string(node.b):
             node=type(node)(node.b,node.a)
+        if negative:
+            node = Neg(node)
         return node
 
     out_exprs={name:(normalize(expr),bits,signed) for name,(expr,bits,signed) in out_exprs.items()}
