@@ -406,7 +406,10 @@ def expr_to_verilog(module: str, in_words, out_exprs: dict[str, tuple[Expr, int,
     else:
         # Exact values of comparisons, slices and >> need room for products of
         # the widest words; a fixed 128 truncated wider inputs.
-        W = max(128, 2 * words_w + 2)
+        from .ranges import required_signed_width
+        precision = required_signed_width([e for e, _w, _s in out_exprs.values()],
+                                          {w.name:w.width for w in in_words}, signed_inputs or set())
+        W = max(words_w + 1, precision) if precision is not None else max(128, 2 * words_w + 2)
     signed_inputs = signed_inputs or set()
     lines = [f"module {module}("]
     ports = [verilog_name(w.name) for w in in_words] + [verilog_name(n) for n in out_exprs]
@@ -415,7 +418,7 @@ def expr_to_verilog(module: str, in_words, out_exprs: dict[str, tuple[Expr, int,
         rng = f"[{w.width - 1}:0] " if w.width > 1 else ""
         v = verilog_name(w.name)
         lines.append(f"  input {rng}{v};")
-        if w.name in signed_inputs:
+        if w.name in signed_inputs and w.width > 1:
             lines.append(f"  wire signed [{w.width-1}:0] {v}$s = {v};")
             lines.append(f"  wire signed [{W-1}:0] {v}$x = {v}$s;")
         else:

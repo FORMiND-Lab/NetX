@@ -89,3 +89,23 @@ certificate records the actual source SHA and the shared/standalone frontend
 counts. Backend stage timeouts and the outer worker deadline remain unchanged.
 This avoids repeatedly parsing the whole candidate for each component; it does
 not reuse semantic proof results across sessions or change emitted RTL/cost.
+
+## Integer precision during RTL emission
+
+For expressions containing comparisons, right shifts or other integer-value
+consumers, the emitter computes conservative input-domain intervals for every
+intermediate. It chooses a signed carrier covering all of those ranges and
+explicit port/cast widths. Bitwise operations use finite two's-complement
+bounds; no sampled values or reachable-cut assumptions enter the calculation.
+The bound can shrink the former 128-bit minimum or grow beyond it when exact
+comparisons require larger integers. Pure modular expressions retain their
+existing ring-based carrier rule. Native one-bit inputs remain 0/1 even when
+listed as signed, matching the verifier; explicit signed one-bit casts remain
+-1/0.
+
+The analysis is bounded by 2048 nodes, depth128 and 4096 bits. Unsupported
+semantics or exhaustion discard the partial bound and retain the legacy width
+choice. That fallback is not an arbitrary-precision guarantee: original and
+actual exported circuits must still independently prove equivalent. Emission
+cost improvements from replaying saved words are reported separately from new
+Agent discovery and never replace frozen model scores.
