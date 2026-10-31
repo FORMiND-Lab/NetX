@@ -10,7 +10,7 @@ def function_schema(fn, skip=1):
     for name, p in list(inspect.signature(fn).parameters.items())[skip:]:
         types = {'stimuli':'array','g1_bits':'array','support': 'array', 'forbid': 'array', 'cheapest': 'boolean','include_inputs':'boolean','symbolic_seeds':'boolean',
                  'patterns':'integer','offset':'integer','limit':'integer','top':'integer','bit':'integer','g1_bit':'integer','max_patterns':'integer',
-                 'max_iterations':'integer','logic_pool':'integer','pool_cap':'integer','max_targets':'integer','budget_s':'number','abc_timeout':'number'}
+                 'max_cost':'integer','support_cap':'integer','max_iterations':'integer','logic_pool':'integer','pool_cap':'integer','max_targets':'integer','budget_s':'number','abc_timeout':'number'}
         field = {'type':types.get(name,'string')}
         if field['type']=='array': field['items']={'type':'integer' if name=='g1_bits' else 'string'}
         if name=='stimuli':field.update(items={'type':'object','additionalProperties':{'type':'integer','minimum':0}},minItems=1,maxItems=256)

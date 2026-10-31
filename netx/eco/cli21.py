@@ -267,6 +267,24 @@ def rank_targets(st, patterns: int = 512, max_targets: int = 256, limit: int = 2
 
 
 
+
+def search_patch(st, max_cost: int = 8, max_targets: int = 8, pool_cap: int = 32,
+                 support_cap: int = 8, family: str = 'binary', max_iterations: int = 128,
+                 budget_s: float = 60.0) -> dict:
+    """CEGIS-search a small joint Boolean patch. Search subsets of points from
+    select_targets, or use a bounded automatic pool. Reuse, complements and
+    constants are included; binary also includes two-input Boolean functions.
+    Cost bounds are tried from1..max_cost. Stages only a candidate; combine must
+    prove the actual original-G1 artifact. Bounds establish no global optimum."""
+    from .joint_resubstitution import search
+    result=search(_case(st),target_bits=getattr(st,'joint_targets',[]) or None,
+                  pool_cap=pool_cap,support_cap=support_cap,max_targets=max_targets,
+                  max_cost=max_cost,family=family,max_iterations=max_iterations,budget_s=budget_s)
+    if result['ok']:
+        result['staged_artifact']=propose_patch(st,result['patch_verilog'])
+        result['next']='combine to prove the actual exported patch against every R2 output'
+    return result
+
 def constant_repair(st, mode: str = 'any', max_targets: int = 8, pool_cap: int = 512,
                     max_iterations: int = 128, budget_s: float = 60.0) -> dict:
     """CEGIS-search a joint constant patch in the differing-output cones.
@@ -379,7 +397,7 @@ def joint_synthesize(st, support: list[str], budget_s: float = 120.0) -> dict:
             'support':list(support),'next':'combine for actual exported patch validation'}
 
 
-_OPS = {"constant_repair":constant_repair,"compare_inputs":compare_inputs,"propose_patch":propose_patch,"read_circuit":read_circuit,"select_targets":select_targets,"joint_candidates":joint_candidates,"joint_validate":joint_validate,
+_OPS = {"search_patch":search_patch,"constant_repair":constant_repair,"compare_inputs":compare_inputs,"propose_patch":propose_patch,"read_circuit":read_circuit,"select_targets":select_targets,"joint_candidates":joint_candidates,"joint_validate":joint_validate,
         "joint_support":joint_support,"joint_synthesize":joint_synthesize,"rank_targets":rank_targets,"targets":targets,"rectify_target":rectify_target,"overview": overview, "rectify": rectify, "rectify_all": rectify_all,
         "combine": combine, "solve": solve, "status": status}
 

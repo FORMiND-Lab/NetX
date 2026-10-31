@@ -597,3 +597,35 @@ candidate remains unproved and actual artifact verification rejects it.
 The cooperative search budget is checked between phases and SAT calls; the
 application worker is the hard deadline. Failed searches retain prior staged
 state without claiming it as a new result.
+
+### Joint Boolean resubstitution proposals
+
+`search_patch` searches subsets of the points supplied through `select_targets`,
+or uses a bounded automatic point pool. The unary family includes constants,
+copies and complements; binary adds all ten genuinely two-variable Boolean
+functions. It shares library-choice variables across input traces and tries
+source-cost bounds from1 through `max_cost`, reusing counterexamples between
+bounds. Cost counts distinct imported support ports and constants plus the
+binary-gate contribution, and is checked against the emitted scalar artifact.
+This is a finite raw-source library search, not proof of a globally minimal ECO
+patch; subsequent artifact/context optimization may reduce the cost further.
+
+The programmed CNF allocates every signal before adding constraints, because
+an all-options graph can contain conditional cycles. Each selected candidate
+must be a structurally valid acyclic application before its all-output miter
+is queried. Cycle constraints include both the selected choices to change and
+unselected original fanin edges that could be cut to break the cycle. They do
+not discard valid supersets. A patch read of a selected signal uses its old
+driver via `target_in`; another selected ancestor still changes that driver's
+fanins. Native `_in` names are checked against the actual parser/application
+mapping, not assumed to denote the intended signal.
+
+Only actual-patch counterexamples that independently replay are learned.
+Programmed SAT success stages a candidate through `propose_patch`; `combine`
+retains the independent original-source proof. Tests cover each Boolean
+function against independently applied gates, coupled old-driver semantics,
+cycle breaking by an additional cut, naming collisions, shared-constant cost,
+unknown outcomes, zero-PI designs, and deliberately wrong lowering. Search
+budgets are cooperative between SAT calls; the application worker enforces the
+hard deadline. Failed searches leave previous staged state without claiming it
+as a new result.
