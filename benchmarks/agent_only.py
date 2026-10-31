@@ -128,7 +128,7 @@ def instructions(suite,budget,netx_policy=None,grader='raw'):
     if suite=='reverse':
         task='Recover compact synthesizable Verilog for every original output of inputs/circuit.v. Write your final module top with exactly the original port names and widths to work/candidate.v. The candidate Appendix A/B source-operator cost must be at most 30 percent of the primitive-gate count in the original input netlist (at least 70 percent reduction). Input pin selectors do not add primitive gates to that denominator. Plainly copying the original gates can be functionally correct but fails the quality threshold.'
     else:
-        task='Repair inputs/G1.v to match inputs/R2.v; inputs/R1.v is the old specification. Write a final scalar-primitive module top_eco to work/patch.v, using original G1 signal names as its scalar input/output ports. Escape vector-bit names as Verilog identifiers. Patch output names identify rectification points; every original fanout uses the new value, including primary-input rectification. A patch input TARGET_in reads the original driver value of rectified TARGET (whose own fanins also receive rectifications). Use primitive and/nand/or/nor/xor/xnor/not/buf gates or scalar wire/constant assignments. Minimize published patch cost: number of declared/used wires including ports plus distinct constant nodes plus sum(gate_input_count - 2); gate count alone is not the objective. Save a correct candidate before exploring alternatives, then use remaining time to seek a strictly lower actual source cost with independent proof; retain that correct candidate if an attempted improvement is inconclusive.'
+        task='Repair inputs/G1.v to match inputs/R2.v; inputs/R1.v is the old specification. Write a final scalar-primitive module top_eco to work/patch.v, using original G1 signal names as its scalar input/output ports. Escape vector-bit names as Verilog identifiers. Use a non-ANSI module port list with input/output declarations in the body, matching the published contest format examples. Patch output names identify rectification points; every original fanout uses the new value, including primary-input rectification. A patch input TARGET_in reads the original driver value of rectified TARGET (whose own fanins also receive rectifications). Use primitive and/nand/or/nor/xor/xnor/not/buf gates or scalar wire/constant assignments. Minimize published patch cost: number of declared/used wires including ports plus distinct constant nodes plus sum(gate_input_count - 2); gate count alone is not the objective. Save a correct candidate before exploring alternatives, then use remaining time to seek a strictly lower actual source cost with independent proof; retain that correct candidate if an attempted improvement is inconclusive.'
     prompt=(f'Investigate one anonymous circuit with the lab MCP tools only. {task} '
         f'You have {budget:g} seconds total including model and tool time. Read README.txt for the generic environment. '
         'You may write your own analysis, simulation, transformation and verification scripts, and call standard EDA programs. '
@@ -184,7 +184,9 @@ def grade(suite,case,anonymous,out,timeout=120,mode='raw'):
         if suite=='eco2021':
             from netx.verify.source_patch import verify
             from netx.domain.patch_cost import eco_patch_cost
-            proof=verify(case/'g1.v',case/'r2.v',text,timeout);result.update(status=proof['status'],proof=proof,cost_audit=eco_patch_cost(text))
+            proof=verify(case/'g1.v',case/'r2.v',text,timeout);result.update(status=proof['status'],proof=proof)
+            try:result['cost_audit']=eco_patch_cost(text)
+            except (ValueError,TypeError,IndexError) as exc:result['cost_audit']={'status':'unsupported','reason':str(exc)[:1000]}
         else:
             original=out/'original.aig';candidate=out/'candidate.aig'
             _to_aig(str(case/'top_primitive.v'),str(original),'top',timeout)

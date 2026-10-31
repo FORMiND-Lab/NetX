@@ -343,3 +343,23 @@ previous model artifacts must be labeled posthoc and cannot replace that model's
 original final file, token count, score or completion time. Fresh deterministic
 fixed flows must generate and authenticate their own incumbents. A synthetic
 example moving cost5 to3 demonstrates a mechanism, not contest SOTA.
+
+
+A frozen52bd0f5 lab-only ECO artifact used ANSI scalar declarations. Its original
+grader returned unknown when the independent cost parser rejected the header;
+that score is retained. Updated syntax handling can prove and measure the exact
+file under the same checker for BOTH arms. Any such check is a separately
+versioned posthoc compatibility analysis, with original artifact SHA, native
+status, usage and model time preserved. It must neither supply feedback to the
+ongoing paired88 models nor overwrite their frozen native reports. All completed
+ECO artifacts in a chosen snapshot, including ordinary declarations and failures,
+must receive the same recheck rather than selecting only the rejected case.
+
+The official problem specifies flattened Verilog primitive patches and presents
+body input/output declarations. Its Q&A5/6 emphasizes the Verilog standard for
+declarations/formatting; ANSI support follows that standard rather than a
+case-specific conversion. This does not claim reproduction of the organizer's
+checker executable. New prompts explicitly request body declarations to avoid
+ambiguity, and this prompt change never reaches an already frozen cohort.
+Sources: [official problem](https://drive.google.com/file/d/1TnLgtNXpMiZfAbxwWvJv3TIiP-d6PZho/view),
+[official Q&A](https://drive.google.com/file/d/1kKSM1W27Drz0hc-OT7ONHTfOpzNf4m-4/view).

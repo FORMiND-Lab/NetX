@@ -35,8 +35,23 @@ def eco_patch_cost(text):
         take(end);return values
     take('module')
     if name()!='top_eco':raise ValueError('expected top_eco module')
-    take('(');ports=sequence(name,')');take(';')
-    wires=set(ports);inputs=set();outputs=set();constants=set();primitives=[]
+    take('(')
+    ports=[];inputs=set();outputs=set();direction=None;style=None
+    while index<len(tokens) and tokens[index]!=')':
+        token=tokens[index]
+        if token in ('input','output'):
+            if style=='non-ansi':raise ValueError('mixed ANSI and non-ANSI port declarations')
+            style='ansi';direction=take()
+        elif style is None:style='non-ansi'
+        if direction is not None and tokens[index]=='wire':take('wire')
+        port=name();ports.append(port)
+        if direction=='input':inputs.add(port)
+        elif direction=='output':outputs.add(port)
+        if tokens[index]!=',':break
+        take(',')
+        if tokens[index]==')':raise ValueError('trailing port comma')
+    take(')');take(';')
+    wires=set(ports);constants=set();primitives=[]
     def signal():
         if index>=len(tokens):raise ValueError('missing gate signal')
         token=tokens[index]
@@ -46,6 +61,7 @@ def eco_patch_cost(text):
     while index<len(tokens) and tokens[index]!='endmodule':
         kind=take()
         if kind in ('input','output','wire'):
+            if kind in ('input','output') and tokens[index]=='wire':take('wire')
             declared=sequence(name,';');wires.update(declared)
             if kind=='input':inputs.update(declared)
             elif kind=='output':outputs.update(declared)
@@ -69,4 +85,5 @@ def eco_patch_cost(text):
     return {'metric':'ICCAD2021-A published formula (independent audit)',
             'wire_count':len(wires),'primitive_cost':primitive_cost,'constant_count':len(constants),
             'cost':len(wires)+primitive_cost+len(constants),'primitives':primitives,
+            'port_declaration_style':style or 'non-ansi',
             'limitations':['scalar primitive/wire-assignment subset; equivalence checked separately; not the official executable']}

@@ -738,3 +738,23 @@ Focused presentation pages large `improvement.attempts` lists by exact immutable
 result pointer and text hash, retaining selected proof scope, baseline reference
 and both actual costs inline. Candidate source hashes must agree with the
 authenticated incumbent certificate, even if another input path changes.
+
+
+### Standard port declarations and independent score reporting
+
+The structural frontend accepts ANSI input/output headers with inherited
+direction/range, optional wire net types and escaped identifiers, in addition to
+body declarations. Scalar ECO cost parsing independently recognizes ANSI
+headers, counts signal names once and records declaration style. This changes
+syntax coverage, not the primitive/constant/wire formula or all-fanout patch
+semantics. Patch ports remain scalar in this adapter; vector front-netlist ports
+remain supported in the structural reverse frontend. Signed/behavioral or mixed
+unsupported declarations still fail explicitly. Complete raw-source CEC binds
+the actual original bytes, not a rewritten replacement file.
+
+A final ECO grader records its completed raw-source proof before attempting the
+independent cost audit. An unavailable metric cannot erase that proof. Quality
+still requires a measured cost; proof, score availability and declaration-style
+metadata are distinct. Production and experiment prompts request the published
+non-ANSI presentation for new patch outputs, while parsers also understand the
+standard ANSI presentation.

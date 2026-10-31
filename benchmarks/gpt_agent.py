@@ -143,7 +143,7 @@ def run(args):
               'Inspect the authorized G1/R1/R2 circuits and their behavior differences. Compare repairs at internal or primary-input points, '
               'shared-support joint repair and output repair. If available, compare_inputs evaluates chosen inputs; propose_patch lets you '
               'stage your own scalar primitive-gate patch using original G1 names. Then combine and require actual whole-patch equivalence '
-              'against R2. Minimize published patch cost, not just patch gate count; a successful first repair can still be improved.')
+              'against R2. Use a non-ANSI module port list with scalar input/output declarations in the body, matching the published contest format examples. Minimize published patch cost, not just patch gate count; a successful first repair can still be improved.')
         prompt=(f'Investigate one circuit snapshot using only the netx MCP tools. Discover schemas first. {task} '
                 f'You have {budget:g} seconds total including model and tool time. Use evidence, not prior benchmark answers. '
                 'Simulation is not proof; unknown and candidate must never be promoted. End with proof evidence IDs and unresolved outputs.')

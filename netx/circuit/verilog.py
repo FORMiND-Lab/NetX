@@ -1,7 +1,7 @@
 """Parser for ICCAD-2022-contest-style structural Verilog.
 
 Supported subset: one module; `input/output/wire` declarations with optional
-`[msb:lsb]` ranges; primitive gate instantiations
+`[msb:lsb]` ranges (body or ANSI port declarations); primitive gate instantiations
 `<kind> <inst>(out, in...);` for not/buf/and/nand/or/nor/xor/xnor (n-ary);
 Simple continuous connections (scalar/vector/constant) with unsigned resizing;
 bit-selects and descending fixed part-selects. Ascending ranges, signed/behavioral
@@ -30,11 +30,26 @@ def _split_terms(s: str) -> list[str]:
 
 def parse_verilog_netlist(text: str, *, allow_undriven: bool = False) -> Netlist:
     text = _COMMENT.sub(" ", text)
-    m = re.search(r"module\s+([\\\w$]+)\s*\(.*?\)\s*;(.*)endmodule", text, re.S)
+    m = re.search(r"module\s+([\\\w$]+)\s*\((.*?)\)\s*;(.*)endmodule", text, re.S)
     if not m:
         raise ValueError("no module found")
     nl = Netlist(name=m.group(1))
-    body = m.group(2)
+    header=m.group(2);body=m.group(3)
+    terms=_split_terms(header)
+    ansi=bool(terms and re.match(r'^(input|output)\b',terms[0]))
+    if ansi:
+        declarations=[];direction=None;span=''
+        for term in terms:
+            match=re.match(r'^(input|output)\b\s*(.*)$',term,re.S)
+            if match:direction,term=match.groups();span=''
+            term=re.sub(r'^wire\b\s*','',term)
+            width=re.match(r'^(\[\d+\s*:\s*\d+\])\s*(.*)$',term,re.S)
+            if width:span,term=width.groups()
+            if not term or direction is None:raise ValueError('invalid ANSI port declaration')
+            declarations.append(direction+' '+span+' '+term+';')
+        body=' '.join(declarations)+body
+    elif any(re.match(r'^(input|output)\b',term) for term in terms):
+        raise ValueError('mixed ANSI and non-ANSI port declarations')
 
     net_of: dict[str, int] = {}
 
