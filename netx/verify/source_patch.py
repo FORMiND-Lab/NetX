@@ -14,6 +14,7 @@ import subprocess
 import tempfile
 import time
 from .cec import YOSYS,_abc_cec
+from .rtl_text import validate_text
 
 
 def _primitive_keywords(text):
@@ -93,6 +94,8 @@ def _interface(module):
 
 
 def _binary_combinational(module):
+    if any('init' in w.get('attributes',{}) for w in module['netnames'].values()):
+        raise ValueError('initialized state is outside combinational patch semantics')
     allowed={'$and','$or','$xor','$xnor','$not','$pos','$_BUF_'}
     if any(cell['type'] not in allowed for cell in module['cells'].values()):
         raise ValueError('source is outside scalar-primitive combinational subset')
@@ -170,23 +173,27 @@ def verify(g1_path,r2_path,text,timeout=30.):
         return subprocess.run([YOSYS,'-q','-p',script],check=True,capture_output=True,text=True,timeout=remaining())
     q=lambda p:json.dumps(str(p))
     try:
+        validate_text(text,allow_processes=False)
         original=Path(g1_path).read_bytes();gold=Path(r2_path).read_bytes()
         report['source_sha256']={'g1.v':hashlib.sha256(original).hexdigest(),'r2.v':hashlib.sha256(gold).hexdigest()}
         with tempfile.TemporaryDirectory(prefix='netx-source-patch-') as directory:
             root=Path(directory);g1=root/'g1.v';r2=root/'r2.v';patch=root/'patch.v'
             original_text,original_kinds=_primitive_keywords(original.decode())
             gold_text,gold_kinds=_primitive_keywords(gold.decode())
+            validate_text(original_text,128*1024*1024,allow_processes=False);validate_text(gold_text,128*1024*1024,allow_processes=False)
             report['primitive_keyword_normalizations']={'g1.v':original_kinds,'r2.v':gold_kinds}
             g1.write_text(original_text);r2.write_text(gold_text);patch.write_text(text)
             def load(path,top,materialize):
                 output=root/(top+'.json')
-                if materialize:
-                    il=root/(top+'.il')
-                    run(f'read_verilog -sv -noopt {q(path)}; hierarchy -check -top {top}; write_rtlil {q(il)}')
-                    il.write_text(_materialize_connections(il.read_text()))
-                    prefix=f'read_rtlil {q(il)}; hierarchy -check -top {top}; flatten; '
-                else:
-                    prefix=f'read_verilog -sv -noopt {q(path)}; hierarchy -check -top {top}; proc; flatten; '
+                il=root/(top+'.il')
+                run(f'read_verilog -sv -noopt {q(path)}; hierarchy -check -top {top}; write_rtlil {q(il)}')
+                rtlil=il.read_text()
+                # Declaration initializers can become constants and lose init
+                # attributes in proc. Reject processes before any lowering.
+                if re.search(r'^  process ',rtlil,re.M):
+                    raise ValueError('initialized or procedural state is outside scalar-primitive combinational subset')
+                if materialize:il.write_text(_materialize_connections(rtlil))
+                prefix=f'read_rtlil {q(il)}; hierarchy -check -top {top}; flatten; '
                 run(prefix+f'check -assert; scc -expect 0; write_json {q(output)}')
                 module=json.loads(output.read_text())['modules'][top]
                 _binary_combinational(module)
@@ -195,9 +202,8 @@ def verify(g1_path,r2_path,text,timeout=30.):
             patched=_compose(implementation,candidate);design=root/'patched.json';design.write_text(json.dumps({'modules':{'top':patched}}))
             pa=root/'patched.aig';ga=root/'gold.aig'
             run(f'read_json {q(design)}; hierarchy -check -top top; check -assert; scc -expect 0; techmap; opt; aigmap; write_aiger -symbols {q(pa)}')
-            gold_json=root/'gold.json'
-            run(f'read_verilog -sv -noopt {q(r2)}; hierarchy -check -top top; proc; flatten; check -assert; scc -expect 0; write_json {q(gold_json)}; techmap; opt; aigmap; write_aiger -symbols {q(ga)}')
-            golden=json.loads(gold_json.read_text())['modules']['top'];_binary_combinational(golden)
+            golden=load(r2,'top',False)
+            run(f'read_json {q(root/"top.json")}; hierarchy -check -top top; techmap; opt; aigmap; write_aiger -symbols {q(ga)}')
             if _interface(implementation)!=_interface(golden):raise ValueError('raw source interface mismatch')
             verdict,detail=_abc_cec(str(pa),str(ga),remaining())
             report.update(status={'equiv':'proved','cex':'refuted'}.get(verdict,'unknown'),detail=detail[-1500:])

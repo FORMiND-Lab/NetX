@@ -17,7 +17,7 @@ _COMBINATIONAL = {'$pos','$not','$neg','$and','$or','$xor','$xnor','$reduce_and'
 _PRIMITIVES = {'$_AND_', '$_OR_', '$_XOR_', '$_XNOR_', '$_NOT_', '$_BUF_', '$_NAND_', '$_NOR_', '$_MUX_', '$_NMUX_', '$_ANDNOT_', '$_ORNOT_'}
 
 
-def validate_text(text,max_bytes=MAX_SOURCE_BYTES):
+def validate_text(text,max_bytes=MAX_SOURCE_BYTES,*,allow_processes=True):
     if not isinstance(text,str) or not text or len(text.encode())>max_bytes:
         raise ValueError(f'RTL text must contain1..{max_bytes} UTF-8 bytes')
     # This endpoint is one closed compilation unit: no preprocessor includes,
@@ -27,6 +27,8 @@ def validate_text(text,max_bytes=MAX_SOURCE_BYTES):
     tokens=re.findall(r'//[^\n]*|/\*.*?\*/|"(?:\\.|[^"\\])*"|\\[^\s]+|`|\$[A-Za-z_][\w$]*|[^/"\\`$]+|.',text,re.S)
     code=''.join(' ' if token.startswith(('//','/*','"','\\')) else token for token in tokens)
     if '`' in code:raise ValueError('preprocessor directives/macros are outside closed RTL text')
+    if not allow_processes and re.search(r'\b(?:initial|final|always|always_comb|always_ff|always_latch)\b',code):
+        raise ValueError('procedural constructs are outside scalar-primitive combinational subset')
     for name in re.findall(r'(?<![\w$])\$[A-Za-z_][\w$]*',code):
         if name not in _SAFE_FUNCTIONS:raise ValueError('unsupported system identifier '+name)
 

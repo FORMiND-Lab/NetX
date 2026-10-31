@@ -376,3 +376,5 @@ keeping all12 repaired outputs, beyond the from-scratch target cap; that is
 mechanism evidence, not a claim about full-corpus performance. The optional
 `local_resubstitution=false` switch preserves the joint-only phase policy for
 explicit comparisons in fresh source experiments.
+
+The independent raw-source ECO checker validates closed RTL text before invoking the HDL frontend. It excludes procedural constructs, macros and external system tasks, and rejects initialization attributes before composition; comments and attribute strings do not trigger these checks. Structural ANSI ports use the same cost formula as body-declared ports.

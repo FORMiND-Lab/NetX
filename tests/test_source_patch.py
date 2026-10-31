@@ -1,4 +1,5 @@
 """Raw-source checks must preserve rectification cuts before alias folding."""
+import pytest
 from netx.verify.source_patch import verify,_resolve
 
 
@@ -70,3 +71,37 @@ def test_published_uppercase_variable_arity_primitives_have_explicit_models(tmp_
     result=case(tmp_path,original,golden,patch)
     assert result['status']=='proved',result
     assert result['primitive_keyword_normalizations']=={'g1.v':['AND'],'r2.v':['AND','OR']}
+
+
+@pytest.mark.parametrize('candidate',[
+    '`include "not-read.v"\nmodule top_eco(input a,output y);buf g(y,a);endmodule',
+    'module top_eco(output y);initial $display("not executed");assign y=1\'b1;endmodule',
+    'module top_eco(output y);reg [7:0] mem [0:0];initial $readmemh("not-read",mem);assign y=mem[0][0];endmodule',
+    'module top_eco(output y);integer fd;initial fd=$fopen("not-written","w");assign y=1\'b0;endmodule',
+])
+def test_unclosed_patch_is_rejected_before_any_hdl_frontend_invocation(tmp_path,monkeypatch,candidate):
+    import netx.verify.source_patch as source
+    original='module top(a,y);input a;output y;buf g(y,a);endmodule'
+    for name in ['g1.v','r2.v']:(tmp_path/name).write_text(original)
+    def forbidden(*args,**kwargs):raise AssertionError('HDL frontend must not run for an unclosed patch')
+    monkeypatch.setattr(source.subprocess,'run',forbidden)
+    result=source.verify(tmp_path/'g1.v',tmp_path/'r2.v',candidate,5.)
+    assert result['status']=='unknown' and ('unsupported system' in result['reason'] or 'preprocessor' in result['reason'] or 'procedural constructs' in result['reason'])
+
+
+@pytest.mark.parametrize("candidate",["module top_eco(output reg y);initial y=1'b1;endmodule", "module top_eco(output reg y=1'b1);endmodule"])
+def test_initialized_patch_cannot_be_certified_as_combinational_after_constant_folding(tmp_path,candidate):
+    from netx.verify.source_patch import verify
+    original="module top(y);output y;buf g(y,1'b1);endmodule"
+    for name in ['g1.v','r2.v']:(tmp_path/name).write_text(original)
+    result=verify(tmp_path/'g1.v',tmp_path/'r2.v',candidate,5.)
+    assert result['status']=='unknown' and ('initialized' in result['reason'] or 'outside scalar' in result['reason'])
+
+
+def test_comment_and_attribute_task_spellings_do_not_block_a_valid_ansi_patch(tmp_path):
+    from netx.verify.source_patch import verify
+    original='module top(a,y);input a;output y;buf g(y,a);endmodule'
+    for name in ['g1.v','r2.v']:(tmp_path/name).write_text(original)
+    patch='module top_eco(input a,output y);\n// $readmemh is only a comment\n(* note="$display" *) buf g(y,a);endmodule'
+    result=verify(tmp_path/'g1.v',tmp_path/'r2.v',patch,5.)
+    assert result['status']=='proved',result
