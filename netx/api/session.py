@@ -557,6 +557,46 @@ class Session:
             out["cex"] = self._values(res.cex, sorted(bounding)) if binding is not None else (res.cex if replacements(wide) else self._values(res.cex, sorted(bounding)))
         return out
 
+    def alias_candidates(self, word: str, offset: int = 0, limit: int = 32) -> dict:
+        """Propose original output-cone nets equal to bits of an earlier replacement.
+
+        Deterministic raw-input sampling proposes positive and inverted aliases;
+        it establishes no identity. The returned replace_arguments describe one
+        bounded batch. Choose its name and call replace to prove it before use.
+        Page again after admission: replaced nets disappear from the candidate
+        list. Finalize must reprove all definitions and actual output wiring.
+        """
+        from netx.verify.bound_aliases import _discover, MAX_BOUND_BITS
+        from netx.expr import ast
+        if (type(offset) is not int or offset < 0 or type(limit) is not int
+                or not 1 <= limit <= 32):
+            raise OpError('alias candidate offset must be nonnegative and limit in 1..32')
+        if word not in self.entries or 'bits' not in self.entries[word]:
+            raise OpError('alias candidates require an earlier replacement word')
+        bound = self.words[word]
+        if not 1 <= bound.width <= MAX_BOUND_BITS:
+            raise OpError(f'alias candidate word width must be in 1..{MAX_BOUND_BITS}')
+        target = Word('__alias_search_outputs__', list(self.base.pos), False)
+        try:
+            rows = _discover(self.base, target, [bound])
+        except (ValueError, KeyError) as exc:
+            raise OpError(str(exc)) from exc
+        replaced = self._replaced_nets()
+        rows = [r for r in rows if r['net'] not in replaced]
+        page = rows[offset:offset+limit]
+        proposal = None
+        if page:
+            parts = [(ast.Slice(ast.BitNot(ast.Var(word)) if r['inverted'] else ast.Var(word),
+                                r['bit'], r['bit']), 1) for r in reversed(page)]
+            proposal = {'bits': [self.base.net_names[r['net']] for r in page],
+                        'expr': ast.to_string(ast.Concat(tuple(parts)))}
+        return {'status': 'candidate', 'word': word, 'aliases': page,
+                'total_candidates': len(rows), 'offset': offset,
+                'next_offset': offset+limit if offset+limit < len(rows) else None,
+                'replace_arguments': proposal,
+                'scope': '1024 deterministic raw-input samples; no equivalence or cost-reduction claim',
+                'admission': 'Supply a fresh name to replace; only a proved result admits these nets. Re-page from offset 0 after admission.'}
+
     def locate(self, expr: str, width: int, signed: list[str] | None = None, patterns: int = 2048,
                limit: int = 3) -> dict:
         """Find the nets that carry each bit of `expr`, an expression over the

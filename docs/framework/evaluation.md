@@ -214,3 +214,15 @@ Before an eligible finite partition, a complete-input direct CEC probe may avoid
 Bound word checks may now certify positive/complement aliases on the exact original graph, then exhaust a normalized free-input region of at most 2^24 assignments. Sampling proposes aliases only; every used alias is independently proved over all raw original inputs before rewriting. The certificate binds the graph, target, expression, signed views, ordered original word bits and all alias mappings. The normalized view has distinct complete inputs and is checked for cycles/drivers; a free-region counterexample is not a real-input refutation. Discovery, alias preprocessing/CEC, complete enumeration and cleanup share one deadline; late success is rejected. Exhaustive checks can stop at batch boundaries when called with that deadline.
 
 `replace` first tests all referenced current words as independent cuts. If that does not prove and earlier words are referenced, it may prove their actual original-node bindings, recording `bound_context` separately from the older expanded-expression `context`. Dependencies must refer to earlier entries and are rechecked on restore, retraction and export. Export re-proves parent definitions, every binding/alias certificate, actual emitted modules, all component input connections, residual logic and public outputs; old proof labels are not admission evidence. Input groups remain exact bit projections. An unused original internal word is still included in binding simulation's roots, and marked bound inputs use their native signed interpretation.
+
+The public `alias_candidates(word, offset=0, limit=32)` operation proposes
+positive/inverted aliases in the original native-output cones for an earlier
+replacement of at most 24 bits. It returns candidate evidence and a bounded
+`replace_arguments` batch, without changing words or proving a relation. The
+caller supplies a fresh replacement name and proves the batch with `replace`.
+Admitted nets disappear from subsequent discovery; restart pagination at zero
+after each admission. Candidate batches may contain false sampled matches;
+refuted or unknown batches remain unadmitted. `finalize(mode="mixed")` checks
+the actual emitted artifact and its source cost. This operation is available
+through the common CLI/Agent/MCP registry; frozen evaluations retain their
+original operation set and source identity.

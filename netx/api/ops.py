@@ -69,6 +69,7 @@ _DEFS: dict[str, tuple[str, dict[str, str], list[str]]] = {
     "group": ("group", {"name": "str", "words": "strs"}, ["name", "words"]),
     "replace": ("replace", {"name": "str", "bits": "strs", "expr": "str", "signed": "strs",
                             "abc_timeout": "num"}, ["name", "bits", "expr"]),
+    "alias_candidates": ("alias_candidates", {"word": "str", "offset": "int", "limit": "int"}, ["word"]),
     "frontier": ("frontier", {"limit": "int", "max_gates": "int"}, []),
     "locate": ("locate", {"expr": "str", "width": "int", "signed": "strs", "patterns": "int", "limit": "int"},
                ["expr", "width"]),
@@ -87,7 +88,7 @@ _ROLE = {
     "simplify_expr": "rewrite", "egraph": "rewrite",
     "state": "inspect", "cone": "inspect", "define": "bind", "focus": "restrict",
     "state_map": "bind", "check_candidate": "verify",
-    "group": "bind", "replace": "bind", "frontier": "inspect", "locate": "inspect", "retract": "bind",
+    "group": "bind", "replace": "bind", "frontier": "inspect", "locate": "inspect", "alias_candidates": "inspect", "retract": "bind",
 }
 
 # derived ops: name -> (macro function, {arg: schema-key}, required args)

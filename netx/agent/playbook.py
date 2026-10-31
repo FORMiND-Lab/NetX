@@ -44,13 +44,25 @@ Multi-bit PO — in order:
    from the support, compare sim_signature(po, fixed={c:0}) vs {c:1}; if
    the cofactors differ, solve each cofactor with fixed={...} (any route
    above accepts `fixed`) and combine as `c ? E1 : E0`.  Recurse if needed;
-   identical signatures mean identical cofactors (share E).
+   identical sampled signatures only suggest shared cofactors; prove any sharing before commit.
 
 1-bit PO — in order:
 1. search_predicate(po): comparisons/equalities over support and committed
    POs; cheapest when a committed PO already carries the value.
 2. fit_comparator(po): exact threshold boundary search.
 3. search(po): mux-split fallback.
+
+## Internal words and redundant bit representations
+When a whole output is difficult, use locate to propose internal word bits,
+then replace to prove their arithmetic definition. After a replacement,
+alias_candidates(word, limit=32) proposes additional original nets equal to
+its bits or their inverses. Supply a fresh name with replace_arguments to
+replace; sampled candidates may be wrong, so only proved batches are admitted.
+Re-page from offset 0 after each admission because admitted nets disappear.
+This can remove redundant gate cones that a single positive word cut leaves.
+Run finalize(mode="mixed") to reprove the actual artifact and inspect its
+rtl_cost_audit and quality_accepted; residual-gate estimates and expression
+sharing estimates alone do not establish contest cost acceptance.
 
 ## Signed values
 Circuits may interpret words as two's-complement.  If unsigned fits fail,

@@ -234,3 +234,73 @@ def test_unparseable_alias_counterexample_cannot_become_a_proof(monkeypatch):
     r,a=run(nl,q)
     assert r.status=='presumed' and not a.get('complete_coverage')
     assert len(a['refinements'])==1
+
+
+def test_public_alias_batches_prove_lower_and_repage_without_mutating_discovery(tmp_path):
+    from netx.providers.mixed import finalize_public
+    _,s=prepared(tmp_path);before=copy.deepcopy(s.entries)
+    page=s.alias_candidates('first',limit=2)
+    assert s.entries==before and page['status']=='candidate'
+    assert len(page['aliases'])==2 and page['total_candidates']==3 and page['next_offset']==2
+    first=s.replace('aliases0',**page['replace_arguments'],abc_timeout=5)
+    assert first['status']=='equiv'
+    next_page=s.alias_candidates('first',limit=2)
+    assert next_page['total_candidates']==1 and next_page['next_offset'] is None
+    assert not set(next_page['replace_arguments']['bits']) & set(page['replace_arguments']['bits'])
+    assert s.replace('aliases1',**next_page['replace_arguments'],abc_timeout=5)['status']=='equiv'
+    assert s.alias_candidates('first')['replace_arguments'] is None
+    result=finalize_public(s,5)
+    assert result['status']=='proved' and result['proved_outputs']==1
+    assert all(p['status']=='proved' for p in result['artifact_proof']['components'])
+
+
+def test_public_false_alias_proposal_is_not_admitted(tmp_path,monkeypatch):
+    from netx.api.session import Session
+    path=tmp_path/'target.v';path.write_text(TEXT);s=Session(str(path));s.fold_path=None
+    assert s.replace('first',[f'q[{i}]' for i in range(3)],'x^k',abc_timeout=5)['status']=='equiv'
+    q=s.words['first'];net=s.base.out_words[0].bits[0]
+    monkeypatch.setattr(aliases,'_discover',lambda *a:[{'net':net,'word':'first','bit':1,'anchor':q.bits[1],'inverted':False}])
+    proposal=s.alias_candidates('first')
+    result=s.replace('wrong_alias',**proposal['replace_arguments'],abc_timeout=5)
+    assert result['status']=='cex' and 'wrong_alias' not in s.entries
+    assert proposal['status']=='candidate'
+
+
+@pytest.mark.parametrize('arguments',[{'offset':True},{'offset':-1},{'limit':0},{'limit':33},{'limit':False}])
+def test_public_alias_bounds(tmp_path,arguments):
+    from netx.api.session import OpError
+    _,s=prepared(tmp_path)
+    with pytest.raises(OpError):s.alias_candidates('first',**arguments)
+    with pytest.raises(OpError):s.alias_candidates('x')
+
+
+def test_public_alias_operation_over_real_mcp(tmp_path):
+    import asyncio,json,os,sys
+    from mcp import ClientSession,StdioServerParameters
+    from mcp.client.stdio import stdio_client
+    from netx.domain.identity import digest
+    source=tmp_path/'source.v';source.write_text(TEXT)
+    def value(reply):
+        assert not reply.isError
+        return reply.structuredContent or json.loads(reply.content[0].text)
+    async def exercise():
+        params=StdioServerParameters(command=sys.executable,args=['-m','netx.server.mcp'],env=dict(os.environ,NETX_WORKSPACE=str(tmp_path/'db'),PYTHONPATH=str(Path(__file__).parents[1])))
+        async with stdio_client(params) as (reader,writer):
+            async with ClientSession(reader,writer) as client:
+                await client.initialize()
+                sid=value(await client.call_tool('open_target',{'path':str(source)}))['session_id']
+                specs=value(await client.call_tool('operations',{'session_id':sid}))
+                assert 'alias_candidates' in specs
+                result=value(await client.call_tool('invoke',{'session_id':sid,'operation':'replace','arguments':{'name':'first','bits':[f'q[{i}]' for i in range(3)],'expr':'x^k','abc_timeout':5}}))
+                assert result['status']=='proved'
+                page=value(await client.call_tool('invoke',{'session_id':sid,'operation':'alias_candidates','arguments':{'word':'first','limit':32}}))
+                assert page['status']=='candidate'
+                record=value(await client.call_tool('inspect_evidence',{'evidence_id':page['evidence_id']}))
+                assert digest({k:v for k,v in record.items() if k!='evidence_id'})==page['evidence_id']
+                assert len(record['result']['aliases'])==8
+                args={'name':'aliases',**record['result']['replace_arguments'],'abc_timeout':5}
+                admitted=value(await client.call_tool('invoke',{'session_id':sid,'operation':'replace','arguments':args}))
+                assert admitted['status']=='proved'
+                final=value(await client.call_tool('invoke',{'session_id':sid,'operation':'finalize','arguments':{'mode':'mixed','abc_timeout':5}}))
+                assert final['status']=='proved'
+    asyncio.run(exercise())
