@@ -304,3 +304,20 @@ def test_public_alias_operation_over_real_mcp(tmp_path):
                 final=value(await client.call_tool('invoke',{'session_id':sid,'operation':'finalize','arguments':{'mode':'mixed','abc_timeout':5}}))
                 assert final['status']=='proved'
     asyncio.run(exercise())
+
+
+def test_public_alias_polarity_mask_preserves_bit_order_and_signed_extension(tmp_path):
+    from netx.api.session import Session
+    from netx.api.exprparse import parse_expr
+    from netx.providers.mixed import finalize_public
+    path=tmp_path/'target.v';path.write_text(TEXT);s=Session(str(path));s.fold_path=None
+    assert s.replace('first',[f'q[{i}]' for i in range(3)],'x^k',abc_timeout=5)['status']=='equiv'
+    page=s.alias_candidates('first');assert any(r['inverted'] for r in page['aliases'])
+    assert any(not r['inverted'] for r in page['aliases'])
+    candidate=page['replace_arguments'];assert '~' not in candidate['expr'] and candidate['expr'].count('^')==1
+    # Entire finite native input space includes all sign-bit and alias-bit patterns.
+    assert s.replace('all_aliases',**candidate,abc_timeout=5)['status']=='equiv'
+    result=finalize_public(s,5)
+    assert result['status']=='proved' and result['proved_outputs']==result['outputs_total']==1
+    proof=result['artifact_proof'];assert proof['composition']['status']=='equiv'
+    assert all(row['status']=='proved' for row in proof['components'])

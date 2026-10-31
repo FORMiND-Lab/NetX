@@ -586,10 +586,14 @@ class Session:
         page = rows[offset:offset+limit]
         proposal = None
         if page:
-            parts = [(ast.Slice(ast.BitNot(ast.Var(word)) if r['inverted'] else ast.Var(word),
-                                r['bit'], r['bit']), 1) for r in reversed(page)]
+            parts = [(ast.Slice(ast.Var(word), r['bit'], r['bit']), 1)
+                     for r in reversed(page)]
+            packed = ast.Concat(tuple(parts))
+            mask = sum(1 << i for i, r in enumerate(page) if r['inverted'])
+            # Share all bit inversions as one exact packed-word operation.
+            expression = ast.BitXor(packed, ast.Const(mask)) if mask else packed
             proposal = {'bits': [self.base.net_names[r['net']] for r in page],
-                        'expr': ast.to_string(ast.Concat(tuple(parts)))}
+                        'expr': ast.to_string(expression)}
         return {'status': 'candidate', 'word': word, 'aliases': page,
                 'total_candidates': len(rows), 'offset': offset,
                 'next_offset': offset+limit if offset+limit < len(rows) else None,
