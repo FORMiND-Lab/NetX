@@ -19,7 +19,7 @@ def inspect(session, target_digest, offset=0, limit=100):
         obj = {'name': name, 'bits_lsb_first': w.bits, 'width': w.width,
                'kind': 'replacement' if 'expr' in spec else 'group', 'definition': spec,
                'dependencies': deps, 'proof_reference': getattr(session,'proof_links',{}).get(name),
-               'proof_context': spec.get('context',[]), 'semantics': 'two-state-bitvector-mod-2^width'}
+               'proof_context': spec.get('context',[]), 'proof_binding_context': spec.get('bound_context',[]), 'semantics': 'two-state-bitvector-mod-2^width'}
         identity=WordIdentity(name,tuple(w.bits),spec.get('expr'),tuple(spec.get('signed',[])),tuple(spec.get('group',[])))
         words.append(dict(obj, object_id=identity.object_id(target_digest)))
     covered = session._replaced_nets()

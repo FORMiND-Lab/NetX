@@ -36,14 +36,15 @@ def verify(session,text,timeout=30.0):
             'outputs':[{'po':w.name,'width':w.width,'status':'unknown','method':'compositional-certificate'} for w in base.out_words]}
     try:
         if session.states or session.focus_spec:raise Unproved('requires original combinational view')
-        fresh=copy.deepcopy(session);fresh.words={};fresh.entries={};fresh.fold_path=None;fresh._view(fresh.base)
+        fresh=copy.deepcopy(session);fresh.words={};fresh.entries={};fresh.proof_links={};fresh.fold_path=None;fresh._view(fresh.base)
         widths=dict(fresh.widths);components=[]
         frontend=affine_rtl.ComponentFrontend(text)
         for index,(name,spec) in enumerate(session.entries.items()):
             if 'group' in spec:
                 fresh.group(name,spec['group']);widths[name]=fresh.words[name].width;continue
             if 'bits' not in spec or 'expr' not in spec:raise Unproved('invalid replacement definition')
-            proof=fresh._replace(name,spec['bits'],spec['expr'],spec.get('signed',[]),timeout,context=spec.get('context',[]))
+            binding={'bound_context':spec['bound_context']} if 'bound_context' in spec else {}
+            proof=fresh._replace(name,spec['bits'],spec['expr'],spec.get('signed',[]),timeout,context=spec.get('context',[]),**binding)
             report['original_replays'].append(proof)
             if proof['status']!='equiv':raise Unproved('original replacement did not reprove: '+name)
             expr=parse_expr(spec['expr'],widths);read=sorted(ast.variables(expr));port_names={n:ast.verilog_name(n) for n in read}

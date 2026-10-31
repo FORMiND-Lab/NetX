@@ -403,10 +403,11 @@ class Session:
             del self.entries[n], self.words[n]
         # A context word that is no longer a cut is part of the block anyway.
         for e in self.entries.values():
-            if removed & set(e.get("context", [])):
-                e["context"] = [c for c in e["context"] if c not in removed]
-                if not e["context"]:
-                    del e["context"]
+            for field in ('context','bound_context'):
+                if removed & set(e.get(field, [])):
+                    e[field] = [c for c in e[field] if c not in removed]
+                    if not e[field]:
+                        del e[field]
         self._save()
         return {"removed": order, "gates_needed": self._gates_needed()}
 
@@ -415,9 +416,14 @@ class Session:
         """Replace a block by a word: prove that the nets `bits` (LSB first)
         equal `expr` for every value of the current words that bound their
         logic (input words, groups and earlier replacements), then make `name`
-        a current word. `expr` may use only those bounding words, so recovery
-        runs from inputs toward outputs and a replacement never depends on how
-        its nets are used later. When the block has a counterexample, it is
+        a current word. `expr` may use current inputs, groups and earlier
+        replacements. Every referenced word is included in the free-cut test;
+        dependencies always point to earlier entries. Earlier words may also be referenced through
+        their actual original nets. If a free-cut proof fails, a bound proof
+        can independently certify original-node aliases and exhaust a small
+        normalized region; bound_context records the required earlier words.
+        Export replays these proofs instead of trusting saved labels.
+        When the block has a counterexample, it is
         checked again through the logic of the replacements among its
         bounding words, level by level, so an expression that holds only
         because of how earlier replacements relate the bounding words is
@@ -434,7 +440,7 @@ class Session:
             raise OpError(f"abc_timeout must be in (0, {MAX_PROOF_TIMEOUT:g}]")
         return self._replace(name, bits, expr, signed, abc_timeout)
 
-    def _replace(self, name, bits, expr, signed, abc_timeout, context=None) -> dict:
+    def _replace(self, name, bits, expr, signed, abc_timeout, context=None, bound_context=None) -> dict:
         """`context` None searches for the replacements to widen through, as
         replace does; a list checks through exactly those (R1 replays the
         recorded context)."""
@@ -458,15 +464,15 @@ class Session:
             raise OpError("replace needs gate-driven nets that are neither inputs nor replaced: " +
                           "; ".join(problems[:6]) + more)
         target = Word(name, nets, False)
+        available = {w.name:w.width for w in self._current_words()}
+        e = self._parse(expr, available)
+        if variables(e)-set(available):
+            raise OpError(f"{_some(variables(e)-set(available))} are not current input/group/replacement words")
         try:
-            view = self._block(target)
+            view = self._block(target, uses=variables(e))
         except ValueError as exc:
             raise OpError(str(exc)) from exc
         bounding = {w.name: w.width for w in view.in_words}
-        e = self._parse(expr, bounding)
-        if variables(e) - set(bounding):
-            raise OpError(f"{_some(variables(e) - set(bounding))} do not bound these nets; "
-                          f"bounding words: {_some(bounding)}")
         signed_v = set(signed or []) & set(bounding)
         replacements = lambda v: {w.name for w in v.in_words if "bits" in self.entries.get(w.name, {})}
 
@@ -477,17 +483,45 @@ class Session:
                               abc_timeout=float(abc_timeout), legal=legal)
         expanded = set() if context is None else {c for c in context if "bits" in self.entries.get(c, {})}
         wide, wide_e = self._widened(target, e, signed_v, expanded) if expanded else (view, e)
-        res = check(wide, wide_e, set() if expanded else signed_v)
+        used_bound = sorted(variables(e) & self.entries.keys())
+        required_bindings = replacements(view) | set(used_bound)
+        binding = None
+        bound_attempt = None
+
+        def check_bound():
+            self.stats["abc_cec"] += 1
+            return check_expr_bound(self.base,target,e,[self.words[n] for n in used_bound],
+                                    signed_inputs=signed_v,rng=self.rng,
+                                    abc_timeout=float(abc_timeout),legal=self.legal)
+
+        if bound_context is not None:
+            if (not isinstance(bound_context,list) or not bound_context or
+                    any(not isinstance(n,str) for n in bound_context) or
+                    len(set(bound_context))!=len(bound_context) or
+                    set(bound_context)!=required_bindings or not used_bound or expanded):
+                raise OpError('bound_context must exactly identify the earlier bound words and cannot mix with expanded context')
+            binding = set(bound_context)
+            res = check_bound()  # Recompute every alias/region proof; no saved labels.
+        else:
+            res = check(wide, wide_e, set() if expanded else signed_v)
+            if context is None and res.status != 'equiv' and used_bound:
+                attempt = check_bound()
+                if attempt.status == 'equiv':
+                    res = attempt
+                    binding = required_bindings
+                else:
+                    bound_attempt = {'status':attempt.status,'method':attempt.detail,
+                                     'proof_diagnostics':getattr(attempt,'proof_diagnostics',None)}
         # A counterexample may give the bounding words values they never take
         # together; widening ends at input and state words, where it is real.
-        while context is None and res.status == "cex" and replacements(wide) - expanded:
+        while context is None and binding is None and res.status == "cex" and replacements(wide) - expanded:
             expanded |= replacements(wide)
             try:
                 wide, wide_e = self._widened(target, e, signed_v, expanded)
             except ValueError as exc:
                 raise OpError(str(exc)) from exc
             res = check(wide, wide_e, set())
-        if context is None and res.status == "equiv" and len(expanded) > 1 and res.detail != "abc":
+        if context is None and binding is None and res.status == "equiv" and len(expanded) > 1 and res.detail != "abc":
             # Keep only the definitions the proof needs; enumeration and SCA
             # decide quickly, so each smaller context is tried once.
             for word in sorted(expanded):
@@ -506,15 +540,21 @@ class Session:
                 view_scope='selected final bound view; intermediate widening/context-reduction checks are not included')
         if expanded:
             out |= {"context": sorted(expanded), "context_gates": len(wide.gates)}
+        if binding is not None:
+            out['bound_context'] = sorted(binding)
+            out['proof_binding_scope'] = 'original physical word nets; earlier definitions and alias certificates must be reproved on export'
+        if bound_attempt is not None:
+            out['bound_attempt'] = bound_attempt
         if res.status == "equiv":
             self._enter(name, {"bits": list(bits), "expr": expr} | ({"signed": sorted(signed_v)} if signed_v else {}) |
-                        ({"context": sorted(expanded)} if expanded else {}))
+                        ({"context": sorted(expanded)} if expanded else {}) |
+                        ({"bound_context": sorted(binding)} if binding is not None else {}))
             self._save()
             return out | {"proof": res.detail, "gates_needed": self._gates_needed()}
         if res.cex is not None:
             # Bounded by input words and groups only, the counterexample is
             # one the design produces; report it at the bounding words.
-            out["cex"] = res.cex if replacements(wide) else self._values(res.cex, sorted(bounding))
+            out["cex"] = self._values(res.cex, sorted(bounding)) if binding is not None else (res.cex if replacements(wide) else self._values(res.cex, sorted(bounding)))
         return out
 
     def locate(self, expr: str, width: int, signed: list[str] | None = None, patterns: int = 2048,

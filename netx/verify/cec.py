@@ -19,6 +19,7 @@ import random
 import re
 import subprocess
 import tempfile
+import time
 from pathlib import Path
 from dataclasses import dataclass, field
 
@@ -342,7 +343,7 @@ def _cases(in_words: list[Word], legal: dict[str, list[int]]) -> int:
 
 
 def _exhaustive(nl: Netlist, po: Word, expr: Expr, signed_inputs: set[str],
-                legal: dict[str, list[int]]) -> CecResult | None:
+                legal: dict[str, list[int]], *, deadline: float | None = None) -> CecResult | None:
     """Simulate every legal input once, 2^16 patterns at a time; None when
     `expr` may leave int64."""
     widths = {w.name: w.width for w in nl.in_words}
@@ -352,6 +353,8 @@ def _exhaustive(nl: Netlist, po: Word, expr: Expr, signed_inputs: set[str],
     total = _cases(nl.in_words, legal)
     tables = {nm: np.array(values, dtype=np.int64) for nm, values in legal.items()}
     for start in range(0, total, _CHUNK):
+        if deadline is not None and time.monotonic() >= deadline:
+            return None
         count = min(_CHUNK, total - start)
         lanes = (count + 63) // 64
         index, raw, pis = np.arange(start, start + count, dtype=np.int64), {}, {}
@@ -370,6 +373,8 @@ def _exhaustive(nl: Netlist, po: Word, expr: Expr, signed_inputs: set[str],
         if wrong.any():
             k = int(np.argmax(wrong))
             return CecResult("cex", {nm: int(v[k]) for nm, v in raw.items()}, "exhaustive")
+    if deadline is not None and time.monotonic() >= deadline:
+        return None
     return CecResult("equiv", None, "exhaustive")
 
 
@@ -472,21 +477,40 @@ def check_expr_bound(nl: Netlist, po: Word, expr: Expr, bound: list[Word],
     signed_inputs = signed_inputs or set()
     widths = {w.name: w.width for w in nl.in_words}
     legal = {nm: v for nm, v in (legal or {}).items() if nm in widths}
-    probe = Netlist(nl.name, nl.n_nets, nl.net_names, nl.gates, nl.pis, nl.pos, nl.in_words,
-                    [po] + [Word(w.name, w.bits, False) for w in bound], nl.const0, nl.const1)
+    observed = [po] + [Word(w.name, w.bits, False) for w in bound]
+    probe = Netlist(nl.name, nl.n_nets, nl.net_names, nl.gates, nl.pis,
+                    [b for w in observed for b in w.bits], nl.in_words, observed, nl.const0, nl.const1)
     patterns = [{nm: rng.choice(legal[nm]) if nm in legal else rng.getrandbits(wd) for nm, wd in widths.items()}
                 for _ in range(sim_patterns)]
     values = sim_words(probe, {nm: [p[nm] for p in patterns] for nm in widths})
     mask = (1 << po.width) - 1
     for i, p in enumerate(patterns):
-        env = signed_env(p, widths, signed_inputs) | {w.name: values[w.name][i] for w in bound}
+        env = signed_env(p | {w.name: values[w.name][i] for w in bound},
+                         widths | {w.name:w.width for w in bound}, signed_inputs)
         if evaluate(expr, env) & mask != values[po.name][i]:
             return CecResult("cex", p, "simulation")
+    from .bound_aliases import prove as prove_aliases
+    with stage('bound-aliases', abc_timeout) as observation:
+        proof = prove_aliases(nl,po,expr,bound,signed_inputs,abc_timeout,workdir)
+        observation.update(status='equiv' if proof else 'unknown',method=proof)
+    if proof:
+        return CecResult('equiv',None,proof)
+    candidate = _bound_candidate(nl,po,expr,bound,signed_out,signed_inputs)
+    with stage('abc-bound-miter-including-preprocessing', abc_timeout) as observation:
+        status, text = _miter(nl, po, candidate, legal, abc_timeout, workdir)
+        observation.update(status=status, reason=text[-500:] if status in ('presumed', 'error') else '')
+    if status == "cex":
+        return CecResult("cex", _parse_cex(text, nl.in_words), "abc")
+    return CecResult(status, None, text[-200:] if status == "error" else "abc")
+
+
+def _bound_candidate(nl, po, expr, bound, signed_out=False, signed_inputs=None):
+    """Emit a candidate whose internal words use their actual original nets."""
     names = [verilog_name(w.name) for w in nl.in_words]
     out = verilog_name(po.name)
     span = lambda w: f"[{w.width - 1}:0] " if w.width > 1 else ""
     links = [f".{n}({n})" for n in names] + [f".{verilog_name(w.name)}({verilog_name(w.name)})" for w in bound]
-    candidate = "\n".join([
+    return "\n".join([
         netlist_to_verilog(nl, [Word(w.name, w.bits, False) for w in bound], "netx_bound"),
         expr_to_verilog("netx_expr", nl.in_words + [Word(w.name, w.bits, True) for w in bound],
                         {po.name: (expr, po.width, signed_out)}, signed_inputs),
@@ -497,10 +521,4 @@ def check_expr_bound(nl: Netlist, po: Word, expr: Expr, bound: list[Word],
         f"  netx_bound bound({', '.join(links)});",
         f"  netx_expr candidate({', '.join(links + [f'.{out}({out})'])});",
         "endmodule"])
-    with stage('abc-bound-miter-including-preprocessing', abc_timeout) as observation:
-        status, text = _miter(nl, po, candidate, legal, abc_timeout, workdir)
-        observation.update(status=status, reason=text[-500:] if status in ('presumed', 'error') else '')
-    if status == "cex":
-        return CecResult("cex", _parse_cex(text, nl.in_words), "abc")
-    return CecResult(status, None, text[-200:] if status == "error" else "abc")
 
