@@ -226,3 +226,18 @@ refuted or unknown batches remain unadmitted. `finalize(mode="mixed")` checks
 the actual emitted artifact and its source cost. This operation is available
 through the common CLI/Agent/MCP registry; frozen evaluations retain their
 original operation set and source identity.
+
+
+### Large MCP results in automated clients
+
+An operation envelope may keep only `result.omitted`, byte count and field
+names, including in full presentation mode. That envelope can correctly say
+`proved` while its cost/RTL fields remain in the immutable ledger. Absence from
+a transport summary is neither a measured zero cost nor a failed proof.
+`benchmarks.mcp_results.materialize_eco_result` retrieves only required exact
+result fields with bounded pagination, checks evidence identity/range progress,
+and rechecks actual patch SHA and cost. It marks the returned projection;
+canonical bundle validation remains separate. Support-validity records are not
+interpreted as whole-artifact proofs. Include these reads in the case budget.
+Keep a frozen run that missed these fields intact; distinguish subsequent
+full-ledger reconciliation from a fresh corrected evaluation.
