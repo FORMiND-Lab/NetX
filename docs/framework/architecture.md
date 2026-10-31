@@ -191,3 +191,10 @@ candidate return, and the existing complete proof and actual RTL validation
 remain required for acceptance. Other interactions, including three-word
 carries, can remain unresolved. Additive expressions stay balanced through
 simplification so large candidates round-trip the public expression parser.
+
+The word locator selects the earliest same-polarity source along exact
+BUF/NOT chains for its complete `direct` / `complement` candidates. Selecting
+a high-fanout downstream copy can leave sibling copies dependent on the old
+inputs, defeating a free-word cut. This selection never crosses a primary
+input or existing word boundary. Display limits apply to the match listing,
+not to the complete candidates. All located candidates still require proof.

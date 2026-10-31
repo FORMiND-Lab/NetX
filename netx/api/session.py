@@ -518,8 +518,10 @@ class Session:
         current words: random simulation with the current words free, as
         replace checks them. For bit i it lists unreplaced named nets equal to
         that bit on every pattern, or to its complement (`inverted`), most
-        read first. `direct` / `complement` give one net per bit when every
-        bit has such a match. Simulation only: prove a match with replace."""
+        read first. `direct` / `complement` give one net per bit, preferring
+        the earliest same-polarity source along buffer/inverter chains so
+        the cut also separates sibling fanouts. Current word boundaries
+        are never crossed. Simulation only: prove a match with replace."""
         if not 0 < width <= 4096 or not 64 <= patterns <= 1 << 16:
             raise OpError("width must be in 1..4096 and patterns in 64..65536")
         current = {w.name: w for w in self._current_words()}
@@ -535,21 +537,44 @@ class Session:
                    for p in range(lanes * 64)]
         bits = pack_word_values(Word("expr", list(range(width)), False), results, lanes)
         ones = np.full(lanes, np.uint64(0xFFFFFFFFFFFFFFFF))
-        names, rows, constant = self.base.net_names, [], []
+        names, rows, all_matches, constant = self.base.net_names, [], [], []
+        available = {n for nets in index.values() for n in nets}
+        driver = self.base.driver_map()
+
+        def cut_source(net):
+            # Selecting a high-fanout copy leaves its source and sibling
+            # copies in the residual graph. Move upstream only through
+            # exact BUF/NOT identities, preserving the requested polarity.
+            best, inverted = net, False
+            while net in driver and driver[net].kind in ("buf", "not") and len(driver[net].ins) == 1:
+                gate = driver[net]
+                source = gate.ins[0]
+                if source not in available:
+                    break  # PI, existing word, or excluded/dead logic.
+                inverted ^= gate.kind == "not"
+                net = source
+                if not inverted:
+                    best = net
+            return names[best]
+
         for i in range(width):
             if not bits[i].any() or (bits[i] == ones).all():
                 constant.append(i)
             found = [(n, False) for n in index.get(bits[i].tobytes(), [])] + \
                     [(n, True) for n in index.get((bits[i] ^ ones).tobytes(), [])]
             found.sort(key=lambda m: (-self._fanout[m[0]], names[m[0]]))
+            all_matches.append(found)
             rows.append([{"net": names[n], "inverted": inv, "fanout": self._fanout[n]} for n, inv in found[:limit]])
 
         def pick(inverted):
-            choice = [next((m["net"] for m in row if m["inverted"] == inverted), None) for row in rows]
+            # The display limit must not discard a complete opposite-polarity
+            # candidate; source selection uses all matched live nets.
+            choice = [next((cut_source(n) for n, inv in row if inv == inverted), None) for row in all_matches]
             return None if None in choice else choice
         return {"width": width, "patterns": lanes * 64, "bits": [{"bit": i, "matches": r} for i, r in enumerate(rows)],
-                "missing": [i for i, r in enumerate(rows) if not r], "constant": constant,
-                "direct": pick(False), "complement": pick(True)}
+                "missing": [i for i, r in enumerate(all_matches) if not r], "constant": constant,
+                "direct": pick(False), "complement": pick(True),
+                "cut_selection": "upstream same-polarity BUF/NOT source within current word boundaries"}
 
     def _signatures(self, current: dict[str, Word], lanes: int):
         """Random values of the current words, and the unreplaced named nets
