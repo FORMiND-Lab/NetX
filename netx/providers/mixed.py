@@ -183,7 +183,20 @@ def finalize_public(session,abc_timeout=30.0):
     if not any('expr' in e for e in session.entries.values()):
         return {'status':'unknown','reason':'no proved word replacements; original gate copy is not recovery'}
     base=session.base;candidate=compose_public(session)
-    proof=verify_hybrid_public(base,candidate,output_witnesses(session),session.legal,abc_timeout)
+    # Preserve proved word dependencies instead of expanding them into one
+    # large nonlinear witness. Simple independent overlays keep the existing
+    # direct/output-certificate route.
+    replacements={n for n,e in session.entries.items() if 'expr' in e}
+    widths={w.name:w.width for w in base.in_words}|{n:w.width for n,w in session.words.items()}
+    nested=any(variables(parse_expr(session.entries[n]['expr'],widths))&replacements for n in replacements)
+    composition=None
+    if nested:
+        from netx.verify.compositional import verify as verify_composition
+        composition=verify_composition(session,candidate,abc_timeout)
+    if composition and composition['status']=='proved':proof=composition
+    else:
+        proof=verify_hybrid_public(base,candidate,output_witnesses(session),session.legal,abc_timeout)
+        if composition:proof['compositional_attempt']=composition
     status=proof['status']
     _,residual=base.fanin_cone(base.pos,session._replaced_nets())
     return {'status':status,'artifact_status':status,'candidate_verilog':candidate,

@@ -212,3 +212,8 @@ covers all input, output and nested cast widths plus one bit, preserving each
 cast's sign bit before explicit sign extension. Nested signed/unsigned casts
 and underflow are checked exhaustively on actual synthesized RTL. Exact-value
 operations retain the existing wider emission path.
+
+Dependent mixed replacements can now retain their proof boundaries during
+actual-artifact validation. See [compositional proofs](compositional-proofs.md)
+for the exact original/component/wiring obligations, affine arithmetic scope,
+and fail-closed fallback rules.

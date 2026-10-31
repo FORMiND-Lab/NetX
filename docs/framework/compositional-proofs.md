@@ -1,0 +1,47 @@
+# Actual hierarchy certificates
+
+Dependent mixed word replacements can be easy to prove locally while an
+expanded all-output gate miter times out. `finalize(mode="mixed")` now tries a
+compositional certificate when replacement expressions depend on other
+replacement words. Independent overlays retain their existing checker.
+
+Acceptance requires three independent obligations against the exact emitted
+artifact hash:
+
+1. Replay every original group and replacement in dependency order. Original
+   gate semantics, native widths, signed views and saved proof context are
+   rechecked; stored proof labels alone are insufficient.
+2. Parse and prove each actual emitted component module against its expression.
+   The affine checker uses an independent Yosys word-level frontend and exact
+   coefficients over original input bits modulo the output width. Constants,
+   signed/unsigned input views, native slices, linear arithmetic and constant
+   products are supported. Narrow truncation of arithmetic, nonlinear products,
+   state, cycles, floating nets and unknown bits cannot be approximated into a
+   proof. Unsupported components may use the existing complete bounded checker.
+3. Abstract component outputs as independent inputs on both sides and compare
+   the residual original graph with the actual flattened public wrapper.
+   **Every actual component input bus is also an observed output of this
+   comparison.** Checking only final outputs would miss incorrect input wiring
+   hidden behind abstract component outputs. Widths, bit order, public ports,
+   component multiplicity, PI/cut overlap and residual logic are checked.
+
+Only all obligations proved yields `proved`. A failed component certificate or
+free-cut wiring counterexample is `unknown` at the whole-artifact boundary:
+local differences may be unreachable or cancel in the complete design. The
+existing full-output route remains a fallback; a local failure alone cannot
+refute an otherwise equivalent artifact.
+
+The affine checker interprets the specification directly from the integer AST;
+it does not compare emitted text with another copy of the same emitter. Cell
+arithmetic is normalized only at a precision that preserves the required low
+bits. Coefficient equality is a universal identity, not a sampled fit. A
+nonzero difference provides a raw input-bit counterexample when normalization
+is supported. Small signedness/width cases are independently cross-checked by
+exhaustive simulation of synthesized actual gates.
+
+This proves equivalence to the canonical original bit graph. Benchmark audits
+may additionally compare a raw-source Yosys frontend with that graph, as in the
+test24 experiment; this extra audit is reported separately. Combinational
+certificates do not establish reset-based sequential or four-state equivalence.
+Backend limits apply per proof; application workers retain the hard overall
+call deadline. Actual source RTL cost remains a separate acceptance criterion.
