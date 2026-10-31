@@ -25,7 +25,7 @@ def design(text=TEXT, expression='a^c^d'):
 def run(nl,expr,signed=set(),timeout=30):
     @traced
     def check():
-        proof=finite.prove(nl,nl.out_words[0],expr,signed,timeout)
+        proof=finite.prove(nl,nl.out_words[0],expr,signed,timeout,probe=False)
         return CecResult('equiv' if proof else 'presumed',detail=proof or '')
     result=check()
     coverage=next((a for a in result.proof_diagnostics['attempts'] if a['kind']=='partition-coverage'),None)
@@ -103,7 +103,7 @@ def test_cache_disabled_still_proves_all_actual_leaves(monkeypatch):
     assert r.status=='equiv' and c['cec_calls']==64 and c['exact_aig_cache_hits']==0 and c['cache_bytes']==0
 
 
-def test_mcp_partition_proof_admits_overlay_with_durable_evidence(tmp_path):
+def test_mcp_direct_control_proof_admits_overlay_with_durable_evidence(tmp_path):
     from mcp import ClientSession,StdioServerParameters
     from mcp.client.stdio import stdio_client
     from netx.domain.identity import digest
@@ -119,9 +119,11 @@ def test_mcp_partition_proof_admits_overlay_with_durable_evidence(tmp_path):
                 await client.initialize()
                 sid=value(await client.call_tool('open_target',{'path':str(source)}))['session_id']
                 proof=value(await client.call_tool('invoke',{'session_id':sid,'operation':'replace','arguments':{'name':'parity','bits':['y'],'expr':'a^c^d','abc_timeout':30},'timeout':60}))
-                assert proof['status']=='proved' and proof['result']['proof'].startswith('exhaustive-finite-controls(')
-                c=next(x for x in proof['result']['proof_diagnostics']['attempts'] if x['kind']=='partition-coverage')
-                assert c['complete_coverage'] and c['proved_cases']==64
+                assert proof['status']=='proved' and proof['result']['proof']=='abc'
+                attempts=proof['result']['proof_diagnostics']['attempts']
+                c=next(x for x in attempts if x['kind']=='direct-control-probe')
+                assert c['status']=='equiv' and c['seconds'] < c['budget_seconds']
+                assert not any(x['kind']=='partition-coverage' for x in attempts)
                 evidence=value(await client.call_tool('inspect_evidence',{'evidence_id':proof['evidence_id']}))
                 assert digest({k:v for k,v in evidence.items() if k!='evidence_id'})==proof['evidence_id']
                 ir=value(await client.call_tool('invoke',{'session_id':sid,'operation':'inspect_ir','arguments':{}}))['result']
@@ -133,3 +135,52 @@ def test_mcp_partition_proof_admits_overlay_with_durable_evidence(tmp_path):
                 ir=value(await client.call_tool('invoke',{'session_id':other,'operation':'inspect_ir','arguments':{}}))['result']
                 assert not ir['word_nodes']
     asyncio.run(exercise())
+
+
+def test_unknown_direct_probe_falls_through_to_complete_real_partition(monkeypatch):
+    import netx.verify.cec as cec
+    original=cec._abc_cec
+    probes=[]
+    def backend(a,b,budget):
+        if Path(a).name=='probe-original.aig':
+            probes.append(budget)
+            return 'presumed','injected direct-probe timeout'
+        return original(a,b,budget)
+    monkeypatch.setattr(cec,'_abc_cec',backend)
+    nl,expr=design()
+    result=cec.check_expr(nl,nl.out_words[0],expr,abc_timeout=30)
+    assert result.status=='equiv' and result.detail.startswith('exhaustive-finite-controls(')
+    assert len(probes)==1 and 0<probes[0]<=finite.DIRECT_PROBE_SECONDS
+    c=next(x for x in result.proof_diagnostics['attempts'] if x['kind']=='partition-coverage')
+    assert c['complete_coverage'] and c['proved_cases']==64
+
+
+def test_raw_probe_counterexample_does_not_refute_legal_domain():
+    import netx.verify.cec as cec
+    nl,expr=design(expression='(a^c^d)+((c==7)*(d==7))')
+    result=cec.check_expr(nl,nl.out_words[0],expr,abc_timeout=30,legal={'c':list(range(7))})
+    assert result.status=='equiv'
+    attempts=result.proof_diagnostics['attempts']
+    probe=next(x for x in attempts if x['kind']=='direct-control-probe')
+    assert probe['backend_status']=='cex' and probe['status']=='unknown'
+    partition=next(x for x in attempts if x['kind']=='partition-coverage')
+    assert partition['backend_status']=='cex' and partition['status']=='unknown'
+    assert any(x.get('stage')=='abc-miter-including-preprocessing' and x['status']=='equiv' for x in attempts)
+
+
+def test_direct_probe_rejects_backend_success_after_its_deadline(monkeypatch):
+    import netx.verify.cec as cec
+    now=[0.0];monkeypatch.setattr(finite.time,'monotonic',lambda:now[0])
+    monkeypatch.setattr(cec,'_to_aig',lambda source,aig,*args:Path(aig).write_bytes(b'fake-for-deadline-test'))
+    def late(*args):now[0]=3.;return 'equiv','Networks are equivalent'
+    monkeypatch.setattr(cec,'_abc_cec',late)
+    nl,expr=design()
+    assert not finite._direct_probe(nl,nl.out_words[0],expr,set(),2,None)
+
+
+def test_probe_cannot_extend_outer_partition_budget(monkeypatch):
+    now=[0.0];monkeypatch.setattr(finite.time,'monotonic',lambda:now[0])
+    def late_probe(*args):now[0]=31.;return True
+    monkeypatch.setattr(finite,'_direct_probe',late_probe)
+    nl,expr=design()
+    assert finite.prove(nl,nl.out_words[0],expr,set(),30) is None

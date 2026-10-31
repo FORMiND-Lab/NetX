@@ -26,7 +26,55 @@ MAX_AIG_BYTES = 64 << 20
 MIN_SECONDS_PER_CASE = 0.25
 
 
-def prove(nl, po, expr, signed, timeout, workdir=None):
+
+DIRECT_PROBE_SECONDS = 2.0
+
+
+def _direct_probe(nl, po, expr, signed, budget, workdir):
+    """Try the complete raw-input CEC before paying for many partitions.
+
+    Only a timely universal proof is accepted. Unknown/error/cex are inconclusive
+    here, since an unrestricted counterexample may be outside a caller's legal
+    input domain. Preparation and cleanup share the same small probe deadline.
+    """
+    from .cec import _to_aig, _abc_cec, netlist_to_verilog
+    started = time.monotonic()
+    deadline = started + budget
+    observation = emit('direct-control-probe', status='unknown', budget_seconds=budget,
+                       proof_scope='all raw inputs, before finite control enumeration')
+
+    def remaining():
+        left = deadline - time.monotonic()
+        if left <= 0:
+            raise TimeoutError('direct control probe deadline')
+        return left
+
+    try:
+        with tempfile.TemporaryDirectory(prefix='netx-control-probe-', dir=workdir) as tmp:
+            root = Path(tmp)
+            va, vb, aa, ab = (root/n for n in ('original.v','candidate.v','probe-original.aig','probe-candidate.aig'))
+            va.write_text(netlist_to_verilog(nl, [po], 'top'))
+            vb.write_text(ast.expr_to_verilog('top', nl.in_words,
+                                             {po.name:(expr,po.width,False)}, signed))
+            _to_aig(str(va), str(aa), 'top', remaining())
+            _to_aig(str(vb), str(ab), 'top', remaining())
+            if max(aa.stat().st_size, ab.stat().st_size) > MAX_AIG_BYTES:
+                raise ValueError('direct control probe AIG size limit')
+            status, detail = _abc_cec(str(aa), str(ab), remaining())
+            observation.update(backend_status=status, backend_detail=detail[-500:])
+        remaining()  # Includes preparation, backend and temporary-file cleanup.
+        if status == 'equiv':
+            observation['status'] = 'equiv'
+            return True
+        return False
+    except (OSError, ValueError, KeyError, subprocess.SubprocessError) as exc:
+        observation['reason'] = f'{type(exc).__name__}: {exc}'[:500]
+        return False
+    finally:
+        observation['seconds'] = time.monotonic() - started
+
+
+def prove(nl, po, expr, signed, timeout, workdir=None, *, probe=True):
     """Return a method only after complete, timely universal branch coverage."""
     used = ast.variables(expr)
     controls = [w for w in nl.in_words if w.name in used and w.width <= MAX_WORD_BITS]
@@ -52,6 +100,11 @@ def prove(nl, po, expr, signed, timeout, workdir=None):
     from .cec import _to_aig, _abc_cec, netlist_to_verilog
     started = time.monotonic()
     deadline = started + timeout
+    # The probe consumes this stage's budget; it never extends the deadline.
+    if probe and _direct_probe(nl, po, expr, signed, min(DIRECT_PROBE_SECONDS, timeout / 10), workdir):
+        if time.monotonic() < deadline:
+            return 'abc'
+        return None
     observation = emit('partition-coverage', stage='finite-control-partitions', status='unknown',
                        controls=[{'name':w.name,'width':w.width} for w in controls],
                        planned_cases=count, completed_cases=0, proved_cases=0,

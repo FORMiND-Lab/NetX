@@ -1140,7 +1140,9 @@ class Session:
         a larger budget or a different decomposition. Nested times overlap.
         Finite control partitioning can enumerate input words up to 5 bits
         when their combined width is 5..10 bits. It requires complete proof
-        coverage and may skip small budgets; diagnostics state the scheduling
+        coverage and may skip small budgets. An eligible partition first tries
+        direct CEC within at most 2 seconds, charged to the same stage budget;
+        inconclusive probes fall through. Diagnostics state the scheduling
         threshold, which is not a guarantee that the proof will finish.
         In the base view the expression may use groups and replacements; they
         are bound to their nets, so the verdict is exact. On a counterexample,
