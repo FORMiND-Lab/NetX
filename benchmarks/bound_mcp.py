@@ -6,7 +6,7 @@ from mcp.server.fastmcp import FastMCP
 from netx.application.service import Investigation
 from netx.application.presentation import present_evidence
 
-OVERLAY_OPS={'group','locate','replace','retract','inspect_ir','export_ir','verify_ir'}
+OVERLAY_OPS={'group','locate','alias_candidates','replace','retract','inspect_ir','export_ir','verify_ir'}
 
 
 def available(app,sid,policy):

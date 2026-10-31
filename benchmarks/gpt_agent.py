@@ -147,6 +147,14 @@ def run(args):
         prompt=(f'Investigate one circuit snapshot using only the netx MCP tools. Discover schemas first. {task} '
                 f'You have {budget:g} seconds total including model and tool time. Use evidence, not prior benchmark answers. '
                 'Simulation is not proof; unknown and candidate must never be promoted. End with proof evidence IDs and unresolved outputs.')
+        if args.suite=='reverse' and args.policy=='mixed':
+            prompt+=(' When whole-output recovery is difficult, recover internal words with locate and replace, '
+                     'then inspect alias_candidates for redundant positive/inverted representations. '
+                     'Supply a fresh name with its replace_arguments and prove each batch; re-page after admission. '
+                     'Unknown is inconclusive: inspect proof_diagnostics and eligibility/budget reasons before choosing a next probe. '
+                     'Only increase a proof budget when an applicable method and remaining case time justify it; '
+                     'set the enclosing invoke timeout to cover verification, subject to the server deadline. '
+                     'A small residual-gate estimate is not the final cost: use finalize mode mixed and inspect quality_accepted.')
         if phase:
             prompt+=f' A fixed symbolic preflight used part of the same case budget and did not meet the acceptance gate. Its evidence ID is {phase["evidence_id"]}; you may read it. The remaining time is at most {max(0.,budget-(time.monotonic()-started)):g} seconds; the server enforces the original deadline.'
         if batch_calls:prompt+=' When operations and arguments are already known, invoke_batch can submit up to eight in order; inspect each result, and do not treat batch completion as proof.'
