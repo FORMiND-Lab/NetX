@@ -163,3 +163,12 @@ together. Pure-square terms follow the sampled per-word degree bounds. At most
 term cap. These probes select a hypothesis family only: they do not prove that
 higher interactions vanish. Exact fitting, sample confirmation and final whole
 circuit/artifact proofs remain mandatory.
+
+A failed word-linear fit can receive bounded bit-affine refinement. At most
+4096 one-hot input probes propose corrections to individual input-bit weights;
+ordinary signed/unsigned MSB corrections become explicit native-width casts.
+Other corrections remain polynomial terms over original input bits. This avoids
+enumerating every signedness subset in large mixed-view data paths. A balanced
+sum keeps large candidates round-trippable through the public expression DSL.
+Boundary probes select hypotheses only; full sample confirmation, all-output
+proof and actual artifact verification remain necessary.

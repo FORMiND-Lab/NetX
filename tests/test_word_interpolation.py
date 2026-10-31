@@ -71,3 +71,36 @@ def test_sparse_quadratic_signed_words_and_pure_squares_keep_their_views():
     for _ in range(256):
         env={n:rng.getrandbits(5) for n in names}
         assert evaluate(expr,{n:view(v) for n,v in env.items()})%mod==value(env)
+
+
+def test_many_input_candidate_can_roundtrip_the_public_expression_parser():
+    from netx.api.exprparse import parse_expr
+    from netx.expr.ast import to_string
+    names=[f'x{i}' for i in range(61)];widths=dict.fromkeys(names,16);mod=1<<32
+    def value(e):return sum((i+1)*e[n] for i,n in enumerate(names))%mod
+    expr=word_interpolate(lambda envs:[value(e) for e in envs],names,widths,mod,random.Random(5))
+    parsed=parse_expr(to_string(expr),widths)
+    env={n:65535-i for i,n in enumerate(names)}
+    assert evaluate(parsed,env)%mod==value(env)
+
+
+def test_linear_bit_refinement_handles_mixed_views_and_nonstandard_input_weights():
+    names=[f'x{i}' for i in range(12)];widths=dict.fromkeys(names,8);mod=1<<24
+    def value(e):
+        result=3
+        for i,n in enumerate(names):
+            raw=e[n];sign=raw>>7
+            viewed=raw-256*sign if i%3==0 else raw+256*sign if i%3==1 else raw
+            result+=(i+1)*viewed
+        return (result+11*((e['x11']>>5)&1))%mod
+    expr=word_interpolate(lambda envs:[value(e) for e in envs],names,widths,mod,random.Random(14))
+    assert expr is not None
+    rng=random.Random(13)
+    for _ in range(256):
+        env={n:rng.getrandbits(8) for n in names};assert evaluate(expr,env)%mod==value(env)
+
+
+def test_one_bit_probes_never_substitute_for_full_candidate_confirmation():
+    names=['a','b'];widths=dict.fromkeys(names,8);mod=1<<20
+    def value(e):return e['a']+e['b']+3*(e['a']>>7)*(e['b']>>7)
+    assert word_interpolate(lambda envs:[value(e) for e in envs],names,widths,mod,random.Random(31)) is None

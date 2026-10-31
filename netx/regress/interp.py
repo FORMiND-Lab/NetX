@@ -17,7 +17,7 @@ import itertools
 from collections import Counter
 import random
 
-from ..expr.ast import Add, Const, Expr, Mul, Pow, Var, evaluate
+from ..expr.ast import Add, Const, Expr, Mod2k, Mul, Pow, Slice, Var, evaluate, substitute
 from .lcf import _solve_exact
 
 
@@ -41,6 +41,50 @@ def _mono_val(mono: dict[str, int], env: dict[str, int]) -> int:
     for n, p in mono.items():
         v *= env[n] ** p
     return v
+
+
+def _sum_terms(terms):
+    """Balanced integer sum: keep large hypotheses serializable by the DSL."""
+    if not terms:return Const(0)
+    if len(terms)==1:return terms[0]
+    split=len(terms)//2
+    return Add(_sum_terms(terms[:split]),_sum_terms(terms[split:]))
+
+
+def _linear_bit_refinement(fun,names,widths,mod,signed_views,basis,coeffs,expr,max_terms,max_probes=4096):
+    """Propose bit-affine corrections to an otherwise word-linear fit.
+
+    Boundary probes do not prove affinity. The caller must confirm samples,
+    and complete circuit proof is still required for admission.
+    """
+    if any(sum(m.values())>1 for m in basis):return None
+    if sum(widths[n] for n in names)>max_probes:return None
+    zero=dict.fromkeys(names,0);envs=[zero];probes=[]
+    for n in names:
+        for bit in range(widths[n]):
+            envs.append(dict(zero,**{n:1<<bit}));probes.append((n,bit))
+    values=fun(envs)
+    def viewed(raw):
+        return {n:raw[n]-(1<<widths[n]) if n in signed_views and widths[n]>1 and raw[n]>>(widths[n]-1) else raw[n] for n in names}
+    offset=_centered(values[0]-evaluate(expr,viewed(zero)),mod);corrections={}
+    for raw,(n,bit),value in zip(envs[1:],probes,values[1:]):
+        delta=_centered(value-evaluate(expr,viewed(raw))-offset,mod)
+        if delta:corrections.setdefault(n,[]).append((bit,delta))
+    coefficients={next(iter(m)):c for c,m in zip(coeffs,basis) if m}
+    replacements={};terms=[]
+    for n,changes in corrections.items():
+        c=coefficients.get(n,0);native=widths[n]
+        if len(changes)==1 and native>1 and changes[0][0]==native-1:
+            is_signed=n in signed_views
+            expected=c*(1<<native)*(1 if is_signed else -1)
+            if changes[0][1]==_centered(expected,mod):
+                replacements[n]=Mod2k(Var(n),native,not is_signed)
+                continue
+        terms.extend(Mul(Const(delta),Slice(Var(n),bit,bit)) for bit,delta in changes)
+    if len(basis)+len(terms)+(offset!=0)>max_terms:return None
+    result=substitute(expr,replacements)
+    if offset:terms.append(Const(offset))
+    return _sum_terms([result,*terms]) if corrections or offset else None
 
 
 def _bounded_basis(degs: dict[str, int], degree: int, max_terms: int):
@@ -167,7 +211,7 @@ def _interpolate_at(fun, names, widths, mod, rng, signed_views,
             return None
         coeffs = [int(v) for v in x]
 
-        e: Expr | None = None
+        terms=[]
         for c, m in zip(coeffs, basis):
             if c == 0:
                 continue
@@ -178,23 +222,21 @@ def _interpolate_at(fun, names, widths, mod, rng, signed_views,
                 part = me
             else:
                 part = Mul(Const(c), me)
-            e = part if e is None else Add(e, part)
-        if e is None:
-            e = Const(0)
+            terms.append(part)
+        e=_sum_terms(terms)
 
         # ---- 4. full-domain confirmation ----------------------------------------
         envs_raw = [{nm: rng.getrandbits(widths[nm]) for nm in names}
                     for _ in range(64)]
         ys = fun(envs_raw)
-        for er, y in zip(envs_raw, ys):
-            ev = {nm: view(nm, er[nm]) for nm in names}
-            v = evaluate(e, ev)
-            if mod is not None:
-                if (v - y) % mod:
-                    return None
-            elif v != y:
-                return None
-        return e
+        def confirmed(candidate):
+            for er,y in zip(envs_raw,ys):
+                ev={nm:view(nm,er[nm]) for nm in names};delta=evaluate(candidate,ev)-y
+                if (delta%mod if mod is not None else delta)!=0:return False
+            return True
+        if confirmed(e):return e
+        refined=_linear_bit_refinement(fun,names,widths,mod,signed_views,basis,coeffs,e,max_terms)
+        return refined if refined is not None and confirmed(refined) else None
 
     maximum=min(total_deg,sum(degs.values()))
     for degree in range(1,maximum+1) if maximum>0 else (0,):
