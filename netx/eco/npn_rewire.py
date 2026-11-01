@@ -160,7 +160,7 @@ def _emit(a,b,anchors,plan):
     return text,eco_patch_cost(text)['cost']
 
 
-def propose(case,*,budget_s=30.,cut_cap=12,beam=4,depth=12,max_candidates=8,max_pairs=5000,donor_cap=8):
+def propose(case,*,budget_s=30.,cut_cap=12,beam=4,depth=12,max_candidates=8,max_pairs=5000,donor_cap=8,_collect=None):
     for name,value,lo,hi in [('cut_cap',cut_cap,2,32),('beam',beam,1,16),('depth',depth,1,32),('max_candidates',max_candidates,1,16),('max_pairs',max_pairs,1,20000),('donor_cap',donor_cap,0,32)]:
         if type(value) is not int or not lo<=value<=hi:raise ValueError(name+' outside bounded range')
     if type(budget_s) not in (int,float) or not math.isfinite(budget_s) or not .001<=budget_s<=1800:raise ValueError('finite positive NPN budget required')
@@ -257,6 +257,7 @@ def propose(case,*,budget_s=30.,cut_cap=12,beam=4,depth=12,max_candidates=8,max_
                         for q in solve(donor,y,inv,level-1,False):
                             if x in q:continue
                             result.append({**q,x:('new' if donor in q else 'old',donor,0)})
+            if _collect is not None:_collect(x,y,inv,[p.get(x) for p in result],anchors)
             value=prune(result)
             if len(memo)<20000:memo[key]=value
             return value

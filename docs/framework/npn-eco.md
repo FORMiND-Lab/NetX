@@ -59,3 +59,43 @@ selection and resynthesis/reiteration flow described in
 flow and newer algorithms remain separate comparison requirements. Real case
 quality and time must be measured with the same input hashes, complete artifact
 proof, actual scoring rules, hardware and whole-case budgets.
+
+## Global coordination of a finite structural library
+
+`propose_npn_joint` collects old-driver copy/complement and constant choices
+encountered during the same bounded NPN search. It also offers a revised unary
+or binary primitive when all of that primitive's inputs have raw shared-PI
+verified original representatives. Constants and repeated supports are reduced
+before cost encoding. Missing anchors remain missing; they never become free
+inputs. Multi-gate copied functions and new patch-output donor references are
+omitted from this first joint library. A new output reference cannot silently
+be replaced by its retained old driver.
+
+A CEGIS learner selects at most one option per physical target, under an exact
+cost bound for this primitive library. All old gate equations use repaired
+fanin values. Patch functions read retained old drivers, whose values can
+therefore change when another point is repaired. The verifier shares original
+PIs with R2 and checks **every public output**, including initially equal
+outputs. It rejects selected combinational cycles before accepting a programmed
+SAT result; cycle clauses preserve supersets that could break an original
+edge. Every counterexample is replayed on the actual emitted scalar patch
+before being added to the learner. A candidate still requires explicit staging
+and complete graph plus independent raw-source proof through `combine`.
+
+Defaults are60 seconds,128 selected targets, cost64 and256 learner queries.
+Bounds are256 selected targets, cost128,512 queries,512 library targets and8192
+library options; truncation is reported. Up to40% of the operation budget
+(capped at60 seconds) is allotted to structural discovery. Cost bounds increase
+from1. A no-change circuit can yield a redundant valid patch; this operation is
+not a zero-cost/no-op optimizer. SAT calls are cooperative, so application owned
+workers enforce hard deadlines. Unknown means this finite bounded search did
+not return a candidate, not that the ECO problem is impossible.
+
+```json
+{"operation":"propose_npn_joint","arguments":{"budget_s":120,"max_targets":128,"max_cost":64,"max_iterations":256},"timeout":150}
+```
+
+The unmodified `joint_resubstitution` operation retains its original public
+bounds and library. Neither this new operation nor programmed UNSAT changes
+proof admission or certifies the complete2024 published flow. Real quality must
+be measured with the emitted patch and both full artifact proofs.

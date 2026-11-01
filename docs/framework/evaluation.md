@@ -491,3 +491,11 @@ remain mandatory. Source/implementation identity changes with this strategy;
 new proof research never replaces frozen native model status or its token/time
 records. A complete proof of one fixed outer control does not prove the whole
 control domain. Shared-host research timings are not an official contest run.
+
+The explicit `propose_npn_joint` candidate operation coordinates an NPN-derived
+finite primitive library with all-output CEGIS, including repaired-fanin values
+of retained old drivers. Its bounded library and its programmed verification
+are discovery diagnostics, not accepted artifact grades. Keep its actual
+patch, independent graph/raw proof, token-free search time and exact source
+identity separate from frozen Agent cohorts and native scores; see
+[npn-eco.md](npn-eco.md).

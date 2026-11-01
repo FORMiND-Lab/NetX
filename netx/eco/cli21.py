@@ -68,6 +68,23 @@ def propose_npn(st,budget_s:float=30.,cut_cap:int=12,beam:int=4,depth:int=12,
                    max_candidates=max_candidates,max_pairs=max_pairs,donor_cap=donor_cap)
 
 
+def propose_npn_joint(st,budget_s:float=60.,cut_cap:int=12,beam:int=8,depth:int=16,
+                      max_pairs:int=5000,donor_cap:int=8,max_targets:int=128,
+                      max_cost:int=64,max_iterations:int=256) -> dict:
+    """Coordinate an NPN-derived finite library using all-output CEGIS.
+    The library contains old-driver copies/complements, constants and anchored
+    binary revised primitives; new-output donor refs and multi-gate copies
+    are omitted. Old drivers retain repaired fanins. Actual counterexamples
+    replay on the emitted patch. This operation returns an unadmitted candidate,
+    leaves the session solution unchanged, and requires explicit propose_patch
+    then combine for full graph/raw-source proof. No full-paper/optimum claim.
+    """
+    from .npn_joint import propose
+    return propose(_case(st),budget_s=budget_s,cut_cap=cut_cap,beam=beam,depth=depth,
+                   max_pairs=max_pairs,donor_cap=donor_cap,max_targets=max_targets,
+                   max_cost=max_cost,max_iterations=max_iterations)
+
+
 def overview(st) -> dict:
     case = _case(st)
     bits = _bits(st, case)
@@ -412,7 +429,7 @@ def joint_synthesize(st, support: list[str], budget_s: float = 120.0) -> dict:
             'support':list(support),'next':'combine for actual exported patch validation'}
 
 
-_OPS = {"propose_npn":propose_npn,"search_patch":search_patch,"constant_repair":constant_repair,"compare_inputs":compare_inputs,"propose_patch":propose_patch,"read_circuit":read_circuit,"select_targets":select_targets,"joint_candidates":joint_candidates,"joint_validate":joint_validate,
+_OPS = {"propose_npn_joint":propose_npn_joint,"propose_npn":propose_npn,"search_patch":search_patch,"constant_repair":constant_repair,"compare_inputs":compare_inputs,"propose_patch":propose_patch,"read_circuit":read_circuit,"select_targets":select_targets,"joint_candidates":joint_candidates,"joint_validate":joint_validate,
         "joint_support":joint_support,"joint_synthesize":joint_synthesize,"rank_targets":rank_targets,"targets":targets,"rectify_target":rectify_target,"overview": overview, "rectify": rectify, "rectify_all": rectify_all,
         "combine": combine, "solve": solve, "status": status}
 
