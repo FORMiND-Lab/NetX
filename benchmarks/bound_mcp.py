@@ -7,12 +7,17 @@ from mcp.server.fastmcp import FastMCP
 from netx.application.service import Investigation
 from netx.application.presentation import present_evidence
 
+POLICIES=('atomic','mixed','arithmetic')
+
 OVERLAY_OPS={'group','locate','alias_candidates','replace','retract','inspect_ir','export_ir','verify_ir'}
 
 
 def available(app,sid,policy):
+    if policy not in POLICIES:raise ValueError('unknown tool policy')
     result=app.operations(sid)
-    for operation in {'recover','recover_arithmetic','solve','rectify_all'} | (OVERLAY_OPS if policy=='atomic' else set()):
+    blocked={'recover','solve','rectify_all'}
+    if policy!='arithmetic':blocked.add('recover_arithmetic')
+    for operation in blocked | (OVERLAY_OPS if policy=='atomic' else set()):
         result.pop(operation,None)
     if policy=='atomic' and 'check_artifact' in result:
         result['check_artifact']['schema']['properties'].pop('decomposition',None)
@@ -21,7 +26,7 @@ def available(app,sid,policy):
 
 
 def create_server(app,sid,deadline,policy,response_view='compact',batch_calls=False,artifact_directory=None):
-    if policy not in ('atomic','mixed'):raise ValueError('unknown tool policy')
+    if policy not in POLICIES:raise ValueError('unknown tool policy')
     if response_view not in ('full','compact','focused'):raise ValueError('unknown response view')
     server=FastMCP('netx-evaluation',instructions='One anonymous target. Candidate, observed and unknown are not equivalence proofs. Discover schemas first. Responses may omit repeated audit metadata; read_evidence with no field restores omitted metadata; large result fields may still require pagination. Retained-result-field references carry exact read_evidence arguments.')
     def remaining():
@@ -77,7 +82,7 @@ def create_server(app,sid,deadline,policy,response_view='compact',batch_calls=Fa
             """
             remaining()
             return app.export_artifact(sid,evidence_id,artifact_sha256,artifact_directory,
-                                       deadline=deadline,include_decomposition=policy=='mixed')
+                                       deadline=deadline,include_decomposition=policy in ('mixed','arithmetic'))
 
     return server
 

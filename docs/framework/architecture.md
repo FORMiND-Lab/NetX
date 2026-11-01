@@ -952,3 +952,30 @@ recovered source expressions. Arithmetic computed inside a packed part remains
 unsupported. Admissibility is only a backend eligibility check: the original and
 actual artifact still require their separate complete proofs. This change does
 not alter frozen experiment sources or retroactively change their scores.
+
+### Explicit arithmetic capability in the programming-agent evaluation
+
+The programming-lab harness has an opt-in `--netx-policy arithmetic` arm. It adds
+exactly `recover_arithmetic` to the existing mixed-policy operation surface;
+legacy canned recovery/solve flows remain excluded. `atomic` and `mixed` keep
+their existing exclusions, and the original frozen model experiments retain
+those original sources and prompts. This is a separately declared capability
+study, not a relabeling of an older arm.
+
+The generic programming lab, target binding, deadline, evidence ledger, optional
+untrusted witnesses and independent final-file grader are shared across arms.
+Arithmetic recovery is optional, bounded and read-only with respect to the IR.
+A candidate is not automatically submitted: the agent must explicitly export
+selected evidence and its exact artifact hash, or write its chosen final file.
+Only that final file is graded. The evaluator records the bound MCP policy
+implementation hash as well as the generic harness and NetX implementation.
+ECO gets the existing mixed surface under this policy; no new ECO solver is
+silently enabled. The older MCP-only benchmark CLI keeps its existing policies.
+
+The capability-arm stdio test also exposed a structural frontend formatting bug:
+legal body declarations such as `output[1:0]y` were rejected. Declaration keywords
+now use a token boundary followed by optional whitespace, preserving identifier
+boundaries. Eight whitespace combinations for input/output/wire ranges are
+checked against the same canonical bit graph and independent Yosys simulation;
+a keyword prefix inside an identifier still fails. This broadens accepted source
+formatting without assigning new meaning to previously accepted syntax.

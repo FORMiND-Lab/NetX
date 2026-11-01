@@ -20,6 +20,7 @@ import uuid
 from benchmarks.agent_only_tools import Lab,sandbox_profile,confined,safe_open
 from benchmarks.gpt_agent import public_input,toml,run_status
 from benchmarks.transport import TransportWatch
+from benchmarks.bound_mcp import POLICIES
 from benchmarks.contest_rules import PROFILES
 from netx.application.process import kill_tree
 
@@ -36,7 +37,8 @@ def evaluator_identity():
     names=['netx/verify/cec.py','netx/verify/power.py','netx/verify/source_patch.py',
            'netx/circuit/aiger.py','netx/domain/patch_cost.py','exp/rtl_cost.py',
            'netx/providers/rtl_artifact.py','netx/verify/rtl_text.py','netx/verify/artifact.py','benchmarks/programming_grade.py',
-           'netx/contracts/decomposition.py','netx/verify/decomposition.py','netx/verify/compositional.py','netx/application/artifacts.py']
+           'netx/contracts/decomposition.py','netx/verify/decomposition.py','netx/verify/compositional.py','netx/application/artifacts.py',
+           'benchmarks/bound_mcp.py']
     versions={}
     for name in ('numpy','pyslang','mcp','psutil'):
         try:versions[name]=importlib.metadata.version(name)
@@ -89,7 +91,7 @@ def audit_trajectory(path,netx_policy=None):
         if kind=='error':diagnostics.append(event)
         if kind=='item.completed' and item.get('type')=='mcp_tool_call':
             calls.append({k:item.get(k) for k in ('server','tool','arguments','status','error')})
-            allowed=(item.get('server')=='lab' and item.get('tool') in TOOLS) or (netx_policy in ('atomic','mixed') and item.get('server')=='netx' and item.get('tool') in ('operation_schemas','invoke','invoke_batch','read_evidence','export_artifact'))
+            allowed=(item.get('server')=='lab' and item.get('tool') in TOOLS) or (netx_policy in POLICIES and item.get('server')=='netx' and item.get('tool') in ('operation_schemas','invoke','invoke_batch','read_evidence','export_artifact'))
             if not allowed:violations.append(item.get('id'))
         elif kind=='item.completed' and item.get('type')=='error':diagnostics.append(event)
         elif kind=='item.completed' and item.get('type') not in ('agent_message','reasoning','plan','todo_list',None):violations.append(item.get('type'))
@@ -146,7 +148,7 @@ def instructions(suite,budget,netx_policy=None,grader='raw'):
                  'Selected component instances must not overlap; each actual single-output component, every input connection, residual logic and every original output is rechecked. '
                  'These definitions are optional hypotheses, not saved proofs; the checker also independently bridges the original source to its named bit graph.')
     if netx_policy is not None:
-        if netx_policy not in ('atomic','mixed'):raise ValueError('invalid NetX policy')
+        if netx_policy not in POLICIES:raise ValueError('invalid NetX policy')
         prompt=prompt.replace('with the lab MCP tools only.','with the lab and target-bound netx MCP tools.').replace(
             'No prebuilt NetX recovery, IR, patching or verification APIs are available.',
             'The netx MCP server adds schema-discovered symbolic analysis and proof operations for this same snapshot; the lab still cannot import NetX source.')
@@ -158,6 +160,15 @@ def instructions(suite,budget,netx_policy=None,grader='raw'):
                  'This writes the recorded candidate.v or patch.v and compatible untrusted hints into work/; it does not choose a result or grade it. '
                  'You may instead write or edit the final file using lab tools. '
                  'Only the final file is graded, with the same evaluator used for the lab-only arm; earlier proved files are not substituted.')
+    if netx_policy=='arithmetic' and suite=='reverse':
+        prompt+=(' This explicitly declared arithmetic policy additionally exposes recover_arithmetic, '
+                 'a bounded whole-interface arithmetic producer/checker using fresh source facts. '
+                 'It is an optional tool, not a required workflow. It may return a candidate without proving it; '
+                 'inspect artifact_status, complete artifact_proof and quality_accepted. '
+                 'It does not stage words or solved state. To submit its returned RTL, explicitly export the selected evidence and exact artifact SHA. '
+                 'Use an outer invoke timeout sufficient for its requested budget and frontend/proof stages within the case deadline. '
+                 'On unknown, inspect its bounded diagnostics and choose further probes, word decompositions or your own programs. '
+                 'An independently checked final file is still required for success.')
     return prompt
 
 
@@ -208,7 +219,7 @@ def grade(suite,case,anonymous,out,timeout=120,mode='raw'):
 def run_trial(args,suite,case_name,trial_out,anonymous):
     case,provenance=public_input(suite,case_name);root=Path(__file__).resolve().parents[1]
     netx_policy=getattr(args,'netx_policy',None);grader=getattr(args,'grader','raw')
-    if netx_policy not in (None,'atomic','mixed'):raise ValueError('invalid NetX policy')
+    if netx_policy is not None and netx_policy not in POLICIES:raise ValueError('invalid NetX policy')
     trial_out.mkdir(parents=True,exist_ok=False);anonymous.mkdir(parents=True,exist_ok=False)
     for name in ('inputs','work','tmp'):(anonymous/name).mkdir()
     programs={'python':str(Path(args.python).resolve()),'yosys':str(Path(args.yosys).resolve()),
@@ -293,7 +304,7 @@ def run_trial(args,suite,case_name,trial_out,anonymous):
 def main():
     parser=argparse.ArgumentParser(description=__doc__);parser.add_argument('--client',required=True);parser.add_argument('--model',required=True);parser.add_argument('--reasoning',default='high')
     parser.add_argument('--python',default='/opt/homebrew/bin/python3');parser.add_argument('--yosys',default='/usr/local/bin/yosys');parser.add_argument('--abc',default='/usr/local/bin/yosys-abc');parser.add_argument('--arisca',required=True)
-    parser.add_argument('--netx-policy',choices=['atomic','mixed'],help='Explicit additive arm: identical isolated lab plus bound NetX MCP');parser.add_argument('--grader',choices=['raw','hybrid'],default='raw');parser.add_argument('--out',required=True);parser.add_argument('--pilot',action='store_true');parser.add_argument('--suite',choices=['reverse','eco2021']);parser.add_argument('--case');args=parser.parse_args()
+    parser.add_argument('--netx-policy',choices=POLICIES,help='Explicit additive arm: identical isolated lab plus bound NetX MCP');parser.add_argument('--grader',choices=['raw','hybrid'],default='raw');parser.add_argument('--out',required=True);parser.add_argument('--pilot',action='store_true');parser.add_argument('--suite',choices=['reverse','eco2021']);parser.add_argument('--case');args=parser.parse_args()
     planned=PILOT if args.pilot else [(args.suite,args.case)]
     if not all(s and c for s,c in planned):parser.error('select --pilot or both --suite and --case')
     out=Path(args.out).resolve();out.mkdir(parents=True,exist_ok=False)
