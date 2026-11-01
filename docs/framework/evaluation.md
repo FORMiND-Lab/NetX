@@ -506,3 +506,11 @@ the candidate operation. Freeze the complete template compiler, bounded
 cardinality encoding, root-allocation policy and SAT-conflict budgets when
 comparing it to the primitive-only or conditional-rank experiments. Keep
 unknown queries and interrupted operations as unknown, not exhausted bounds.
+
+The `propose_word_rewire` study uses original input-word bijections and sampled
+small output corrections, followed by actual all-output resimulation. Whole
+artifact proof remains a separate fixed checker. Freeze the directed/random
+pattern policy and digest, profile/source caps, beam and full source identity.
+Treat public-case-driven design as development evidence, not held-out evidence.
+Word profiles do not authorize copying prior model patches or backfilling old
+Agent grades. See [word-eco.md](word-eco.md).

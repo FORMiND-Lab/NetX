@@ -106,6 +106,25 @@ def propose_cut_joint(st,budget_s:float=120.,cut_cap:int=12,beam:int=8,depth:int
                    new_refs=new_refs,path_clauses=path_clauses)
 
 
+def propose_word_rewire(st,budget_s:float=60.,max_profiles:int=128,
+                        support_cap:int=128,beam:int=8,max_candidates:int=8,
+                        patterns:int=1024,max_refinements:int=2,conflicts:int=50000) -> dict:
+    """Propose whole-input-word permutations/phases with small PO corrections.
+    Original G1/R2 only. Word hypotheses include finite observed impulse/pair
+    priority orders, reversal, rotations, adjacent/byte swaps, complements and
+    equal-width word swaps. Bounded parsed-graph counterexamples refine samples;
+    parsed graph qualification is still not independent raw-source admission. Directed/random packed
+    signatures propose constant, unary or two-old-source PO gates. Every patch
+    is actually applied and all outputs resimulated, but this is NOT equivalence
+    admission. Explicitly select patch_v, propose_patch, then combine for full
+    graph and independent raw-source proof. No incumbent/template/optimum claim.
+    """
+    from .word_rewire import propose
+    return propose(_case(st),budget_s=budget_s,max_profiles=max_profiles,
+                   support_cap=support_cap,beam=beam,max_candidates=max_candidates,
+                   patterns_count=patterns,max_refinements=max_refinements,conflicts=conflicts)
+
+
 def overview(st) -> dict:
     case = _case(st)
     bits = _bits(st, case)
@@ -450,7 +469,7 @@ def joint_synthesize(st, support: list[str], budget_s: float = 120.0) -> dict:
             'support':list(support),'next':'combine for actual exported patch validation'}
 
 
-_OPS = {"propose_cut_joint":propose_cut_joint,"propose_npn_joint":propose_npn_joint,"propose_npn":propose_npn,"search_patch":search_patch,"constant_repair":constant_repair,"compare_inputs":compare_inputs,"propose_patch":propose_patch,"read_circuit":read_circuit,"select_targets":select_targets,"joint_candidates":joint_candidates,"joint_validate":joint_validate,
+_OPS = {"propose_word_rewire":propose_word_rewire,"propose_cut_joint":propose_cut_joint,"propose_npn_joint":propose_npn_joint,"propose_npn":propose_npn,"search_patch":search_patch,"constant_repair":constant_repair,"compare_inputs":compare_inputs,"propose_patch":propose_patch,"read_circuit":read_circuit,"select_targets":select_targets,"joint_candidates":joint_candidates,"joint_validate":joint_validate,
         "joint_support":joint_support,"joint_synthesize":joint_synthesize,"rank_targets":rank_targets,"targets":targets,"rectify_target":rectify_target,"overview": overview, "rectify": rectify, "rectify_all": rectify_all,
         "combine": combine, "solve": solve, "status": status}
 
