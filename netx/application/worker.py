@@ -70,6 +70,9 @@ def main():
             elif op=='finalize':
                 from netx.providers.recovery import finalize
                 result=finalize(s,**args)
+            elif op=='recover_arithmetic':
+                from netx.providers.arithmetic import recover_arithmetic
+                result=recover_arithmetic(s,deadline_monotonic=request['worker_deadline_monotonic'],**args)
             elif op=='recover':
                 from netx.providers.recovery import recover
                 result=recover(s,**args)

@@ -18,7 +18,7 @@ def test_public_hash_gate_and_isolated_configuration(tmp_path,monkeypatch):
 
 def test_policy_and_trajectory(tmp_path):
     class App:
-        def operations(self,sid):return {k:{} for k in ('recover','solve','rectify_all','replace','alias_candidates','check','finalize')}
+        def operations(self,sid):return {k:{} for k in ('recover','recover_arithmetic','solve','rectify_all','replace','alias_candidates','check','finalize')}
     assert set(available(App(),'x','atomic'))=={'check','finalize'}
     assert set(available(App(),'x','mixed'))=={'check','replace','alias_candidates','finalize'}
     path=tmp_path/'events.jsonl'

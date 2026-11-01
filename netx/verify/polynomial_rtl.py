@@ -1,0 +1,177 @@
+"""Exact bounded polynomials of actual Yosys arithmetic word cells.
+
+Constants use None; other keys are sets of independent (input name, bit) pairs.
+Boolean idempotence is exact. A polynomial mismatch is not itself exposed as a
+counterexample, and unsupported narrowing/widening is never approximated.
+"""
+
+from __future__ import annotations
+from netx.verify import affine_rtl as affine
+from netx.expr import ast
+from netx.verify.power import CONSTANT_POWER_MAP
+from netx.verify.cec import YOSYS
+from pathlib import Path
+import json
+import subprocess
+import tempfile
+
+
+class PolynomialRTL(affine._RTL):
+    def __init__(self, module, widths, cap=200000):
+        super().__init__(module, widths)
+        self.inputs = {n: frozenset({key}) for n, key in self.inputs.items()}
+        self.cap = cap
+
+    def cell(self, name, precision):
+        key = (name, precision)
+        if key in self.cache:
+            return self.cache[key]
+        if key in self.visiting:
+            raise affine.Unsupported("cycle")
+        self.visiting.add(key)
+        cell = self.cells[name]
+        kind = cell["type"]
+        mod = 1 << precision
+        con = cell["connections"]
+        if len(con["Y"]) < precision:
+            raise affine.Unsupported("insufficient arithmetic width")
+        signed = bool(self.parameter(cell, "A_SIGNED"))
+        if "B" in con:
+            signed &= bool(self.parameter(cell, "B_SIGNED"))
+        a = self.wire(con["A"], precision, signed)
+        if kind == "$pos":
+            out = a
+        elif kind == "$neg":
+            out = affine._scale(a, -1, mod)
+        elif kind == "$not":
+            out = affine._add(affine._scale(a, -1, mod), affine._const(-1, mod), mod)
+        else:
+            b = self.wire(con["B"], precision, signed)
+            if kind == "$add":
+                out = affine._add(a, b, mod)
+            elif kind == "$sub":
+                out = affine._add(a, affine._scale(b, -1, mod), mod)
+            elif kind == "$mul":
+                out = multiply(a, b, mod, self.cap)
+            else:
+                raise affine.Unsupported("unsupported cell")
+        if len(out) > self.cap:
+            raise affine.Unsupported("term cap")
+        self.visiting.remove(key)
+        self.cache[key] = out
+        return out
+
+
+def multiply(a, b, mod, cap):
+    if len(a) * len(b) > 4000000:
+        raise affine.Unsupported("product work cap")
+    out = {}
+    for ka, ca in a.items():
+        for kb, cb in b.items():
+            key = kb if ka is None else ka if kb is None else ka | kb
+            c = (out.get(key, 0) + ca * cb) % mod
+            if c:
+                out[key] = c
+            elif key in out:
+                del out[key]
+            if len(out) > cap:
+                raise affine.Unsupported("term cap")
+    return out
+
+
+def specification(e, widths, precision, signed, cap=200000):
+    mod = 1 << precision
+
+    def rec(e):
+        value = inner(e)
+        if len(value) > cap:
+            raise affine.Unsupported("term cap")
+        return value
+
+    def inner(e):
+        if isinstance(e, ast.Add):
+            return affine._add(rec(e.a), rec(e.b), mod)
+        if isinstance(e, ast.Sub):
+            return affine._add(rec(e.a), affine._scale(rec(e.b), -1, mod), mod)
+        if isinstance(e, ast.Neg):
+            return affine._scale(rec(e.a), -1, mod)
+        if isinstance(e, ast.BitNot):
+            return affine._add(affine._scale(rec(e.a), -1, mod), affine._const(-1, mod), mod)
+        if isinstance(e, ast.Mul):
+            return multiply(rec(e.a), rec(e.b), mod, cap)
+        if isinstance(e, ast.Pow):
+            if isinstance(e.k, bool) or not isinstance(e.k, int) or not 0 <= e.k <= 4096:
+                raise affine.Unsupported("constant power exponent outside 0..4096")
+            value = {None: 1}
+            base = rec(e.a)
+            exponent = e.k
+            while exponent:
+                if exponent & 1:
+                    value = multiply(value, base, mod, cap)
+                exponent >>= 1
+                if exponent:
+                    base = multiply(base, base, mod, cap)
+            return value
+
+        if isinstance(e, ast.Mod2k) and e.k >= precision:
+            return rec(e.a)
+        if isinstance(e, ast.Shl) and isinstance(e.b, ast.Const) and e.b.val >= 0:
+            return {} if e.b.val >= precision else affine._scale(rec(e.a), 1 << e.b.val, mod)
+        linear = affine._spec(e, widths, precision, signed)
+        return {None if k is None else frozenset({k}): v for k, v in linear.items()}
+
+    out = rec(e)
+    if len(out) > cap:
+        raise affine.Unsupported("term cap")
+    return out
+
+
+def from_native(poly, in_words):
+    names = {b: (w.name, i) for w in in_words for i, b in enumerate(w.bits)}
+    if len(names) != sum(w.width for w in in_words):
+        raise affine.Unsupported("aliased input namespace")
+    mod = 1 << poly.mod_bits
+    return {frozenset(names[n] for n in k) if k else None: v % mod for k, v in poly.t.items()}
+
+
+def _lower_polynomial_module(text, timeout):
+    # Keep arithmetic word cells while mapping only the already verified
+    # constant nonnegative power primitive. Dynamic/negative powers stay
+    # unsupported. Fixed relative names avoid caller path/script injection.
+    with tempfile.TemporaryDirectory(prefix="netx-polynomial-rtl-") as directory:
+        root = Path(directory)
+        (root / "actual.v").write_text(text)
+        (root / "power.v").write_text(CONSTANT_POWER_MAP)
+        subprocess.run(
+            [
+                YOSYS,
+                "-Q",
+                "-q",
+                "-p",
+                "read_verilog -sv actual.v; hierarchy -check -top top; proc; flatten -noscopeinfo; "
+                "opt_expr; opt_clean; techmap -autoproc -map power.v; opt_expr; opt_clean; "
+                "check -assert; scc -expect 0; write_json actual.json",
+            ],
+            cwd=root,
+            capture_output=True,
+            check=True,
+            timeout=timeout,
+        )
+        return json.loads((root / "actual.json").read_text())["modules"]["top"]
+
+
+def actual_outputs(text, in_words, out_words, timeout, cap=200000):
+    """Normalize every actual top output; caller separately guards closed RTL."""
+    widths = {w.name: w.width for w in in_words}
+    rtl = _lower_polynomial_module(text, timeout)
+    expected = {w.name: ("input", w.width) for w in in_words} | {
+        w.name: ("output", w.width) for w in out_words
+    }
+    if {n: (p["direction"], len(p["bits"])) for n, p in rtl["ports"].items()} != expected:
+        raise affine.Unsupported("actual arithmetic artifact interface mismatch")
+    if any(p.get("offset", 0) != 0 or p.get("upto", 0) != 0 for p in rtl["ports"].values()):
+        raise affine.Unsupported("noncanonical public range")
+    normal = PolynomialRTL(rtl, widths, cap)
+    return {w.name: normal.wire(rtl["ports"][w.name]["bits"], w.width) for w in out_words}, len(
+        rtl["cells"]
+    )

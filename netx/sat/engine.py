@@ -219,10 +219,20 @@ class SatSolver(_GateBuilder):
     add = add_clause          # `_GateBuilder` calls `.add(...)`
 
     # ---- CaDiCaL path -----------------------------------------------------
-    def solve(self, assumptions: list[int] | None = None) -> bool | None:
+    def solve(self, assumptions: list[int] | None = None, *, conflicts: int | None = None) -> bool | None:
         assumptions = assumptions or []
+        if conflicts is not None:
+            if isinstance(conflicts,bool) or not isinstance(conflicts,int) or conflicts<1:
+                raise ValueError('conflicts must be a positive integer')
+            if not _HAVE_PYSAT:
+                self._model=None;self._core=None
+                return None  # Never substitute an unbounded fallback query.
         if _HAVE_PYSAT:
-            r = self._s.solve(assumptions=assumptions)
+            if conflicts is None:r = self._s.solve(assumptions=assumptions)
+            else:
+                self._s.conf_budget(conflicts)
+                try:r = self._s.solve_limited(assumptions=assumptions)
+                finally:self._s.conf_budget(-1)
             # get_model() is SPARSE: it only reports variables that appear in
             # some clause seen so far, NOT a dense array indexed by var-1 (a
             # variable allocated via new_var() but never yet clause-referenced
@@ -234,6 +244,16 @@ class SatSolver(_GateBuilder):
             self._core = self._s.get_core() if r is False else None
             return r
         return self._solve_z3(assumptions)
+
+    @staticmethod
+    def supports_conflict_budget():
+        """Whether a bounded native query is available in this installation."""
+        return _HAVE_PYSAT
+
+    def close(self):
+        """Release this solver's native allocation after a bounded proof phase."""
+        if _HAVE_PYSAT:self._s.delete()
+        self._model=None;self._core=None
 
     def value(self, lit: int) -> bool:
         """Truth value of a variable/literal in the last SAT model.  A

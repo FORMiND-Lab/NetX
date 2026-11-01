@@ -12,7 +12,7 @@ OVERLAY_OPS={'group','locate','alias_candidates','replace','retract','inspect_ir
 
 def available(app,sid,policy):
     result=app.operations(sid)
-    for operation in {'recover','solve','rectify_all'} | (OVERLAY_OPS if policy=='atomic' else set()):
+    for operation in {'recover','recover_arithmetic','solve','rectify_all'} | (OVERLAY_OPS if policy=='atomic' else set()):
         result.pop(operation,None)
     if policy=='atomic' and 'check_artifact' in result:
         result['check_artifact']['schema']['properties'].pop('decomposition',None)

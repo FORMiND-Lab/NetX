@@ -40,6 +40,18 @@ def operations(task):
                                            'witnesses':{'type':'object','maxProperties':256,'additionalProperties':{'type':'string','minLength':1,'maxLength':65536}},
                                            'decomposition':DECOMPOSITION_SCHEMA,
                                            'abc_timeout':{'type':'number','minimum':0.001,'maximum':MAX_PROOF_TIMEOUT}},'required':['verilog'],'additionalProperties':False}}
+        specs['recover_arithmetic']={'description':'Explicit bounded arithmetic recovery or checking of ALL original combinational outputs. Fresh exact cut/SAT identities, Boolean polynomials, independently interpreted actual RTL and raw-source bridge; saved word/solved labels ignored. Optional outputs are REQUIRED specifications (expr and optional signed input names), not ignored witnesses. Optional verilog is the actual closed candidate to check; otherwise emit checked expressions. Read-only: no word/solved-state admission. Allow a sufficient outer timeout for frontend and all proof stages; unknown does not establish incorrectness.',
+            'schema':{'type':'object','properties':{
+                'outputs':{'type':'object','minProperties':1,'maxProperties':256,'additionalProperties':{
+                    'type':'object','properties':{'expr':{'type':'string','minLength':1,'maxLength':65536},
+                        'signed':{'type':'array','maxItems':256,'uniqueItems':True,'items':{'type':'string','minLength':1,'maxLength':4096}}},
+                    'required':['expr'],'additionalProperties':False}},
+                'verilog':{'type':'string','minLength':1,'maxLength':2000000},
+                'budget_s':{'type':'number','minimum':0.001,'maximum':1800},
+                'max_terms':{'type':'integer','minimum':1,'maximum':1000000},
+                'max_queries':{'type':'integer','minimum':0,'maximum':65536},
+                'cut_cap':{'type':'integer','minimum':2,'maximum':64},
+                'conflicts':{'type':'integer','minimum':1,'maximum':1000000}},'additionalProperties':False}}
         specs['recover']={'description':'Bounded fixed recovery baseline; unproved candidates stay unproved. Agents can instead compose atomic operations.',
                           'schema':{'type':'object','properties':{'flow':{'enum':['netx','wolfex']},'abc_timeout':{'type':'number','minimum':0.001,'maximum':MAX_PROOF_TIMEOUT},'egraph':{'type':'boolean'}},'additionalProperties':False}}
         return specs

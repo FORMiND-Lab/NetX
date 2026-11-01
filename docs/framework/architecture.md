@@ -777,3 +777,62 @@ source binding, before strict cost improvement can be selected. Malformed,
 refuted or unproved proposals do not hide later valid proposals or erase the
 retained proved incumbent. This remains a finite heuristic, not global synthesis
 completeness or optimality.
+
+## Certified arithmetic recovery and candidate checking
+
+`recover_arithmetic` is an explicit reverse-provider operation, shared by the
+JSON CLI and stdio MCP. It derives exact Boolean polynomials from the immutable
+original bit graph using local adder truth tables, optional SAT-certified carry
+relations, and early buffer/inverter normalization. Simulation only proposes
+relations. Every admitted relation is freshly proved in the same independent
+input-bit view. No saved word, solved-expression label, or caller proof status
+is used, and this operation does not modify the IR overlay.
+
+With no supplied outputs it extracts source expressions. Optional `outputs`
+requires a specification for **every** original output, for example
+`{"y":{"expr":"a*b+c","signed":["a","b"]}}`. These are requested
+specifications that must match the freshly recovered source polynomial, not
+witnesses that can be silently ignored. Signed input views are per output.
+Optional `verilog` is the actual complete `top` artifact to check instead of
+emitting one. A coefficient mismatch or unsupported shape remains unknown;
+it is not converted into a semantic counterexample without replay.
+
+The actual artifact must be closed, acyclic, two-state combinational RTL with
+the original public interface. An independent Yosys word-cell interpreter
+checks every actual output polynomial. A separate all-output CEC bridges the
+canonical bit graph to the original source parsed independently by Yosys.
+An explicit source port wrapper preserves original bit order and distinguishes
+escaped scalar names containing brackets from buses. Successful evidence binds
+source/artifact SHA, current-view digest, relation digest, all output widths,
+frontend bridge, query outcomes and actual source cost. Artifact proof does
+not admit arbitrary word facts. State and focused views are rejected by this
+public artifact operation; the internal symbolic helper scopes its facts to
+the exact supplied independent-input graph.
+
+For example, after `netx open`, invoke:
+
+```sh
+netx call SESSION_ID recover_arithmetic --args '{"budget_s":150}' --timeout 180
+```
+
+Then inspect immutable evidence and explicitly export the selected candidate
+with `netx export-artifact`. `budget_s` covers this method's phases; the outer
+call deadline also covers restoration, frontend work and scoring and remains
+the hard process-group limit. Default limits are 200000 polynomial terms,
+16384 SAT queries, 24 cuts per node and 1000 conflicts per query. Unsupported
+narrow arithmetic followed by widening, exhausted bounds and unknown solver
+answers never establish equivalence. Without the optional `python-sat`
+backend the SAT supplement is skipped, `bounded_sat_available` is false, and
+only independently checked local relations are used.
+
+This is a bounded arithmetic method, not a universal decompiler or a claim of
+SOTA. Full production and public-corpus validation are recorded separately
+from the earlier source-derived test22 research prototype and from frozen
+Agent cohorts. New releases never overwrite their historical native results.
+
+The evaluation-only bound `atomic` and `mixed` policies exclude this complete
+recovery tactic just as they exclude `recover`. The production CLI/MCP still
+exposes it. A prospective experiment that includes the new tactic must declare
+that capability explicitly; historical policy names and frozen cohorts do not
+silently gain a new whole-source recovery operation. Constant nonnegative powers
+retain their native source `**` and use the existing exact verification techmap.
