@@ -386,3 +386,25 @@ Incumbent-local improvement also probes a repaired signal’s original driver, i
 For this finite constant/unary/binary library, the SAT cost bound includes the retained fixed logic, shared imports/constants and binary primitive cost of the entire emitted patch. Inversion helpers have zero net contribution under the published wire/primitive formula. Concrete cyclic programs are rejected, and every SAT counterexample is replayed against the actual full composed patch. A programmed UNSAT remains a candidate until both independent graph CEC and raw-source G1/R2 CEC pass with exact hashes. Groups/pools/query counts and owned worker deadlines bound the search; neither exhaustion nor a selected library minimum is a global optimality certificate. The feature defaults to false pending full experimental evidence; CLI and MCP share the same explicit option. Frozen evaluations are unaffected.
 
 Automatic component selection includes a coordinated group for small incumbent cut sets even when their internal target names share no original port word. Support pools prioritize existing incumbent imports before structural neighbors; these are untrusted candidate signals, checked through the full-output miter and final raw-source proof. This avoids treating three mutually dependent constant-to-signal substitutions as independent single-root problems.
+
+
+## Boundary recovery comparison audit (2026-11-01)
+
+[Hierarchical Boundary Recovery, DAC2026](https://people.eecs.berkeley.edu/~alanmi/publications/2026/dac26_hie.pdf)
+uses a specification, SAT-swept correspondences and an extended boundary to
+recover components whose direct boundary signals disappeared. Its speculative
+reduction enhancement leaves a separate proof obligation; the paper reports
+unresolved speculative miters. It is relevant to mixed bit/word reconstruction,
+but its task and inputs do not establish an ICCAD22 expression-recovery ranking.
+This is a source inspection, not a reproduced baseline. Citation and limitations
+are recorded in [the comparison registry](literature/dac2026-boundary.json).
+
+The separate local arithmetic experiments reinforce the need to distinguish
+three claims: an internal relation over the original independent inputs, a
+before/after normalization bridge, and a complete actual-artifact proof. A
+captured-cone polynomial, successful word grouping, or agreeing replay of one
+input establishes none of the missing claims. A raw external arithmetic verdict
+must be qualified by the command's transformation contract and exact interface;
+it cannot be upgraded by a model summary. Keep rejected strategies, resource
+bounds and original result clocks. Research replays never change native model
+scores or provide hints to an already frozen cohort.

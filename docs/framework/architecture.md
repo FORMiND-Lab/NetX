@@ -990,3 +990,16 @@ joint-library cap does not apply to this explicitly enabled phase. Programmed
 SAT results remain candidates, with independent actual graph/raw-source proof,
 exact cost/hash binding and explicit export required by the same application.
 See [shared-source semantics and limits](source-sharing.md).
+
+
+## Arithmetic normalization evidence
+
+A normalizer is an untrusted graph transformation until an independent check
+proves the complete before/after graph under an explicit PI/PO binding. Command
+success, an arithmetic-tree match, or a positive check of selected roots cannot
+replace this bridge. A negative verdict on a transformed or abstract problem
+is not a raw-design refutation unless its input replays as a mismatch on the
+original and actual candidate. Unknown bridges and nonreplaying counterexamples
+remain unknown. These requirements also apply to any future word-boundary
+grafting provider. Experimental normalization strategies must not silently
+change the canonical source graph or enter an active overlay.

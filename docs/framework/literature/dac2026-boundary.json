@@ -1,0 +1,22 @@
+{
+  "title": "Hierarchical Boundary Recovery: Overcoming Synthesis Obscurity via SAT Sweeping",
+  "venue": "DAC2026",
+  "doi": "10.1145/3770743.3804205",
+  "author_pdf": "https://people.eecs.berkeley.edu/~alanmi/publications/2026/dac26_hie.pdf",
+  "official_program": "https://63dac.conference-program.com/presentation/?id=RESEARCH1638&sess=sess312",
+  "inspected": "2026-11-01",
+  "primary_sections": [
+    "4: extended boundary and grafting",
+    "5: speculative reduction",
+    "6.2 and Table5: unresolved speculative miters"
+  ],
+  "task": "Specification-assisted hierarchical boundary recovery",
+  "reproduced": false,
+  "code_location_verified": false,
+  "comparison_limitations": [
+    "Different task and known specification; not a blind ICCAD22 expression-recovery competitor.",
+    "Speculative reconstruction requires all deferred equivalences, including multiplier obligations, before a full proof.",
+    "No author runtime or component-success count imported into NetX scores."
+  ],
+  "use_in_netx": "Architectural comparison and proof-admission requirements only; no author implementation or full baseline result claimed."
+}

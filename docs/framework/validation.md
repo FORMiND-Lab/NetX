@@ -80,6 +80,15 @@ success in the fixed-policy table. The local WolFEx policy also solved this case
 
 ## What remains before a SOTA claim
 
+This list and its case counts describe the original validation checkpoint.
+Later immutable experiment reports retain their own source versions, complete
+or prefix denominators, and independently checked artifacts. Do not splice
+those versions into this historical table. The newer
+[boundary-recovery audit](evaluation.md#boundary-recovery-comparison-audit-2026-11-01)
+adds another relevant method and its proof limitations; it does not close the
+same-task comparison or held-out evaluation requirements below.
+
+
 1. Agree on contest versions, exact input distributions, official scorer and
    end-to-end resource budgets. Audit local fixtures against official archives.
 2. Establish contemporary same-task comparison implementations. WolFEx alone
