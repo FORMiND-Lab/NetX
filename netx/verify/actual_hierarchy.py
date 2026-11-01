@@ -43,7 +43,8 @@ def _direct(pair,root,timeout):
                 'reason':type(exc).__name__+': '+str(exc)}
 
 
-def verify(session,text,proposal,raw_original,timeout=30.,*,partition=False,refinement_depth=0):
+def verify(session,text,proposal,raw_original,timeout=30.,*,partition=False,refinement_depth=0,
+           component_proofs=None,original_source_sha256=None):
     started=time.monotonic()
     report={'status':'unknown','method':'actual-source-freecut-hierarchy',
         'artifact_sha256':hashlib.sha256(text.encode()).hexdigest(),
@@ -57,6 +58,10 @@ def verify(session,text,proposal,raw_original,timeout=30.,*,partition=False,refi
     if partition:report['method']='actual-source-freecut-hierarchy-bdd-partition'
     if refinement_depth:report['method']='actual-source-freecut-hierarchy-refined-bdd-partition'
     deadline=started+timeout
+    component_proofs=[] if component_proofs is None else component_proofs
+    used_chunks=set()
+    if component_proofs and original_source_sha256!=hashlib.sha256(Path(session.path).read_bytes()).hexdigest():
+        raise ValueError('component proof original source mismatch')
     def remaining():
         left=deadline-time.monotonic()
         if left<=0:raise TimeoutError('complete actual hierarchy deadline')
@@ -102,15 +107,22 @@ def verify(session,text,proposal,raw_original,timeout=30.,*,partition=False,refi
                     'view_digest':view_digest(pair),'actual_aig_sha256':hashlib.sha256((C/'actual.aig').read_bytes()).hexdigest(),
                     'scope':'All independent original/free-cut input values of this local graph; no proposed expression semantics'}
                 left_count=count-len(components)
+                saved=None
+                if component_proofs:
+                    from netx.verify.component_chunks import identity,reuse
+                    saved=reuse(pair,identity(original_source_sha256,report['artifact_sha256'],proposal,row),component_proofs,remaining)
+                if saved is not None:
+                    row['chunk_proofs']=saved;row['status']=saved['status'];used_chunks.update(saved['evidence_ids'])
                 per_component=min(10.,remaining()/left_count)
-                if len(pair.pis)<=25 and len(pair.gates)<=20000:
+                if saved is not None:row['enumeration']={'status':'skipped','reason':'explicit saved-chunk coverage; no hidden missing-range solve'}
+                elif len(pair.pis)<=25 and len(pair.gates)<=20000:
                     enum=prove_pair(pair,per_component);row['enumeration']=enum
                     if enum['status']=='proved':row['status']='proved'
                 else:row['enumeration']={'status':'skipped','reason':'complete domain or graph exceeds enumeration bounds'}
-                if row['status']!='proved':
+                if saved is None and row['status']!='proved':
                     attempt=_direct(pair,C,min(5.,remaining()/left_count));row['direct_attempt']=attempt
                     if attempt['status']=='proved':row['status']='proved'
-                if partition and row['status']!='proved':
+                if saved is None and partition and row['status']!='proved':
                     from netx.verify.bdd_pair import prove_pair as bdd_pair
                     whole=bdd_pair(pair,min(5.,remaining()/left_count))
                     row['bdd_attempt']=whole
@@ -127,6 +139,7 @@ def verify(session,text,proposal,raw_original,timeout=30.,*,partition=False,refi
                 spec={k:v for k,v in entry.items() if k not in ('name','component')}
                 fresh._enter(name,spec)
                 components.append((selected['module'],name,spec,sorted(ports),ports,selected['output']))
+            if used_chunks!={r['evidence_id'] for r in component_proofs}:raise ValueError('unused component proof scope')
             report['composition']=verify_residual(base,{n:fresh.words[n] for n in fresh.entries},components,text,remaining(),
                 composition_loader=front.abstract,shared_deadline=deadline)
             remaining()

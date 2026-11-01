@@ -215,3 +215,42 @@ Every probe, bit cofactor, counterexample replay and inner child shares the
 outer leaf and whole-call deadlines. Partial relations are returned without
 polynomial/hybrid fallback. Existing `expressions`, `actual` and
 `actual_partition` strategies retain their selection policies and budgets.
+
+## Host-owned component proof chunks
+
+`prove_component_chunk` proves one explicit raw-control interval of one actual
+component. For example, pass `word="lane_sum"`, `controls=["in16"]`, `start=0`,
+`count=32`, plus the complete candidate `verilog` and `decomposition`. Controls
+are distinct independent original/free-cut input words, each at most nine bits
+and at most fourteen bits together. Raw integer indices cover the full bit
+domain, including signed inputs. A chunk contains at most256 consecutive
+indices. Every other input bit remains universal; both complete output words
+must match. BDD/refinement limits are unchanged. Each leaf has at most120
+seconds, and the chunk shares a bounded call deadline of at most1800 seconds.
+
+Each call reconstructs the source, component hierarchy, actual module body,
+physical target and input bindings. Its immutable result binds the original
+source SHA, complete candidate SHA, complete proposal digest, actual module AIG
+SHA and exact paired graph digest. The host records the call as `observed` even
+when the local result is `proved`: no whole-artifact claim, expression semantics
+or IR replacement is admitted. Timed-out and partial calls cannot be reused.
+
+Pass successful immutable evidence IDs as `check_artifact.component_proofs`
+with an explicit `actual`, `actual_partition` or `actual_refined` backend and
+the same candidate/proposal. Only the application host selects these records;
+raw caller proof JSON is not accepted. Session, target, provider, implementation
+and toolchain must match. Freshly reconstructed component identities and every
+saved leaf's exact cofactor scope are checked again. All chunks for one component
+must use the same ordered control schema and cover its complete raw domain
+exactly once. Holes stay unknown; duplicate/overlapping ranges, changed source,
+artifact, definitions, bindings, module or graph cannot supply a proof. Missing
+ranges do not trigger a hidden solve. Components without selected chunks retain
+their normal bounded checking policy.
+
+The final call still rechecks the full canonical/raw original bridge and
+universal wiring of EVERY component input and EVERY public output. Local body
+facts cannot hide a wrong component connection, even when all body relations
+prove. Worker or host restart does not lose immutable chunks, while the old
+session/implementation/toolchain boundaries remain mandatory. The atomic
+evaluation policy exposes neither this operation nor its reuse argument.
+Existing frozen evaluation sources are not updated by this capability.

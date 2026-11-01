@@ -1,0 +1,166 @@
+"""Scope-bound local facts about actual module bodies and original free cuts.
+
+The caller chooses raw controls and a range, never the proof status. Only the
+application host may supply authenticated saved chunks to an artifact check.
+No expression semantics, IR admissions or whole-artifact claim are made here.
+"""
+from __future__ import annotations
+import hashlib, math, time, tempfile
+from pathlib import Path
+from netx.api.session import Session
+from netx.circuit.aiger import parse_aiger
+from netx.circuit.netlist import Word
+from netx.contracts.decomposition import validate
+from netx.domain.identity import digest
+from netx.poly.adders import _snapshot, view_digest
+from netx.verify.component_graphs import join_actual_module
+from netx.verify.cofactor import circuit
+from netx.verify.decomposition import Components
+from netx.verify.rtl_text import lower_text, validate_text
+from netx.verify.bit_refine import prove_pair
+
+CLAIM = 'actual-component-raw-partition-v1'
+
+
+def identity(source_sha, artifact_sha, proposal, row):
+    return {'claim_kind': CLAIM, 'original_source_sha256': source_sha,
+            'artifact_sha256': artifact_sha, 'proposal_digest': digest(proposal),
+            **{k: row[k] for k in ('word','module','instance_path','source_target_bits',
+                                  'source_input_binding','view_digest','actual_aig_sha256')}}
+
+
+def schema(pair, controls):
+    if (type(controls) is not list or not controls or len(controls)>14
+            or any(type(x) is not str for x in controls) or len(set(controls))!=len(controls)):
+        raise ValueError('distinct whole raw control names required')
+    words={w.name:w for w in pair.in_words}
+    if not set(controls)<=set(words):raise ValueError('controls must be independent original/free-cut inputs')
+    selected=[words[n] for n in controls]
+    if any(not 1<=w.width<=9 for w in selected) or sum(w.width for w in selected)>14:
+        raise ValueError('raw partition bounded by14 bits and9-bit words')
+    bits=[b for w in selected for b in w.bits]
+    if len(set(bits))!=len(bits) or not set(bits)<=set(pair.pis):raise ValueError('controls must be distinct independent PI bits')
+    return [{'name':w.name,'width':w.width} for w in selected]
+
+
+def assignment(controls,index):
+    values={}
+    for w in reversed(controls):
+        values[w['name']]=index & ((1<<w['width'])-1);index >>= w['width']
+    if index:raise ValueError('raw control index outside domain')
+    return values
+
+
+def pair_at(pair,controls,index):
+    width=pair.out_words[0].width
+    view,word=circuit(pair,Word('all_paired_bits',list(pair.pos),False),assignment(controls,index))
+    view.out_words=[Word('lhs',word.bits[:width],False),Word('rhs',word.bits[width:],False)]
+    view.pos=list(word.bits)
+    return _snapshot(view)
+
+
+def prepare(session,text,proposal,word,remaining):
+    validate(proposal);validate_text(text)
+    if session.states or session.focus_spec:raise ValueError('requires original combinational source')
+    fresh=Session(session.path,session.seed);fresh.fold_path=None
+    if fresh.states:raise ValueError('requires original combinational source')
+    fresh.words={};fresh.entries={};fresh.solved={};fresh.proof_links={};base=_snapshot(fresh.base)
+    with tempfile.TemporaryDirectory(prefix='netx-component-chunk-') as directory:
+        root=Path(directory);candidate=lower_text(text,root/'candidate.aig',remaining())
+        interface=lambda n:{(w.name,w.width,w.is_input) for w in n.in_words+n.out_words}
+        if interface(candidate)!=interface(base):raise ValueError('actual candidate public interface mismatch')
+        front=Components(text,proposal['entries'],remaining());owned=set()
+        for entry in proposal['entries']:
+            remaining();name=entry['name']
+            if 'group' in entry:
+                fresh.group(name,entry['group']);continue
+            fresh._new_name(name);bits=[fresh._net(b) for b in entry['bits']]
+            if (len(set(bits))!=len(bits) or set(bits)&(set(base.pis)|owned)
+                    or not set(bits)<=set(base.driver_map())):raise ValueError('component target must have distinct fresh driven original bits')
+            owned.update(bits);target=Word(name,bits,False);selected=front.bindings[name]
+            ports=dict(selected['inputs']);available={w.name:w for w in fresh._current_words()}
+            if not set(ports)<=set(available) or len(set(ports.values()))!=len(ports):raise ValueError('component binding must use distinct ports and prior original words')
+            if selected['output'] in ports.values():raise ValueError('component output/input port collision')
+            if name==word:
+                view=_snapshot(fresh._block(target,uses=set(ports)))
+                front.to_aig(text,selected['module'],root/'actual.aig',remaining())
+                actual=_snapshot(parse_aiger(str(root/'actual.aig')))
+                pair=join_actual_module(view,target,actual,{port:available[n] for n,port in ports.items()},selected['output'])
+                row={'word':name,'module':selected['module'],'instance_path':selected['instance_path'],
+                     'source_target_bits':list(bits),'source_input_binding':{n:list(available[n].bits) for n in sorted(ports)},
+                     'view_digest':view_digest(pair),'actual_aig_sha256':hashlib.sha256((root/'actual.aig').read_bytes()).hexdigest()}
+                remaining();return pair,row
+            fresh._enter(name,{k:v for k,v in entry.items() if k not in ('name','component')})
+    raise ValueError('selected word is not a component')
+
+
+def prove(session,verilog,decomposition,word,controls,start,count,budget_s=120.,*,deadline_monotonic=None):
+    if type(budget_s) not in (int,float) or not math.isfinite(budget_s) or not .001<=budget_s<=1800:
+        raise ValueError('finite component chunk budget required')
+    if type(start) is not int or start<0 or type(count) is not int or not 1<=count<=256:
+        raise ValueError('nonnegative start and chunk count1..256 required')
+    began=time.monotonic();deadline=min(began+budget_s,deadline_monotonic) if deadline_monotonic is not None else began+budget_s
+    def remaining():
+        left=deadline-time.monotonic()
+        if left<=0:raise TimeoutError('complete component chunk deadline')
+        return left
+    source=Path(session.path);source_sha=hashlib.sha256(source.read_bytes()).hexdigest()
+    pair,row=prepare(session,verilog,decomposition,word,remaining)
+    cs=schema(pair,controls);planned=1<<sum(w['width'] for w in cs)
+    if start+count>planned:raise ValueError('chunk range outside complete raw domain')
+    if len(pair.pis)>256 or len(pair.gates)>20000:raise ValueError('component chunk graph bound')
+    ident=identity(source_sha,hashlib.sha256(verilog.encode()).hexdigest(),decomposition,row)
+    out={'status':'unknown','complete':False,'claim_kind':CLAIM,'identity':ident,'scope_key':digest(ident),
+         'controls':cs,'planned':planned,'start':start,'count':count,'leaves':[],
+         'proof_admission':False,'overlay_admission':False,'artifact_status':'not_checked',
+         'scope':'Only selected raw control range of this exact actual component pair; every other independent bit is universal. Full artifact/source bridge/wiring not checked.'}
+    for index in range(start,start+count):
+        leaf_start=time.monotonic();leaf_deadline=min(deadline,leaf_start+120.)
+        view=pair_at(pair,cs,index);left=leaf_deadline-time.monotonic()
+        if left<=0:break
+        r=prove_pair(view,left,max_depth=2)
+        accepted=r['status']=='proved' and r['complete'] and time.monotonic()<leaf_deadline
+        out['leaves'].append({'index':index,'fixed':assignment(cs,index),'view_digest':view_digest(view),
+                              'accepted':accepted,'proof':r,'seconds':time.monotonic()-leaf_start})
+        if time.monotonic()>=leaf_deadline:out['leaves'][-1]['accepted']=False
+        if not out['leaves'][-1]['accepted']:break
+    remaining()
+    if hashlib.sha256(source.read_bytes()).hexdigest()!=source_sha:raise ValueError('original source changed during component chunk')
+    if len(out['leaves'])==count and all(r['accepted'] for r in out['leaves']):out.update(status='proved',complete=True)
+    out['leaves_digest']=digest(out['leaves']);out['seconds']=time.monotonic()-began
+    if time.monotonic()>=deadline:out.update(status='unknown',complete=False,reason='late complete chunk metadata')
+    return out
+
+
+def reuse(pair,ident,chunks,remaining):
+    selected=[r for r in chunks if r['result']['identity']['word']==ident['word']]
+    if not selected:return None
+    covered=None;cs=None;used=[]
+    for saved in selected:
+        remaining();r=saved['result']
+        if (r['identity']!=ident or r['scope_key']!=digest(ident) or r['claim_kind']!=CLAIM
+                or r['status']!='proved' or not r['complete']):raise ValueError('component chunk scope/proof mismatch')
+        controls=schema(pair,[w['name'] for w in r['controls']]);planned=1<<sum(w['width'] for w in controls)
+        if controls!=r['controls'] or planned!=r['planned']:raise ValueError('component chunk domain mismatch')
+        if cs is None:cs=controls;covered=bytearray(planned)
+        if cs!=controls:raise ValueError('component chunks use different control schemas')
+        start,count=r['start'],r['count']
+        if type(start) is not int or type(count) is not int or not 0<=start<planned or not 1<=count<=256 or start+count>planned:
+            raise ValueError('invalid saved chunk range')
+        if len(r['leaves'])!=count or digest(r['leaves'])!=r['leaves_digest']:raise ValueError('saved chunk leaf integrity failure')
+        for index,leaf in zip(range(start,start+count),r['leaves']):
+            remaining();v=pair_at(pair,cs,index);proof=leaf['proof']
+            if (covered[index] or leaf['index']!=index or leaf['fixed']!=assignment(cs,index)
+                    or not leaf['accepted'] or leaf['seconds']>=120.
+                    or leaf['view_digest']!=view_digest(v) or proof['source_view_digest']!=view_digest(v)
+                    or proof['status']!='proved' or not proof['complete']
+                    or proof['input_bits']!=len(v.pis) or proof['compared_output_bits']!=v.out_words[0].width):
+                raise ValueError('overlapping, late or mismatched saved chunk leaf')
+            covered[index]=1
+        used.append(saved['evidence_id'])
+    remaining()
+    return {'status':'proved' if all(covered) else 'unknown','method':'host-authenticated-component-chunks',
+            'complete':bool(all(covered)),'planned':len(covered),'proved':sum(covered),
+            'controls':cs,'evidence_ids':used,'scope_key':digest(ident),
+            'coverage_sha256':hashlib.sha256(covered).hexdigest(),
+            'scope':'Complete raw domain required; only local actual-body relation. Source bridge and universal component input/public wiring remain mandatory.'}

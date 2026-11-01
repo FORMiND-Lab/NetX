@@ -72,7 +72,12 @@ def main():
                 result=verify(s,**args)
             elif op=='check_artifact':
                 from netx.providers.rtl_artifact import check_artifact
-                result=check_artifact(s,deadline_monotonic=request['worker_deadline_monotonic'],**args)
+                options={k:v for k,v in args.items() if k!='component_proofs'}
+                result=check_artifact(s,deadline_monotonic=request['worker_deadline_monotonic'],
+                                      authorized_component_proofs=request.get('component_proofs',[]),**options)
+            elif op=='prove_component_chunk':
+                from netx.verify.component_chunks import prove
+                result=prove(s,deadline_monotonic=request['worker_deadline_monotonic'],**args)
             elif op=='finalize':
                 from netx.providers.recovery import finalize
                 result=finalize(s,**args)

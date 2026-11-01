@@ -37,6 +37,7 @@ def check_artifact(
     decomposition_backend="expressions",
     *,
     deadline_monotonic=None,
+    authorized_component_proofs=None,
 ):
     """Check exactly this independent candidate at every original output.
 
@@ -56,6 +57,8 @@ def check_artifact(
         raise ValueError("invalid decomposition backend")
     if decomposition_backend in ("actual", "actual_partition", "actual_refined") and decomposition is None:
         raise ValueError("actual decomposition backend requires explicit decomposition")
+    if authorized_component_proofs and (decomposition_backend=='expressions' or decomposition is None):
+        raise ValueError('component proofs require explicit actual decomposition')
     abc_timeout = _budget(abc_timeout)
     arithmetic_timeout = _budget(
         abc_timeout if arithmetic_timeout is None else arithmetic_timeout, allow_zero=True
@@ -219,8 +222,10 @@ def check_artifact(
 
                 attempt = verify_decomposition(
                     session, verilog, decomposition, original, remaining(abc_timeout),
-                    **({"partition": True,"refinement_depth":2} if decomposition_backend == "actual_refined" else
-                       {"partition": True} if decomposition_backend == "actual_partition" else {})
+                    **(dict(component_proofs=authorized_component_proofs or [],original_source_sha256=source_sha,
+                            partition=decomposition_backend in ('actual_partition','actual_refined'),
+                            refinement_depth=2 if decomposition_backend=='actual_refined' else 0)
+                       if decomposition_backend in ('actual','actual_partition','actual_refined') else {})
                 )
             if attempt is not None and (
                 attempt["status"] in ("proved", "refuted")

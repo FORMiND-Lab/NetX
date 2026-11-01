@@ -39,10 +39,23 @@ def operations(task):
                                  'schema':{'type':'object','properties':{'verilog':{'type':'string','minLength':1,'maxLength':2000000},
                                            'witnesses':{'type':'object','maxProperties':256,'additionalProperties':{'type':'string','minLength':1,'maxLength':65536}},
                                            'decomposition':DECOMPOSITION_SCHEMA,
+                                           'component_proofs':{'type':'array','minItems':1,'maxItems':4096,'uniqueItems':True,
+                                                               'items':{'type':'string','pattern':'^[0-9a-f]{64}$'}},
                                            'decomposition_backend':{'enum':['expressions','actual','actual_partition','actual_refined']},
                                            'arithmetic_timeout':{'type':'number','minimum':0,'maximum':MAX_PROOF_TIMEOUT},
                                            'polynomial_backend':{'enum':['sparse','weighted']},
                                            'abc_timeout':{'type':'number','minimum':0.001,'maximum':MAX_PROOF_TIMEOUT}},'required':['verilog'],'additionalProperties':False}}
+        specs['prove_component_chunk']={'description':'Prove an explicit raw-control interval of one actual component versus the original independent free-cut graph. Fresh source/candidate elaboration and physical bindings; every remaining input is universal. Local fact only: host status observed, no whole-artifact or expression/IR admission. Supply returned immutable evidence IDs through check_artifact.component_proofs with an explicit actual backend; full raw coverage, original bridge and universal component-input/public-output wiring remain mandatory.',
+            'schema':{'type':'object','properties':{
+                'verilog':{'type':'string','minLength':1,'maxLength':2000000},
+                'decomposition':DECOMPOSITION_SCHEMA,
+                'word':{'type':'string','minLength':1,'maxLength':4096},
+                'controls':{'type':'array','minItems':1,'maxItems':14,'uniqueItems':True,'items':{'type':'string','minLength':1,'maxLength':4096}},
+                'start':{'type':'integer','minimum':0,'maximum':16383},
+                'count':{'type':'integer','minimum':1,'maximum':256},
+                'budget_s':{'type':'number','minimum':0.001,'maximum':1800}},
+                'required':['verilog','decomposition','word','controls','start','count'],'additionalProperties':False}}
+        specs['check_artifact']['description']+=' component_proofs accepts only same-session host-authenticated local chunk evidence IDs. Actual graphs and scopes are reconstructed, all raw controls must be covered exactly once, and the complete raw-source bridge plus universal wiring are rechecked. Missing coverage remains unknown with no hidden solve for that component.'
         specs['recover_arithmetic']={'description':'Explicit bounded arithmetic recovery or checking of ALL original combinational outputs. Fresh exact cut/SAT identities, Boolean polynomials, independently interpreted actual RTL and raw-source bridge; saved word/solved labels ignored. Optional outputs are REQUIRED specifications (expr and optional signed input names), not ignored witnesses. Optional verilog is the actual closed candidate to check; otherwise emit checked expressions. Read-only: no word/solved-state admission. polynomial_backend selects sparse (default) or exact weighted moment DAGs. With weighted, max_terms bounds final materialized PI polynomials; intermediate stores are bounded by500000 nodes,500000000 total and10000000 per-stage work, plus deadline. Allow a sufficient outer timeout for frontend and all proof stages; unknown does not establish incorrectness.',
             'schema':{'type':'object','properties':{
                 'outputs':{'type':'object','minProperties':1,'maxProperties':256,'additionalProperties':{

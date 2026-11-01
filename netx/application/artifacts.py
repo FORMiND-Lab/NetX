@@ -87,6 +87,31 @@ def _hints(record,sha,include_decomposition):
     return data
 
 
+def component_proofs(ledger,session_id,target,arguments,revision):
+    """Authenticate local chunk records on the host; caller supplies IDs only."""
+    import hashlib
+    from netx.verify.component_chunks import CLAIM
+    selected=[]
+    artifact_sha=hashlib.sha256(arguments['verilog'].encode()).hexdigest()
+    proposal_digest=digest(arguments['decomposition'])
+    names={e['name'] for e in arguments['decomposition']['entries'] if 'component' in e}
+    for key in arguments.get('component_proofs',[]):
+        record=ledger.evidence(key);result=record.get('result',{});ident=result.get('identity',{})
+        if (record.get('session_id')!=session_id or record.get('revision',revision+1)>revision
+                or record.get('target_digest')!=target['target_digest'] or record.get('operation')!='prove_component_chunk'
+                or record.get('status')!='observed' or record.get('scope',{}).get('task')!='reverse'
+                or not 0<=record.get('seconds',float('inf'))<record.get('budget_seconds',0)
+                or record.get('provider')!={'id':'netx-reverse','implementation':target['implementation'],'tools':target['tools']}
+                or result.get('status')!='proved' or result.get('complete') is not True
+                or result.get('claim_kind')!=CLAIM or ident.get('claim_kind')!=CLAIM
+                or ident.get('artifact_sha256')!=artifact_sha or ident.get('proposal_digest')!=proposal_digest
+                or ident.get('word') not in names or result.get('scope_key')!=digest(ident)
+                or result.get('proof_admission') is not False or result.get('overlay_admission') is not False):
+            raise ValueError('selected component proof does not match the bound session/artifact/provider/scope')
+        selected.append({'evidence_id':key,'result':result})
+    return selected
+
+
 def select_artifact(ledger,session_id,evidence_id,artifact_sha256):
     if not isinstance(artifact_sha256,str) or len(artifact_sha256)!=64 or any(c not in '0123456789abcdef' for c in artifact_sha256):
         raise ValueError('expected a lowercase artifact SHA256')

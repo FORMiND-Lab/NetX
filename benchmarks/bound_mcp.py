@@ -9,7 +9,7 @@ from netx.application.presentation import present_evidence
 
 POLICIES=('atomic','mixed','arithmetic')
 
-OVERLAY_OPS={'group','locate','alias_candidates','replace','retract','inspect_ir','export_ir','verify_ir'}
+OVERLAY_OPS={'group','locate','alias_candidates','replace','retract','inspect_ir','export_ir','verify_ir','prove_component_chunk'}
 
 
 def available(app,sid,policy):
@@ -21,6 +21,7 @@ def available(app,sid,policy):
         result.pop(operation,None)
     if policy=='atomic' and 'check_artifact' in result:
         result['check_artifact']['schema']['properties'].pop('decomposition',None)
+        result['check_artifact']['schema']['properties'].pop('component_proofs',None)
         result['check_artifact']['description']='Check complete external RTL with optional PI-only witnesses; internal word/cut decomposition proofs require the mixed policy.'
     return result
 

@@ -112,6 +112,12 @@ class Investigation:
         if digest(target['files'])!=target['target_digest']:raise ValueError('target snapshot integrity failure')
         validate(target['task'],call.operation,call.arguments)
         selected_artifact=None
+        component_proofs=[]
+        if call.operation=='check_artifact' and call.arguments.get('component_proofs'):
+            from .artifacts import component_proofs as select_components
+            if call.arguments.get('decomposition_backend','expressions') not in ('actual','actual_partition','actual_refined') or 'decomposition' not in call.arguments:
+                raise ValueError('component proofs require explicit actual decomposition')
+            component_proofs=select_components(self.ledger,call.session_id,target,call.arguments,rev)
         if call.operation=='improve_patch':
             from .artifacts import improvement_input
             selected_revision,selected_artifact=improvement_input(self.ledger,call.session_id,
@@ -129,7 +135,12 @@ class Investigation:
                                      'evidence_id':proof['evidence_id'],
                                      'method':proof['result'].get('method')})
         with tempfile.TemporaryDirectory(prefix='call-',dir=self.ledger.root) as directory:
-            answer=run({'target':target,'state':state,'operation':call.operation,'arguments':call.arguments,'check_proofs':check_proofs,'selected_artifact':selected_artifact},directory,call.timeout)
+            answer=run({'target':target,'state':state,'operation':call.operation,'arguments':call.arguments,'check_proofs':check_proofs,'selected_artifact':selected_artifact,'component_proofs':component_proofs},directory,call.timeout)
+        if (call.operation=='prove_component_chunk' or component_proofs) and time.monotonic()-started>=call.timeout:
+            # Include response decoding and temporary-directory cleanup in this
+            # new proof path's admission deadline, not just solver runtime.
+            answer={'timeout':True,'reason':'late complete component proof response',
+                    'result':dict(answer.get('result',{}),status='unknown',complete=False)}
         result=answer.get('result',{})
         if answer.get('timeout'):status='unknown'
         elif answer.get('error'):status='error'
