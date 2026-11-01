@@ -11,6 +11,12 @@ from netx.circuit.verilog import parse_verilog_netlist
 from netx.expr import ast
 
 
+@pytest.fixture(autouse=True)
+def isolate_legacy_backend_diagnostics(monkeypatch):
+    from netx.verify import scoped_polynomial
+    monkeypatch.setattr(scoped_polynomial, 'prove', lambda *a, **k: {'status':'unknown', 'reason':'legacy backend diagnostic isolation'})
+
+
 def circuit():
     return parse_verilog_netlist('module top(x,y); input [31:0] x; output [31:0] y; assign y=x; endmodule')
 
@@ -121,9 +127,9 @@ def test_real_application_mcp_delivery_retains_attempts_and_digest(tmp_path,fail
         response=await server.call_tool('invoke',{'operation':'check','arguments':{'po':'y','expr':'x','abc_timeout':5},'timeout':15})
         return response[1] if isinstance(response,tuple) else json.loads(response[0].text)
     record=asyncio.run(run());full=app.ledger.evidence(record['evidence_id'])
-    assert record['status']=='proved' and record['result']['method']=='abc'
+    assert record['status']=='proved' and record['result']['method'].startswith('scoped-certified-adder-polynomial(')
     assert record['result']['proof_diagnostics']==full['result']['proof_diagnostics']
-    assert any(a.get('backend')=='arisca' and 'exit 3' in a.get('reason','') for a in record['result']['proof_diagnostics']['attempts'])
+    assert any(a.get('stage')=='scoped-polynomial' and a['status']=='proved' for a in record['result']['proof_diagnostics']['attempts'])
     assert digest({k:v for k,v in full.items() if k!='evidence_id'})==record['evidence_id']
 
 

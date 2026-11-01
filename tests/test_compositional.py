@@ -76,7 +76,7 @@ def test_group_ports_and_reserved_public_names_preserve_all_bindings(tmp_path):
     s=prepared(tmp_path,group=True);proof=verify(s,mixed.compose_public(s))
     assert proof['status']=='proved',proof
     assert [r['module'] for r in proof['components']]==['netx_r1','netx_r2']
-    assert proof['components'][0]['fallback']['status']=='equiv'
+    assert proof['components'][0]['polynomial_attempt']['status']=='proved'
 
 
 def test_failed_local_certificate_can_fall_back_to_full_actual_output_check(tmp_path,monkeypatch):
@@ -128,7 +128,7 @@ def test_independent_nonlinear_components_prove_without_flattened_output_miter(t
     assert proof['method']=='actual-hierarchy-compositional-certificate'
     assert len(proof['original_replays'])==len(proof['components'])==2
     assert all(r['status']=='equiv' for r in proof['original_replays'])
-    assert all(r['affine_attempt']['status']=='unknown' and r['fallback']['status']=='equiv' for r in proof['components'])
+    assert all(r['affine_attempt']['status']=='unknown' and r['polynomial_attempt']['status']=='proved' for r in proof['components'])
     assert proof['composition']['observed_component_input_buses']==4
     assert {r['po'] for r in proof['outputs']}=={'y','z'}
 

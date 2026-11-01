@@ -230,6 +230,23 @@ def prove(nl: Netlist, po: Word, expr: ast.Expr, signed: set[str], timeout: floa
     if removed:
         emit('exact-rewrite', stage='range-cast-normalization', status='normalized',
              removed_casts=removed, scope_basis='universal native input ranges; no sampled or reachable-cut assumptions')
+    # A fresh symbolic proof of the exact independent-input view can discharge
+    # word cuts without an external arithmetic executable. Unknown falls through.
+    from .scoped_polynomial import prove as scoped_prove
+    from .diagnostics import stage
+
+    scoped_budget = min(timeout, 10.0)
+    with stage("scoped-polynomial", scoped_budget) as observation:
+        certificate = scoped_prove(nl, po, expr, signed, scoped_budget)
+        observation.update(certificate)
+    if certificate["status"] == "proved":
+        return (
+            "scoped-certified-adder-polynomial(view="
+            + certificate["view_digest"]
+            + "; polynomial="
+            + certificate["polynomial_digest"]
+            + ")"
+        )
     split = split_polynomial(expr, po.width, widths)
     if split is None:
         from .shifted import prove as prove_shifted

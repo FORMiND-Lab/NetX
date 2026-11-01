@@ -52,6 +52,8 @@ def test_prove_routes_explicit_input_views_to_arithmetic_backend(tmp_path,monkey
         calls.append(spec)
         return {'status':'equiv','backend':'test-backend'}
     monkeypatch.setattr(sca,'prove_aig',backend)
+    from netx.verify import scoped_polynomial
+    monkeypatch.setattr(scoped_polynomial,'prove',lambda *a,**k:{'status':'unknown','reason':'external-backend routing test'})
     expr=ast.Add(ast.Mod2k(ast.Var('a'),1,False),ast.Mod2k(ast.Var('b'),1,False))
     assert sca.prove(nl,nl.out_words[0],expr,set(),1)=='test-backend'
     assert calls

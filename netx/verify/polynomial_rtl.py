@@ -14,13 +14,19 @@ from pathlib import Path
 import json
 import subprocess
 import tempfile
+import hashlib
+import re
 
 
 class PolynomialRTL(affine._RTL):
     def __init__(self, module, widths, cap=200000):
         # Preserve the affine interpreter's strict arithmetic validation. Shift
         # controls have different widths/signedness rules and are checked here.
-        shifts = {n: c for n, c in module.get("cells", {}).items() if c["type"] == "$shl"}
+        shifts = {
+            n: c
+            for n, c in module.get("cells", {}).items()
+            if c["type"] in ("$shl", "$shr", "$sshr", "$and")
+        }
         ordinary = {n: c for n, c in module.get("cells", {}).items() if n not in shifts}
         super().__init__(dict(module, cells=ordinary), widths)
         self.cells = dict(ordinary)
@@ -60,6 +66,40 @@ class PolynomialRTL(affine._RTL):
         con = cell["connections"]
         if len(con["Y"]) < precision:
             raise affine.Unsupported("insufficient arithmetic width")
+        if kind in ("$shr", "$sshr"):
+            if any(bit not in ("0", "1") for bit in con["B"]):
+                raise affine.Unsupported("right-shift control must be constant")
+            shift = int("".join(reversed(con["B"])), 2)
+            signed = bool(self.parameter(cell, "A_SIGNED"))
+            extent = max(len(con["A"]), len(con["Y"]))
+            out = {}
+            for i in range(precision):
+                position = i + shift
+                value = (
+                    {}
+                    if kind == "$shr" and position >= extent
+                    else self.primary_bit(con["A"], position, signed)
+                )
+                out = affine._add(out, affine._scale(value, 1 << i, mod), mod)
+            self.visiting.remove(key)
+            self.cache[key] = out
+            return out
+        if kind == "$and":
+            signed = bool(self.parameter(cell, "A_SIGNED")) and bool(
+                self.parameter(cell, "B_SIGNED")
+            )
+            out = {}
+            for i in range(precision):
+                a = self.primary_bit(con["A"], i, signed)
+                b = self.primary_bit(con["B"], i, signed)
+                out = affine._add(
+                    out, affine._scale(multiply(a, b, mod, self.cap), 1 << i, mod), mod
+                )
+            if len(out) > self.cap:
+                raise affine.Unsupported("term cap")
+            self.visiting.remove(key)
+            self.cache[key] = out
+            return out
         if kind == "$shl":
             # Verilog shifts interpret B as an unsigned bit vector even when
             # declared signed. Only A controls extension of the shifted value.
@@ -94,6 +134,25 @@ class PolynomialRTL(affine._RTL):
         self.visiting.remove(key)
         self.cache[key] = out
         return out
+
+    def primary_bit(self, bits, position, signed=False):
+        """One physical constant/PI bit; never guess a bit of arithmetic."""
+        if position >= len(bits):
+            bit = bits[-1] if signed else "0"
+        else:
+            bit = bits[position]
+        if bit == "0":
+            return {}
+        if bit == "1":
+            return {None: 1}
+        if type(bit) is int and bit in self.inputs:
+            return {self.inputs[bit]: 1}
+        if type(bit) is int and bit in self.drivers:
+            name, index = self.drivers[bit]
+            value = self.cell(name, len(self.cells[name]["connections"]["Y"]))
+            if not any(key is not None for key in value):
+                return {None: 1} if (value.get(None, 0) >> index) & 1 else {}
+        raise affine.Unsupported("bit view contains a computed/floating input")
 
     def shift_factor(self, bits, precision):
         """Exact 2**B modulo 2**precision for at most eight independent PI bits.
@@ -214,6 +273,26 @@ def multiply(a, b, mod, cap):
 def specification(e, widths, precision, signed, cap=200000):
     mod = 1 << precision
 
+    # Keep the native one-bit 0/1 interpretation used by signed_env/emission.
+    signed = {n for n in signed if widths.get(n, 0) > 1}
+
+    def input_view(name, offset=0, mask=-1):
+        native = widths[name]
+        out = {}
+        for i in range(precision):
+            if not (mask >> i) & 1:
+                continue
+            bit = i + offset
+            if bit >= native:
+                if name not in signed:
+                    continue
+                bit = native - 1
+            key = frozenset({(name, bit)})
+            out[key] = (out.get(key, 0) + (1 << i)) % mod
+            if not out[key]:
+                del out[key]
+        return out
+
     def rec(e):
         value = inner(e)
         if len(value) > cap:
@@ -221,6 +300,16 @@ def specification(e, widths, precision, signed, cap=200000):
         return value
 
     def inner(e):
+        if isinstance(e, ast.Shr) and isinstance(e.a, ast.Var):
+            if type(e.k) is not int or not 0 <= e.k <= 4096:
+                raise affine.Unsupported("invalid input-view right shift")
+            return input_view(e.a.name, offset=e.k)
+        if isinstance(e, ast.BitAnd):
+            a, b = e.a, e.b
+            if isinstance(a, ast.Const):
+                a, b = b, a
+            if isinstance(a, ast.Var) and isinstance(b, ast.Const):
+                return input_view(a.name, mask=b.val)
         if isinstance(e, ast.Add):
             return affine._add(rec(e.a), rec(e.b), mod)
         if isinstance(e, ast.Sub):
@@ -312,3 +401,85 @@ def actual_outputs(text, in_words, out_words, timeout, cap=200000):
     return {w.name: normal.wire(rtl["ports"][w.name]["bits"], w.width) for w in out_words}, len(
         rtl["cells"]
     )
+
+
+def prove_component(
+    text,
+    module,
+    output,
+    width,
+    widths,
+    expr,
+    signed_inputs=None,
+    timeout=30.0,
+    *,
+    frontend=None,
+    cap=200000,
+):
+    """Normalize an actual component, without trusting its authored expression.
+
+    Original semantics and complete hierarchy wiring remain separate obligations.
+    Unsupported shapes and coefficient differences remain unknown, not a made-up
+    linear counterexample applied to a nonlinear polynomial.
+    """
+    report = {
+        "status": "unknown",
+        "method": "independent-yosys-polynomial-word-certificate",
+        "artifact_sha256": hashlib.sha256(text.encode()).hexdigest(),
+        "module": module,
+        "output": output,
+        "width": width,
+    }
+    try:
+        if not re.fullmatch(r"[A-Za-z_][A-Za-z0-9_$]*", module):
+            raise affine.Unsupported("unsupported module identifier")
+        if (
+            type(width) is not int
+            or not 0 < width <= 4096
+            or any(type(w) is not int or not 0 < w <= 4096 for w in widths.values())
+        ):
+            raise affine.Unsupported("unsupported precision")
+        marked = set(signed_inputs or [])
+        if marked - widths.keys() or ast.variables(expr) - widths.keys():
+            raise affine.Unsupported("unknown specification input")
+        from netx.verify.scoped_polynomial import _guard_polynomial
+
+        expected = specification(_guard_polynomial(expr, widths), widths, width, marked, cap)
+        if frontend is not None and frontend.artifact_sha256 != report["artifact_sha256"]:
+            raise affine.Unsupported("component frontend artifact identity mismatch")
+        rtl = (
+            frontend.module(text, module, timeout)
+            if frontend is not None
+            else affine._lower_module(text, module, timeout)
+        )
+        expected_ports = {n: ("input", w) for n, w in widths.items()} | {output: ("output", width)}
+        if (
+            output in widths
+            or {n: (p["direction"], len(p["bits"])) for n, p in rtl["ports"].items()}
+            != expected_ports
+        ):
+            raise affine.Unsupported("actual module interface mismatch")
+        if any(int(rtl.get("attributes", {}).get(n, "0"), 2) for n in ("blackbox", "whitebox")):
+            raise affine.Unsupported("opaque module")
+        actual = PolynomialRTL(rtl, widths, cap).wire(rtl["ports"][output]["bits"], width)
+        report.update(
+            input_bits=sum(widths.values()),
+            normalized_terms=len(actual),
+            rtl_cells=len(rtl.get("cells", {})),
+        )
+        if actual != expected:
+            raise affine.Unsupported("coefficient mismatch; no counterexample inferred")
+        canonical = sorted((sorted(k) if k else [], v) for k, v in actual.items())
+        from netx.domain.identity import digest
+
+        report.update(status="proved", polynomial_digest=digest(canonical))
+    except (
+        KeyError,
+        ValueError,
+        TypeError,
+        RecursionError,
+        subprocess.SubprocessError,
+        OSError,
+    ) as exc:
+        report["reason"] = (type(exc).__name__ + ": " + str(exc))[:1500]
+    return report

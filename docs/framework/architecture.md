@@ -863,3 +863,44 @@ views of input words whose total declared width is at most eight; negative shift
 counts, arithmetic truncation followed by widening, and exhausted work/term
 bounds remain unknown. This changes only the explicit arithmetic operation;
 existing frozen Agent comparison policies and results are unchanged.
+
+
+### Scoped word proofs and actual word-cell bit views
+
+The ordinary expression checker now tries a bounded exact polynomial certificate
+before external SCA backends, after its simulation and small-domain exhaustive
+checks. This fast path is limited to 1024 gates and at most ten seconds (or the
+requested shorter backend timeout). It derives all adder facts again from the
+current view, including independent free word cuts. Certificates bind the view,
+relation and polynomial digests and expose bounded query/rewrite observations.
+Unknown, unsupported syntax, coefficient mismatch and exhausted bounds fall
+through to the existing arithmetic, control partition and ABC methods. No
+coefficient mismatch is presented as a semantic counterexample. Legal-input
+restrictions are not used to weaken this certificate: it proves all inputs.
+Existing right-shift augmentation can reuse the same kernel on its freshly
+constructed larger output. This helper admits no IR fact by itself; normal
+replace/commit and replay rules still apply.
+
+The AST normalizer supports constant right shifts and bit masks of independent
+input words, including signed extension and the native one-bit 0/1 convention.
+It does not read arbitrary bits of a truncated arithmetic intermediate. Actual
+component verification now tries an independent Yosys word-cell polynomial
+interpreter after the existing affine check and before lowering the component
+to an AIG. It supports routed input bits, constant right-shift cells and bitwise
+AND of primary bits/proved constants, alongside its existing arithmetic cells.
+A computed bit is usable as a constant only after its complete word polynomial
+has been proved constant; variable bits of arithmetic remain unsupported. The
+logical `$shr` and arithmetic `$sshr` rules retain the actual cell output width
+when only a low prefix is demanded. Actual dynamic right shifts remain
+unsupported. Each component's public interface, actual source hash and complete
+normalized polynomial are checked independently of its proposed expression.
+Whole source replay, all component connections, residual logic and all design
+outputs must still pass the compositional verifier.
+
+Two exploratory test26 variants retained their complete negative evidence:
+a broadly applied ten-second bit-polynomial attempt added overhead on large
+actual AIGs. The accepted design limits that fast path and checks actual word
+cells before AIG fallback. These diagnostics are posthoc checks of an untrusted
+existing candidate/decomposition, not native Agent recovery, a new contest
+score, or SOTA evidence. Existing frozen Agent runs and capability policies do
+not change when the implementation is updated.

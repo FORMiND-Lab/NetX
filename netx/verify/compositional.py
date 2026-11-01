@@ -17,7 +17,7 @@ from netx.circuit.aiger import parse_aiger
 from netx.circuit.netlist import Netlist,Word
 from netx.domain.identity import digest
 from netx.expr import ast
-from netx.verify import affine_rtl
+from netx.verify import affine_rtl, polynomial_rtl
 from netx.verify.cec import YOSYS,_to_aig,_abc_cec,check_expr,netlist_to_verilog
 
 
@@ -63,6 +63,10 @@ def verify(session,text,timeout=30.0,*,component_bindings=None,frontend=None,com
             width=len(spec['bits']);module=selected['module'] if selected is not None else f'netx_r{index}'
             actual=affine_rtl.prove(text,module,target,width,actual_widths,actual_expr,signed,timeout,frontend=frontend)
             row={'word':name,'module':module,'affine_attempt':actual}
+            if actual['status']!='proved':
+                polynomial=polynomial_rtl.prove_component(text,module,target,width,actual_widths,actual_expr,signed,timeout,frontend=frontend)
+                row['polynomial_attempt']=polynomial
+                if polynomial['status']=='proved':actual=polynomial
             if actual['status']!='proved':
                 # General bounded fallback for non-affine component functions.
                 with tempfile.TemporaryDirectory(prefix='netx-component-') as tmp:
