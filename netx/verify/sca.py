@@ -13,6 +13,8 @@ or missing tool leaves the block to the next method.
 from __future__ import annotations
 
 import tempfile
+import math
+from time import monotonic
 from pathlib import Path
 
 from ..circuit.netlist import Netlist, Word
@@ -228,9 +230,24 @@ def supports(expr: ast.Expr, width: int, widths: dict[str, int], signed: set[str
 
 def prove(nl: Netlist, po: Word, expr: ast.Expr, signed: set[str], timeout: float,
           workdir: str | None = None) -> str | None:
-    """The backend that proves po == expr modulo 2^width for every input, or None."""
+    """Prove po == expr modulo 2^width for every input, or return None.
+
+    Scoped proof, lowering and fallback backends share one cooperative deadline.
+    A result observed at/after it is unknown; the caller owns the hard worker.
+    """
     from .range_casts import strip_proven_casts
     from .diagnostics import emit
+    if type(timeout) not in (int, float) or not math.isfinite(timeout) or timeout <= 0:
+        emit('budget', stage='sca', status='unknown', reason='invalid SCA proof budget')
+        return None
+    deadline = monotonic() + timeout
+
+    def remaining():
+        left = deadline - monotonic()
+        if left <= 0:
+            emit('budget', stage='sca', status='unknown', reason='SCA proof deadline exhausted')
+        return left
+
     widths = {w.name: w.width for w in nl.in_words}
     expr, removed = strip_proven_casts(expr, widths, signed)
     if removed:
@@ -241,10 +258,16 @@ def prove(nl: Netlist, po: Word, expr: ast.Expr, signed: set[str], timeout: floa
     from .scoped_polynomial import prove as scoped_prove
     from .diagnostics import stage
 
-    scoped_budget = min(timeout, 10.0)
+    left = remaining()
+    if left <= 0:
+        return None
+    scoped_budget = min(left, 10.0)
     with stage("scoped-polynomial", scoped_budget) as observation:
         certificate = scoped_prove(nl, po, expr, signed, scoped_budget)
         observation.update(certificate)
+    left = remaining()
+    if left <= 0:
+        return None
     if certificate["status"] == "proved":
         return (
             "scoped-certified-adder-polynomial(view="
@@ -256,7 +279,11 @@ def prove(nl: Netlist, po: Word, expr: ast.Expr, signed: set[str], timeout: floa
     split = split_polynomial(expr, po.width, widths)
     if split is None:
         from .shifted import prove as prove_shifted
-        return prove_shifted(nl,po,expr,signed,timeout,workdir)
+        left = remaining()
+        if left <= 0:
+            return None
+        method = prove_shifted(nl,po,expr,signed,left,workdir)
+        return method if remaining() > 0 else None
     p, mask = split
     product = _product(p, nl.in_words, po.width, signed)
     with tempfile.TemporaryDirectory(prefix="netx-sca-", dir=workdir) as tmp:
@@ -274,5 +301,8 @@ def prove(nl: Netlist, po: Word, expr: ast.Expr, signed: set[str], timeout: floa
             for w in nl.in_words:
                 offsets[w.name], k = (k, w.width), k + w.width
             spec, both_signed, backend = _spec(p, offsets, signed), False, "arisca"
-        result = prove_aig(work / "block.aag", spec, both_signed, work, timeout, backend)
-    return result["backend"] if result["status"] == "equiv" else None
+        left = remaining()
+        if left <= 0:
+            return None
+        result = prove_aig(work / "block.aag", spec, both_signed, work, left, backend)
+    return result["backend"] if result["status"] == "equiv" and remaining() > 0 else None
