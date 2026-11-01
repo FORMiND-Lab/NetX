@@ -12,6 +12,7 @@ from netx.api.session import Session
 from netx.circuit.netlist import Word
 from netx.api.exprparse import parse_expr
 from netx.expr import ast
+from netx.expr.simplify import simplify
 from netx.domain.identity import digest
 from netx.poly.adders import ArithmeticLimit, recover_polynomials
 from netx.poly.extract import ExtractFail, WordVars, poly_extract
@@ -117,7 +118,7 @@ def _extract(poly, base, max_terms):
         if terms > max_terms or terms * max(1, w.width) > 4000000:
             raise ArithmeticLimit("word expression extraction family limit")
     words = [WordVars(w.name, list(w.bits)) for w in base.in_words]
-    expression = poly_extract(poly, words)
+    expression = simplify(poly_extract(poly, words))
     return expression, {w.name for w in words if w.signed}
 
 

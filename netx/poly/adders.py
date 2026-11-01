@@ -236,6 +236,78 @@ def _local_relations(nl, all_matches):
     return pairs
 
 
+def _order_or_cycle(roots, deps, budget):
+    """Return a dependency order or an actual directed cycle, without recursion."""
+    order = []
+    color = {}
+    path = []
+    positions = {}
+    for root in roots:
+        if root not in deps or color.get(root) == 2:
+            continue
+        color[root] = 1
+        positions[root] = 0
+        path = [root]
+        pending = [(root, iter(deps[root]))]
+        while pending:
+            budget.check()
+            current, children = pending[-1]
+            try:
+                child = next(children)
+            except StopIteration:
+                color[current] = 2
+                order.append(current)
+                pending.pop()
+                positions.pop(current)
+                path.pop()
+                continue
+            if child not in deps or color.get(child) == 2:
+                continue
+            if color.get(child) == 1:
+                return None, path[positions[child] :] + [child]
+            color[child] = 1
+            positions[child] = len(path)
+            path.append(child)
+            pending.append((child, iter(deps[child])))
+    return order, None
+
+
+def _schedule_macros(roots, original_deps, pairs, carries, budget):
+    """Remove cyclic optimizations, restoring both original endpoint drivers.
+
+    Independently valid original-view identities can introduce rewrite cycles,
+    especially after BUF/NOT aliasing. Discarding such a relation only removes
+    an optimization; the remaining facts retain their original proof domain.
+    The actual source DAG was separately validated before any relations exist.
+    """
+    discarded = []
+    priority = {n: i for i, n in enumerate(pairs)}
+    while True:
+        budget.check()
+        deps = dict(original_deps)
+        for n, p in pairs.items():
+            deps[n] = list(p["leaves"]) + [p["carry"]]
+        for n, p in carries.items():
+            deps[n] = list(p["leaves"])
+        order, cycle = _order_or_cycle(roots, deps, budget)
+        if cycle is None:
+            return order, {
+                "discarded_macros": len(discarded),
+                "discarded_relation_digest": digest(discarded),
+                "cycle_examples": discarded[:8],
+            }
+        owners = {
+            n if n in pairs else carries[n]["sum"] for n in cycle if n in pairs or n in carries
+        }
+        if not owners:
+            raise ValueError("cycle in original arithmetic dependencies")
+        # Preserve earlier/higher-priority proved relations when possible.
+        chosen = max(owners, key=lambda n: priority[n])
+        relation = pairs.pop(chosen)
+        del carries[relation["carry"]]
+        discarded.append({"sum": chosen, "carry": relation["carry"], "cycle": cycle})
+
+
 def _rewrite(nl, bits, pairs, budget, cap=200000):
     start = time.monotonic()
     width = len(bits)
@@ -283,28 +355,10 @@ def _rewrite(nl, bits, pairs, budget, cap=200000):
         )
         return one - p if inv else p
 
-    deps = {n: [alias[i][0] for i in g.ins] for n, g in gate.items()}
-    for n, p in pair.items():
-        deps[n] = list(p["leaves"]) + [p["carry"]]
-    for n, p in carries.items():
-        deps[n] = list(p["leaves"])
-    order = []
-    color = {}
-    for n in bits:
-        stack = [(alias[n][0], False)]
-        while stack:
-            cur, done = stack.pop()
-            if done:
-                color[cur] = 2
-                order.append(cur)
-                continue
-            if cur not in deps or color.get(cur) == 2:
-                continue
-            if color.get(cur) == 1:
-                raise ValueError("macro graph cycle")
-            color[cur] = 1
-            stack.append((cur, True))
-            stack.extend((d, False) for d in reversed(deps[cur]))
+    original_deps = {n: [alias[i][0] for i in g.ins] for n, g in gate.items()}
+    order, cycle_info = _schedule_macros(
+        [alias[n][0] for n in bits], original_deps, pair, carries, budget
+    )
     initial = Poly.const(0, width)
     for i, b in enumerate(bits):
         initial.add_inplace(v(b), 1 << i)
@@ -348,6 +402,7 @@ def _rewrite(nl, bits, pairs, budget, cap=200000):
                 "processed": processed,
                 "macros_used": used_count,
                 "normalized_macros": len(pair),
+                "cycle_pruning": cycle_info,
                 "aliases_removed": len(alias) - len(gate) - len(nl.pis),
                 "seconds": time.monotonic() - start,
             }
@@ -361,6 +416,7 @@ def _rewrite(nl, bits, pairs, budget, cap=200000):
         "processed": processed,
         "macros_used": used_count,
         "normalized_macros": len(pair),
+        "cycle_pruning": cycle_info,
         "aliases_removed": len(alias) - len(gate) - len(nl.pis),
         "seconds": time.monotonic() - start,
     }

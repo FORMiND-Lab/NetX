@@ -836,3 +836,30 @@ exposes it. A prospective experiment that includes the new tactic must declare
 that capability explicitly; historical policy names and frozen cohorts do not
 silently gain a new whole-source recovery operation. Constant nonnegative powers
 retain their native source `**` and use the existing exact verification techmap.
+
+### Cycle-safe macro scheduling and small dynamic shifts
+
+Certified original-view adder identities may form a cycle after sum/carry
+substitution and BUF/NOT aliasing, even though the source circuit is acyclic.
+The arithmetic backend now removes a lowest-priority relation on each detected
+rewrite cycle and restores **both** original endpoint drivers. Other relations
+keep their independent original-view proofs. This is a bounded optimization
+fallback; actual source cycles are still rejected. Evidence records the removed
+relation digest, count and up to eight cycle examples. Removing these cycles
+alone does not guarantee that the later polynomial term bound is met.
+
+Dynamic left shifts are normalized exactly by enumerating every assignment of
+at most eight independent control input bits and applying an integer Möbius
+transform modulo the output width. This is complete-domain interpolation, not
+sampled fitting. The AST and actual Yosys `$shl` cell are interpreted separately;
+the actual artifact retains its shift operator for source-cost accounting.
+Extracted expressions use the existing cost-monotone simplifier, including
+`(1 << b) * a -> a << b`, before being independently rechecked against the source
+polynomial and the actual emitted artifact.
+Verilog shift counts are unsigned bit vectors, while only A's signedness affects
+extension. Repeated/routed control bits and constant padding are preserved.
+Actual computed controls remain unsupported. AST controls are restricted to bit
+views of input words whose total declared width is at most eight; negative shift
+counts, arithmetic truncation followed by widening, and exhausted work/term
+bounds remain unknown. This changes only the explicit arithmetic operation;
+existing frozen Agent comparison policies and results are unchanged.

@@ -18,7 +18,32 @@ import tempfile
 
 class PolynomialRTL(affine._RTL):
     def __init__(self, module, widths, cap=200000):
-        super().__init__(module, widths)
+        # Preserve the affine interpreter's strict arithmetic validation. Shift
+        # controls have different widths/signedness rules and are checked here.
+        shifts = {n: c for n, c in module.get("cells", {}).items() if c["type"] == "$shl"}
+        ordinary = {n: c for n, c in module.get("cells", {}).items() if n not in shifts}
+        super().__init__(dict(module, cells=ordinary), widths)
+        self.cells = dict(ordinary)
+        for name, cell in shifts.items():
+            expected = {"A", "B", "Y"}
+            if set(cell["connections"]) != expected or set(cell["port_directions"]) != expected:
+                raise affine.Unsupported("unexpected shift interface")
+            for port in expected:
+                width = self.parameter(cell, port + "_WIDTH")
+                direction = "output" if port == "Y" else "input"
+                if (
+                    width < 1
+                    or len(cell["connections"][port]) != width
+                    or cell["port_directions"][port] != direction
+                ):
+                    raise affine.Unsupported("invalid shift width/direction")
+            if any(self.parameter(cell, p + "_SIGNED") not in (0, 1) for p in ("A", "B")):
+                raise affine.Unsupported("invalid shift signedness")
+            for index, bit in enumerate(cell["connections"]["Y"]):
+                if type(bit) is not int or bit in self.inputs or bit in self.drivers:
+                    raise affine.Unsupported("multiple/constant/PI output driver")
+                self.drivers[bit] = (name, index)
+            self.cells[name] = cell
         self.inputs = {n: frozenset({key}) for n, key in self.inputs.items()}
         self.cap = cap
 
@@ -35,6 +60,15 @@ class PolynomialRTL(affine._RTL):
         con = cell["connections"]
         if len(con["Y"]) < precision:
             raise affine.Unsupported("insufficient arithmetic width")
+        if kind == "$shl":
+            # Verilog shifts interpret B as an unsigned bit vector even when
+            # declared signed. Only A controls extension of the shifted value.
+            a = self.wire(con["A"], precision, bool(self.parameter(cell, "A_SIGNED")))
+            factor = self.shift_factor(con["B"], precision)
+            out = multiply(a, factor, mod, self.cap)
+            self.visiting.remove(key)
+            self.cache[key] = out
+            return out
         signed = bool(self.parameter(cell, "A_SIGNED"))
         if "B" in con:
             signed &= bool(self.parameter(cell, "B_SIGNED"))
@@ -60,6 +94,104 @@ class PolynomialRTL(affine._RTL):
         self.visiting.remove(key)
         self.cache[key] = out
         return out
+
+    def shift_factor(self, bits, precision):
+        """Exact 2**B modulo 2**precision for at most eight independent PI bits.
+
+        Repeated/routed bits and arbitrary constant padding are respected.
+        Computed, floating and four-state controls remain unsupported.
+        """
+        variables = []
+        for bit in bits:
+            if bit in ("0", "1"):
+                continue
+            if type(bit) is not int or bit not in self.inputs:
+                raise affine.Unsupported("shift control is not a primary-input bit view")
+            key = self.inputs[bit]
+            if key not in variables:
+                variables.append(key)
+        if len(variables) > 8:
+            raise affine.Unsupported("shift control support exceeds eight bits")
+        values = []
+        for mask in range(1 << len(variables)):
+            assignment = {key: (mask >> i) & 1 for i, key in enumerate(variables)}
+            shift = sum(
+                (int(bit) if bit in ("0", "1") else assignment[self.inputs[bit]]) << i
+                for i, bit in enumerate(bits)
+            )
+            values.append(0 if shift >= precision else 1 << shift)
+        return _complete_table(variables, values, precision, self.cap)
+
+
+def _complete_table(variables, values, precision, cap):
+    """Integer Möbius transform of EVERY independent control assignment.
+
+    This is exact interpolation on the complete Boolean cube, never sampled
+    fitting. Coefficients live in Z/(2**precision), not GF(2).
+    """
+    mod = 1 << precision
+    coefficients = list(values)
+    for i in range(len(variables)):
+        for mask in range(len(coefficients)):
+            if mask & (1 << i):
+                coefficients[mask] = (coefficients[mask] - coefficients[mask ^ (1 << i)]) % mod
+    result = {}
+    for mask, coefficient in enumerate(coefficients):
+        if coefficient % mod:
+            key = frozenset().union(*(v for i, v in enumerate(variables) if mask & (1 << i)))
+            result[key or None] = coefficient % mod
+    if len(result) > cap:
+        raise affine.Unsupported("term cap")
+    return result
+
+
+def _spec_shift_factor(control, widths, precision, signed, cap):
+    # Restrict controls to bit views; evaluating arbitrary huge integer powers
+    # or recursive dynamic shifts during enumeration is deliberately excluded.
+    allowed = (
+        ast.Var,
+        ast.Const,
+        ast.Mod2k,
+        ast.Slice,
+        ast.Concat,
+        ast.BitNot,
+        ast.BitAnd,
+        ast.BitOr,
+        ast.BitXor,
+    )
+    pending = [control]
+    while pending:
+        current = pending.pop()
+        if not isinstance(current, allowed):
+            raise affine.Unsupported("unsupported dynamic shift control")
+        if isinstance(current, ast.Mod2k) and not 1 <= current.k <= 4096:
+            raise affine.Unsupported("invalid shift control cast")
+        if isinstance(current, ast.Slice) and not 0 <= current.lo <= current.hi < 4096:
+            raise affine.Unsupported("invalid shift control slice")
+        if isinstance(current, ast.Concat) and any(not 1 <= w <= 4096 for _, w in current.parts):
+            raise affine.Unsupported("invalid shift control concatenation")
+        pending.extend(ast.children(current))
+    names = sorted(ast.variables(control))
+    if (
+        any(n not in widths or not 1 <= widths[n] <= 8 for n in names)
+        or sum(widths[n] for n in names) > 8
+    ):
+        raise affine.Unsupported("shift control support exceeds eight bits")
+    variables = [frozenset({(n, i)}) for n in names for i in range(widths[n])]
+    values = []
+    for mask in range(1 << len(variables)):
+        env = {}
+        offset = 0
+        for name in names:
+            width = widths[name]
+            value = (mask >> offset) & ((1 << width) - 1)
+            env[name] = value - (1 << width) if name in signed and value >> (width - 1) else value
+            offset += width
+        shift = ast.evaluate(control, env)
+        if shift < 0:
+            raise affine.Unsupported("negative dynamic shift count")
+        values.append(0 if shift >= precision else 1 << shift)
+    return _complete_table(variables, values, precision, cap)
 
 
 def multiply(a, b, mod, cap):
@@ -115,8 +247,13 @@ def specification(e, widths, precision, signed, cap=200000):
 
         if isinstance(e, ast.Mod2k) and e.k >= precision:
             return rec(e.a)
-        if isinstance(e, ast.Shl) and isinstance(e.b, ast.Const) and e.b.val >= 0:
-            return {} if e.b.val >= precision else affine._scale(rec(e.a), 1 << e.b.val, mod)
+        if isinstance(e, ast.Shl):
+            if isinstance(e.b, ast.Const):
+                if e.b.val < 0:
+                    raise affine.Unsupported("negative shift count")
+                return {} if e.b.val >= precision else affine._scale(rec(e.a), 1 << e.b.val, mod)
+            factor = _spec_shift_factor(e.b, widths, precision, signed, cap)
+            return multiply(rec(e.a), factor, mod, cap)
         linear = affine._spec(e, widths, precision, signed)
         return {None if k is None else frozenset({k}): v for k, v in linear.items()}
 
