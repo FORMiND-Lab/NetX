@@ -2,6 +2,41 @@
 
 The target is strong performance on ICCAD netlist reverse engineering and functional ECO. SOTA is an experimental claim, not an implementation property.
 
+## Author ABC runeco control at selected ECO2021 cuts
+
+`benchmarks.author_runeco` calls the installed author ABC `runeco` engine,
+whose help identifies Dao et al., *Efficient computation of ECO patch
+functions*, DAC2018. It adapts one selected incumbent's physical cut locations
+to the engine's undriven-target format. It preserves all-fanout changes,
+primary-input rectification and old drivers whose fanins receive other new
+target values. Actual incumbent functions are not supplied to ABC. Native
+scalar names are restored explicitly; unexpected/nonphysical divisors and
+missing targets are rejected. Both the incumbent and each resulting patch
+must pass graph-level and independent raw-G1/R2 whole-artifact checks before
+an improvement is reported.
+
+```sh
+python -m benchmarks.author_runeco --case benchmarks/iccad21/test01 \
+  --incumbent /path/to/selected-patch.v --out results/runeco-cut-control \
+  --abc-timeout 60 --proof-timeout 20
+```
+
+The directory must be new. Input snapshots, module/tool hashes, normalized
+F/G/weight files, mappings, raw ABC outputs and proof diagnostics are retained.
+Each proof stage and the ABC stage have separate caps; total time is measured
+separately. Match whole-case budgets and hardware in a controlled experiment.
+ABC's unit signal-support weights are a different objective from the measured
+ICCAD2021 primitive patch cost, so a correct new patch can be more expensive.
+Unknown or worse results do not replace the incumbent.
+
+This is a given-cuts optimizer control, not blind rectification-point discovery,
+the complete 2024 NPN-matching flow, or the DAC2025 signal-validation algorithm.
+The [author's resubstitution overview](https://github.com/alanminko/resub)
+explains the engine's support-selection role. Source inspection of current
+ABC does not identify the installed binary's exact compilation commit; record
+the binary SHA separately. Published cost tables still require corpus/scoring
+alignment and must not be substituted for reproduced results.
+
 ## Suites
 
 - ICCAD 2022 Problem A: 30 testcase circuits for learning arithmetic operations from gate-level circuits. Reverse agents receive only the implementation and declared input/output interface. Release/testcase duplicates are not counted twice.
