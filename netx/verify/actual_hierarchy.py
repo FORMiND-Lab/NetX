@@ -43,7 +43,7 @@ def _direct(pair,root,timeout):
                 'reason':type(exc).__name__+': '+str(exc)}
 
 
-def verify(session,text,proposal,raw_original,timeout=30.,*,partition=False):
+def verify(session,text,proposal,raw_original,timeout=30.,*,partition=False,refinement_depth=0):
     started=time.monotonic()
     report={'status':'unknown','method':'actual-source-freecut-hierarchy',
         'artifact_sha256':hashlib.sha256(text.encode()).hexdigest(),
@@ -53,7 +53,9 @@ def verify(session,text,proposal,raw_original,timeout=30.,*,partition=False):
     if type(timeout) not in (int,float) or not math.isfinite(timeout) or timeout<=0:
         raise ValueError('finite positive actual hierarchy timeout required')
     if type(partition) is not bool:raise ValueError('partition selector must be Boolean')
+    if type(refinement_depth) is not int or not 0<=refinement_depth<=3 or (refinement_depth and not partition):raise ValueError('refinement requires bounded partition mode')
     if partition:report['method']='actual-source-freecut-hierarchy-bdd-partition'
+    if refinement_depth:report['method']='actual-source-freecut-hierarchy-refined-bdd-partition'
     deadline=started+timeout
     def remaining():
         left=deadline-time.monotonic()
@@ -115,7 +117,8 @@ def verify(session,text,proposal,raw_original,timeout=30.,*,partition=False):
                     if whole['status']=='proved':row['status']='proved'
                     else:
                         from netx.verify.bit_partition import prove_pair as partition_pair
-                        attempt=partition_pair(pair,min(3600.,remaining()/left_count))
+                        attempt=partition_pair(pair,min(3600.,remaining()/left_count),
+                            **({'refinement_depth':refinement_depth,'leaf_seconds':120.} if refinement_depth else {}))
                         row['partition']=attempt
                         if attempt['status']=='proved':row['status']='proved'
                 report['components'].append(row);remaining()

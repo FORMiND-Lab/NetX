@@ -21,7 +21,7 @@ from .cofactor import circuit
 
 def prove_pair(nl, timeout=30., *, max_control_bits=14, max_word_bits=9,
                leaf_seconds=20., max_nodes=500000, max_work=50000000,
-               max_cache=250000):
+               max_cache=250000, refinement_depth=0):
     """Prove the supplied actual pair only after complete timely coverage."""
     if type(timeout) not in (int, float) or not math.isfinite(timeout) or timeout <= 0:
         raise ValueError('finite positive partition timeout required')
@@ -31,11 +31,15 @@ def prove_pair(nl, timeout=30., *, max_control_bits=14, max_word_bits=9,
         raise ValueError('control domain must be bounded by 14 bits')
     if type(max_word_bits) is not int or not 1 <= max_word_bits <= 9:
         raise ValueError('partition words must be bounded by 9 bits')
+    if type(refinement_depth) is not int or not 0 <= refinement_depth <= 3:
+        raise ValueError('refinement depth must be0..3')
     started = time.monotonic()
     deadline = started + timeout
     r = {'status': 'unknown', 'method': 'exhaustive-actual-pair-bdd-partition',
          'complete': False, 'completed': 0, 'proved': 0, 'counterexample': None,
          'scope': 'Every selected raw assignment and every remaining independent bit of both complete local output words; no complete-artifact refutation from a free-cut mismatch.'}
+    if refinement_depth:r['method']='exhaustive-actual-pair-refined-bdd-partition'
+    r['refinement_depth']=refinement_depth
     chain = '0' * 64
     visited = bytearray()
     try:
@@ -73,8 +77,13 @@ def prove_pair(nl, timeout=30., *, max_control_bits=14, max_word_bits=9,
             remaining = leaf_deadline - time.monotonic()
             if remaining <= 0:
                 raise TimeoutError('cofactor preprocessing exceeded leaf deadline')
-            result = prove_bdd(view, remaining, max_nodes=max_nodes,
-                               max_work=max_work, max_cache=max_cache)
+            if refinement_depth:
+                from .bit_refine import prove_pair as refine_bdd
+                result = refine_bdd(view, remaining, max_depth=refinement_depth,
+                                   max_nodes=max_nodes, max_work=max_work, max_cache=max_cache)
+            else:
+                result = prove_bdd(view, remaining, max_nodes=max_nodes,
+                                   max_work=max_work, max_cache=max_cache)
             r['completed'] += 1
             r['last_context'] = fixed
             r['last_leaf'] = result

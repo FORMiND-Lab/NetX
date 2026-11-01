@@ -439,3 +439,12 @@ completed/proved counts, and both leaf/shared deadlines. Partial domains are
 unknown even when all visited leaves pass. Research on a completed artifact is
 not a rerun of Agent discovery and does not change frozen native grades, tokens
 or first-valid latency. Concurrent same-host timings do not establish a speedup.
+
+For `actual_refined`, distinguish an individual BDD probe, a complete inner
+Shannon tree, an entire outer raw-control partition and the full artifact.
+Their denominators differ. Both children of every chosen independent PI split
+are required; the global source bridge and all component-input/output wiring
+remain mandatory. Source/implementation identity changes with this strategy;
+new proof research never replaces frozen native model status or its token/time
+records. A complete proof of one fixed outer control does not prove the whole
+control domain. Shared-host research timings are not an official contest run.

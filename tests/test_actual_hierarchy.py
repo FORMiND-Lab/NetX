@@ -112,7 +112,7 @@ def test_provider_selector_is_explicit_and_defaults_remain_expression_based(tmp_
     assert r['status']=='proved' and r['artifact_proof']['method']=='actual-source-freecut-hierarchy'
     default=check_artifact(s,RTL,decomposition=PROPOSAL,arithmetic_timeout=0,abc_timeout=10)
     assert default['status']=='proved' and default['artifact_proof']['method']=='external-decomposition-compositional-certificate'
-    for kwargs in [{'decomposition_backend':'invalid'},{'decomposition_backend':True},{'decomposition_backend':'actual'},{'decomposition_backend':'actual_partition'}]:
+    for kwargs in [{'decomposition_backend':'invalid'},{'decomposition_backend':True},{'decomposition_backend':'actual'},{'decomposition_backend':'actual_partition'},{'decomposition_backend':'actual_refined'}]:
         with pytest.raises(ValueError):check_artifact(s,RTL,**kwargs)
 
 
@@ -128,10 +128,11 @@ def test_explicit_actual_backend_returns_partial_evidence_without_hidden_fallbac
     assert len(r['artifact_proof']['components'])==2 and r['artifact_proof']['composition']['status']=='equiv'
 
 
-@pytest.mark.parametrize('backend',['actual','actual_partition'])
+@pytest.mark.parametrize('backend',['actual','actual_partition','actual_refined'])
 def test_application_cli_and_stdio_mcp_share_selector_and_exact_evidence(tmp_path,backend):
     p,_,_=target(tmp_path);db=tmp_path/'db';app=Investigation(db);sid=app.open({'path':str(p)})['session_id'];before=app.ledger.get(sid)[2]
-    method='actual-source-freecut-hierarchy-bdd-partition' if backend=='actual_partition' else 'actual-source-freecut-hierarchy'
+    method=('actual-source-freecut-hierarchy-refined-bdd-partition' if backend=='actual_refined' else
+            'actual-source-freecut-hierarchy-bdd-partition' if backend=='actual_partition' else 'actual-source-freecut-hierarchy')
     args={'verilog':RTL,'decomposition':PROPOSAL,'decomposition_backend':backend,'arithmetic_timeout':0,'abc_timeout':10}
     ROOT=Path(__file__).resolve().parents[1]
     env=dict(os.environ,PYTHONPATH=str(ROOT))

@@ -183,3 +183,34 @@ remaining call budget. Reports retain completed counts, full planned coverage,
 coverage and visited hashes, bounded statistics and the last leaf. A small
 caller timeout may leave the report partial. The default `expressions` and
 existing `actual` strategies retain their proof selection policies.
+
+## Exact PI-bit refinement after an inconclusive BDD
+
+`decomposition_backend="actual_refined"` retains the complete source bridge,
+actual-body relations and universal wiring of the actual-body backends. It
+adds at most two independent PI-bit splits inside an inconclusive raw-control
+leaf. Each pivot comes from the remaining physical PI set, using the same
+structural-support variable order as a cost heuristic. Both Boolean children
+must prove. Internal driven bits are never assumed independent.
+
+The cofactor helper temporarily repacks selected physical PI bits as fresh
+one-bit words, then applies exact Boolean constant propagation. Remaining
+words preserve their ordered physical bits; compressed numeric positions are
+used only inside the Boolean proof. Counterexamples restore every original
+bit position and replay on the original complete pair, including words wider
+than 64 bits. Generated names cannot alias an original word or net name.
+
+A bounded binary tree records each path, pivot, exact fixed PI assignments,
+cofactor view digest and BDD result. A parent can prove directly or through
+BOTH children. Coverage cells represent the disjoint binary path partition;
+partial cells, incomplete children, limits and late results remain unknown.
+The PI domain does not depend on a proposed expression, signed interpretation
+or saved word-function label. A local free-cut mismatch is not a whole-artifact
+refutation and no expression or IR definition is admitted by this strategy.
+
+Each BDD probe retains the 500,000-node, 50-million-work, 250,000-cache limits
+and at most20 seconds; a complete outer-control leaf has at most120 seconds.
+Every probe, bit cofactor, counterexample replay and inner child shares the
+outer leaf and whole-call deadlines. Partial relations are returned without
+polynomial/hybrid fallback. Existing `expressions`, `actual` and
+`actual_partition` strategies retain their selection policies and budgets.
