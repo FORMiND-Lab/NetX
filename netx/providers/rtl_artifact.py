@@ -33,6 +33,7 @@ def check_artifact(
     abc_timeout=30.0,
     decomposition=None,
     arithmetic_timeout=None,
+    polynomial_backend="sparse",
     *,
     deadline_monotonic=None,
 ):
@@ -48,6 +49,8 @@ def check_artifact(
             "status": "unsupported",
             "reason": "external RTL check requires the original combinational view",
         }
+    if type(polynomial_backend) is not str or polynomial_backend not in ("sparse", "weighted"):
+        raise ValueError("invalid polynomial backend")
     abc_timeout = _budget(abc_timeout)
     arithmetic_timeout = _budget(
         abc_timeout if arithmetic_timeout is None else arithmetic_timeout, allow_zero=True
@@ -137,6 +140,7 @@ def check_artifact(
             session,
             verilog=verilog,
             budget_s=remaining(arithmetic_timeout),
+            polynomial_backend=polynomial_backend,
             deadline_monotonic=deadline_monotonic,
         )
         # Keep observations, not a second copy of the full caller artifact/cost.

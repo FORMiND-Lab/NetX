@@ -308,7 +308,9 @@ def _schedule_macros(roots, original_deps, pairs, carries, budget):
         discarded.append({"sum": chosen, "carry": relation["carry"], "cycle": cycle})
 
 
-def _rewrite(nl, bits, pairs, budget, cap=200000):
+def _rewrite(nl, bits, pairs, budget, cap=200000, *, backend="sparse"):
+    if backend not in ("sparse", "weighted"):
+        raise ValueError("invalid polynomial backend")
     start = time.monotonic()
     width = len(bits)
     one = Poly.const(1, width)
@@ -362,10 +364,28 @@ def _rewrite(nl, bits, pairs, budget, cap=200000):
     initial = Poly.const(0, width)
     for i, b in enumerate(bits):
         initial.add_inplace(v(b), 1 << i)
-    poly = _IndexedPoly(initial)
-    maximum = len(poly.t)
+    weighted = backend == "weighted"
+    if weighted:
+        from .weighted_moment import WeightedPolynomial, WeightedLimit
+        variables = list(dict.fromkeys(list(reversed(order)) + list(nl.pis)))
+        poly = WeightedPolynomial(initial, variables, budget)
+    else:
+        poly = _IndexedPoly(initial)
+    maximum = 0 if weighted else len(poly.t)
     used_count = 0
     processed = 0
+
+    def weighted_row(result, reason=None):
+        return {
+            "status": "completed" if result is not None else (
+                "term-cap" if reason and "explicit-term" in reason else "weighted-bound"
+            ),
+            "reason": reason, "terms": len(result.t) if result is not None else None,
+            "processed": processed, "macros_used": used_count,
+            "normalized_macros": len(pair), "cycle_pruning": cycle_info,
+            "aliases_removed": len(alias) - len(gate) - len(nl.pis),
+            "seconds": time.monotonic() - start, **poly.statistics(),
+        }
     for n in reversed(order):
         budget.check()
         if not poly.has_var(n):
@@ -392,6 +412,13 @@ def _rewrite(nl, bits, pairs, budget, cap=200000):
             if len(gate[n].ins) > 8:
                 raise ArithmeticLimit("primitive arithmetic fanin limit")
             q = _gate_poly(gate[n], width, v)
+        if weighted:
+            try:
+                poly.substitute(n, q)
+            except WeightedLimit as exc:
+                return None, weighted_row(None, str(exc))
+            processed += 1
+            continue
         projected = len(poly.t) + len(poly.ix.get(n, ())) * max(0, len(q.t) - 1)
         if projected > cap:
             return None, {
@@ -409,6 +436,12 @@ def _rewrite(nl, bits, pairs, budget, cap=200000):
         poly.substitute(n, q)
         maximum = max(maximum, len(poly.t))
         processed += 1
+    if weighted:
+        try:
+            result = poly.to_poly(cap)
+        except WeightedLimit as exc:
+            return None, weighted_row(None, str(exc))
+        return result, weighted_row(result)
     return poly.to_poly(), {
         "status": "completed",
         "terms": len(poly.t),
@@ -500,7 +533,8 @@ def _certify_carry(solver, lits, p, conflicts):
 
 
 def recover_polynomials(
-    nl, *, deadline, max_terms=200000, max_queries=16384, cut_cap=24, conflicts=1000, seed=72913
+    nl, *, deadline, max_terms=200000, max_queries=16384, cut_cap=24, conflicts=1000, seed=72913,
+    backend="sparse"
 ):
     """Return exact original-view polynomials, never a sampled approximation.
 
@@ -520,6 +554,8 @@ def recover_polynomials(
     ):
         if isinstance(n, bool) or not isinstance(n, int) or not lo <= n <= hi:
             raise ValueError("invalid arithmetic bound")
+    if type(backend) is not str or backend not in ("sparse", "weighted"):
+        raise ValueError("invalid polynomial backend")
     nl = _snapshot(nl)
     report = {
         "method": "certified-adder-boolean-polynomial",
@@ -528,6 +564,7 @@ def recover_polynomials(
         "simulation_policy": "256 deterministic proposals only; never proof",
         "seed": seed,
         "max_terms": max_terms,
+        "polynomial_backend": backend,
         "max_queries": max_queries,
         "cut_cap": cut_cap,
         "conflicts_per_query": conflicts,
@@ -580,7 +617,7 @@ def recover_polynomials(
     rows = []
     for w in nl.out_words:
         budget.check()
-        poly, row = _rewrite(nl, w.bits, selected, budget, max_terms)
+        poly, row = _rewrite(nl, w.bits, selected, budget, max_terms, backend=backend)
         if poly is not None and poly.variables() - set(nl.pis):
             raise ValueError("uneliminated non-input variables")
         outputs[w.name] = poly

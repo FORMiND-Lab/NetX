@@ -131,6 +131,7 @@ def recover_arithmetic(
     max_queries=16384,
     cut_cap=24,
     conflicts=1000,
+    polynomial_backend="sparse",
     *,
     deadline_monotonic=None,
 ):
@@ -153,6 +154,8 @@ def recover_arithmetic(
         or not 0 < budget_s <= 1800
     ):
         raise ValueError("budget_s must be in (0, 1800]")
+    if type(polynomial_backend) is not str or polynomial_backend not in ("sparse", "weighted"):
+        raise ValueError("invalid polynomial backend")
     started = time.monotonic()
     deadline = started + budget_s
     if deadline_monotonic is not None:
@@ -178,6 +181,7 @@ def recover_arithmetic(
         "scope": "combinational-all-original-outputs",
         "original_source_sha256": source_sha,
         "representation": "source-arithmetic-with-bit-graph-certificate",
+        "polynomial_backend": polynomial_backend,
         "staged": False,
         "proof_admission": "artifact only; no word or solved-state admission",
         "limitations": [
@@ -255,6 +259,7 @@ def recover_arithmetic(
                 cut_cap=cut_cap,
                 conflicts=conflicts,
                 seed=72913 + session.seed,
+                backend=polynomial_backend,
             )
             proof["source_recovery"] = observations
             if any(poly is None for poly in polys.values()):
