@@ -160,11 +160,12 @@ def _emit(a,b,anchors,plan):
     return text,eco_patch_cost(text)['cost']
 
 
-def propose(case,*,budget_s=30.,cut_cap=12,beam=4,depth=12,max_candidates=8,max_pairs=5000,donor_cap=8,_collect=None):
+def propose(case,*,budget_s=30.,cut_cap=12,beam=4,depth=12,max_candidates=8,max_pairs=5000,donor_cap=8,_collect=None,_fair_roots=False):
     for name,value,lo,hi in [('cut_cap',cut_cap,2,32),('beam',beam,1,16),('depth',depth,1,32),('max_candidates',max_candidates,1,16),('max_pairs',max_pairs,1,20000),('donor_cap',donor_cap,0,32)]:
         if type(value) is not int or not lo<=value<=hi:raise ValueError(name+' outside bounded range')
     if type(budget_s) not in (int,float) or not math.isfinite(budget_s) or not .001<=budget_s<=1800:raise ValueError('finite positive NPN budget required')
-    started=time.monotonic();deadline=started+budget_s;candidate=[];reason=None;stats={};pair_count=0;alignment_count=0;donors=0;memo={}
+    if type(_fair_roots) is not bool:raise ValueError('fair-root switch must be Boolean')
+    started=time.monotonic();deadline=started+budget_s;candidate=[];reason=None;stats={};pair_count=0;alignment_count=0;donors=0;memo={};active_pair_limit=max_pairs;root_slices=[]
     def check():
         if time.monotonic()>=deadline:raise TimeoutError('NPN proposal deadline')
     try:
@@ -219,7 +220,7 @@ def propose(case,*,budget_s=30.,cut_cap=12,beam=4,depth=12,max_candidates=8,max_
             if y in (b.const0,b.const1):result.append({x:('const',int(y==b.const1)^inv)})
             if y in anchors:
                 source,phase=anchors[y];result.append({} if source==x and not (phase^inv) else {x:('old',source,int(phase)^inv)})
-            if level and pair_count<max_pairs:
+            if level and pair_count<active_pair_limit:
                 pair_count+=1
                 def choices():
                     for ca in ac[x]:
@@ -244,7 +245,7 @@ def propose(case,*,budget_s=30.,cut_cap=12,beam=4,depth=12,max_candidates=8,max_
                         joined=prune(following)
                         if not joined:break
                     result.extend(flip(p,x) if out^inv else p for p in joined)
-                if donor_cap and borrow and pair_count<max_pairs:
+                if donor_cap and borrow and pair_count<active_pair_limit:
                     if x not in unusable:unusable[x]=_forward_reachable(a,{x})|{x}
                     pool={}
                     for c in bc[y]:
@@ -261,10 +262,13 @@ def propose(case,*,budget_s=30.,cut_cap=12,beam=4,depth=12,max_candidates=8,max_
             value=prune(result)
             if len(memo)<20000:memo[key]=value
             return value
-        output={w.name:w for w in b.out_words};plans=[{}]
+        output={w.name:w for w in b.out_words};plans=[{}];remaining_roots=sum(w.width for w in a.out_words)
         for w in a.out_words:
             for x,y in zip(w.bits,output[w.name].bits):
                 check();following=[]
+                if _fair_roots:
+                    active_pair_limit=min(max_pairs,pair_count+max(1,(max_pairs-pair_count)//max(1,remaining_roots)));root_slices.append(active_pair_limit)
+                remaining_roots-=1
                 for p in plans:
                     for q in solve(x,y,0,depth):
                         r=merge(p,q)
@@ -283,6 +287,6 @@ def propose(case,*,budget_s=30.,cut_cap=12,beam=4,depth=12,max_candidates=8,max_
         candidate.sort(key=lambda c:(c['cost'],c['artifact_sha256']));candidate=candidate[:max_candidates];check()
     except (ValueError,KeyError,RecursionError,MemoryError,TimeoutError) as exc:reason=type(exc).__name__+': '+str(exc)
     return {'status':'candidate' if candidate else 'unknown','candidates':candidate,'reason':reason,'seconds':time.monotonic()-started,
-            'method':'bounded four-leaf NPN-guided all-fanout plan beam','statistics':dict(stats,pairs_expanded=pair_count,alignments_expanded=alignment_count,donors_considered=donors,pair_limit_reached=pair_count>=max_pairs,memo_entries=len(memo)),
+            'method':'bounded four-leaf NPN-guided all-fanout plan beam','statistics':dict(stats,pairs_expanded=pair_count,alignments_expanded=alignment_count,donors_considered=donors,pair_limit_reached=pair_count>=max_pairs,memo_entries=len(memo),fair_root_allocation=_fair_roots,root_pair_limits=root_slices),
             'limits':{'cut_cap':cut_cap,'beam':beam,'depth':depth,'max_pairs':max_pairs,'max_candidates':max_candidates,'donor_cap':donor_cap},
             'proof_admission':False,'scope':'G1/R2 structural proposals only, including originally equivalent POs. Local NPN/old-G1 anchor matches may change after simultaneous rewiring. Every candidate needs complete graph and independent raw-source proof; no optimality or full published-flow reproduction claim.'}

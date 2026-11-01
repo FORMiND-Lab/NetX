@@ -85,6 +85,27 @@ def propose_npn_joint(st,budget_s:float=60.,cut_cap:int=12,beam:int=8,depth:int=
                    max_cost=max_cost,max_iterations=max_iterations)
 
 
+def propose_cut_joint(st,budget_s:float=120.,cut_cap:int=12,beam:int=8,depth:int=16,
+                      max_pairs:int=5000,donor_cap:int=8,max_targets:int=128,
+                      max_cost:int=64,max_iterations:int=256,max_candidates:int=4,
+                      conflicts:int=50000,fair_roots:bool=True,new_refs:bool=False,
+                      path_clauses:bool=True) -> dict:
+    """Propose shared multi-level cut-template ECO functions with all-output CEGIS.
+    Exact <=4-leaf truth templates and structurally closed R2 cuts share Boolean
+    DAG nodes. Cost counts the actual union of material gates, old imports and
+    constants. Original old drivers use repaired fanins. Bounded SAT queries
+    and replayed actual-patch counterexamples coordinate a finite library.
+    Candidate only: explicitly select patch_v, propose_patch, then combine for
+    complete graph/raw-source admission. No full published flow/optimum claim.
+    """
+    from .cut_joint import propose
+    return propose(_case(st),budget_s=budget_s,cut_cap=cut_cap,beam=beam,depth=depth,
+                   max_pairs=max_pairs,donor_cap=donor_cap,max_targets=max_targets,
+                   max_cost=max_cost,max_iterations=max_iterations,
+                   max_candidates=max_candidates,conflicts=conflicts,fair_roots=fair_roots,
+                   new_refs=new_refs,path_clauses=path_clauses)
+
+
 def overview(st) -> dict:
     case = _case(st)
     bits = _bits(st, case)
@@ -429,7 +450,7 @@ def joint_synthesize(st, support: list[str], budget_s: float = 120.0) -> dict:
             'support':list(support),'next':'combine for actual exported patch validation'}
 
 
-_OPS = {"propose_npn_joint":propose_npn_joint,"propose_npn":propose_npn,"search_patch":search_patch,"constant_repair":constant_repair,"compare_inputs":compare_inputs,"propose_patch":propose_patch,"read_circuit":read_circuit,"select_targets":select_targets,"joint_candidates":joint_candidates,"joint_validate":joint_validate,
+_OPS = {"propose_cut_joint":propose_cut_joint,"propose_npn_joint":propose_npn_joint,"propose_npn":propose_npn,"search_patch":search_patch,"constant_repair":constant_repair,"compare_inputs":compare_inputs,"propose_patch":propose_patch,"read_circuit":read_circuit,"select_targets":select_targets,"joint_candidates":joint_candidates,"joint_validate":joint_validate,
         "joint_support":joint_support,"joint_synthesize":joint_synthesize,"rank_targets":rank_targets,"targets":targets,"rectify_target":rectify_target,"overview": overview, "rectify": rectify, "rectify_all": rectify_all,
         "combine": combine, "solve": solve, "status": status}
 

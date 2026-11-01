@@ -499,3 +499,10 @@ are discovery diagnostics, not accepted artifact grades. Keep its actual
 patch, independent graph/raw proof, token-free search time and exact source
 identity separate from frozen Agent cohorts and native scores; see
 [npn-eco.md](npn-eco.md).
+
+`propose_cut_joint` adds exact-cost shared multilevel cut templates to the
+candidate portfolio. Its graph/raw-source artifact checks remain external to
+the candidate operation. Freeze the complete template compiler, bounded
+cardinality encoding, root-allocation policy and SAT-conflict budgets when
+comparing it to the primitive-only or conditional-rank experiments. Keep
+unknown queries and interrupted operations as unknown, not exhausted bounds.
