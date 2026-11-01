@@ -17,7 +17,8 @@ from netx.eco.joint_resubstitution import _gate, _patch, _cycle_clause
 from netx.sat.equiv import differing_outputs, _shared_pi, sample_differences
 from netx.circuit.verilog import parse_verilog_netlist
 from netx.domain.patch_cost import eco_patch_cost
-from netx.eco.patch_artifact import apply
+from netx.eco.patch_artifact import apply, logical
+from netx.eco.iccad21 import vid
 
 
 def _selectors(c, a, known, targets, max_cost, max_targets, allowed):
@@ -55,12 +56,11 @@ def _selectors(c, a, known, targets, max_cost, max_targets, allowed):
                 c.add([-z, enabled[j]])
     if max_targets is not None:
         _atmost(c, list(selected.values()), max_targets)
-    used = []
-    for value in (0, 1):
-        v = c.new_var()
-        c.gate_or(v, [labels[t][value] for t in targets])
-        used.append(v)
-    _atmost(c, enabled + used, max_cost)
+    # Both truth values share a single physical literal source. Unary
+    # inversion is free in the contest formula; _shared_patch materializes it.
+    constant_used = c.new_var()
+    c.gate_or(constant_used, [v for t in targets for v in labels[t][:2]])
+    _atmost(c, enabled + [constant_used], max_cost)
     dependencies = {(i, j): c.new_var() for i in range(max_cost) for j in range(max_cost) if i != j}
     for i, ss in enumerate(slots):
         reach_old = {n: c.new_var() for n in known}
@@ -115,6 +115,35 @@ def _encode(c, p, inputs, a, known, targets):
                 c.add([-flag, -r, f])
                 c.add([-flag, r, -f])
     return actual
+
+
+def _shared_patch(nl, chosen):
+    """Materialize one literal source and its free complementary polarity.
+
+    The general joint emitter retains its own literal-value cost model. First
+    use it to validate names, old-driver imports and the unshared DAG. Then
+    replace the opposite literal by the first constant target's NEW value.
+    That root has no dependencies, so sharing cannot introduce a cycle.
+    Reapply and audit the exact new text before returning it.
+    """
+    text, composed, cost = _patch(nl, chosen)
+    constants = [o for o in chosen if o["kind"] == "const"]
+    if len({o["value"] for o in constants}) < 2:
+        return text, composed, cost
+    root = constants[0]
+    root_name = vid(logical(nl.net_names[root["target"]]))
+    for option in constants:
+        if option["value"] == root["value"]:
+            continue
+        out = vid(logical(nl.net_names[option["target"]]))
+        old = f"buf ({out},1'b{option['value']});"
+        if text.count(old) != 1:
+            raise ValueError("shared constant emitter statement mismatch")
+        text = text.replace(old, f"not ({out},{root_name});", 1)
+    expected = cost - 1
+    if eco_patch_cost(text)["cost"] != expected:
+        raise ValueError("shared constant source cost disagrees with materialized patch")
+    return text, apply(nl, text), expected
 
 
 def search(
@@ -296,7 +325,7 @@ def search(
             continue
         try:
             if chosen:
-                text, composed, cost = _patch(a, chosen)
+                text, composed, cost = _shared_patch(a, chosen)
             else:
                 text, composed, cost = (None, a, 0)
         except ValueError as e:

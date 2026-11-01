@@ -18,7 +18,6 @@ from netx.circuit.verilog import parse_verilog_netlist
 from netx.domain.identity import digest
 from netx.domain.patch_cost import eco_patch_cost
 from netx.eco.iccad21 import Case2021
-from netx.eco.joint_resubstitution import _patch
 from netx.eco.constant_repair import _values
 from netx.eco import source_sharing as engine
 from netx.providers.eco_proof import prove
@@ -72,6 +71,49 @@ def test_sixteen_independent_outputs_need_more_than_eight_joint_cuts_at_constant
     assert q["phases"][0]["mode"] == "incumbent-imports"
 
 
+@pytest.mark.parametrize("first_value", [0, 1])
+def test_mixed_constants_share_one_source_with_both_root_polarities(tmp_path, first_value):
+    case, _ = many(tmp_path, n=10)
+    text = (tmp_path / "r2.v").read_text()
+    for i in range(10):
+        text = text.replace(f"buf(y{i},1'b1);", f"buf(y{i},1'b{(i + first_value) % 2});")
+    (tmp_path / "r2.v").write_text(text)
+    case = Case2021(str(tmp_path))
+    q = engine.search(case, max_cost=1, support_bits=[], budget_s=8)
+    assert q["ok"] and q["cost"] == 1
+    candidate = q["patch_verilog"]
+    audit = eco_patch_cost(candidate)
+    assert audit["constant_count"] == 1 and audit["cost"] == 1
+    assert len(q["repairs"]) >= 10
+    proof = prove(case, candidate, 5)
+    assert proof["status"] == proof["raw_source"]["status"] == "proved"
+    assert proof["raw_source"]["artifact_sha256"] == sha(candidate)
+
+
+@pytest.mark.parametrize("first_value", [0, 1])
+def test_shared_constant_escaped_names_read_new_root_and_keep_old_import(first_value):
+    text = "module top(a,y,z,w);input a;output y,z,w;buf(y,a);buf(z,a);buf(w,a);endmodule"
+    a = parse_verilog_netlist(text)
+    ids = {v: k for k, v in a.net_names.items()}
+    # Exercise legal Verilog escaping without changing the graph IDs.
+    a.net_names[ids["y"]] = "\\root.with.dot"
+    a.net_names[ids["z"]] = "\\opposite.with.dot"
+    chosen = [
+        {"target": ids[n], "kind": "const", "inputs": [], "inverted": [], "value": v}
+        for n, v in [("y", first_value), ("z", 1 - first_value)]
+    ]
+    chosen.append({"target": ids["w"], "kind": "buf", "inputs": [ids["y"]], "inverted": [False]})
+    patch, composed, cost = engine._shared_patch(a, chosen)
+    assert cost == 2 and eco_patch_cost(patch)["constant_count"] == 1
+    assert [w.name for w in parse_verilog_netlist(patch).in_words] == ["root.with.dot_in"]
+    for value in [0, 1]:
+        assert _values(composed, {"a": value}) == {
+            "y": [first_value],
+            "z": [1 - first_value],
+            "w": [value],
+        }
+
+
 FIXTURES = [
     (
         "module top(a,y);input a;output y;wire t,u;buf(t,a);buf(u,t);buf(y,u);endmodule",
@@ -108,7 +150,7 @@ def test_all_finite_programs_match_materialized_dag_and_exhaustive_patched_behav
     for ops in itertools.product(options, repeat=len(targets)):
         support = sorted({n for o in ops if o for n in o["inputs"]})
         constants = {o["value"] for o in ops if o and o["kind"] == "const"}
-        if len(support) + len(constants) > 2:
+        if len(support) + bool(constants) > 2:
             continue
         mask = {v: False for v in p["choices"]}
         for j, n in enumerate(support):
@@ -127,7 +169,7 @@ def test_all_finite_programs_match_materialized_dag_and_exhaustive_patched_behav
             mask[p["labels"][t][label]] = True
         pins = [v if mask[v] else -v for v in p["choices"]]
         try:
-            composed = _patch(a, chosen)[1] if chosen else a
+            composed = engine._shared_patch(a, chosen)[1] if chosen else a
             expected = target_limit is None or len(chosen) <= target_limit
         except ValueError as e:
             if "cyclic" not in str(e):
@@ -149,7 +191,7 @@ def test_all_finite_programs_match_materialized_dag_and_exhaustive_patched_behav
                             solver.solve(assignment + [-actual[n] if bit else actual[n]]) is False
                         )
         checked += 1
-    assert checked == 803
+    assert checked == 851
 
 
 @pytest.mark.parametrize("transport", ["application", "cli", "mcp"])

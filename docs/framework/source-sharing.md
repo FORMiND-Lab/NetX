@@ -8,7 +8,10 @@ transport as the existing REA-inspired investigation framework.
 
 A patch with only scalar buffers and inverters has cost equal to its distinct
 imported old-driver wires plus distinct constant nodes: each output wire's
-unit cost is canceled by its unary primitive's minus-one contribution. Thus
+unit cost is canceled by its unary primitive's minus-one contribution. Both
+constant polarities share one literal source: the opposite polarity reads the
+new constant target through an inverter. This specialization charges one source
+for any nonempty set of constant repairs, and audits the actual emitted text. Thus
 many rectification points can share a small source cost. An eight-point cap
 can exclude useful patches even at cost1. This specialization considers up to
 `sharing_pool_cap` original points together (default512, maximum512), without
