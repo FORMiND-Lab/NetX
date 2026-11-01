@@ -189,8 +189,9 @@ existing `actual` strategies retain their proof selection policies.
 `decomposition_backend="actual_refined"` retains the complete source bridge,
 actual-body relations and universal wiring of the actual-body backends. It
 adds at most two independent PI-bit splits inside an inconclusive raw-control
-leaf. Each pivot comes from the remaining physical PI set, using the same
-structural-support variable order as a cost heuristic. Both Boolean children
+leaf. Each pivot comes from the remaining physical PI set. It maximizes the number
+of reachable gate functions whose structural support contains that PI; ties
+retain the existing BDD variable order. This is a cost heuristic only. Both Boolean children
 must prove. Internal driven bits are never assumed independent.
 
 The cofactor helper temporarily repacks selected physical PI bits as fresh

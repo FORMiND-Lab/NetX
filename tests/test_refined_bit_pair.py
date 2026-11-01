@@ -55,3 +55,27 @@ def test_final_trace_metadata_is_charged_before_positive_admission(monkeypatch):
     monkeypatch.setattr(ref.json,'dumps',slow_trace)
     result=ref.prove_pair(pair(),timeout=1)
     assert result['status']=='unknown' and not result['complete'] and result['seconds']==2.
+
+
+def test_pivot_prefers_influential_pi_over_an_unused_earlier_variable():
+    n=Netlist(name='pair',n_nets=5,pis=[0,1],in_words=[Word('unused',[0],True),Word('used',[1],True)],
+        gates=[Gate('buf',2,(1,)),Gate('buf',3,(2,)),Gate('buf',4,(3,))],pos=[4,4],
+        out_words=[Word('lhs',[4],False),Word('rhs',[4],False)])
+    assert ref._pivot(n)==(1,3)
+
+
+def test_equal_influence_keeps_the_declared_bdd_order_as_tie_breaker():
+    n=Netlist(name='pair',n_nets=3,pis=[1,0],in_words=[Word('b',[1],True),Word('a',[0],True)],
+        gates=[Gate('and',2,(0,1))],pos=[2,2],out_words=[Word('lhs',[2],False),Word('rhs',[2],False)])
+    assert ref._pivot(n)==(1,1)
+
+
+def test_pivot_scoring_is_charged_to_shared_deadline(monkeypatch):
+    clock=[0.];original=ref._pivot
+    monkeypatch.setattr(ref.time,'monotonic',lambda:clock[0])
+    monkeypatch.setattr(ref,'bdd_pair',lambda *a,**k:{'status':'unknown','reason':'bounded root'})
+    def slow(n):
+        result=original(n);clock[0]=2.;return result
+    monkeypatch.setattr(ref,'_pivot',slow)
+    result=ref.prove_pair(pair(),timeout=1)
+    assert result['status']=='unknown' and not result['complete'] and result['covered_cells']==0

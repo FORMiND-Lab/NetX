@@ -7,6 +7,24 @@ from netx.circuit.sim import simulate
 from .pi_cofactor import cofactor,restore
 
 
+def _pivot(n):
+    # Structural over-approximation ranks cost only. Every chosen pivot is
+    # still an independent physical PI and both Boolean values are required.
+    order=variable_order(n,'control-first-output-support')
+    positions={bit:i for i,bit in enumerate(n.pis)}
+    supports={bit:1<<i for bit,i in positions.items()};counts=[0]*len(n.pis)
+    for constant in (n.const0,n.const1):
+        if constant is not None:supports[constant]=0
+    for gate in n.topo_gates():
+        mask=0
+        for bit in gate.ins:mask|=supports[bit]
+        supports[gate.out]=mask
+        while mask:
+            low=mask&-mask;counts[low.bit_length()-1]+=1;mask^=low
+    bit=max(order,key=lambda bit:counts[positions[bit]])
+    return bit,counts[positions[bit]]
+
+
 def prove_pair(nl,timeout=120,*,max_depth=2,max_nodes=500000,max_work=50000000,max_cache=250000,probe_seconds=20):
     if type(timeout) not in (int,float) or not math.isfinite(timeout) or timeout<=0:raise ValueError('finite positive refinedpair budget required')
     if type(max_depth) is not int or not 0<=max_depth<=3:raise ValueError('refinement depth must be0..3')
@@ -31,9 +49,9 @@ def prove_pair(nl,timeout=120,*,max_depth=2,max_nodes=500000,max_work=50000000,m
             if time.monotonic()>=deadline:reason='late originalpair counterexample';return 'unknown'
             counterexample=raw;counterexample_outputs=outputs;node['status']='refuted';return 'refuted'
         if len(path)>=max_depth or not v.pis:reason=r.get('reason','unproved final refined leaf');node['status']='unknown';return 'unknown'
-        pivot=variable_order(v,'control-first-output-support')[0]
+        pivot,score=_pivot(v)
         if pivot in fixed or pivot not in n.pis:raise ValueError('refinement pivot is not an independent remaining PI')
-        node['pivot']=pivot
+        node['pivot']=pivot;node['pivot_score']=score
         for value in [0,1]:
             status=visit({**fixed,pivot:value},path+str(value))
             if status!='proved':node['status']=status;return status
@@ -43,7 +61,7 @@ def prove_pair(nl,timeout=120,*,max_depth=2,max_nodes=500000,max_work=50000000,m
         if status=='proved' and not all(covered):raise ValueError('incomplete refined coverage')
     except (ValueError,KeyError,TypeError,RecursionError,MemoryError) as exc:status='unknown';reason=type(exc).__name__+': '+str(exc)
     if time.monotonic()>=deadline:status='unknown';reason='late complete refined pair'
-    result = {'status':status,'complete':status=='proved','method':'exact-actual-pair-shannon-bdd','max_depth':max_depth,'covered_cells':sum(covered),'planned_cells':len(covered),'coverage_sha256':hashlib.sha256(covered).hexdigest(),'trace_sha256':hashlib.sha256(json.dumps(records,sort_keys=True,separators=(',',':')).encode()).hexdigest(),'nodes':records,'peak_nodes':max((r['bdd'].get('peak_nodes',r['bdd'].get('nodes',0)) for r in records),default=0),'work':sum(r['bdd'].get('work',0) for r in records),'input_bits':len(n.pis),'max_nodes':max_nodes,'max_work':max_work,'max_cache':max_cache,'probe_seconds':probe_seconds,'compared_output_bits':n.out_words[0].width if status=='proved' else None,'counterexample':counterexample,'counterexample_outputs':counterexample_outputs,'reason':reason,'source_view_digest':view_digest(n),'seconds':time.monotonic()-started,'scope':'Exact supplied completeactualwordpair only; eachbinarypivot is a remainingindependentPI. Bothchildrenmandatory; allotherinputs universal. Partial/lateunknown, nofreecutwholeartifactrefutation.'}
+    result = {'status':status,'complete':status=='proved','method':'exact-actual-pair-shannon-bdd','pivot_policy':'structural-support-incidence, ties by BDD order','max_depth':max_depth,'covered_cells':sum(covered),'planned_cells':len(covered),'coverage_sha256':hashlib.sha256(covered).hexdigest(),'trace_sha256':hashlib.sha256(json.dumps(records,sort_keys=True,separators=(',',':')).encode()).hexdigest(),'nodes':records,'peak_nodes':max((r['bdd'].get('peak_nodes',r['bdd'].get('nodes',0)) for r in records),default=0),'work':sum(r['bdd'].get('work',0) for r in records),'input_bits':len(n.pis),'max_nodes':max_nodes,'max_work':max_work,'max_cache':max_cache,'probe_seconds':probe_seconds,'compared_output_bits':n.out_words[0].width if status=='proved' else None,'counterexample':counterexample,'counterexample_outputs':counterexample_outputs,'reason':reason,'source_view_digest':view_digest(n),'seconds':time.monotonic()-started,'scope':'Exact supplied completeactualwordpair only; eachbinarypivot is a remainingindependentPI. Bothchildrenmandatory; allotherinputs universal. Partial/lateunknown, nofreecutwholeartifactrefutation.'}
 
     finished=time.monotonic()
     if finished>=deadline:result.update(status='unknown',complete=False,reason='late complete refined metadata')
