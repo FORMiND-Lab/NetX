@@ -43,6 +43,7 @@ def _gate(sink,kind,out,ins):
     elif kind in ('and','nand'):sink.gate_and(-out if kind=='nand' else out,ins)
     elif kind in ('or','nor'):sink.gate_or(-out if kind=='nor' else out,ins)
     elif kind in ('xor','xnor'):
+        if len(ins)==1:sink.eq(out,-ins[0] if kind=='xnor' else ins[0]);return
         acc=ins[0]
         for i,x in enumerate(ins[1:]):
             y=(-out if kind=='xnor' else out) if i==len(ins)-2 else sink.new_var();sink.gate_xor2(y,acc,x);acc=y

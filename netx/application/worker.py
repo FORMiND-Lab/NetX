@@ -17,10 +17,13 @@ def main():
     for name,text in target['files'].items(): (inputs/name).write_bytes(base64.b64decode(text))
     op,args=request['operation'],request['arguments']
     try:
-        if request.get('internal_job') in ('eco-improvement-search','eco-incumbent-resub') and target['task']=='eco2021':
+        if request.get('internal_job') in ('eco-improvement-search','eco-incumbent-resub','eco-incumbent-component') and target['task']=='eco2021':
             from netx.eco.iccad21 import Case2021
             if request['internal_job']=='eco-incumbent-resub':
                 from netx.eco.incumbent_resubstitution import propose
+                result=propose(Case2021(str(inputs)),request['selected_artifact']['patch_v'],**args)
+            elif request['internal_job']=='eco-incumbent-component':
+                from netx.eco.incumbent_resynthesis import propose
                 result=propose(Case2021(str(inputs)),request['selected_artifact']['patch_v'],**args)
             else:
                 from netx.eco.joint_resubstitution import search
@@ -35,6 +38,11 @@ def main():
                                    'max_sat_checks':min(128,settings['max_iterations']),
                                    'budget_s':settings['budget_s'],'family':settings['family']}
                         job='eco-incumbent-resub';selected={'patch_v':settings['incumbent_patch_v']}
+                    elif settings.get('strategy')=='incumbent-component':
+                        arguments={'pool_cap':min(64,settings['pool_cap']),'support_cap':settings['support_cap'],
+                                   'max_groups':8,'max_iterations':settings['max_iterations'],'target_names':settings.get('component_target_names'),
+                                   'budget_s':settings['budget_s'],'family':settings['family']}
+                        job='eco-incumbent-component';selected={'patch_v':settings['incumbent_patch_v']}
                     else:
                         arguments={k:v for k,v in settings.items() if k!='strategy'}
                         job='eco-improvement-search';selected=None

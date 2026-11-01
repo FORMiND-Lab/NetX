@@ -16,10 +16,12 @@ from .eco_proof import prove
 
 
 def improve(directory,baseline,search_runner,*,budget_s=60.,abc_timeout=30.,pool_cap=64,
-            support_cap=8,max_targets=8,max_iterations=128,family='binary',local_resubstitution=True,deadline_monotonic=None):
+            support_cap=8,max_targets=8,max_iterations=128,family='binary',local_resubstitution=True,component_resynthesis=False,component_targets=None,deadline_monotonic=None):
     if any(type(v) not in (int,float) or not math.isfinite(v) or not 0<v<=1800 for v in (budget_s,abc_timeout)):
         raise ValueError('finite positive budget_s/abc_timeout up to1800 required')
     if type(local_resubstitution) is not bool:raise ValueError('local_resubstitution must be boolean')
+    if type(component_resynthesis) is not bool:raise ValueError('component_resynthesis must be boolean')
+    if component_targets is not None and not component_resynthesis:raise ValueError('component_targets requires component_resynthesis=true')
     directory=Path(directory)
     start=time.monotonic();deadline=min(start+budget_s,deadline_monotonic-.15) if deadline_monotonic is not None else start+budget_s
     text=baseline['patch_v'];original=text;cost=eco_patch_cost(text)['cost'];original_cost=cost
@@ -28,10 +30,10 @@ def improve(directory,baseline,search_runner,*,budget_s=60.,abc_timeout=30.,pool
         h=hashlib.sha256(text.encode()).hexdigest()
         report={'status':'improved' if cost<original_cost else 'not-improved','original_cost':original_cost,
                 'selected_cost':cost,'strict_cost_bound':max(0,original_cost-1),'search_cost_cap':32,
-                'search_cost_cap_scope':'joint-library phases only; incumbent-local keeps arbitrary target sets and may remove a redundant target after full proof',
+                'search_cost_cap_scope':'joint-library phases only; incumbent phases retain arbitrary total target sets, with component groups up to8 and full actual cost bounds',
                 'improved':cost<original_cost,'selected_source':selected_source,'attempts':attempts,
                 'reason':reason,'seconds':time.monotonic()-start,
-                'scope':'bounded incumbent-cone resubstitution plus selected-point/automatic unary or binary-library search; no global optimum or infeasibility claim'}
+                'scope':'bounded incumbent-cone and opt-in full-output component resynthesis plus selected-point/automatic unary or binary-library search; no global optimum or infeasibility claim'}
         return {'status':'proved','cec':'equiv','patch_v':text,'patch_cost_audit':eco_patch_cost(text),
                 'artifact_application':proof,'improvement':report,'staged':False,
                 'baseline_reference':{k:baseline[k] for k in ('source_evidence_id','source_revision','artifact_sha256')},
@@ -45,16 +47,18 @@ def improve(directory,baseline,search_runner,*,budget_s=60.,abc_timeout=30.,pool
         points=[names[logical(w.name)] for w in patch.out_words]
         modes=[('selected-points',points),('automatic',None)] if 1<=len(points)<=8 else [('automatic',None)]
         if local_resubstitution:modes.insert(0,('incumbent-local',None))
+        if component_resynthesis:modes.insert(0,('incumbent-component',None))
         for index,(mode,targets) in enumerate(modes):
             left=deadline-time.monotonic()
             if cost<=1 or left<.25:break
             # Reserve time for BOTH graph and independent raw-source checks.
             # One SAT query cannot consume the saved baseline or full call.
-            search_seconds=max(.001,left*.6/(len(modes)-index))
+            search_seconds=max(.001,left*.4 if mode=='incumbent-component' else left*.6/(len(modes)-index))
             settings={'target_bits':targets,'pool_cap':pool_cap,'support_cap':support_cap,
-                      'max_targets':max_targets,'max_cost':min(32,cost-1),'family':family,
+                      'max_targets':max_targets,'max_cost':cost-1 if mode=='incumbent-component' else min(32,cost-1),'family':family,
                       'max_iterations':max_iterations,'budget_s':search_seconds}
-            if mode=='incumbent-local':settings.update(strategy=mode,incumbent_patch_v=text)
+            if mode in ('incumbent-local','incumbent-component'):settings.update(strategy=mode,incumbent_patch_v=text)
+            if mode=='incumbent-component':settings['component_target_names']=component_targets
             row={'mode':mode,'max_cost':settings['max_cost'],'budget_seconds':search_seconds};attempts.append(row)
             answer=search_runner(settings,search_seconds);proposal=answer.get('result',{});row['search']=proposal
             if answer.get('timeout') or answer.get('error'):
