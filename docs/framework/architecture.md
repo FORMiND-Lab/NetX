@@ -979,3 +979,14 @@ boundaries. Eight whitespace combinations for input/output/wire ranges are
 checked against the same canonical bit graph and independent Yosys simulation;
 a keyword prefix inside an identifier still fails. This broadens accepted source
 formatting without assigning new meaning to previously accepted syntax.
+
+
+### ECO shared-source specialization
+
+The optional `improve_patch(source_sharing=true)` phase separates globally shared
+old-driver source choices from all-fanout target choices. Its cost1/2 unary
+program can use up to512 considered targets together; the existing eight-point
+joint-library cap does not apply to this explicitly enabled phase. Programmed
+SAT results remain candidates, with independent actual graph/raw-source proof,
+exact cost/hash binding and explicit export required by the same application.
+See [shared-source semantics and limits](source-sharing.md).
