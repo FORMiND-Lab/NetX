@@ -939,3 +939,16 @@ original source, prompts, native status, usage and times. A symmetric later chec
 of old final files is reported only as a posthoc verification result, never a
 replacement native Agent score or a new recovery result. The verification-only
 backend does not silently expose full-answer recovery through evaluation policies.
+
+### Finite input views in arithmetic witness specifications
+
+The external arithmetic backend accepts concatenations of finite primary-input
+views. Each part is truncated to its declared packing width; slices, constants,
+zero extension, native signed-input extension and explicit signed casts retain
+their exact integer semantics. Native one-bit inputs keep NetX's 0/1 convention,
+while an explicit signed one-bit cast can represent -1. Translation uses bounded
+input bit ranges and integer addition/multiplication, with no sampled values or
+recovered source expressions. Arithmetic computed inside a packed part remains
+unsupported. Admissibility is only a backend eligibility check: the original and
+actual artifact still require their separate complete proofs. This change does
+not alter frozen experiment sources or retroactively change their scores.

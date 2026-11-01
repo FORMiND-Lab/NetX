@@ -77,6 +77,9 @@ def _polynomial(e: ast.Expr, width: int, widths: dict[str, int] | None = None) -
     widths = widths or {}
     if isinstance(e, (ast.Var, ast.Const)) or _input_view(e, widths):
         return True
+    if isinstance(e, ast.Concat):
+        from .finite_views import admissible
+        return admissible(e, widths)
     if isinstance(e, ast.Ite):
         return (_boolean_guard(e.c, widths) is not None and
                 _polynomial(e.t, width, widths) and _polynomial(e.f, width, widths))
@@ -131,6 +134,9 @@ def _spec(e: ast.Expr, offsets: dict[str, tuple[int, int]], signed: set[str]) ->
             return f"[{e.hi-e.lo+1}:{offset+e.lo}]"
         unsigned = f"[{e.k}:{offset}]"
         return f"({unsigned}-{1 << e.k}*[1:{offset+e.k-1}])" if e.signed else unsigned
+    if isinstance(e, ast.Concat):
+        from .finite_views import specification
+        return specification(e, offsets, signed)
     if isinstance(e, ast.Const):
         return f"({e.val})" if e.val >= 0 else f"(-{-e.val})"
     if isinstance(e, ast.Ite):
