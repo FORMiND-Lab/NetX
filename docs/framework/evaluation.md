@@ -2,6 +2,14 @@
 
 The target is strong performance on ICCAD netlist reverse engineering and functional ECO. SOTA is an experimental claim, not an implementation property.
 
+The optional [`propose_npn` operation](npn-eco.md) proposes physical rewires from
+bounded four-leaf NPN matches, with an explicit donor-root cap. It does not use
+incumbent or reference-answer artifacts. Compare `donor_cap=0` and8 under the
+same frozen source, inputs and budget to measure this search capability. A
+candidate has no semantic admission until complete graph and raw-source proof.
+Do not splice new deterministic proposals into historical Agent scores or call
+this bounded beam the full2024 published algorithm.
+
 ## Author ABC runeco control at selected ECO2021 cuts
 
 `benchmarks.author_runeco` calls the installed author ABC `runeco` engine,

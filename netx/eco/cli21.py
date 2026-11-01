@@ -53,6 +53,21 @@ def _bits(st, case):
     return st.bits
 
 
+def propose_npn(st,budget_s:float=30.,cut_cap:int=12,beam:int=4,depth:int=12,
+                max_candidates:int=8,max_pairs:int=5000,donor_cap:int=8) -> dict:
+    """Propose complete scalar ECO patches using bounded four-leaf NPN cut
+    matching and a physical-rewire beam over G1/R2. Permutations, phases,
+    original dead logic and all public outputs are considered. No incumbent,
+    case template or prior answer is used. Local cut/raw-G1 anchor matches
+    are not proofs after rewiring: explicitly choose one patch_v, then use
+    propose_patch/combine for full graph and independent raw-source proof.
+    This operation does not stage a patch or certify an optimal/full paper flow.
+    """
+    from .npn_rewire import propose
+    return propose(_case(st),budget_s=budget_s,cut_cap=cut_cap,beam=beam,depth=depth,
+                   max_candidates=max_candidates,max_pairs=max_pairs,donor_cap=donor_cap)
+
+
 def overview(st) -> dict:
     case = _case(st)
     bits = _bits(st, case)
@@ -397,7 +412,7 @@ def joint_synthesize(st, support: list[str], budget_s: float = 120.0) -> dict:
             'support':list(support),'next':'combine for actual exported patch validation'}
 
 
-_OPS = {"search_patch":search_patch,"constant_repair":constant_repair,"compare_inputs":compare_inputs,"propose_patch":propose_patch,"read_circuit":read_circuit,"select_targets":select_targets,"joint_candidates":joint_candidates,"joint_validate":joint_validate,
+_OPS = {"propose_npn":propose_npn,"search_patch":search_patch,"constant_repair":constant_repair,"compare_inputs":compare_inputs,"propose_patch":propose_patch,"read_circuit":read_circuit,"select_targets":select_targets,"joint_candidates":joint_candidates,"joint_validate":joint_validate,
         "joint_support":joint_support,"joint_synthesize":joint_synthesize,"rank_targets":rank_targets,"targets":targets,"rectify_target":rectify_target,"overview": overview, "rectify": rectify, "rectify_all": rectify_all,
         "combine": combine, "solve": solve, "status": status}
 
