@@ -1,65 +1,258 @@
-"""Verify external RTL without admitting caller assertions into the word IR."""
+"""Verify caller-supplied RTL without admitting assertions into the word IR."""
+
 from __future__ import annotations
 import hashlib
+import math
 from pathlib import Path
 import tempfile
+import time
 from netx.api.exprparse import parse_expr
 from netx.expr.ast import variables
 from netx.providers.rtl_cost import audit_result
 from netx.verify.artifact import verify_hybrid_public
-from netx.verify.rtl_text import lower_text,validate_text
+from netx.verify.rtl_text import lower_text, validate_text
 from netx.verify.source_patch import _primitive_keywords
 
 
-def check_artifact(session,verilog,witnesses=None,abc_timeout=30.0,decomposition=None):
-    """Full original-interface check of independent candidate text.
+def _budget(value, *, allow_zero=False):
+    if (
+        isinstance(value, bool)
+        or not isinstance(value, (int, float))
+        or not math.isfinite(value)
+        or value < (0 if allow_zero else 0.001)
+        or value > 1800
+    ):
+        raise ValueError("invalid artifact backend budget")
+    return float(value)
 
-    Optional PI-only expressions are untrusted witnesses, independently checked
-    on both graphs. Existing solved expressions, words and proof labels are not
-    consulted. This operation never stages a replacement or changes an IR word.
+
+def check_artifact(
+    session,
+    verilog,
+    witnesses=None,
+    abc_timeout=30.0,
+    decomposition=None,
+    arithmetic_timeout=None,
+    *,
+    deadline_monotonic=None,
+):
+    """Check exactly this independent candidate at every original output.
+
+    Untrusted optional witnesses are not required specifications. Decomposition
+    is replayed first when supplied. The verification-only arithmetic fallback
+    never extracts/emits an answer or imports saved words/solved labels. A host
+    worker enforces the hard deadline across all backend and frontend stages.
     """
     if session.focus_spec or session.states:
-        return {'status':'unsupported','reason':'external RTL check requires the original combinational view'}
+        return {
+            "status": "unsupported",
+            "reason": "external RTL check requires the original combinational view",
+        }
+    abc_timeout = _budget(abc_timeout)
+    arithmetic_timeout = _budget(
+        abc_timeout if arithmetic_timeout is None else arithmetic_timeout, allow_zero=True
+    )
     validate_text(verilog)
-    original_path=Path(session.path);raw=original_path.read_bytes()
-    if original_path.suffix not in ('.v','.aig','.aag'):
-        return {'status':'unsupported','reason':'unsupported original source format'}
-    witnesses=witnesses or {};expected={w.name for w in session.base.out_words}
-    if not isinstance(witnesses,dict) or set(witnesses)-expected:
-        raise ValueError('witness keys must be original output names')
-    widths={w.name:w.width for w in session.base.in_words};expressions={}
-    for name,text in witnesses.items():
-        if not isinstance(text,str) or not 0<len(text)<=65536:raise ValueError('witness must contain1..65536 characters')
-        expr=parse_expr(text,widths)
-        if variables(expr)-widths.keys():raise ValueError('witnesses may use original primary inputs only')
-        expressions[name]=expr
-    normalization=[]
-    with tempfile.TemporaryDirectory(prefix='netx-rtl-original-') as directory:
-        if original_path.suffix=='.v':
-            # Independent Yosys frontend: proof does not rely on NetX's source
-            # parser, overlay, committed expressions, or restored proof labels.
-            text,normalization=_primitive_keywords(raw.decode())
-            original=lower_text(text,Path(directory)/'original.aig',abc_timeout,session.base.name,max_source_bytes=128*1024*1024)
-        else:original=session.base
-        interface=lambda nl:{(w.name,w.width,w.is_input) for w in nl.in_words+nl.out_words}
-        if interface(original)!=interface(session.base):
-            return {'status':'unknown','reason':'independent original frontend interface disagrees with bound target'}
-        attempt=None
-        if decomposition is not None:
-            from netx.verify.decomposition import verify as verify_decomposition
-            attempt=verify_decomposition(session,verilog,decomposition,original,abc_timeout)
-        if attempt is not None and attempt['status'] in ('proved','refuted'):proof=attempt
-        else:
-            proof=verify_hybrid_public(original,verilog,expressions,legal=session.legal,
-                                       timeout=abc_timeout,strict_source=True)
-            if attempt is not None:proof['decomposition_attempt']=attempt
-    out={'status':proof['status'],'artifact_status':proof['status'],'artifact_proof':proof,
-         'candidate_verilog':verilog,'scope':'combinational-all-original-outputs',
-         'original_source_sha256':hashlib.sha256(raw).hexdigest(),
-         'original_frontend':'independent closed Yosys RTL lowering' if original_path.suffix=='.v' else 'bound combinational AIGER',
-         'original_primitive_case_normalization':normalization,'legal_domain':session.legal,
-         'outputs_total':len(original.out_words),'proved_outputs':sum(o['status']=='proved' for o in proof['outputs']),
-         'witness_policy':'PI proposals or explicit untrusted cut/component definitions; full source bridge and actual artifact required; no saved overlay assertions',
-         'limitations':['two-state combinational RTL, one closed compilation unit; no preprocessor directives, external file tasks, state or black boxes',
-                        'abc_timeout limits each proof backend; the application operation deadline bounds total work']}
-    return audit_result(session,out)
+    original_path = Path(session.path)
+    if original_path.suffix not in (".v", ".aig", ".aag"):
+        return {"status": "unsupported", "reason": "unsupported original source format"}
+    raw = original_path.read_bytes()
+    source_sha = hashlib.sha256(raw).hexdigest()
+    artifact_sha = hashlib.sha256(verilog.encode()).hexdigest()
+    witnesses = {} if witnesses is None else witnesses
+    expected = {w.name for w in session.base.out_words}
+    if not isinstance(witnesses, dict) or set(witnesses) - expected:
+        raise ValueError("witness keys must be original output names")
+    widths = {w.name: w.width for w in session.base.in_words}
+    expressions = {}
+    for name, text in witnesses.items():
+        if not isinstance(text, str) or not 0 < len(text) <= 65536:
+            raise ValueError("witness must contain1..65536 characters")
+        expr = parse_expr(text, widths)
+        if variables(expr) - widths.keys():
+            raise ValueError("witnesses may use original primary inputs only")
+        expressions[name] = expr
+
+    arithmetic_attempt = None
+    witness_policy = (
+        "PI proposals or untrusted cut/component definitions; independent complete "
+        "artifact proof may bypass unused witnesses; no saved overlay assertions"
+    )
+
+    def remaining(requested):
+        if deadline_monotonic is None:
+            return requested
+        left = deadline_monotonic - time.monotonic()
+        if left <= 0:
+            raise TimeoutError("owned artifact operation deadline")
+        return min(requested, left)
+
+    def stable():
+        return hashlib.sha256(original_path.read_bytes()).hexdigest() == source_sha
+
+    def unknown(reason):
+        proof = {
+            "status": "unknown",
+            "method": "independent-source-artifact-check",
+            "artifact_sha256": artifact_sha,
+            "reason": reason,
+            "outputs": [
+                {"po": w.name, "width": w.width, "status": "unknown"}
+                for w in session.base.out_words
+            ],
+        }
+        if arithmetic_attempt is not None:
+            proof["arithmetic_attempt"] = arithmetic_attempt
+        return audit_result(
+            session,
+            {
+                "status": "unknown",
+                "artifact_status": "unknown",
+                "reason": reason,
+                "artifact_proof": proof,
+                "candidate_verilog": verilog,
+                "original_source_sha256": source_sha,
+                "scope": "combinational-all-original-outputs",
+                "legal_domain": dict(session.legal),
+                "witness_policy": witness_policy,
+            },
+        )
+
+    def arithmetic_check():
+        nonlocal arithmetic_attempt
+        if arithmetic_timeout == 0 or original_path.suffix != ".v":
+            arithmetic_attempt = {
+                "status": "skipped",
+                "method": "source-certified-adder-polynomial",
+                "reason": (
+                    "arithmetic_timeout=0"
+                    if arithmetic_timeout == 0
+                    else "requires structural Verilog"
+                ),
+            }
+            return None
+        from netx.providers.arithmetic import recover_arithmetic
+
+        result = recover_arithmetic(
+            session,
+            verilog=verilog,
+            budget_s=remaining(arithmetic_timeout),
+            deadline_monotonic=deadline_monotonic,
+        )
+        # Keep observations, not a second copy of the full caller artifact/cost.
+        arithmetic_attempt = {
+            k: v
+            for k, v in result.items()
+            if k not in ("candidate_verilog", "rtl_cost_audit", "verification_hints")
+        }
+        if (
+            result.get("status") == result.get("artifact_status") == "proved"
+            and result.get("artifact_proof", {}).get("status") == "proved"
+        ):
+            if result.get("original_source_sha256") != source_sha or not stable():
+                return unknown("original source changed during artifact check")
+            proof = result["artifact_proof"]
+            if (
+                result.get("candidate_verilog") != verilog
+                or proof.get("artifact_sha256") != artifact_sha
+            ):
+                return unknown("arithmetic artifact identity mismatch")
+            result.update(
+                scope="combinational-all-original-outputs",
+                legal_domain=dict(session.legal),
+                witness_policy=witness_policy,
+                witnesses_used=False,
+                original_frontend="independent closed Yosys source boundary and canonical bridge",
+                original_primitive_case_normalization=proof.get(
+                    "primitive_keyword_normalizations", []
+                ),
+            )
+            # No output expressions/hints are recovered in provided-text mode.
+            return result
+        if not stable():
+            return unknown("original source changed during artifact check")
+        return None
+
+    try:
+        remaining(abc_timeout)
+        # An explicit decomposition keeps its source/component/wiring replay.
+        # Without it, try direct polynomial verification before expensive miters.
+        if decomposition is None:
+            result = arithmetic_check()
+            if result is not None:
+                return result
+        normalization = []
+        with tempfile.TemporaryDirectory(prefix="netx-rtl-original-") as directory:
+            if original_path.suffix == ".v":
+                text, normalization = _primitive_keywords(raw.decode())
+                original = lower_text(
+                    text,
+                    Path(directory) / "original.aig",
+                    remaining(abc_timeout),
+                    session.base.name,
+                    max_source_bytes=128 * 1024 * 1024,
+                )
+            else:
+                original = session.base
+            interface = lambda nl: {
+                (w.name, w.width, w.is_input) for w in nl.in_words + nl.out_words
+            }
+            if interface(original) != interface(session.base):
+                return unknown(
+                    "independent original frontend interface disagrees with bound target"
+                )
+            attempt = None
+            if decomposition is not None:
+                from netx.verify.decomposition import verify as verify_decomposition
+
+                attempt = verify_decomposition(
+                    session, verilog, decomposition, original, remaining(abc_timeout)
+                )
+            if attempt is not None and attempt["status"] in ("proved", "refuted"):
+                proof = attempt
+            else:
+                if decomposition is not None:
+                    result = arithmetic_check()
+                    if result is not None:
+                        result["artifact_proof"]["decomposition_attempt"] = attempt
+                        return result
+                proof = verify_hybrid_public(
+                    original,
+                    verilog,
+                    expressions,
+                    legal=session.legal,
+                    timeout=remaining(abc_timeout),
+                    strict_source=True,
+                )
+                if attempt is not None:
+                    proof["decomposition_attempt"] = attempt
+                if arithmetic_attempt is not None:
+                    proof["arithmetic_attempt"] = arithmetic_attempt
+        if not stable():
+            return unknown("original source changed during artifact check")
+        remaining(abc_timeout)
+    except TimeoutError as exc:
+        return unknown(str(exc))
+    out = {
+        "status": proof["status"],
+        "artifact_status": proof["status"],
+        "artifact_proof": proof,
+        "candidate_verilog": verilog,
+        "scope": "combinational-all-original-outputs",
+        "original_source_sha256": source_sha,
+        "original_frontend": (
+            "independent closed Yosys RTL lowering"
+            if original_path.suffix == ".v"
+            else "bound combinational AIGER"
+        ),
+        "original_primitive_case_normalization": normalization,
+        "legal_domain": dict(session.legal),
+        "outputs_total": len(original.out_words),
+        "proved_outputs": sum(o["status"] == "proved" for o in proof["outputs"]),
+        "witness_policy": witness_policy,
+        "limitations": [
+            "two-state combinational RTL, one closed compilation unit; no preprocessor directives, external file tasks, state or black boxes",
+            "abc_timeout limits each legacy backend; arithmetic_timeout defaults to abc_timeout and bounds the complete arithmetic attempt; the owned operation deadline bounds total work",
+        ],
+    }
+    return audit_result(session, out)

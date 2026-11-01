@@ -228,6 +228,16 @@ def recover_arithmetic(
             root = Path(directory)
             normalized, changes = _primitive_keywords(raw.decode())
             boundary, module, bridge_base, mapping = _source_boundary(base, normalized)
+            # A provided artifact must be independently closed and interpretable
+            # before spending the source-recovery budget. This local cache is
+            # bound to the immutable supplied text; it is never a proof label.
+            actual, cells = None, None
+            if verilog is not None:
+                proof["artifact_sha256"] = hashlib.sha256(verilog.encode()).hexdigest()
+                lower_text(verilog, root / "candidate.aig", remaining())
+                actual, cells = polynomial_rtl.actual_outputs(
+                    verilog, base.in_words, base.out_words, remaining(), max_terms
+                )
             original = lower_text(
                 boundary,
                 root / "raw-original.aig",
@@ -277,11 +287,13 @@ def recover_arithmetic(
             result["candidate_verilog"] = text
             artifact_sha = hashlib.sha256(text.encode()).hexdigest()
             proof["artifact_sha256"] = artifact_sha
-            # Closed whole artifact guard precedes the word-cell interpreter.
-            lower_text(text, root / "candidate.aig", remaining())
-            actual, cells = polynomial_rtl.actual_outputs(
-                text, base.in_words, base.out_words, remaining(), max_terms
-            )
+            # Generated artifacts still require the independent closed guard.
+            # Provided artifacts were checked above against these same ports.
+            if actual is None:
+                lower_text(text, root / "candidate.aig", remaining())
+                actual, cells = polynomial_rtl.actual_outputs(
+                    text, base.in_words, base.out_words, remaining(), max_terms
+                )
             proof["actual_rtl_cells"] = cells
             for w in base.out_words:
                 equal = actual[w.name] == source_polys[w.name]

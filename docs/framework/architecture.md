@@ -904,3 +904,38 @@ cells before AIG fallback. These diagnostics are posthoc checks of an untrusted
 existing candidate/decomposition, not native Agent recovery, a new contest
 score, or SOTA evidence. Existing frozen Agent runs and capability policies do
 not change when the implementation is updated.
+
+
+### Verification-only full-source arithmetic in check_artifact
+
+`check_artifact` now shares the existing source-certified arithmetic kernel when
+checking caller-provided structural-Verilog artifacts. This mode never extracts,
+emits or chooses an answer: the exact supplied text must pass independent closed
+RTL validation, actual word-cell polynomial normalization, equality at every
+original output, and the raw-source/canonical bridge. Source and candidate hashes
+are bound, source changes before completion leave the result unknown, and no
+word/solved assertion is imported or admitted. Optional witnesses remain proposals,
+not required specifications. A successful whole-output proof does not certify
+unused word definitions. Explicit decomposition still tries its source/component/
+wiring replay first; a failed attempt remains visible if a separate whole-output
+method succeeds.
+
+Without a decomposition, arithmetic verification is attempted before expensive
+legacy miters. With a supplied candidate, the arithmetic kernel first verifies
+that the actual artifact is closed and interpretable before spending the source
+polynomial budget. This local preflight cache is bound to the immutable text and
+all original ports; it carries no equivalence assertion and is not reused across
+calls. Generated-answer mode in recover_arithmetic retains its separate checks.
+Unsupported arithmetic shapes, mismatches or exhausted bounds fall through to
+the established hybrid checker. A universal arithmetic proof covers any narrower
+legal-input domain; legal-only equivalence can still use the existing fallback.
+
+`arithmetic_timeout` defaults to `abc_timeout`, is at most1800 seconds, and zero
+skips this backend. The application passes its own private monotonic deadline;
+this parameter is not exposed in the operation schema. Every frontend/proof stage
+remains inside the owned process-group deadline. CLI, stdio MCP, direct and batch
+invocations share this implementation. Existing frozen experiments keep their
+original source, prompts, native status, usage and times. A symmetric later check
+of old final files is reported only as a posthoc verification result, never a
+replacement native Agent score or a new recovery result. The verification-only
+backend does not silently expose full-answer recovery through evaluation policies.
