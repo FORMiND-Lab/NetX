@@ -211,8 +211,12 @@ class Investigation:
     def compact(record):
         text=json.dumps(record['result'])
         if len(text)>128_000:
-            record=dict(record,result={'omitted':True,'bytes':len(text),'keys':list(record['result']),
-                                      'hint':'read evidence/result fields with evidence API'})
+            from .presentation import candidate_index
+            index=candidate_index(record)
+            omitted={'omitted':True,'bytes':len(text),'keys':list(record['result']),
+                     'hint':'read evidence/result fields with evidence API'}
+            if index is not None:omitted.update(index)
+            record=dict(record,result=omitted)
         return record
 
     def evidence(self,evidence_id,field=None,offset=0,limit=100000):

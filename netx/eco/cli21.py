@@ -106,6 +106,29 @@ def propose_cut_joint(st,budget_s:float=120.,cut_cap:int=12,beam:int=8,depth:int
                    new_refs=new_refs,path_clauses=path_clauses)
 
 
+def propose_care_joint(st,budget_s:float=120.,target_cap:int=512,
+                       support_cap:int=512,patterns:int=256,max_targets:int=16,
+                       max_cost:int=16,max_iterations:int=256,max_candidates:int=4,
+                       conflicts:int=50000,seed_checks:int=32,
+                       pair_mode:str='partial',unary_fallback:bool=True) -> dict:
+    """Propose internal ECO repairs with shared imports and all-output CEGIS.
+    Bounded, independently replayed original-difference seeds augment sampling.
+    Partial-output observability and paired interventions propose hypotheses;
+    a local/common-signal unary fallback retains functions that only work with
+    several other repaired sites. Actual union cost counts shared imports once,
+    independently of target count. Native unknown/care matches do not admit
+    proofs. Read-only candidate operation: explicitly select patch_v, stage via
+    propose_patch, then combine for complete graph and independent raw-source
+    proof. No incumbent/case template, complete search or global optimum claim.
+    """
+    from .care_joint import propose
+    return propose(_case(st),budget_s=budget_s,target_cap=target_cap,
+                   support_cap=support_cap,patterns_count=patterns,
+                   max_targets=max_targets,max_cost=max_cost,max_iterations=max_iterations,
+                   max_candidates=max_candidates,conflicts=conflicts,
+                   seed_checks=seed_checks,pair_mode=pair_mode,unary_fallback=unary_fallback)
+
+
 def propose_word_rewire(st,budget_s:float=60.,max_profiles:int=128,
                         support_cap:int=128,beam:int=8,max_candidates:int=8,
                         patterns:int=1024,max_refinements:int=2,conflicts:int=50000) -> dict:
@@ -469,7 +492,7 @@ def joint_synthesize(st, support: list[str], budget_s: float = 120.0) -> dict:
             'support':list(support),'next':'combine for actual exported patch validation'}
 
 
-_OPS = {"propose_word_rewire":propose_word_rewire,"propose_cut_joint":propose_cut_joint,"propose_npn_joint":propose_npn_joint,"propose_npn":propose_npn,"search_patch":search_patch,"constant_repair":constant_repair,"compare_inputs":compare_inputs,"propose_patch":propose_patch,"read_circuit":read_circuit,"select_targets":select_targets,"joint_candidates":joint_candidates,"joint_validate":joint_validate,
+_OPS = {"propose_care_joint":propose_care_joint,"propose_word_rewire":propose_word_rewire,"propose_cut_joint":propose_cut_joint,"propose_npn_joint":propose_npn_joint,"propose_npn":propose_npn,"search_patch":search_patch,"constant_repair":constant_repair,"compare_inputs":compare_inputs,"propose_patch":propose_patch,"read_circuit":read_circuit,"select_targets":select_targets,"joint_candidates":joint_candidates,"joint_validate":joint_validate,
         "joint_support":joint_support,"joint_synthesize":joint_synthesize,"rank_targets":rank_targets,"targets":targets,"rectify_target":rectify_target,"overview": overview, "rectify": rectify, "rectify_all": rectify_all,
         "combine": combine, "solve": solve, "status": status}
 

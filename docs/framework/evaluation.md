@@ -514,3 +514,5 @@ pattern policy and digest, profile/source caps, beam and full source identity.
 Treat public-case-driven design as development evidence, not held-out evidence.
 Word profiles do not authorize copying prior model patches or backfilling old
 Agent grades. See [word-eco.md](word-eco.md).
+
+`propose_care_joint` is an explicit candidate-only internal observability/shared-import method; see [care-eco.md](care-eco.md). Its per-output sampled cares, finite fallback library and parsed CEGIS results are not full artifact admission. Compare seed/pair/fallback settings under the same frozen implementation and retain all unknown/timeout results. Post-hoc inspection of public development incumbents must be disclosed and cannot be presented as blind discovery.

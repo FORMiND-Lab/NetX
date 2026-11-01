@@ -9,14 +9,15 @@ from netx.contracts.decomposition import SCHEMA as DECOMPOSITION_SCHEMA
 def function_schema(fn, skip=1):
     props, required = {}, []
     for name, p in list(inspect.signature(fn).parameters.items())[skip:]:
-        types = {'stimuli':'array','g1_bits':'array','support': 'array', 'forbid': 'array', 'cheapest': 'boolean','include_inputs':'boolean','symbolic_seeds':'boolean','fair_roots':'boolean','new_refs':'boolean','path_clauses':'boolean',
+        types = {'stimuli':'array','g1_bits':'array','support': 'array', 'forbid': 'array', 'cheapest': 'boolean','include_inputs':'boolean','symbolic_seeds':'boolean','fair_roots':'boolean','new_refs':'boolean','path_clauses':'boolean','unary_fallback':'boolean',
                  'patterns':'integer','offset':'integer','limit':'integer','top':'integer','bit':'integer','g1_bit':'integer','max_patterns':'integer',
                  'max_cost':'integer','support_cap':'integer','max_iterations':'integer','logic_pool':'integer','pool_cap':'integer','max_targets':'integer','budget_s':'number','abc_timeout':'number',
-                 'cut_cap':'integer','beam':'integer','depth':'integer','max_candidates':'integer','max_pairs':'integer','donor_cap':'integer','conflicts':'integer','max_profiles':'integer','max_refinements':'integer'}
+                 'cut_cap':'integer','beam':'integer','depth':'integer','max_candidates':'integer','max_pairs':'integer','donor_cap':'integer','conflicts':'integer','max_profiles':'integer','max_refinements':'integer','target_cap':'integer','seed_checks':'integer'}
         field = {'type':types.get(name,'string')}
-        if field['type']=='array': field['items']={'type':'integer' if name=='g1_bits' else 'string'}
+        if name=='pair_mode':field={'enum':['all','partial']}
+        if field.get('type')=='array': field['items']={'type':'integer' if name=='g1_bits' else 'string'}
         if name=='stimuli':field.update(items={'type':'object','additionalProperties':{'type':'integer','minimum':0}},minItems=1,maxItems=256)
-        if field['type']=='number': field.update(minimum=0.001,maximum=1800)
+        if field.get('type')=='number': field.update(minimum=0.001,maximum=1800)
         props[name] = field
         if p.default is inspect.Parameter.empty: required.append(name)
     return {'type':'object','properties':props,'required':required,'additionalProperties':False}
