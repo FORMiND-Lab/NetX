@@ -175,7 +175,7 @@ def pools(program,selected,support_cap,family):
         for word in nl.in_words:
             touch=[i for i,n in enumerate(word.bits) if n in near]
             if touch:neighbors.extend(n for i,n in sorted(enumerate(word.bits),key=lambda x:min(abs(x[0]-j) for j in touch)))
-        pool=list(dict.fromkeys(n for n in [t]+dep+first+second+sorted(fixed_imports)+neighbors+list(nl.pis) if n in nl.net_names and n not in (nl.const0,nl.const1)))[:support_cap]
+        pool=list(dict.fromkeys(n for n in [t]+dep+list(program.inputs.values())+sorted(fixed_imports)+first+second+neighbors+list(nl.pis) if n in nl.net_names and n not in (nl.const0,nl.const1)))[:support_cap]
         for v in (0,1):options.append({'target':t,'kind':'const','value':v,'inputs':[],'inverted':[]})
         for n in pool:
             for kind in ('buf','not'):options.append({'target':t,'kind':kind,'inputs':[n],'inverted':[False]})
@@ -187,7 +187,10 @@ def pools(program,selected,support_cap,family):
 
 def groups(program,pool_cap,max_groups):
     score={n:sum(max(0,len(g.ins)-1) for g in program.patch.fanin_cone([program.roots[n]])[1])+max(0,len(program.patch.fanin_cone([program.roots[n]])[1])-1) for n in program.targets}
-    considered=sorted(program.targets,key=lambda n:(-score[n],program.targets.index(n)))[:pool_cap];allowed=set(considered);proposals=[]
+    considered=sorted(program.targets,key=lambda n:(-score[n],program.targets.index(n)))[:pool_cap];allowed=set(considered)
+    # Small incumbent cut sets need coordinated replacements even when their
+    # internal target names do not belong to one original port word.
+    proposals=[tuple(considered)] if 1<len(considered)<=8 else []
     for word in program.g1.in_words+program.g1.out_words:
         ns=[n for n in word.bits if n in allowed]
         for i in range(0,len(ns),8):

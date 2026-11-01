@@ -165,3 +165,20 @@ def test_explicit_component_targets_are_bound_to_existing_incumbent_outputs(tmp_
     case,text=make_case(tmp_path,n=9);result=propose(case,text,budget_s=5.,target_names=['a']);assert result['ok'] and result['group_selection']=='explicit-incumbent-outputs' and result['groups_planned']==1
     for names in [['missing'],['a','a'],['a',r'\a']]:
         with pytest.raises(ValueError,match='unique existing incumbent'):propose(case,text,target_names=names,budget_s=5.)
+
+
+def test_automatic_group_can_coordinate_constant_replacements_across_unrelated_target_names(tmp_path):
+    old='module top(a,x,y,z,o,p);input a,x,y,z;output o,p;wire e,f; xnor g1(e,x,y);xnor g2(f,y,z);and g3(o,e,f);not g4(p,a);endmodule'
+    new="module top(a,x,y,z,o,p);input a,x,y,z;output o,p;buf g1(o,1'b1);buf g2(p,a);endmodule"
+    patch="module top_eco(x,y,z,p,a);output x,y,z,p;input a;buf gx(x,1'b1);buf gy(y,1'b1);buf gz(z,1'b1);buf gp(p,a);endmodule"
+    for name,text in [('g1.v',old),('r1.v',old),('r2.v',new)]:(tmp_path/name).write_text(text)
+    case=Case2021(str(tmp_path));assert eco_patch_cost(patch)['cost']==2 and prove(case,patch,5.)['raw_source']['status']=='proved'
+    assert not local_propose(case,patch,budget_s=5.)['ok']
+    # Every proper subset of the three constants changed to a fails when a=0.
+    for subset in itertools.chain(itertools.combinations('xyz',1),itertools.combinations('xyz',2)):
+        bad=patch
+        for name in subset:bad=bad.replace('('+name+",1'b1)",'('+name+',a)')
+        assert _values(apply(case.g1,bad),{'a':0,'x':0,'y':0,'z':0})!=_values(case.r2,{'a':0,'x':0,'y':0,'z':0})
+    r=propose(case,patch,budget_s=5.,max_groups=1);assert r['ok'],r
+    candidate=r['candidates'][0];assert candidate['cost']==1 and len(candidate['selected_targets'])==4
+    assert prove(case,candidate['patch_verilog'],5.)['raw_source']['status']=='proved'
