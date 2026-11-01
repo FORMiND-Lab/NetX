@@ -43,7 +43,7 @@ def _direct(pair,root,timeout):
                 'reason':type(exc).__name__+': '+str(exc)}
 
 
-def verify(session,text,proposal,raw_original,timeout=30.):
+def verify(session,text,proposal,raw_original,timeout=30.,*,partition=False):
     started=time.monotonic()
     report={'status':'unknown','method':'actual-source-freecut-hierarchy',
         'artifact_sha256':hashlib.sha256(text.encode()).hexdigest(),
@@ -52,6 +52,8 @@ def verify(session,text,proposal,raw_original,timeout=30.):
         'proposed_expression_semantics_certified':False,'overlay_admission':False}
     if type(timeout) not in (int,float) or not math.isfinite(timeout) or timeout<=0:
         raise ValueError('finite positive actual hierarchy timeout required')
+    if type(partition) is not bool:raise ValueError('partition selector must be Boolean')
+    if partition:report['method']='actual-source-freecut-hierarchy-bdd-partition'
     deadline=started+timeout
     def remaining():
         left=deadline-time.monotonic()
@@ -106,7 +108,17 @@ def verify(session,text,proposal,raw_original,timeout=30.):
                 if row['status']!='proved':
                     attempt=_direct(pair,C,min(5.,remaining()/left_count));row['direct_attempt']=attempt
                     if attempt['status']=='proved':row['status']='proved'
-                remaining();report['components'].append(row)
+                if partition and row['status']!='proved':
+                    from netx.verify.bdd_pair import prove_pair as bdd_pair
+                    whole=bdd_pair(pair,min(5.,remaining()/left_count))
+                    row['bdd_attempt']=whole
+                    if whole['status']=='proved':row['status']='proved'
+                    else:
+                        from netx.verify.bit_partition import prove_pair as partition_pair
+                        attempt=partition_pair(pair,min(3600.,remaining()/left_count))
+                        row['partition']=attempt
+                        if attempt['status']=='proved':row['status']='proved'
+                report['components'].append(row);remaining()
                 # A local, non-persisted CUT declaration for later obligations.
                 # Unknown words have NO assumed function: every bit is free.
                 spec={k:v for k,v in entry.items() if k not in ('name','component')}

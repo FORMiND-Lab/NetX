@@ -431,3 +431,11 @@ abstract and author metadata have currently been inspected, not its full
 algorithm or matching-corpus results. Neither has been reproduced here or
 counted as a NetX win. Published results, available code and verified
 same-input/same-budget reproduction remain separate evidence categories.
+
+
+`actual_partition` adds an optional implementation-specific proof strategy. Log
+the exact implementation and selector, full planned raw-control denominator,
+completed/proved counts, and both leaf/shared deadlines. Partial domains are
+unknown even when all visited leaves pass. Research on a completed artifact is
+not a rerun of Agent discovery and does not change frozen native grades, tokens
+or first-valid latency. Concurrent same-host timings do not establish a speedup.

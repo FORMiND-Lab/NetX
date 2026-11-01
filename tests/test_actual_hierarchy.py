@@ -112,7 +112,7 @@ def test_provider_selector_is_explicit_and_defaults_remain_expression_based(tmp_
     assert r['status']=='proved' and r['artifact_proof']['method']=='actual-source-freecut-hierarchy'
     default=check_artifact(s,RTL,decomposition=PROPOSAL,arithmetic_timeout=0,abc_timeout=10)
     assert default['status']=='proved' and default['artifact_proof']['method']=='external-decomposition-compositional-certificate'
-    for kwargs in [{'decomposition_backend':'invalid'},{'decomposition_backend':True},{'decomposition_backend':'actual'}]:
+    for kwargs in [{'decomposition_backend':'invalid'},{'decomposition_backend':True},{'decomposition_backend':'actual'},{'decomposition_backend':'actual_partition'}]:
         with pytest.raises(ValueError):check_artifact(s,RTL,**kwargs)
 
 
@@ -128,14 +128,16 @@ def test_explicit_actual_backend_returns_partial_evidence_without_hidden_fallbac
     assert len(r['artifact_proof']['components'])==2 and r['artifact_proof']['composition']['status']=='equiv'
 
 
-def test_application_cli_and_stdio_mcp_share_selector_and_exact_evidence(tmp_path):
+@pytest.mark.parametrize('backend',['actual','actual_partition'])
+def test_application_cli_and_stdio_mcp_share_selector_and_exact_evidence(tmp_path,backend):
     p,_,_=target(tmp_path);db=tmp_path/'db';app=Investigation(db);sid=app.open({'path':str(p)})['session_id'];before=app.ledger.get(sid)[2]
-    args={'verilog':RTL,'decomposition':PROPOSAL,'decomposition_backend':'actual','arithmetic_timeout':0,'abc_timeout':10}
+    method='actual-source-freecut-hierarchy-bdd-partition' if backend=='actual_partition' else 'actual-source-freecut-hierarchy'
+    args={'verilog':RTL,'decomposition':PROPOSAL,'decomposition_backend':backend,'arithmetic_timeout':0,'abc_timeout':10}
     ROOT=Path(__file__).resolve().parents[1]
     env=dict(os.environ,PYTHONPATH=str(ROOT))
     cli=subprocess.run([sys.executable,'-m','netx.cli','--workspace',str(db),'call',sid,'check_artifact','--args',json.dumps(args),'--timeout','30'],cwd=ROOT,env=env,capture_output=True,text=True,check=True)
     value=json.loads(cli.stdout);assert value['status']=='proved',value
-    record=app.ledger.evidence(value['evidence_id']);assert record['result']['artifact_proof']['method']=='actual-source-freecut-hierarchy'
+    record=app.ledger.evidence(value['evidence_id']);assert record['result']['artifact_proof']['method']==method
     assert digest({k:v for k,v in record.items() if k!='evidence_id'})==record['evidence_id']
     async def run():
         from mcp import ClientSession,StdioServerParameters
@@ -147,6 +149,6 @@ def test_application_cli_and_stdio_mcp_share_selector_and_exact_evidence(tmp_pat
                 r=await c.call_tool('invoke',{'session_id':sid,'operation':'check_artifact','arguments':args,'timeout':30})
                 return r.structuredContent or json.loads(r.content[0].text)
     result=asyncio.run(run());assert result['status']=='proved',result
-    record=app.ledger.evidence(result['evidence_id']);assert record['result']['artifact_proof']['method']=='actual-source-freecut-hierarchy'
-    assert record['arguments']['decomposition_backend']=='actual' and record['result']['candidate_verilog']==RTL
+    record=app.ledger.evidence(result['evidence_id']);assert record['result']['artifact_proof']['method']==method
+    assert record['arguments']['decomposition_backend']==backend and record['result']['candidate_verilog']==RTL
     assert app.ledger.get(sid)[2]==before and not before['entries'] and not before['solved']

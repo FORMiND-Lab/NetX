@@ -52,9 +52,9 @@ def check_artifact(
         }
     if type(polynomial_backend) is not str or polynomial_backend not in ("sparse", "weighted"):
         raise ValueError("invalid polynomial backend")
-    if type(decomposition_backend) is not str or decomposition_backend not in ("expressions", "actual"):
+    if type(decomposition_backend) is not str or decomposition_backend not in ("expressions", "actual", "actual_partition"):
         raise ValueError("invalid decomposition backend")
-    if decomposition_backend == "actual" and decomposition is None:
+    if decomposition_backend in ("actual", "actual_partition") and decomposition is None:
         raise ValueError("actual decomposition backend requires explicit decomposition")
     abc_timeout = _budget(abc_timeout)
     arithmetic_timeout = _budget(
@@ -212,17 +212,18 @@ def check_artifact(
                 )
             attempt = None
             if decomposition is not None:
-                if decomposition_backend == "actual":
+                if decomposition_backend in ("actual", "actual_partition"):
                     from netx.verify.actual_hierarchy import verify as verify_decomposition
                 else:
                     from netx.verify.decomposition import verify as verify_decomposition
 
                 attempt = verify_decomposition(
-                    session, verilog, decomposition, original, remaining(abc_timeout)
+                    session, verilog, decomposition, original, remaining(abc_timeout),
+                    **({"partition": True} if decomposition_backend == "actual_partition" else {})
                 )
             if attempt is not None and (
                 attempt["status"] in ("proved", "refuted")
-                or decomposition_backend == "actual"
+                or decomposition_backend in ("actual", "actual_partition")
             ):
                 # The explicitly selected actual-body backend returns its
                 # complete or partial hierarchy evidence. Further legacy

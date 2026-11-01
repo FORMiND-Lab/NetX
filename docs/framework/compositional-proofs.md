@@ -148,3 +148,38 @@ expression proposal; it explicitly does NOT certify those expression claims
 or admit any proposed word into the IR. Use the normal replacement verifier
 before admitting a functional word definition. All transports call the same
 application operation and bind the exact source/candidate and implementation.
+
+
+## Exhaustive actual-body BDD partitions
+
+`decomposition_backend="actual_partition"` retains every source bridge, physical
+binding and universal wiring obligation of `actual`, and adds bounded exact
+Boolean BDD checks and complete raw-input partitions after inconclusive local
+enumeration/CEC. It does not use the expression proposal as a function.
+
+The BDD kernel uses one fixed PI order, reduced unique nodes and exact Boolean
+apply operations. Equality requires identical canonical roots for EVERY bit of
+both complete output words. Variable order uses structural support only as a
+cost heuristic. Alternating output-bit cones and collecting unreachable nodes
+between complete gate operations reduce storage; all live roots are remapped,
+and caches are cleared before IDs can be reused. A separating input must replay
+on the supplied original Boolean graph. Bounds, recursion failure and late
+results are unknown. Logical node/cache limits are not OS-enforced RSS limits.
+
+Partition selection greedily chooses whole input words of at most nine bits,
+in increasing width and original word order, with at most fourteen selected
+bits. Every raw assignment is visited, including signed words' full bit domains;
+all unselected inputs remain independent. Each leaf compares actual Boolean
+circuits after exact cofactoring. Positive admission requires the full planned
+denominator, complete visited bitmap and timely proof of every leaf. A replayed
+free-cut mismatch is only a failed local relation. It cannot by itself refute
+the full artifact.
+
+Default limits are 500,000 allocated BDD nodes, 250,000 cache entries and
+50 million work units per partition leaf, with a 20-second leaf deadline and a
+shared deadline for the whole call. Whole-pair BDD probes use a shorter budget.
+Per-component partitions receive at most 3,600 seconds and a fair share of the
+remaining call budget. Reports retain completed counts, full planned coverage,
+coverage and visited hashes, bounded statistics and the last leaf. A small
+caller timeout may leave the report partial. The default `expressions` and
+existing `actual` strategies retain their proof selection policies.
