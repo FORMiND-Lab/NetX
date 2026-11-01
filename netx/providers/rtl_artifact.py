@@ -34,6 +34,7 @@ def check_artifact(
     decomposition=None,
     arithmetic_timeout=None,
     polynomial_backend="sparse",
+    decomposition_backend="expressions",
     *,
     deadline_monotonic=None,
 ):
@@ -51,6 +52,10 @@ def check_artifact(
         }
     if type(polynomial_backend) is not str or polynomial_backend not in ("sparse", "weighted"):
         raise ValueError("invalid polynomial backend")
+    if type(decomposition_backend) is not str or decomposition_backend not in ("expressions", "actual"):
+        raise ValueError("invalid decomposition backend")
+    if decomposition_backend == "actual" and decomposition is None:
+        raise ValueError("actual decomposition backend requires explicit decomposition")
     abc_timeout = _budget(abc_timeout)
     arithmetic_timeout = _budget(
         abc_timeout if arithmetic_timeout is None else arithmetic_timeout, allow_zero=True
@@ -207,12 +212,22 @@ def check_artifact(
                 )
             attempt = None
             if decomposition is not None:
-                from netx.verify.decomposition import verify as verify_decomposition
+                if decomposition_backend == "actual":
+                    from netx.verify.actual_hierarchy import verify as verify_decomposition
+                else:
+                    from netx.verify.decomposition import verify as verify_decomposition
 
                 attempt = verify_decomposition(
                     session, verilog, decomposition, original, remaining(abc_timeout)
                 )
-            if attempt is not None and attempt["status"] in ("proved", "refuted"):
+            if attempt is not None and (
+                attempt["status"] in ("proved", "refuted")
+                or decomposition_backend == "actual"
+            ):
+                # The explicitly selected actual-body backend returns its
+                # complete or partial hierarchy evidence. Further legacy
+                # fallbacks would consume the caller's remaining deadline
+                # and could discard these independently checked obligations.
                 proof = attempt
             else:
                 if decomposition is not None:

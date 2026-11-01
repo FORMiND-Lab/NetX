@@ -1003,3 +1003,21 @@ original and actual candidate. Unknown bridges and nonreplaying counterexamples
 remain unknown. These requirements also apply to any future word-boundary
 grafting provider. Experimental normalization strategies must not silently
 change the canonical source graph or enter an active overlay.
+
+
+## Actual typed module verification
+
+The optional actual-body decomposition backend preserves the candidate's
+declared intermediate widths through the independent RTL frontend. An
+eight-bit difference feeding a 24-bit product remains that typed circuit; a
+new wide integer expression is not substituted as its implementation. The
+canonical original bit graph still supplies the semantics. Direct comparison
+uses exact original/free-cut bit bindings and complete local output words,
+followed by the full original-source bridge and universal component-input
+and public-output wiring check. This supports mixed bit/word investigation
+without making the proposed word expression an authority.
+
+Actual-mode partial results are scoped component evidence, not artifact
+proofs or admitted word definitions. Its explicit selector returns those
+obligations without hidden fallback; the default expression replay policy
+remains available. See [component proof semantics](compositional-proofs.md).

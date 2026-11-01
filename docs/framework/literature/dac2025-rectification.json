@@ -1,0 +1,20 @@
+{
+  "title": "Efficient Rectification Signal Validation for Optimal Functional ECO Patch Generation",
+  "venue": "DAC2025",
+  "doi": "10.1109/DAC63849.2025.11133214",
+  "official_abstract": "https://62dac.conference-program.com/presentation/?id=RESEARCH1943&sess=sess129",
+  "author_metadata": "https://dvlab-ntu.github.io/en/papers/efficient-rectification-signal-validation-for-optimal-functional-eco-patch-generation/",
+  "authors": ["Tzu-Yu Tung", "Yu-Ling Hsu", "Shao-Lun Huang", "Chung-Yang Ric Huang"],
+  "inspected": "2026-11-01",
+  "inspection_scope": "Official conference abstract and author laboratory metadata only; publisher full text was not accessible in this inspection",
+  "method_scope": "Rectification-signal candidate selection, feasible-set validation and grouping/ranking integrated with patch generation",
+  "full_algorithm_inspected": false,
+  "matching_iccad2021_corpus_verified": false,
+  "code_location_verified": false,
+  "reproduced": false,
+  "comparison_limitations": [
+    "Abstract claims do not establish a reproduced baseline or the exact local14-case corpus alignment.",
+    "No detailed algorithm is inferred from secondary summaries.",
+    "Commercial-tool comparisons and published reductions are not imported into NetX scores."
+  ]
+}

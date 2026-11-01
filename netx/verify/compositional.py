@@ -11,6 +11,7 @@ import hashlib
 import json
 import subprocess
 import tempfile
+import time
 from pathlib import Path
 from netx.api.exprparse import parse_expr
 from netx.circuit.aiger import parse_aiger
@@ -80,56 +81,8 @@ def verify(session,text,timeout=30.0,*,component_bindings=None,frontend=None,com
             if row['status']!='proved':raise Unproved('actual component did not prove: '+name)
             components.append((module,name,spec,read,port_names,target));widths[name]=width
         if not components:raise Unproved('no replacement components')
-        with tempfile.TemporaryDirectory(prefix='netx-composition-') as tmp:
-            tmp=Path(tmp);source=tmp/'actual.v';raw=tmp/'graph.json';source.write_text(text)
-            def yosys(script):
-                subprocess.run([YOSYS,'-Q','-T','-p',script],capture_output=True,text=True,check=True,timeout=timeout)
-            modules={module for module,_,_,_,_,_ in components}
-            if composition_loader is None:
-                yosys(f'read_verilog {source}; hierarchy -top top; proc; blackbox '+ ' '.join(sorted(modules))+f'; flatten -noscopeinfo; check -assert; scc -expect 0; write_json {raw}')
-                top=json.loads(raw.read_text())['modules']['top']
-            else:top=composition_loader(tmp,modules,timeout)
-            public={w.name:('input' if w.is_input else 'output',w.width) for w in base.in_words+base.out_words}
-            if {n:(p['direction'],len(p['bits'])) for n,p in top['ports'].items()}!=public:raise Unproved('public interface mismatch')
-            if any(p.get('offset',0)!=0 or p.get('upto',0)!=0 for p in top['ports'].values()):
-                raise Unproved('public port range is not the canonical descending zero-based range')
-            encoded={n:ast.verilog_name(n) for n in public}
-            if len(set(encoded.values()))!=len(encoded):raise Unproved('encoded public interface collision')
-            top['ports']={encoded[n]:p for n,p in top['ports'].items()}
-            instances={}
-            for cellname,cell in top['cells'].items():
-                if cell['type'] in modules:instances.setdefault(cell['type'],[]).append((cellname,cell))
-            if set(instances)!=modules or any(len(v)!=1 for v in instances.values()):raise Unproved('component missing or instantiated more than once')
-            inputs=list(base.in_words);outputs=list(base.out_words);allwords={w.name:w for w in base.in_words}|{n:fresh.words[n] for n in fresh.entries}
-            driven=set();pi_bits={b for p in top['ports'].values() if p['direction']=='input' for b in p['bits']};used=set(top['ports'])|set(top.get('netnames',{}))
-            def port(stem):
-                while stem in used:stem+='x'
-                used.add(stem);return stem
-            for i,(module,name,spec,read,port_names,target) in enumerate(components):
-                cellname,cell=instances[module][0]
-                if set(cell['connections'])!=set(port_names.values())|{target}:raise Unproved('component connection interface mismatch')
-                bits=cell['connections'][target]
-                if cell['port_directions'][target]!='output' or len(bits)!=len(spec['bits']) or any(type(b) is not int for b in bits):raise Unproved('invalid cut output bits')
-                if len(set(bits))!=len(bits) or set(bits)&(pi_bits|driven):raise Unproved('cut outputs alias each other or primary inputs')
-                driven.update(bits);label=port(f'certificate_cut_{i}')
-                top['ports'][label]={'direction':'input','bits':bits};inputs.append(Word(label,fresh.words[name].bits,True))
-                for j,n in enumerate(read):
-                    actual_name=port_names[n];bits=cell['connections'][actual_name]
-                    if cell['port_directions'][actual_name]!='input' or len(bits)!=widths[n]:raise Unproved('component input width/direction mismatch')
-                    observed=port(f'certificate_input_{i}_{j}')
-                    top['ports'][observed]={'direction':'output','bits':bits};outputs.append(Word(observed,allwords[n].bits,False))
-                del top['cells'][cellname]
-            cuts={b for _,name,_,_,_,_ in components for b in fresh.words[name].bits}
-            expected=Netlist(name='top',n_nets=base.n_nets,net_names=base.net_names,gates=[g for g in base.gates if g.out not in cuts],
-                in_words=inputs,out_words=outputs,pis=[b for w in inputs for b in w.bits],pos=[b for w in outputs for b in w.bits],const0=base.const0,const1=base.const1)
-            (tmp/'expected.v').write_text(netlist_to_verilog(expected,outputs,'top'))
-            (tmp/'abstract.json').write_text(json.dumps({'modules':{'top':top}}))
-            yosys(f'read_json {tmp}/abstract.json; hierarchy -top top; check -assert; scc -expect 0; write_verilog -noattr {tmp}/abstract.v')
-            for name in ('expected','abstract'):_to_aig(str(tmp/f'{name}.v'),str(tmp/f'{name}.aig'),'top',timeout)
-            result,detail=_abc_cec(str(tmp/'expected.aig'),str(tmp/'abstract.aig'),timeout)
-            report['composition']={'status':result,'detail':detail[-2000:],'cut_input_bits':len(driven),
-                                   'observed_component_input_buses':len(outputs)-len(base.out_words)}
-            if result!='equiv':raise Unproved('universal wiring/residual check did not prove; a free-cut counterexample may be unreachable')
+        report['composition']=verify_residual(base,{n:fresh.words[n] for n in fresh.entries},components,text,timeout,composition_loader=composition_loader)
+        if report['composition']['status']!='equiv':raise Unproved('universal wiring/residual check did not prove; a free-cut counterexample may be unreachable')
         report['component_frontend']={'artifact_sha256':frontend.artifact_sha256,
             'shared_lowerings':frontend.shared_lowerings,'standalone_lowerings':frontend.standalone_lowerings}
         report['status']='proved'
@@ -137,3 +90,68 @@ def verify(session,text,timeout=30.0,*,component_bindings=None,frontend=None,com
     except (Unproved,ValueError,KeyError,TypeError,RecursionError,subprocess.SubprocessError,OSError) as exc:
         report['reason']=f'{type(exc).__name__}: {exc}'[:2000]
     return report
+
+
+def verify_residual(base,words,components,text,timeout,*,composition_loader=None,shared_deadline=None):
+    """Conditional full-output AND every-component-input wiring obligation.
+
+    Component outputs are independent. This alone proves no component body.
+    Legacy callers retain per-backend limits; direct hierarchy checks pass a
+    shared deadline and require every local body relation separately.
+    """
+    def budget():
+        if shared_deadline is None:return timeout
+        left=min(timeout,shared_deadline-time.monotonic())
+        if left<=0:raise TimeoutError('universal residual wiring deadline')
+        return left
+    widths={w.name:w.width for w in base.in_words}|{n:w.width for n,w in words.items()}
+    with tempfile.TemporaryDirectory(prefix='netx-composition-') as tmp:
+        tmp=Path(tmp);source=tmp/'actual.v';raw=tmp/'graph.json';source.write_text(text)
+        def yosys(script):
+            subprocess.run([YOSYS,'-Q','-T','-p',script],capture_output=True,text=True,check=True,timeout=budget())
+        modules={module for module,_,_,_,_,_ in components}
+        if composition_loader is None:
+            yosys(f'read_verilog {source}; hierarchy -top top; proc; blackbox '+ ' '.join(sorted(modules))+f'; flatten -noscopeinfo; check -assert; scc -expect 0; write_json {raw}')
+            top=json.loads(raw.read_text())['modules']['top']
+        else:top=composition_loader(tmp,modules,budget())
+        public={w.name:('input' if w.is_input else 'output',w.width) for w in base.in_words+base.out_words}
+        if {n:(p['direction'],len(p['bits'])) for n,p in top['ports'].items()}!=public:raise Unproved('public interface mismatch')
+        if any(p.get('offset',0)!=0 or p.get('upto',0)!=0 for p in top['ports'].values()):
+            raise Unproved('public port range is not the canonical descending zero-based range')
+        encoded={n:ast.verilog_name(n) for n in public}
+        if len(set(encoded.values()))!=len(encoded):raise Unproved('encoded public interface collision')
+        top['ports']={encoded[n]:p for n,p in top['ports'].items()}
+        instances={}
+        for cellname,cell in top['cells'].items():
+            if cell['type'] in modules:instances.setdefault(cell['type'],[]).append((cellname,cell))
+        if set(instances)!=modules or any(len(v)!=1 for v in instances.values()):raise Unproved('component missing or instantiated more than once')
+        inputs=list(base.in_words);outputs=list(base.out_words);allwords={w.name:w for w in base.in_words}|dict(words)
+        driven=set();pi_bits={b for p in top['ports'].values() if p['direction']=='input' for b in p['bits']};used=set(top['ports'])|set(top.get('netnames',{}))
+        def port(stem):
+            while stem in used:stem+='x'
+            used.add(stem);return stem
+        for i,(module,name,spec,read,port_names,target) in enumerate(components):
+            cellname,cell=instances[module][0]
+            if set(cell['connections'])!=set(port_names.values())|{target}:raise Unproved('component connection interface mismatch')
+            bits=cell['connections'][target]
+            if cell['port_directions'][target]!='output' or len(bits)!=len(spec['bits']) or any(type(b) is not int for b in bits):raise Unproved('invalid cut output bits')
+            if len(set(bits))!=len(bits) or set(bits)&(pi_bits|driven):raise Unproved('cut outputs alias each other or primary inputs')
+            driven.update(bits);label=port(f'certificate_cut_{i}')
+            top['ports'][label]={'direction':'input','bits':bits};inputs.append(Word(label,words[name].bits,True))
+            for j,n in enumerate(read):
+                actual_name=port_names[n];bits=cell['connections'][actual_name]
+                if cell['port_directions'][actual_name]!='input' or len(bits)!=widths[n]:raise Unproved('component input width/direction mismatch')
+                observed=port(f'certificate_input_{i}_{j}')
+                top['ports'][observed]={'direction':'output','bits':bits};outputs.append(Word(observed,allwords[n].bits,False))
+            del top['cells'][cellname]
+        cuts={b for _,name,_,_,_,_ in components for b in words[name].bits}
+        expected=Netlist(name='top',n_nets=base.n_nets,net_names=base.net_names,gates=[g for g in base.gates if g.out not in cuts],
+            in_words=inputs,out_words=outputs,pis=[b for w in inputs for b in w.bits],pos=[b for w in outputs for b in w.bits],const0=base.const0,const1=base.const1)
+        (tmp/'expected.v').write_text(netlist_to_verilog(expected,outputs,'top'))
+        (tmp/'abstract.json').write_text(json.dumps({'modules':{'top':top}}))
+        yosys(f'read_json {tmp}/abstract.json; hierarchy -top top; check -assert; scc -expect 0; write_verilog -noattr {tmp}/abstract.v')
+        for name in ('expected','abstract'):_to_aig(str(tmp/f'{name}.v'),str(tmp/f'{name}.aig'),'top',budget())
+        result,detail=_abc_cec(str(tmp/'expected.aig'),str(tmp/'abstract.aig'),budget())
+        composition={'status':result,'detail':detail[-2000:],'cut_input_bits':len(driven),
+                               'observed_component_input_buses':len(outputs)-len(base.out_words)}
+        return composition

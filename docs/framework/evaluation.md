@@ -408,3 +408,26 @@ must be qualified by the command's transformation contract and exact interface;
 it cannot be upgraded by a model summary. Keep rejected strategies, resource
 bounds and original result clocks. Research replays never change native model
 scores or provide hints to an already frozen cohort.
+
+
+## Actual-body proof backend and newer comparison registry
+
+`decomposition_backend="actual"` is an explicit verification strategy, not a
+new recovery answer or a retroactive change to frozen model results. Record
+the exact selector, source/candidate hashes, local domains, complete input
+coverage, full original bridge, all-component-input/public-output wiring,
+and the owned operation time. Component-level successes cannot upgrade a
+whole-case unknown. An expression proposal bypassed by actual-body proof is
+not itself certified and cannot be admitted into the word overlay. A kernel
+comparison on a completed native artifact is separate from Agent discovery,
+Agent token usage, first-valid latency and original model grading.
+
+The literature registry also records [ReVEAL, TACAS2026](literature/reveal2026.json)
+and [rectification-signal validation, DAC2025](literature/dac2025-rectification.json).
+ReVEAL has a public implementation, but its predicted multiplier-template
+verification task is not blind ICCAD2022 expression recovery. The DAC2025
+ECO method is a relevant newer signal-selection comparison; only its official
+abstract and author metadata have currently been inspected, not its full
+algorithm or matching-corpus results. Neither has been reproduced here or
+counted as a NetX win. Published results, available code and verified
+same-input/same-budget reproduction remain separate evidence categories.

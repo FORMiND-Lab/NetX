@@ -109,3 +109,42 @@ choice. That fallback is not an arbitrary-precision guarantee: original and
 actual exported circuits must still independently prove equivalent. Emission
 cost improvements from replaying saved words are reported separately from new
 Agent discovery and never replace frozen model scores.
+
+
+## Direct checks of actual component bodies
+
+`check_artifact(decomposition_backend="actual", decomposition=...)` is an
+explicit alternative to the default `expressions` backend. It reads each
+actual specialized module through Yosys, binds its input ports to the proposed
+original physical words, and compares the two Boolean output words directly.
+Earlier words are independent free cuts; their proposed expression, signed
+interpretation, context and saved proof labels are not assumed. Input groups
+retain their original ordered physical bits. A changed body or input mapping
+therefore changes the checked relation.
+
+For at most 25 independent input bits and 20,000 gates, the verifier can
+enumerate the COMPLETE domain in chunks of at most 65,536 assignments. It
+compares every bit of both complete output words, using the existing packed
+Boolean simulator. This does not evaluate a fitted arithmetic expression.
+The counter traverses each raw assignment once; only complete, timely
+coverage without a mismatch proves the local relation. Pattern, gate, chunk
+and shared-deadline bounds return unknown. An actual local mismatch supplies
+its input and observed output values, but a free-cut mismatch does not refute
+the complete artifact. Temporary live arrays and Python overhead are not an
+OS-enforced memory cap. The current packed runtime requires little endian.
+Larger or unproved local relations may use a bounded ordinary CEC probe.
+
+This backend schedules independent component obligations even after an
+earlier local unknown. It returns its complete or partial hierarchy report
+without additional polynomial/hybrid fallback, so an owned call can retain
+that evidence. The default expression backend keeps its existing fallback
+policy. Partial component proofs never qualify a complete artifact as proved.
+
+All actual-body relations, the full canonical/raw original bridge, and the
+same universal residual check of EVERY component input and EVERY public
+output must prove. The shared residual implementation is used by both
+backends. Actual mode can certify an artifact despite an unused incorrect
+expression proposal; it explicitly does NOT certify those expression claims
+or admit any proposed word into the IR. Use the normal replacement verifier
+before admitting a functional word definition. All transports call the same
+application operation and bind the exact source/candidate and implementation.
