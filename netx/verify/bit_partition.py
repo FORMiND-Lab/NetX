@@ -10,9 +10,10 @@ import hashlib
 import json
 import math
 import time
+import numpy as np
 
 from netx.circuit.netlist import Word
-from netx.circuit.sim import sim_words
+from netx.circuit.sim import simulate
 from netx.poly.adders import _snapshot, view_digest
 from .bdd_pair import prove_pair as prove_bdd
 from .cofactor import circuit
@@ -92,8 +93,11 @@ def prove_pair(nl, timeout=30., *, max_control_bits=14, max_word_bits=9,
                 r['reason'] = result.get('reason', 'unproved actual local cofactor') if timely else 'late local cofactor'
                 if timely and result.get('counterexample') is not None:
                     values = {**result['counterexample'], **fixed}
-                    observed = sim_words(n, {w.name: [values[w.name]] for w in n.in_words})
-                    outputs = [observed[w.name][0] for w in n.out_words]
+                    assignment = {bit: np.array([(values[w.name] >> i) & 1], dtype=np.uint64)
+                                  for w in n.in_words for i, bit in enumerate(w.bits)}
+                    observed = simulate(n, assignment, 1)
+                    outputs = [sum((int(observed[bit][0]) & 1) << i
+                                   for i, bit in enumerate(w.bits)) for w in n.out_words]
                     if outputs[0] != outputs[1] and time.monotonic() < deadline:
                         r.update(status='refuted', counterexample=values,
                                  counterexample_outputs=outputs)

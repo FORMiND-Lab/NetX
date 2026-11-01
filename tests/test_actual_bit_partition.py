@@ -83,3 +83,14 @@ def test_lsb_word_assignments_with_duplicate_output_bits_are_preserved():
     n=gated_pair();n.out_words=[Word('lhs',[0,1,2,0],False),Word('rhs',[0,1,2,0],False)];n.pos=[b for w in n.out_words for b in w.bits]
     r=part.prove_pair(n,max_control_bits=2)
     assert r['status']=='proved' and r['last_leaf']['compared_output_bits']==4
+
+
+def test_counterexample_replay_preserves_input_words_wider_than_machine_integer():
+    n=Netlist(name='wide_pair',n_nets=74,pis=list(range(72)),const0=72,
+        in_words=[Word('wide',list(range(70)),True),Word('control',[70,71],True)],
+        gates=[Gate('and',73,tuple(range(72)))],pos=[73,72],
+        out_words=[Word('lhs',[73],False),Word('rhs',[72],False)])
+    r=part.prove_pair(n,max_control_bits=2)
+    assert r['status']=='refuted' and r['proved']==3 and r['completed']==4,r
+    assert r['counterexample']=={'wide':(1<<70)-1,'control':3}
+    assert r['counterexample_outputs']==[1,0]
