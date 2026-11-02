@@ -9,13 +9,16 @@ from netx.contracts.decomposition import SCHEMA as DECOMPOSITION_SCHEMA
 def function_schema(fn, skip=1):
     props, required = {}, []
     for name, p in list(inspect.signature(fn).parameters.items())[skip:]:
-        types = {'stimuli':'array','g1_bits':'array','support': 'array', 'forbid': 'array', 'cheapest': 'boolean','include_inputs':'boolean','symbolic_seeds':'boolean','fair_roots':'boolean','new_refs':'boolean','path_clauses':'boolean','unary_fallback':'boolean','complements':'boolean',
+        types = {'stimuli':'array','g1_bits':'array','support': 'array', 'forbid': 'array', 'cheapest': 'boolean','include_inputs':'boolean','symbolic_seeds':'boolean','fair_roots':'boolean','new_refs':'boolean','path_clauses':'boolean','unary_fallback':'boolean','complements':'boolean','raw_only':'boolean','source_bits':'array','target_bits':'array','source_slots':'integer','gate_slots':'integer',
                  'patterns':'integer','offset':'integer','limit':'integer','top':'integer','bit':'integer','g1_bit':'integer','max_patterns':'integer',
                  'max_cost':'integer','support_cap':'integer','max_iterations':'integer','logic_pool':'integer','pool_cap':'integer','max_targets':'integer','budget_s':'number','abc_timeout':'number',
                  'cut_cap':'integer','beam':'integer','depth':'integer','max_candidates':'integer','max_pairs':'integer','donor_cap':'integer','conflicts':'integer','max_profiles':'integer','max_refinements':'integer','target_cap':'integer','seed_checks':'integer','pi_cap':'integer','pair_cap':'integer','source_cap':'integer','selector_cap':'integer','function_cap':'integer','completion_cap':'integer','max_leaves':'integer'}
         field = {'type':types.get(name,'string')}
         if name=='pair_mode':field={'enum':['all','partial']}
-        if field.get('type')=='array': field['items']={'type':'integer' if name=='g1_bits' else 'string'}
+        if field.get('type')=='array': field['items']={'type':'integer' if name in ('g1_bits','source_bits','target_bits') else 'string'}
+        if name in ('source_bits','target_bits'):field.update(items={'type':'integer','minimum':0},uniqueItems=True,maxItems=512,minItems=0 if name=='source_bits' else 1)
+        if name=='source_slots':field.update(minimum=1,maximum=4)
+        if name=='gate_slots':field.update(minimum=0,maximum=3)
         if name=='stimuli':field.update(items={'type':'object','additionalProperties':{'type':'integer','minimum':0}},minItems=1,maxItems=256)
         if field.get('type')=='number': field.update(minimum=0.001,maximum=1800)
         props[name] = field

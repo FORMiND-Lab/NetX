@@ -70,7 +70,7 @@ def candidate_index(record):
     This is a delivery index into immutable evidence, never a proof or staging
     action. Other operation/proof result shapes keep the existing omission view.
     """
-    allowed={'propose_pi_sharing','propose_pi_functions','propose_word_rewire','propose_care_joint','propose_cut_joint','propose_npn_joint','propose_npn'}
+    allowed={'propose_shared_material','propose_pi_sharing','propose_pi_functions','propose_word_rewire','propose_care_joint','propose_cut_joint','propose_npn_joint','propose_npn'}
     result=record.get('result',{});eid=record.get('evidence_id')
     if not isinstance(eid,str) or len(eid)!=64 or any(c not in '0123456789abcdef' for c in eid):return None
     if not isinstance(result,dict):return None

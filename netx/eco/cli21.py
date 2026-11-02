@@ -106,6 +106,29 @@ def propose_cut_joint(st,budget_s:float=120.,cut_cap:int=12,beam:int=8,depth:int
                    new_refs=new_refs,path_clauses=path_clauses)
 
 
+def propose_shared_material(st,budget_s:float=120.,target_cap:int=512,source_cap:int=256,
+                            source_slots:int=4,gate_slots:int=3,max_cost:int=8,
+                            max_iterations:int=256,conflicts:int=50000,seed_checks:int=32,
+                            raw_only:bool=False,source_bits=None,target_bits=None) -> dict:
+    """Propose globally shared old-driver imports and two-input Boolean roots.
+    Up to4 original PI/internal imports and3 binary roots may feed many cuts.
+    Optional source_bits/target_bits are explicit unique original G1 IDs that
+    narrow the search, not certified functions or evidence. Old drivers see
+    repaired actual fanins, raw PI values remain independent; all source
+    dependency cycles through length4 are excluded and material patches apply.
+    Every public output remains constrained, including initially equal ones.
+    Exact shared source/gate/literal cost; bounded incremental CEGIS retries
+    unknown queries without calling them UNSAT. Candidate only, read patch_v,
+    explicitly propose_patch then combine for complete graph/raw-source proof.
+    No default-flow change, IR admission, complete ECO search or optimum claim.
+    """
+    from .shared_material import propose
+    return propose(_case(st),budget_s=budget_s,target_cap=target_cap,source_cap=source_cap,
+                   source_slots=source_slots,gate_slots=gate_slots,max_cost=max_cost,
+                   max_iterations=max_iterations,conflicts=conflicts,seed_checks=seed_checks,
+                   raw_only=raw_only,source_bits=source_bits,target_bits=target_bits)
+
+
 def propose_pi_sharing(st,budget_s:float=120.,target_cap:int=512,source_cap:int=128,
                        max_cost:int=2,max_iterations:int=256,conflicts:int=50000,
                        seed_checks:int=32,complements:bool=True) -> dict:
@@ -535,7 +558,7 @@ def joint_synthesize(st, support: list[str], budget_s: float = 120.0) -> dict:
             'support':list(support),'next':'combine for actual exported patch validation'}
 
 
-_OPS = {"propose_pi_sharing":propose_pi_sharing,"propose_pi_functions":propose_pi_functions,"propose_care_joint":propose_care_joint,"propose_word_rewire":propose_word_rewire,"propose_cut_joint":propose_cut_joint,"propose_npn_joint":propose_npn_joint,"propose_npn":propose_npn,"search_patch":search_patch,"constant_repair":constant_repair,"compare_inputs":compare_inputs,"propose_patch":propose_patch,"read_circuit":read_circuit,"select_targets":select_targets,"joint_candidates":joint_candidates,"joint_validate":joint_validate,
+_OPS = {"propose_shared_material":propose_shared_material,"propose_pi_sharing":propose_pi_sharing,"propose_pi_functions":propose_pi_functions,"propose_care_joint":propose_care_joint,"propose_word_rewire":propose_word_rewire,"propose_cut_joint":propose_cut_joint,"propose_npn_joint":propose_npn_joint,"propose_npn":propose_npn,"search_patch":search_patch,"constant_repair":constant_repair,"compare_inputs":compare_inputs,"propose_patch":propose_patch,"read_circuit":read_circuit,"select_targets":select_targets,"joint_candidates":joint_candidates,"joint_validate":joint_validate,
         "joint_support":joint_support,"joint_synthesize":joint_synthesize,"rank_targets":rank_targets,"targets":targets,"rectify_target":rectify_target,"overview": overview, "rectify": rectify, "rectify_all": rectify_all,
         "combine": combine, "solve": solve, "status": status}
 

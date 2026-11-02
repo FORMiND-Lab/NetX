@@ -36,7 +36,7 @@ def test_small_results_keep_the_complete_existing_view():
 def test_pi_function_trace_uses_its_documented_lower_delivery_threshold():
     source=sample();source['result']['history']=['x'*40000]
     assert Investigation.compact(source)==source
-    for operation in ('propose_pi_functions','propose_pi_sharing'):
+    for operation in ('propose_pi_functions','propose_pi_sharing','propose_shared_material'):
         source['operation']=operation
         view=Investigation.compact(source)
         assert view['result']['omitted'] and view['result']['candidate_count']==1

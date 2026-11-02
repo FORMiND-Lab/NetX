@@ -527,3 +527,16 @@ Compare `complements=false/true` on the same frozen source, original inputs,
 budgets and full graph/raw checker. Keep unknowns, native conflict limits,
 source/target truncations and actual counterexample replays. Its candidate
 status never replaces complete artifact proof or a new Agent workflow run.
+
+## Shared old sources and material roots
+
+`propose_shared_material` adds an explicit, read-only common CLI/MCP candidate
+operation; see [shared-material](shared-material.md). Source/target IDs may be
+Agent-supplied hypotheses, with every original output still constrained. Keep
+such scoped experiments separate from the no-hint automatic search. Raw-only
+versus original-internal-source controls must use the same frozen code,
+budgets, inputs and independent graph/raw checker. A historical fixed-program
+representability witness is verification-only and must never count as a new
+discovery or be supplied to a cold Agent. The current kernel is bounded by four
+imports, three binary roots and cost8; broader ECO and SOTA claims require
+separate evidence.
