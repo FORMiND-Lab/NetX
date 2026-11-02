@@ -106,6 +106,29 @@ def propose_cut_joint(st,budget_s:float=120.,cut_cap:int=12,beam:int=8,depth:int
                    new_refs=new_refs,path_clauses=path_clauses)
 
 
+def propose_pi_functions(st,budget_s:float=120.,pi_cap:int=64,pair_cap:int=512,
+                         source_cap:int=256,selector_cap:int=16,
+                         function_cap:int=128,completion_cap:int=16,
+                         max_candidates:int=8,patterns:int=256,
+                         max_refinements:int=4,conflicts:int=50000,max_leaves:int=3) -> dict:
+    """Propose paired input rewrites with sampled three-leaf Boolean functions.
+    Original G1/R2 only. Four forced PI values define necessary full-output
+    sample conditions. Bounded truth-table completions use original raw PI
+    values and stable old gate donors. Material templates share exact imports
+    and gates; actual patches are applied and all outputs resimulated. Replayed
+    bounded graph counterexamples refine samples. Parsed checks and sampled
+    functions do not admit raw-source/IR proofs. Explicitly select patch_v,
+    propose_patch, then combine for complete graph and independent raw proof.
+    Finite search/completion bounds may miss a repair; no optimum claim.
+    """
+    from .pi_functions import propose
+    return propose(_case(st),budget_s=budget_s,pi_cap=pi_cap,pair_cap=pair_cap,
+                   source_cap=source_cap,selector_cap=selector_cap,
+                   function_cap=function_cap,completion_cap=completion_cap,
+                   max_candidates=max_candidates,patterns_count=patterns,
+                   max_refinements=max_refinements,conflicts=conflicts,max_leaves=max_leaves)
+
+
 def propose_care_joint(st,budget_s:float=120.,target_cap:int=512,
                        support_cap:int=512,patterns:int=256,max_targets:int=16,
                        max_cost:int=16,max_iterations:int=256,max_candidates:int=4,
@@ -492,7 +515,7 @@ def joint_synthesize(st, support: list[str], budget_s: float = 120.0) -> dict:
             'support':list(support),'next':'combine for actual exported patch validation'}
 
 
-_OPS = {"propose_care_joint":propose_care_joint,"propose_word_rewire":propose_word_rewire,"propose_cut_joint":propose_cut_joint,"propose_npn_joint":propose_npn_joint,"propose_npn":propose_npn,"search_patch":search_patch,"constant_repair":constant_repair,"compare_inputs":compare_inputs,"propose_patch":propose_patch,"read_circuit":read_circuit,"select_targets":select_targets,"joint_candidates":joint_candidates,"joint_validate":joint_validate,
+_OPS = {"propose_pi_functions":propose_pi_functions,"propose_care_joint":propose_care_joint,"propose_word_rewire":propose_word_rewire,"propose_cut_joint":propose_cut_joint,"propose_npn_joint":propose_npn_joint,"propose_npn":propose_npn,"search_patch":search_patch,"constant_repair":constant_repair,"compare_inputs":compare_inputs,"propose_patch":propose_patch,"read_circuit":read_circuit,"select_targets":select_targets,"joint_candidates":joint_candidates,"joint_validate":joint_validate,
         "joint_support":joint_support,"joint_synthesize":joint_synthesize,"rank_targets":rank_targets,"targets":targets,"rectify_target":rectify_target,"overview": overview, "rectify": rectify, "rectify_all": rectify_all,
         "combine": combine, "solve": solve, "status": status}
 

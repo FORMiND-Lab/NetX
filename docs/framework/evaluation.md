@@ -516,3 +516,5 @@ Word profiles do not authorize copying prior model patches or backfilling old
 Agent grades. See [word-eco.md](word-eco.md).
 
 `propose_care_joint` is an explicit candidate-only internal observability/shared-import method; see [care-eco.md](care-eco.md). Its per-output sampled cares, finite fallback library and parsed CEGIS results are not full artifact admission. Compare seed/pair/fallback settings under the same frozen implementation and retain all unknown/timeout results. Post-hoc inspection of public development incumbents must be disclosed and cannot be presented as blind discovery.
+
+`propose_pi_functions` adds a bounded paired-PI truth-completion method; see [pi-functions.md](pi-functions.md). Keep max_leaves=1/3 controls under the same frozen code and resource policy. Parsed qualifications remain candidates and every accepted result needs complete graph/raw-source proof.

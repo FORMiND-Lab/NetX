@@ -31,3 +31,12 @@ def test_index_does_not_hide_proof_or_reinterpret_other_operation_shapes():
 def test_small_results_keep_the_complete_existing_view():
     source=sample();source['result']['history']=[]
     assert Investigation.compact(source)==source
+
+
+def test_pi_function_trace_uses_its_documented_lower_delivery_threshold():
+    source=sample();source['result']['history']=['x'*40000]
+    assert Investigation.compact(source)==source
+    source['operation']='propose_pi_functions'
+    view=Investigation.compact(source)
+    assert view['result']['omitted'] and view['result']['candidate_count']==1
+    assert view['result']['candidate_index'][0]['artifact_sha256']==source['result']['candidates'][0]['artifact_sha256']
