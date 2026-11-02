@@ -210,7 +210,7 @@ class Investigation:
     @staticmethod
     def compact(record):
         text=json.dumps(record['result'])
-        if len(text)>(32_000 if record.get('operation')=='propose_pi_functions' else 128_000):
+        if len(text)>(32_000 if record.get('operation') in ('propose_pi_functions','propose_pi_sharing') else 128_000):
             from .presentation import candidate_index
             index=candidate_index(record)
             omitted={'omitted':True,'bytes':len(text),'keys':list(record['result']),

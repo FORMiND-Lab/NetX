@@ -106,6 +106,26 @@ def propose_cut_joint(st,budget_s:float=120.,cut_cap:int=12,beam:int=8,depth:int
                    new_refs=new_refs,path_clauses=path_clauses)
 
 
+def propose_pi_sharing(st,budget_s:float=120.,target_cap:int=512,source_cap:int=128,
+                       max_cost:int=2,max_iterations:int=256,conflicts:int=50000,
+                       seed_checks:int=32,complements:bool=True) -> dict:
+    """Propose multi-point ECO using at most two globally shared raw PI sources.
+    Original G1/R2 only; independent old PI values survive PI rectification.
+    Factored selectors offer copies/complements/constants at all considered
+    original sites. All public outputs, including initially equal outputs, are
+    checked by bounded CEGIS with actual-patch counterexample replay. Cost counts
+    shared imports once; target count is bounded by target_cap, independently
+    of cost. Candidate only: select patch_v, propose_patch, then combine for
+    complete graph/raw-source admission. No incumbent, optimum or IR claim.
+    complements=false is the same finite source/target family without source
+    inversions; it retains both constant values and their material sharing.
+    """
+    from .pi_sharing import propose
+    return propose(_case(st),budget_s=budget_s,target_cap=target_cap,
+                   source_cap=source_cap,max_cost=max_cost,max_iterations=max_iterations,
+                   conflicts=conflicts,seed_checks=seed_checks,complements=complements)
+
+
 def propose_pi_functions(st,budget_s:float=120.,pi_cap:int=64,pair_cap:int=512,
                          source_cap:int=256,selector_cap:int=16,
                          function_cap:int=128,completion_cap:int=16,
@@ -515,7 +535,7 @@ def joint_synthesize(st, support: list[str], budget_s: float = 120.0) -> dict:
             'support':list(support),'next':'combine for actual exported patch validation'}
 
 
-_OPS = {"propose_pi_functions":propose_pi_functions,"propose_care_joint":propose_care_joint,"propose_word_rewire":propose_word_rewire,"propose_cut_joint":propose_cut_joint,"propose_npn_joint":propose_npn_joint,"propose_npn":propose_npn,"search_patch":search_patch,"constant_repair":constant_repair,"compare_inputs":compare_inputs,"propose_patch":propose_patch,"read_circuit":read_circuit,"select_targets":select_targets,"joint_candidates":joint_candidates,"joint_validate":joint_validate,
+_OPS = {"propose_pi_sharing":propose_pi_sharing,"propose_pi_functions":propose_pi_functions,"propose_care_joint":propose_care_joint,"propose_word_rewire":propose_word_rewire,"propose_cut_joint":propose_cut_joint,"propose_npn_joint":propose_npn_joint,"propose_npn":propose_npn,"search_patch":search_patch,"constant_repair":constant_repair,"compare_inputs":compare_inputs,"propose_patch":propose_patch,"read_circuit":read_circuit,"select_targets":select_targets,"joint_candidates":joint_candidates,"joint_validate":joint_validate,
         "joint_support":joint_support,"joint_synthesize":joint_synthesize,"rank_targets":rank_targets,"targets":targets,"rectify_target":rectify_target,"overview": overview, "rectify": rectify, "rectify_all": rectify_all,
         "combine": combine, "solve": solve, "status": status}
 

@@ -518,3 +518,12 @@ Agent grades. See [word-eco.md](word-eco.md).
 `propose_care_joint` is an explicit candidate-only internal observability/shared-import method; see [care-eco.md](care-eco.md). Its per-output sampled cares, finite fallback library and parsed CEGIS results are not full artifact admission. Compare seed/pair/fallback settings under the same frozen implementation and retain all unknown/timeout results. Post-hoc inspection of public development incumbents must be disclosed and cannot be presented as blind discovery.
 
 `propose_pi_functions` adds a bounded paired-PI truth-completion method; see [pi-functions.md](pi-functions.md). Keep max_leaves=1/3 controls under the same frozen code and resource policy. Parsed qualifications remain candidates and every accepted result needs complete graph/raw-source proof.
+
+## Shared raw PI phase family
+
+`propose_pi_sharing` provides a fresh-input-only global cost1/2 search with
+many cut sites and shared raw PI phases; see [pi-sharing](pi-sharing.md).
+Compare `complements=false/true` on the same frozen source, original inputs,
+budgets and full graph/raw checker. Keep unknowns, native conflict limits,
+source/target truncations and actual counterexample replays. Its candidate
+status never replaces complete artifact proof or a new Agent workflow run.
