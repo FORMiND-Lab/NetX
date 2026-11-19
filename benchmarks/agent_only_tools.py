@@ -1,7 +1,7 @@
 """Generic, case-isolated MCP tools for the Agent-without-NetX baseline.
 
-This server imports no NetX code. The model receives plain file/program tools;
-all tool subprocesses inherit a tested macOS sandbox with no network access.
+This server imports no NetX code. The model receives plain file/program tools
+with an OS-specific isolation policy and no network access.
 """
 from __future__ import annotations
 import hashlib
@@ -28,6 +28,49 @@ def sandbox_profile(root: Path, executable_paths=()):
         '(allow file-read-metadata)','(allow file-read* '+' '.join(filters)+')',
         '(allow file-write* (subpath '+json.dumps(str(root/'work'))+') (subpath '+json.dumps(str(root/'tmp'))+') (literal "/dev/null"))',
         '(allow file-ioctl)'])+'\n'
+
+
+def linux_sandbox(root: Path, programs):
+    """Build a Bubblewrap command with a private root and fixed tool mounts."""
+    command = [
+        '/usr/bin/bwrap', '--unshare-user', '--disable-userns', '--unshare-pid',
+        '--unshare-ipc', '--unshare-net', '--unshare-uts', '--die-with-parent',
+        '--new-session', '--cap-drop', 'ALL',
+    ]
+    runtime = (
+        '/usr/bin', '/usr/lib', '/usr/lib64', '/usr/libexec',
+        '/usr/share/yosys', '/usr/share/locale', '/usr/share/zoneinfo',
+    )
+    for directory in runtime:
+        command.extend(['--ro-bind-try', directory, directory])
+    for directory in ('/bin', '/lib', '/lib64'):
+        path = Path(directory)
+        if path.is_symlink():
+            command.extend(['--symlink', str(path.resolve()), directory])
+        else:
+            command.extend(['--ro-bind-try', directory, directory])
+    command.extend(['--ro-bind-try', '/etc/ld.so.cache', '/etc/ld.so.cache'])
+    sandbox_programs = {}
+    for name, path in sorted(programs.items()):
+        if name not in ('python','yosys','abc','arisca'):
+            raise ValueError(f'unsupported Linux lab program: {name}')
+        binary = Path(path).resolve()
+        if binary.is_relative_to(root):
+            raise ValueError('Linux lab executables must be outside the case')
+        if any(binary.is_relative_to(directory) for directory in runtime):
+            sandbox_programs[name] = str(binary)
+        else:
+            sandbox_programs[name] = '/tools/'+name
+            command.extend(['--ro-bind', str(binary), sandbox_programs[name]])
+    command.extend([
+        '--proc', '/proc', '--dev', '/dev',
+        '--ro-bind', str(root), '/case',
+        '--bind', str(root/'work'), '/case/work',
+        '--bind', str(root/'tmp'), '/case/tmp',
+        '--symlink', '/case/tmp', '/tmp',
+        '--remount-ro', '/', '--chdir', '/case/work', '--',
+    ])
+    return command, sandbox_programs
 
 
 def confined(root:Path,path:str,write=False):
@@ -62,7 +105,19 @@ def safe_open(root:Path,path:str,write=False):
 class Lab:
     def __init__(self,root,deadline,programs,log_path,artifact=None,started=None):
         self.root=Path(root).resolve();self.deadline=deadline;self.programs=programs;self.log_path=Path(log_path)
-        self.profile=sandbox_profile(self.root,programs.values())
+        self.backend=sys.platform
+        if self.backend=='darwin':
+            self.profile=sandbox_profile(self.root,programs.values())
+            self.launcher=['/usr/bin/sandbox-exec','-p',self.profile]
+            self.case_root=self.root
+            self.path='/usr/local/bin:/opt/homebrew/bin:/usr/bin:/bin'
+        elif self.backend=='linux':
+            self.launcher,self.programs=linux_sandbox(self.root,programs)
+            self.profile=json.dumps(self.launcher)
+            self.case_root=Path('/case')
+            self.path='/usr/bin:/bin:/tools'
+        else:
+            raise ValueError(f'unsupported lab sandbox platform: {self.backend}')
         if artifact not in (None,'candidate.v','patch.v'):raise ValueError('unknown artifact name')
         self.artifact=artifact;self.started=started;self.last_snapshot=None
     def remaining(self):
@@ -136,13 +191,13 @@ class Lab:
         limit=min(float(timeout),left,1800.)
         if limit<=0:raise ValueError('positive timeout required')
         command=[self.programs[program]]+(['-I','-S'] if program=='python' else [])+arguments
-        env={'PATH':'/usr/local/bin:/opt/homebrew/bin:/usr/bin:/bin','HOME':str(self.root/'work'),
-             'TMPDIR':str(self.root/'tmp'),'PYTHONNOUSERSITE':'1','LANG':'en_US.UTF-8','RUST_LOG':'info'}
+        env={'PATH':self.path,'HOME':str(self.case_root/'work'),
+             'TMPDIR':str(self.case_root/'tmp'),'PYTHONNOUSERSITE':'1','LANG':'en_US.UTF-8','RUST_LOG':'info'}
         def limits():
             os.setsid();resource.setrlimit(resource.RLIMIT_CORE,(0,0));resource.setrlimit(resource.RLIMIT_FSIZE,(64*1024*1024,64*1024*1024))
             resource.setrlimit(resource.RLIMIT_CPU,(math.ceil(limit)+1,math.ceil(limit)+2))
         usage0=resource.getrusage(resource.RUSAGE_CHILDREN);timed_out=False
-        process=subprocess.Popen(['/usr/bin/sandbox-exec','-p',self.profile,*command],cwd=self.root/'work',env=env,
+        process=subprocess.Popen([*self.launcher,*command],cwd=self.root/'work',env=env,
             stdin=subprocess.DEVNULL,stdout=subprocess.PIPE,stderr=subprocess.PIPE,text=True,preexec_fn=limits)
         try:stdout,stderr=process.communicate(timeout=limit)
         except subprocess.TimeoutExpired:

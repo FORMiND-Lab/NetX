@@ -19,11 +19,15 @@ MCP server exposes only `list_files`, `read_file`, `write_file`, and
 `run_program`. It imports no NetX modules. Agent code may build new analysis,
 simulation, transformation and proof scripts from scratch.
 
-Every executed program is wrapped in a macOS `sandbox-exec` default-deny
-profile. Readable data are the anonymous case, standard system/Homebrew
-runtimes and the Arisca executable; writes are restricted to `work/` and
-`tmp/`. Tool subprocess networking is denied. Python uses `-I -S` and a clean
-environment. File APIs use directory file descriptors, reject symlink
+On macOS, executed programs use a default-deny `sandbox-exec` profile with
+read access to the case and the standard system/Homebrew runtimes. On Linux,
+the lab requires `/usr/bin/bwrap` with unprivileged user namespaces and
+`--disable-userns` support. It mounts the case at `/case` with separate
+writable mounts for `work/` and `tmp/`, read-only distribution runtimes and
+individual trusted executables outside those runtimes. Use distribution Python,
+Yosys and ABC, or standalone tool binaries. Both backends give tool subprocesses
+a clean environment and deny networking. Python uses `-I -S`.
+File APIs use directory file descriptors, reject symlink
 traversal, and open nonblocking before rejecting every nonregular file with
 `fstat` (including FIFO/device files). Input files are read-only. The standard programs include the same
 Yosys, ABC and Arisca executables used by NetX. Agent Python can also invoke
@@ -31,14 +35,13 @@ system programs within the same sandbox; this is generic programming access,
 not an executable whitelist restricted to only four binaries.
 
 Before every trial, the harness fails closed unless it observes all required
-isolation probes: allowed Python and all three EDA programs work; external
-file access, NetX source access, normal/explicit NetX imports, parent directory
-enumeration, hardlink/symlink escape and direct network access fail. The
-profile, hashes, raw probe output and raw model/tool trajectories are retained.
-These checks establish the observed restrictions, not immunity to every OS
-vulnerability. Runtime directories remain readable. This setup matches contest
-wall deadlines; macOS, cloud inference and concurrent host load do not certify
-original contest hardware or no-parallelism compliance.
+isolation probes. Python and all three EDA programs must start, case inputs
+must be readable and immutable from tools, and out-of-case paths, NetX
+imports, link traversal and direct network access must be denied. The launcher
+profile, hashes, probe output and raw model/tool trajectories are retained.
+The harness enforces contest wall deadlines and records worker observations.
+Competition hardware and single-worker compliance require separate
+measurement.
 
 The Agent must write `work/candidate.v` for reverse engineering or
 `work/patch.v` for ECO. It receives no task-specific final-grader feedback.

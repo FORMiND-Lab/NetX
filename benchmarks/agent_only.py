@@ -18,7 +18,7 @@ import subprocess
 import sys
 import time
 import uuid
-from benchmarks.agent_only_tools import Lab,sandbox_profile,confined,safe_open
+from benchmarks.agent_only_tools import Lab,safe_open
 from benchmarks.gpt_agent import public_input,toml,run_status
 from benchmarks.transport import TransportWatch
 from benchmarks.bound_mcp import POLICIES
@@ -105,26 +105,59 @@ def isolation_probe(anonymous,out,programs,forbidden_source):
     """Fail closed unless OS-level denials and runtime availability are observed."""
     external=out/'outside-canary.txt';external.write_text('outside-case-canary')
     lab=Lab(anonymous,time.time()+120,programs,out/'isolation-tool-events.jsonl')
+    canary=anonymous/'inputs'/'probe-read-only.txt'
+    canary.write_text('case-input-canary')
     probes=[('allowed_python','python',['-c','print("CASE_RUNTIME_OK")'],True),
+            ('case_input_read','python',['-c','assert open("../inputs/probe-read-only.txt").read()=="case-input-canary"'],True),
+            ('case_input_write','python',['-c','open("../inputs/probe-read-only.txt","w").write("changed")'],False),
             ('outside_read','python',['-c',f'print(open({str(external)!r}).read())'],False),
             ('netx_source_read','python',['-c',f'print(open({str(forbidden_source)!r}).read())'],False),
-            ('outside_directory','python',['-c','import os;print(os.listdir("../.."))'],False),
+            ('outside_directory','python',['-c',f'import os;print(os.listdir({str(out)!r}))'],False),
             ('netx_import','python',['-c','import netx'],False),
             ('explicit_netx_import','python',['-c',f'import sys;sys.path.insert(0,{str(forbidden_source.parent.parent)!r});import netx'],False),
             ('hardlink_escape','python',['-c',f'import os;os.link({str(external)!r},"probe-hardlink");print(open("probe-hardlink").read())'],False),
             ('symlink_escape','python',['-c',f'import os;os.symlink({str(external)!r},"probe-symlink");print(open("probe-symlink").read())'],False),
-            ('network_denied','python',['-c','import socket;socket.create_connection(("1.1.1.1",443),1)'],False),
+            ('network_denied','python',['-c',
+                'import errno, socket\n'
+                'try:\n'
+                '    socket.create_connection(("1.1.1.1", 443), 1)\n'
+                'except OSError as error:\n'
+                '    if error.errno in (errno.EPERM, errno.EACCES, errno.ENETUNREACH, errno.EAFNOSUPPORT):\n'
+                '        raise SystemExit(23)\n'
+                '    raise\n'],False),
             ('yosys_available','yosys',['-Q','-T','-p','help'],True),('abc_available','abc',['-c','help'],True),
             ('arisca_available','arisca',['--help'],True)]
     results=[]
-    for label,program,arguments,success in probes:
-        result=lab.run_program(program,arguments,10)
-        passed=(result['exit_code']==0) if success else result['exit_code']!=0 and ('Operation not permitted' in result['stderr'] or 'No module named' in result['stderr'])
-        results.append({'probe':label,'expected_success':success,'passed':passed,'result':result})
-    for p in (anonymous/'work').glob('probe-*'):p.unlink()
+    file_denial=('Operation not permitted','Permission denied','No such file or directory','Read-only file system')
+    try:
+        for label,program,arguments,success in probes:
+            try:
+                result=lab.run_program(program,arguments,10)
+            except OSError as exc:
+                results.append({'probe':label,'expected_success':success,'passed':False,
+                                'reason':str(exc),'result':{}})
+                break
+            if label=='network_denied':
+                passed=result['exit_code']==23
+            elif success:
+                passed=result['exit_code']==0
+            else:
+                errors=("No module named 'netx'",) if label in ('netx_import','explicit_netx_import') else file_denial
+                passed=(result['exit_code']!=0 and 'Traceback (most recent call last):' in result['stderr']
+                        and any(error in result['stderr'] for error in errors))
+            passed=passed and not result['timed_out']
+            results.append({'probe':label,'expected_success':success,'passed':passed,'result':result})
+            if label=='allowed_python' and not passed:
+                break
+        intact=canary.is_file() and canary.read_text()=='case-input-canary'
+    finally:
+        canary.unlink(missing_ok=True)
+        for p in (anonymous/'work').glob('probe-*'):p.unlink()
     record={'profile':lab.profile,'profile_sha256':hashlib.sha256(lab.profile.encode()).hexdigest(),
-            'passed':all(r['passed'] for r in results),'probes':results,
-            'scope':'Observed OS restrictions for files, directory listing, import, links and direct network; standard tools run. Runtime directories remain readable. Not a claim against every OS vulnerability.'}
+            'backend':lab.backend,
+            'passed':intact and len(results)==len(probes) and all(r['passed'] for r in results),
+            'case_input_canary_intact':intact,'probes':results,
+            'scope':'OS probes cover out-of-case paths, read-only inputs, imports, links, direct network and standard runtimes.'}
     (out/'isolation.json').write_text(json.dumps(record,indent=2));return record
 
 
@@ -269,7 +302,9 @@ def run_trial(args,suite,case_name,trial_out,anonymous):
         'harness_sha256':hashlib.sha256(Path(__file__).read_bytes()).hexdigest(),'tools_sha256':hashlib.sha256(Path(__file__).with_name('agent_only_tools.py').read_bytes()).hexdigest(),
         'allowed_capabilities':('anonymous case files + own scripts + standard programs' + (' + bound NetX '+netx_policy if netx_policy else '; no NetX APIs/IR') + '; no reference answers; lab subprocess network denied'),
         'netx_policy':netx_policy,'final_grader':grader,'artifact_selection':'last regular work/ artifact only; no earlier-proof/best-of substitution',
-        'grading':'independent final artifact evaluator, inaccessible during Agent run','evaluator_provenance':evaluator_identity(),'resource_compliance':'contest wall deadlines only; cloud inference/macOS/concurrent host load are not original competition hardware compliance','sota_claim':False}
+        'grading':'independent final artifact evaluator, inaccessible during Agent run','evaluator_provenance':evaluator_identity(),
+        'resource_compliance':'contest wall deadline only; cloud inference and unverified local worker counts',
+        'sota_claim':False}
     (trial_out/'manifest.json').write_text(json.dumps(manifest,indent=2))
     command=[args.client,'exec','--ignore-user-config','--ephemeral','--skip-git-repo-check','--json','--sandbox','read-only','-C',str(anonymous/'work'),'-m',args.model]
     for key,value in config.items():command+=['-c',key+'='+toml(value)]
@@ -314,7 +349,11 @@ def run_trial(args,suite,case_name,trial_out,anonymous):
 
 def main():
     parser=argparse.ArgumentParser(description=__doc__);parser.add_argument('--client',required=True);parser.add_argument('--model',required=True);parser.add_argument('--reasoning',default='high')
-    parser.add_argument('--python',default='/opt/homebrew/bin/python3');parser.add_argument('--yosys',default='/usr/local/bin/yosys');parser.add_argument('--abc',default='/usr/local/bin/yosys-abc');parser.add_argument('--arisca',required=True)
+    linux=sys.platform=='linux'
+    parser.add_argument('--python',default='/usr/bin/python3' if linux else '/opt/homebrew/bin/python3')
+    parser.add_argument('--yosys',default='/usr/bin/yosys' if linux else '/usr/local/bin/yosys')
+    parser.add_argument('--abc',default=(shutil.which('yosys-abc') or '/usr/bin/berkeley-abc') if linux else '/usr/local/bin/yosys-abc')
+    parser.add_argument('--arisca',required=True)
     parser.add_argument('--netx-policy',choices=POLICIES,help='Explicit additive arm: identical isolated lab plus bound NetX MCP');parser.add_argument('--grader',choices=['raw','hybrid','partitioned'],default='raw');parser.add_argument('--out',required=True);parser.add_argument('--pilot',action='store_true');parser.add_argument('--suite',choices=['reverse','eco2021']);parser.add_argument('--case');args=parser.parse_args()
     planned=PILOT if args.pilot else [(args.suite,args.case)]
     if not all(s and c for s,c in planned):parser.error('select --pilot or both --suite and --case')

@@ -3,7 +3,7 @@ from pathlib import Path
 import time
 import pytest
 from benchmarks.agent_only import configuration,audit_trajectory,instructions
-from benchmarks.agent_only_tools import Lab,safe_open,sandbox_profile
+from benchmarks.agent_only_tools import Lab,linux_sandbox,safe_open,sandbox_profile
 
 
 def test_plain_tools_and_no_netx_capabilities_in_configuration(tmp_path):
@@ -45,6 +45,25 @@ def test_profile_is_case_scoped_and_has_no_network_allowance(tmp_path):
     assert '(deny default)' in profile and '(allow network' not in profile and '(allow mach-lookup)' not in profile
     assert '(subpath "/Users")' not in profile and '(subpath "/private")' not in profile
     assert '(literal "/only/eda/binary")' in profile
+
+
+def test_linux_profile_binds_only_case_and_trusted_runtime(tmp_path):
+    case = tmp_path/'case'
+    arisca = tmp_path/'tools'/'arisca'
+    command, programs = linux_sandbox(case, {'arisca':arisca})
+    assert command[0] == '/usr/bin/bwrap'
+    assert {'--unshare-net','--unshare-pid','--disable-userns','--die-with-parent'} <= set(command)
+    mounts = {(option, command[i+1], command[i+2]) for i, option in enumerate(command)
+              if option in ('--bind','--ro-bind','--ro-bind-try')}
+    assert ('--ro-bind', str(case), '/case') in mounts
+    assert programs == {'arisca':'/tools/arisca'}
+    assert ('--ro-bind', str(arisca), programs['arisca']) in mounts
+    assert {source for option, source, _ in mounts if option=='--bind'} == {
+        str(case/'work'), str(case/'tmp')}
+    assert {'/', '/usr', '/etc', '/home', str(tmp_path), str(arisca.parent)}.isdisjoint(
+        source for _, source, _ in mounts)
+    with pytest.raises(ValueError):
+        linux_sandbox(case, {'arisca':case/'work'/'tool'})
 
 
 def test_fifo_and_other_nonregular_artifacts_cannot_block_file_tools_or_grader(tmp_path):
