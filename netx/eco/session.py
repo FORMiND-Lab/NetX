@@ -671,6 +671,15 @@ class EcoSession:
         term_outs = []
         descs = []
         support = set()
+        shared = {}
+
+        def gate(kind, inputs, prefix):
+            key = kind, tuple(sorted(inputs))
+            if key not in shared:
+                output = self._fresh(prefix)
+                shared[key] = output
+                ops.append((kind, inputs, output))
+            return shared[key]
 
         def balanced(kind, inputs, prefix):
             # Wide Verilog primitives become deeply recursive ASTs in Yosys.
@@ -682,9 +691,7 @@ class EcoSession:
                     if i + 1 == len(inputs):
                         level.append(inputs[i])
                     else:
-                        output = self._fresh(prefix)
-                        ops.append((kind, inputs[i:i+2], output))
-                        level.append(output)
+                        level.append(gate(kind, inputs[i:i+2], prefix))
                 inputs = level
             return inputs[0]
 
@@ -693,16 +700,17 @@ class EcoSession:
             for nm, inv in lits:
                 support.add(nm)
                 if inv:
-                    o = self._fresh("eco_n"); ops.append(("not", [nm], o))
-                    ins.append(o)
+                    ins.append(gate("not", [nm], "eco_n"))
                 else:
                     ins.append(nm)
             term_outs.append(balanced("and", ins, "eco_a"))
             descs.append(desc)
-        if len(term_outs) == 1 and not ops:
-            return Patch(target, "wire", descs[0], support=tuple(support))
-        if len(term_outs) > 1:
-            balanced("or", term_outs, "eco_o")
+        root = balanced("or", list(dict.fromkeys(term_outs)), "eco_o")
+        if not ops:
+            return Patch(target, "wire", root, support=tuple(support))
+        # Patch consumers connect the final operation to the physical target.
+        if ops[-1][2] != root:
+            ops.append(("buf", [root], self._fresh("eco_o")))
         return Patch(target, "sop", " | ".join(descs), ops=ops,
                      support=tuple(support))
 

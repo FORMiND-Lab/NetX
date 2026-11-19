@@ -34,3 +34,27 @@ def test_wide_cover_compiles_without_recursive_wide_primitive(tmp_path):
     path=tmp_path/'patch.v';path.write_text(_patch_module(patch,'top_eco'))
     _to_aig(str(path),str(tmp_path/'patch.aig'),'top_eco',30)
     assert (tmp_path/'patch.aig').stat().st_size>0
+
+
+def test_overlapping_products_share_inversion_and_binary_subexpression():
+    session = EcoSession.__new__(EcoSession)
+    cubes = [(None,f'~a&b&{tail}',[('a',True),('b',False),(tail,False)]) for tail in 'cde']
+    patch = session._build_sop_patch('y',cubes)
+    kinds = [kind for kind,_,_ in patch.ops]
+    assert kinds.count('not')==1
+    assert kinds.count('and')==4
+    assert kinds.count('or')==2
+    for pattern in range(32):
+        values = {name:bool(pattern>>i&1) for i,name in enumerate('abcde')}
+        expected = not values['a'] and values['b'] and any(values[n] for n in 'cde')
+        for kind,inputs,output in patch.ops:
+            args = [values[name] for name in inputs]
+            values[output] = not args[0] if kind=='not' else all(args) if kind=='and' else any(args)
+        assert values[patch.ops[-1][2]]==expected
+
+
+def test_duplicate_wire_products_reduce_to_the_physical_signal():
+    session = EcoSession.__new__(EcoSession)
+    product = (None,'a',[('a',False)])
+    patch = session._build_sop_patch('y',[product,product])
+    assert patch.kind=='wire' and patch.expr=='a' and patch.support==('a',)
