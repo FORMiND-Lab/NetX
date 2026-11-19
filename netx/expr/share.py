@@ -155,3 +155,51 @@ def shared_cost(exprs: dict[str, Expr]) -> int:
             if isinstance(v, Expr):
                 stack.append(v)
     return total
+
+
+def share_boolean_products(exprs: dict[str, Expr], bit_inputs: set[str]) -> dict[str, Expr]:
+    """Hoist Boolean-gated products into muxes that can share arithmetic branches."""
+    muxes = {}
+    for name, expr in exprs.items():
+        terms = _flatten(expr, Add)
+        for term in terms:
+            factors = _flatten(term, Mul)
+            if len(factors) < 2:
+                continue
+            selector = next((x for x in factors if isinstance(x, Var) and x.name in bit_inputs), None)
+            if selector is None:
+                continue
+            factors.remove(selector)
+            operand = factors[0]
+            for factor in factors[1:]:
+                operand = Mul(operand, factor)
+            base = list(terms)
+            base.remove(term)
+            muxes[name] = (selector, operand, tuple(sorted(base, key=to_string)))
+            break
+    if not muxes:
+        return exprs
+
+    bases = {base: _fold_add(list(base)) if base else Const(0) for _, _, base in muxes.values()}
+    rewritten = dict(bases)
+    for base in bases:
+        for term in base:
+            if not isinstance(term, Mul) or not isinstance(term.a, Const):
+                continue
+            scale = term.a.val
+            if scale <= 0 or scale % 2:
+                continue
+            half = Mul(Const(scale // 2), term.b)
+            other = list(base)
+            other.remove(term)
+            other.append(half)
+            smaller = tuple(sorted(other, key=to_string))
+            if smaller in bases:
+                rewritten[base] = Add(bases[smaller], half)
+                break
+
+    candidate = dict(exprs)
+    for name, (selector, operand, base) in muxes.items():
+        body = rewritten[base]
+        candidate[name] = Ite(selector, Add(body, operand), body)
+    return candidate if shared_cost(candidate) < shared_cost(exprs) else exprs

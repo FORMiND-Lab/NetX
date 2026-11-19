@@ -181,6 +181,37 @@ def _sparse_quadratic_basis(fun,names,widths,degs,small,mod,max_terms,max_pairs=
     return basis
 
 
+def modular_quadratic(fun, names, widths, modulus, rng):
+    """Propose a degree-two multilinear expression over unsigned input bits.
+
+    Mixed differences at 0/1 recover coefficients directly modulo the
+    output width. Full-width probes reject many other functions with the
+    same small-domain values. A circuit checker must still prove the result.
+    """
+    if not 1 <= len(names) <= 16:
+        return None
+    zero = dict.fromkeys(names, 0)
+    pairs = list(itertools.combinations(names, 2))
+    singles = [dict(zero, **{name: 1}) for name in names]
+    mixed = [dict(zero, **{a: 1, b: 1}) for a, b in pairs]
+    offset, *values = fun([zero, *singles, *mixed])
+    first = dict(zip(names, values[:len(names)]))
+    terms = [Const(_centered(offset, modulus))]
+    coefficients = [((name,), value - offset) for name, value in first.items()]
+    coefficients.extend(((a, b), value - first[a] - first[b] + offset)
+                        for (a, b), value in zip(pairs, values[len(names):]))
+    for factors, value in coefficients:
+        coefficient = _centered(value, modulus)
+        if coefficient:
+            mono = _mono_expr(dict.fromkeys(factors, 1))
+            terms.append(mono if coefficient == 1 else Mul(Const(coefficient), mono))
+    expr = _sum_terms(terms)
+    patterns = [{name: rng.getrandbits(widths[name]) for name in names} for _ in range(64)]
+    if any((evaluate(expr, pattern) - value) % modulus
+           for pattern, value in zip(patterns, fun(patterns))):
+        return None
+    return expr
+
 def word_interpolate(fun, names: list[str], widths: dict[str, int],
                      mod: int | None, rng: random.Random,
                      signed_views: set[str] | None = None,

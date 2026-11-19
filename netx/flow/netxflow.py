@@ -21,10 +21,11 @@ from ..circuit.netlist import Netlist, Word
 from ..circuit.sim import sim_words
 from ..expr.ast import (Add, Cmp, Const, Eq, Expr, Ite, Sub, Var, cost,
                         evaluate, to_string, variables)
+from ..expr.share import share_boolean_products
 from ..expr.simplify import simplify
 from ..poly.extract import ExtractFail, WordVars, poly_extract
 from ..poly.rewrite import RewriteBlowup, backward_rewrite
-from ..regress.interp import word_interpolate
+from ..regress.interp import modular_quadratic, word_interpolate
 from ..regress.lcf import lcf_comparator
 from ..regress.sr import SRProblem, _search_predicate
 from ..verify.cec import check_expr, signed_env
@@ -248,8 +249,58 @@ class NetxFlow:
 
     _po_reports_signed: dict[str, bool]
 
+    def _modular_outputs(self, started: float) -> FlowResult | None:
+        bit_inputs = {name for name, width in self.widths.items() if width == 1}
+        if not bit_inputs:
+            return None
+        words = self._po_order()
+        rng = random.Random(0)
+        deadline = time.monotonic() + 90.
+        zeros = dict.fromkeys(self.widths, 0)
+        forms = {}
+        for po in words:
+            names = [word.name for word in self._support_words(po)]
+            if time.monotonic() >= deadline:
+                return None
+
+            def sample(rows):
+                return self._sim_po(po, [zeros | row for row in rows])
+
+            expr = modular_quadratic(sample, names, self.widths, 1 << po.width, rng)
+            if expr is None:
+                return None
+            forms[po.name] = simplify(expr)
+
+        shared = share_boolean_products(forms, bit_inputs)
+        out = FlowResult(self.nl.name)
+        for po in words:
+            before = time.monotonic()
+            for expr in dict.fromkeys((shared[po.name], forms[po.name])):
+                remaining = min(self.abc_timeout, 5., deadline - time.monotonic())
+                if remaining <= 0:
+                    return None
+                self.stats["abc_cec"] += 1
+                checked = check_expr(self.nl, po, expr, rng=rng, abc_timeout=remaining)
+                if checked.status == "equiv" and time.monotonic() < deadline:
+                    break
+            else:
+                return None
+            row = POResult(po.name)
+            row.expr, row.method, row.status = expr, "NetX modular quadratic", "verified"
+            row.seconds = time.monotonic() - before
+            out.pos.append(row)
+        self.solved = {row.po: (row.expr, word) for row, word in zip(out.pos, words)}
+        self._po_reports_signed = dict.fromkeys(self.solved, False)
+        WolfexFlow._egraph_minimize(self, out)
+        out.seconds = time.time() - started
+        out.stats = dict(self.stats)
+        return out
+
     def run(self) -> FlowResult:
         t0 = time.time()
+        modular = self._modular_outputs(t0)
+        if modular is not None:
+            return modular
         self._po_reports_signed = {}
         out = FlowResult(self.nl.name)
         for po in self._po_order():
