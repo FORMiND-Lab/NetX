@@ -119,3 +119,25 @@ def test_no_paged_fields_keeps_compact_response_exact():
     from netx.application.presentation import evidence_view
     record={'evidence_id':'parent','status':'unknown','result':{'reason':'timeout','patch_v':'small'},'arguments':{}}
     assert focused_view(record)==evidence_view(record)
+
+
+@pytest.mark.parametrize(('operation', 'field'), [
+    ('prove_component_chunk', 'leaves'),
+    ('propose_shared_material', 'history'),
+])
+def test_operation_trace_keeps_exact_coverage_and_paged_diagnostics(operation, field):
+    trace = [{'status': 'proved', 'detail': 'y' * 4400},
+             {'status': 'unknown', 'detail': 'timeout' * 900}]
+    payload = {'status': 'unknown', 'complete': False, 'planned': 32, 'count': 8,
+               'reason': 'budget', 'scope_key': 'bound', 'candidates': [], field: trace}
+    record = {'operation': operation, 'evidence_id': 'a' * 64, 'result': payload}
+    result = focused_view(record)['result']
+    assert {key: result[key] for key in payload if key != field} == {
+        key: value for key, value in payload.items() if key != field
+    }
+    retained = result[field]
+    assert retained['field'] == '/' + field
+    assert retained['text_sha256'] == hashlib.sha256(field_text(trace).encode()).hexdigest()
+    assert retained['nested_status_counts'] == {'proved': 1, 'unknown': 1}
+    assert result_field(record['result'], retained['field']) == trace
+    assert focused_view(dict(record, operation='other'))['result'][field] == trace

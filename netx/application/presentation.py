@@ -31,6 +31,10 @@ PAGED_PATHS = (
     ('patch_before_optimization',), ('input_optimization', 'attempts'),
     ('improvement', 'attempts'),
 )
+OPERATION_TRACE_PATHS = {
+    'prove_component_chunk': (('leaves',),),
+    'propose_shared_material': (('history',),),
+}
 
 
 def field_text(value):
@@ -104,7 +108,7 @@ def focused_view(record, read_tool='inspect_evidence'):
     if meta.get('kind') == 'netx.focused-view.v1':
         return view
     paged_fields = []
-    for path in PAGED_PATHS:
+    for path in PAGED_PATHS + OPERATION_TRACE_PATHS.get(record.get('operation'), ()):
         parent = view.get('result', {})
         for key in path[:-1]:
             parent = parent.get(key, {}) if isinstance(parent, dict) else {}
@@ -135,7 +139,7 @@ def focused_view(record, read_tool='inspect_evidence'):
                     for child in item: count_statuses(child)
             count_statuses(value)
             reference['nested_status_counts'] = dict(sorted(counts.items()))
-            reference['scope'] = 'optimization attempt trace only; counts are not final-artifact proof'
+            reference['scope'] = 'retained trace; counts are descriptive only'
         parent[path[-1]] = reference
         paged_fields.append(pointer)
     if paged_fields:

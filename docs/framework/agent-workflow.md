@@ -91,7 +91,8 @@ whole-design CEC. Exhaustion or an unproved candidate retains the original
 artifact. Reports record the matching budget and whether it was reached.
 
 When MCP is configured with the optional `focused` response view, long Verilog
-artifacts and optimization-attempt traces appear as `retained-result-field`
+artifacts, optimization traces and component proof leaf traces appear as
+`retained-result-field`
 references. Use their `read_with` tool and arguments, then follow `next_offset`
 until null to recover the exact text. `/input_optimization/attempts` selects a
 nested field; offsets count characters. A reference is not the omitted artifact
