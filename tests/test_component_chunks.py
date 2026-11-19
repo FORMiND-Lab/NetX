@@ -213,6 +213,34 @@ def test_large_component_results_keep_local_completion_visible():
     assert result['native_bdd_calls']==result['native_bdd_proofs']==1
 
 
+def test_control_transfer_reuses_exact_folded_shapes_and_checks_every_index(monkeypatch):
+    from netx.circuit.verilog import parse_verilog_netlist
+    from netx.poly.adders import view_digest
+    from netx.verify import component_chunks as chunks
+
+    pair = parse_verilog_netlist(
+        'module top(a,b,data,lhs,rhs); input [3:0] a,b; input data; '
+        'output [1:0] lhs,rhs; wire gate, phase; '
+        'xnor(gate,a[0],b[2],b[1]); nand(phase,a[2],b[0]); '
+        'or(lhs[0],gate,data); or(rhs[0],data,gate); '
+        'buf(lhs[1],phase); buf(rhs[1],phase); endmodule'
+    )
+    controls = schema(pair, ['b', 'a'])
+    shape = chunks.pair_at
+    expected = [view_digest(shape(pair, controls, index)) for index in range(256)]
+    calls = []
+
+    def build(graph, schema, index):
+        calls.append(index)
+        return shape(graph, schema, index)
+
+    monkeypatch.setattr(chunks, 'pair_at', build)
+    views = chunks._CofactorViews(pair, controls)
+    assert [views.at(index)[1] for index in range(256)] == expected
+    assert len(calls) == len(set(expected)) == 4
+    assert (views.input_bits, views.output_bits) == (1, 2)
+
+
 def test_native_bdd_has_to_close_every_bit_of_the_miter():
     from netx.circuit.verilog import parse_verilog_netlist
     from netx.poly.adders import view_digest

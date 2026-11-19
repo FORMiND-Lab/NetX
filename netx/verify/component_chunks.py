@@ -15,6 +15,7 @@ from netx.domain.identity import canonical, digest
 from netx.poly.adders import _snapshot, view_digest
 from netx.verify.component_graphs import join_actual_module
 from netx.verify.cofactor import circuit
+from netx.verify.control_transfer import transfer_signatures
 from netx.verify.decomposition import Components
 from netx.verify.rtl_text import lower_text, validate_text
 from netx.verify.bit_refine import prove_pair
@@ -64,6 +65,32 @@ def pair_at(pair,controls,index):
     # Fresh BDD proofs validate this output. Cached proofs compare its exact
     # graph identity with the already validated view from the original proof.
     return view
+
+
+class _CofactorViews:
+    """Build an exact residual graph once per cached transfer class."""
+
+    def __init__(self, pair, controls):
+        self.pair = pair
+        self.controls = controls
+        self.signatures = transfer_signatures(pair, controls)
+        self.digests = {}
+        self.input_bits = len(pair.pis) - sum(control['width'] for control in controls)
+        self.output_bits = pair.out_words[0].width
+
+    def at(self, index):
+        if self.signatures is None:
+            view = pair_at(self.pair, self.controls, index)
+            return view, view_digest(view)
+        signature = self.signatures[index]
+        cached = self.digests.get(signature)
+        if cached is not None:
+            return None, cached
+        view = pair_at(self.pair, self.controls, index)
+        checksum = view_digest(view)
+        if len(self.digests) < _MAX_PROVED_VIEW_CACHE:
+            self.digests[signature] = checksum
+        return view, checksum
 
 
 def prepare(session,text,proposal,word,remaining):
@@ -130,17 +157,19 @@ def prove(session,verilog,decomposition,word,controls,start,count,budget_s=120.,
          'proof_admission':False,'overlay_admission':False,'artifact_status':'not_checked',
          'scope':'Only selected raw control range of this exact actual component pair; every other independent bit is universal. Full artifact/source bridge/wiring not checked.'}
     proved_views = {}
+    cofactor_views = _CofactorViews(pair, cs)
     trace_bytes = 0
     for index in range(start,start+count):
         leaf_start=time.monotonic()
         if leaf_start>=solve_deadline:break
         leaf_deadline=min(solve_deadline,leaf_start+120.)
-        view=pair_at(pair,cs,index)
-        vd=view_digest(view)
+        view, vd = cofactor_views.at(index)
         left=leaf_deadline-time.monotonic()
         if left<=0:break
         first = proved_views.get(vd)
         if first is None:
+            if view is None:
+                view = pair_at(pair, cs, index)
             native = None
             if len(view.pis) >= 48 and len(view.gates) >= 512 and left >= 0.5:
                 # Use a short native attempt on high-dimensional leaves.
@@ -161,7 +190,7 @@ def prove(session,verilog,decomposition,word,controls,start,count,budget_s=120.,
         else:
             r={'status':'proved','complete':True,'method':'identical-proved-cofactor',
                'first_proved_index':first,'source_view_digest':vd,
-               'input_bits':len(view.pis),'compared_output_bits':view.out_words[0].width}
+               'input_bits':cofactor_views.input_bits,'compared_output_bits':cofactor_views.output_bits}
             out['identical_cofactors_reused'] += 1
         accepted=r['status']=='proved' and r['complete']
         leaf={'index':index,'fixed':assignment(cs,index),'view_digest':vd,
@@ -200,7 +229,10 @@ def reuse(pair,ident,chunks,remaining):
                 or r['status']!='proved' or not r['complete']):raise ValueError('component chunk scope/proof mismatch')
         controls=schema(pair,[w['name'] for w in r['controls']]);planned=1<<sum(w['width'] for w in controls)
         if controls!=r['controls'] or planned!=r['planned']:raise ValueError('component chunk domain mismatch')
-        if cs is None:cs=controls;covered=bytearray(planned)
+        if cs is None:
+            cs = controls
+            covered = bytearray(planned)
+            cofactor_views = _CofactorViews(pair, cs)
         if cs!=controls:raise ValueError('component chunks use different control schemas')
         start,count=r['start'],r['count']
         if type(start) is not int or type(count) is not int or not 0<=start<planned or not 1<=count<=MAX_COMPONENT_CONTEXTS or start+count>planned:
@@ -208,12 +240,13 @@ def reuse(pair,ident,chunks,remaining):
         if len(r['leaves'])!=count or digest(r['leaves'])!=r['leaves_digest']:raise ValueError('saved chunk leaf integrity failure')
         earlier_proofs = {}
         for index,leaf in zip(range(start,start+count),r['leaves']):
-            remaining();v=pair_at(pair,cs,index);proof=leaf['proof'];vd=view_digest(v)
+            remaining();_,vd=cofactor_views.at(index);proof=leaf['proof']
             if (covered[index] or leaf['index']!=index or leaf['fixed']!=assignment(cs,index)
                     or not leaf['accepted'] or leaf['seconds']>=120.
                     or leaf['view_digest']!=vd or proof['source_view_digest']!=vd
                     or proof['status']!='proved' or not proof['complete']
-                    or proof['input_bits']!=len(v.pis) or proof['compared_output_bits']!=v.out_words[0].width):
+                    or proof['input_bits']!=cofactor_views.input_bits
+                    or proof['compared_output_bits']!=cofactor_views.output_bits):
                 raise ValueError('overlapping, late or mismatched saved chunk leaf')
             if proof.get('method')=='identical-proved-cofactor':
                 first = proof.get('first_proved_index')
