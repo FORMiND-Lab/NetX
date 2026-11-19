@@ -189,6 +189,17 @@ original-netlist digests, and ABC verdict.
 The run used already generated artifacts. The original model workflow
 timings and resource evidence remain bound to their original trials.
 
+### Linux toolchain and transport check
+
+A one-vCPU Debian ARM64 guest ran the 14 startup isolation probes with its
+distribution Python, Yosys and ABC and a locally built Arisca. The Arisca
+binary was built offline from the pinned source and AIGER submodule using
+Rust 1.88. It proved the upstream adder example inside the generic lab.
+The fixed runner proved both ICCAD suites' `test01` cases. MCP proved the
+reverse artifact and the ECO repair, and the CLI recorded a new reverse proof
+in the same session opened through MCP. These checks used symbolic tools
+and independent proof under the guest's single virtual CPU.
+
 
 ### Snapshot time semantics
 
