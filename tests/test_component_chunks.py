@@ -204,11 +204,31 @@ def test_identical_cofactors_reference_earlier_actual_proofs_only(tmp_path,monke
 def test_large_component_results_keep_local_completion_visible():
     summary = Investigation.compact({'operation':'prove_component_chunk','result':{
         'status':'proved','complete':True,'start':0,'count':16384,'planned':16384,
-        'bdd_calls':511,'identical_cofactors_reused':15873,'leaves':['a'*129000]}})
+        'bdd_calls':510,'native_bdd_calls':1,'native_bdd_proofs':1,
+        'identical_cofactors_reused':15873,'leaves':['a'*129000]}})
     result = summary['result']
     assert result['omitted'] and 'leaves' in result['keys'] and 'leaves' not in result
     assert result['status']=='proved' and result['complete'] and result['count']==16384
-    assert result['bdd_calls']==511 and result['identical_cofactors_reused']==15873
+    assert result['bdd_calls']==510 and result['identical_cofactors_reused']==15873
+    assert result['native_bdd_calls']==result['native_bdd_proofs']==1
+
+
+def test_native_bdd_has_to_close_every_bit_of_the_miter():
+    from netx.circuit.verilog import parse_verilog_netlist
+    from netx.poly.adders import view_digest
+    from netx.verify.native_bdd import prove_pair
+
+    source = ('module top(a,b,c,d); input a,b; output [1:0] c,d; '
+              'and(c[0],a,b); or(c[1],a,b); '
+              'and(d[0],b,a); or(d[1],b,a); endmodule')
+    graph = parse_verilog_netlist(source)
+    proved = prove_pair(graph, 5.)
+    assert proved['status'] == 'proved' and proved['complete']
+    assert proved['input_bits'] == proved['compared_output_bits'] == 2
+    assert proved['source_view_digest'] == view_digest(graph)
+    different = parse_verilog_netlist(source.replace('or(d[1],b,a)', 'xor(d[1],b,a)'))
+    failed = prove_pair(different, 5.)
+    assert failed['status'] == 'unknown' and not failed['complete']
 
 
 def test_cofactor_preserves_distinct_raw_input_and_pair_output_names():

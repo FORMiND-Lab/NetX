@@ -18,6 +18,7 @@ from netx.verify.cofactor import circuit
 from netx.verify.decomposition import Components
 from netx.verify.rtl_text import lower_text, validate_text
 from netx.verify.bit_refine import prove_pair
+from netx.verify.native_bdd import prove_pair as native_bdd
 
 CLAIM = 'actual-component-raw-partition-v1'
 _MAX_LEAF_TRACE_BYTES = 24 * 1024 * 1024
@@ -125,7 +126,7 @@ def prove(session,verilog,decomposition,word,controls,start,count,budget_s=120.,
     ident=identity(source_sha,hashlib.sha256(verilog.encode()).hexdigest(),decomposition,row)
     out={'status':'unknown','complete':False,'claim_kind':CLAIM,'identity':ident,'scope_key':digest(ident),
          'controls':cs,'planned':planned,'start':start,'count':count,'leaves':[],
-         'bdd_calls':0,'identical_cofactors_reused':0,
+         'bdd_calls':0,'native_bdd_calls':0,'native_bdd_proofs':0,'identical_cofactors_reused':0,
          'proof_admission':False,'overlay_admission':False,'artifact_status':'not_checked',
          'scope':'Only selected raw control range of this exact actual component pair; every other independent bit is universal. Full artifact/source bridge/wiring not checked.'}
     proved_views = {}
@@ -140,8 +141,23 @@ def prove(session,verilog,decomposition,word,controls,start,count,budget_s=120.,
         if left<=0:break
         first = proved_views.get(vd)
         if first is None:
-            r=prove_pair(view,left,max_depth=2,cofactored=True)
-            out['bdd_calls'] += 1
+            native = None
+            if len(view.pis) >= 48 and len(view.gates) >= 512 and left >= 0.5:
+                # Use a short native attempt on high-dimensional leaves.
+                # Smaller leaves avoid per-cofactor process startup.
+                native = native_bdd(view, min(2., left/4.))
+                out['native_bdd_calls'] += 1
+            if native is not None and native['status'] == 'proved':
+                r = native
+                out['native_bdd_proofs'] += 1
+            else:
+                left = leaf_deadline - time.monotonic()
+                if left <= 0:
+                    break
+                r=prove_pair(view,left,max_depth=2,cofactored=True)
+                if native is not None:
+                    r['native_attempt'] = native
+                out['bdd_calls'] += 1
         else:
             r={'status':'proved','complete':True,'method':'identical-proved-cofactor',
                'first_proved_index':first,'source_view_digest':vd,

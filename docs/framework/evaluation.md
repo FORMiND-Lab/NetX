@@ -398,6 +398,20 @@ fixed run. A separate single-vCPU Debian fixed run started from the
 original netlist and independently produced the same cost-46 artifact
 in 2,902.43 seconds.
 
+Large component cofactors can now use a bounded native ABC/CUDD check.
+The checker builds one miter across every output bit, with every remaining
+independent input in the exact cofactor. It accepts when the collapsed
+AIG contains a single literal-zero output and no latches or ANDs. The
+Python Shannon checker remains the fallback. Authenticated chunks still
+require complete domain coverage, an original-source bridge, and a check
+of every component input connection and public output.
+
+On `test26`, all 512 cofactors of the scaled accumulator proved through the
+native path, with no fallback calls. The sum of the 16 application chunk
+times was 226.67 seconds. The previous chunk run of the same source and
+candidate took 1,733.03 seconds for that component. Both component timings
+were measured on macOS in separate runs on the same host.
+
 The priority-affine recovery path enumerates the single-bit controls of
 each output and estimates word coefficients in each cofactor. It can
 discover an internal sum from the bit graph and use it as an independent
