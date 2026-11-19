@@ -3,7 +3,7 @@ import inspect
 from jsonschema import Draft202012Validator
 from netx.api.ops import op_schemas
 from netx.api.session import MAX_PROOF_TIMEOUT
-from netx.contracts.decomposition import SCHEMA as DECOMPOSITION_SCHEMA
+from netx.contracts.decomposition import MAX_COMPONENT_CONTEXTS, SCHEMA as DECOMPOSITION_SCHEMA
 from netx.eco.search_limits import PROPOSAL_LIMITS
 
 
@@ -49,14 +49,14 @@ def operations(task):
                                            'arithmetic_timeout':{'type':'number','minimum':0,'maximum':MAX_PROOF_TIMEOUT},
                                            'polynomial_backend':{'enum':['sparse','weighted']},
                                            'abc_timeout':{'type':'number','minimum':0.001,'maximum':MAX_PROOF_TIMEOUT}},'required':['verilog'],'additionalProperties':False}}
-        specs['prove_component_chunk']={'description':'Prove an explicit raw-control interval of one actual component versus the original independent free-cut graph. Fresh source/candidate elaboration and physical bindings; every remaining input is universal. Local fact only: host status observed, no whole-artifact or expression/IR admission. Supply returned immutable evidence IDs through check_artifact.component_proofs with an explicit actual backend; full raw coverage, original bridge and universal component-input/public-output wiring remain mandatory.',
+        specs['prove_component_chunk']={'description':'Prove an explicit raw-control interval of one actual component versus the original independent free-cut graph. Identical residual graphs may reuse a proof from an earlier assignment in this interval, while every raw assignment is recorded. Large intervals can return unknown at the time or trace size limit. Fresh source/candidate elaboration and physical bindings; every remaining input is universal. Local fact only: host status observed, no whole-artifact or expression/IR admission. Supply returned immutable evidence IDs through check_artifact.component_proofs with an explicit actual backend; full raw coverage, original bridge and universal component-input/public-output wiring remain mandatory.',
             'schema':{'type':'object','properties':{
                 'verilog':{'type':'string','minLength':1,'maxLength':2000000},
                 'decomposition':DECOMPOSITION_SCHEMA,
                 'word':{'type':'string','minLength':1,'maxLength':4096},
                 'controls':{'type':'array','minItems':1,'maxItems':14,'uniqueItems':True,'items':{'type':'string','minLength':1,'maxLength':4096}},
-                'start':{'type':'integer','minimum':0,'maximum':16383},
-                'count':{'type':'integer','minimum':1,'maximum':256},
+                'start':{'type':'integer','minimum':0,'maximum':MAX_COMPONENT_CONTEXTS-1},
+                'count':{'type':'integer','minimum':1,'maximum':MAX_COMPONENT_CONTEXTS},
                 'budget_s':{'type':'number','minimum':0.001,'maximum':1800}},
                 'required':['verilog','decomposition','word','controls','start','count'],'additionalProperties':False}}
         specs['check_artifact']['description']+=' component_proofs accepts only same-session host-authenticated local chunk evidence IDs. Actual graphs and scopes are reconstructed, all raw controls must be covered exactly once, and the complete raw-source bridge plus universal wiring are rechecked. Missing coverage remains unknown with no hidden solve for that component.'
@@ -107,6 +107,8 @@ def operations(task):
             'component_resynthesis':{'type':'boolean'},
             'source_sharing':{'type':'boolean'},
             'sharing_pool_cap':{'type':'integer','minimum':1,'maximum':512},
+            'shared_material':{'type':'boolean','default':False,
+                'description':'Run shared old-source and two-input Boolean resynthesis around the authenticated incumbent cuts and imports. Uses pool_cap and searches strictly below the measured incumbent cost, up to 8.'},
             'component_targets':{'type':'array','minItems':1,'maxItems':8,'uniqueItems':True,'items':{'type':'string','minLength':1,'maxLength':4096}},
             'budget_s':{'type':'number','minimum':0.001,'maximum':1800},
             'abc_timeout':{'type':'number','minimum':0.001,'maximum':1800}},

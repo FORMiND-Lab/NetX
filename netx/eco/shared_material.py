@@ -1,6 +1,9 @@
 """Original-input-only discovery of globally shared old-source Boolean roots."""
 from __future__ import annotations
 import hashlib,time
+from netx.circuit.verilog import parse_verilog_netlist
+from netx.domain.patch_cost import eco_patch_cost
+from .patch_artifact import apply, logical
 from .search_limits import validate_limits
 from .shared_program import selectors,encode,decode,materialize,simple_cycles
 from .constant_repair import _values
@@ -19,7 +22,7 @@ def pools(a,target_cap,source_cap,raw_only):
 
 def propose(case,*,budget_s=120.,target_cap=512,source_cap=256,source_slots=4,gate_slots=3,
             max_cost=8,max_iterations=256,conflicts=50000,seed_checks=32,raw_only=False,
-            source_bits=None,target_bits=None):
+            source_bits=None,target_bits=None,start_at_cap=False):
     validate_limits('propose_shared_material', locals())
     if type(raw_only) is not bool:raise ValueError('raw_only must be Boolean')
     for name,values,cap in [('source_bits',source_bits,source_cap),('target_bits',target_bits,target_cap)]:
@@ -77,7 +80,7 @@ def propose(case,*,budget_s=120.,target_cap=512,source_cap=256,source_slots=4,ga
         initial=[('zero',{w.name:0 for w in a.in_words}),('one',{w.name:(1<<w.width)-1 for w in a.in_words})]+[('original-difference',q['inputs']) for q in seeds['witnesses']]
         for origin,inputs in initial:
             if tuple(sorted(inputs.items())) not in seen:trace(inputs,origin)
-        bound=1
+        bound=max_cost if start_at_cap else 1
         for step in range(max_iterations):
             check();assumptions=[lp['bounds'][bound]] if lp['bounds'][bound] is not None else []
             ok=learn.solve(assumptions,conflicts=conflicts);row={'query':step+1,'cost_bound':bound,'learner_status':ok};history.append(row);check();best=min((c['cost'] for c in candidates.values()),default=max_cost+1)
@@ -121,3 +124,48 @@ def propose(case,*,budget_s=120.,target_cap=512,source_cap=256,source_slots=4,ga
     finally:
         for solver in (learn,verify):
             if solver is not None:solver.close()
+
+
+def propose_from_incumbent(case, text, *, pool_cap, max_cost, max_iterations, budget_s):
+    """Propose a cheaper repair in the authenticated incumbent's neighborhood."""
+    started = time.monotonic()
+    incumbent_cost = eco_patch_cost(text)['cost']
+    if not 1 <= max_cost <= min(8, incumbent_cost-1):
+        raise ValueError('shared material search needs a strict incumbent-derived cost cap of 1..8')
+    g1 = case.g1
+    patch = parse_verilog_netlist(text)
+    _, mapping = apply(g1, text, return_mapping=True)
+    names = {logical(name): bit for bit, name in g1.net_names.items()}
+    points = [names[logical(word.name)] for word in patch.out_words]
+    if len(points) > pool_cap:
+        return {'ok': False, 'status': 'unknown', 'reason': 'incumbent cuts exceed the shared material pool cap'}
+
+    imports = [mapping[word.bits[0]] for word in patch.in_words]
+    drivers = g1.driver_map()
+    known = (set(g1.pis) | set(drivers)) - {g1.const0, g1.const1}
+    imported = [bit for bit in imports if bit in known]
+    point_set = set(points)
+    fanins = [bit for point in points if point in drivers for bit in drivers[point].ins if bit in known]
+    fanouts = [gate.out for gate in g1.gates if point_set.intersection(gate.ins)]
+    targets = list(dict.fromkeys(points + fanins + fanouts))[:pool_cap]
+    sources = list(dict.fromkeys(imported + points))
+    frontier = sources
+    for _ in range(2):
+        frontier = list(dict.fromkeys(bit for parent in frontier if parent in drivers
+                                      for bit in drivers[parent].ins if bit in known))
+        sources.extend(frontier)
+    sources = list(dict.fromkeys(sources))[:pool_cap]
+    remaining = budget_s - (time.monotonic()-started)
+    if remaining < 0.01:
+        return {'ok': False, 'status': 'unknown', 'reason': 'shared material scope exhausted its budget'}
+    proposal = propose(case, budget_s=remaining, target_cap=pool_cap, source_cap=pool_cap,
+                       max_cost=max_cost, max_iterations=max_iterations, source_bits=sources,
+                       target_bits=targets, start_at_cap=True)
+    candidates = []
+    for original in proposal['candidates']:
+        candidate = {key: value for key, value in original.items() if key != 'patch_v'}
+        candidate['patch_verilog'] = original['patch_v']
+        candidates.append(candidate)
+    proposal.update(ok=bool(candidates), candidates=candidates,
+                    incumbent_cost=incumbent_cost, incumbent_imports=imported, incumbent_targets=points)
+    return proposal

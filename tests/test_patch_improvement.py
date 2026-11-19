@@ -48,6 +48,23 @@ def test_strict_cost_reduction_changes_rectification_and_proves_actual_source_wi
     assert again['result']['proof_reuse']['evidence_id']==r['evidence_id'] and app.ledger.get(sid)[2]==before
 
 
+def test_shared_material_is_scoped_to_a_proved_incumbent(baseline):
+    app,sid,prior,text,_=baseline
+    before=app.ledger.get(sid)[2]
+    record=app.call({'session_id':sid,'operation':'improve_patch','arguments':{
+        'evidence_id':prior['evidence_id'],'artifact_sha256':sha(text),
+        'shared_material':True,'budget_s':10.,'abc_timeout':3.},'timeout':20.})
+    assert record['status']=='proved' and app.ledger.get(sid)[2]==before
+    result=record['result']
+    attempt=result['improvement']['attempts'][0]
+    assert attempt['mode']=='incumbent-material' and attempt['max_cost']==4
+    assert attempt['search']['limits']['source_selection']=='explicit'
+    assert attempt['search']['limits']['target_selection']=='explicit'
+    assert result['improvement']['selected_source']=='incumbent-material'
+    assert result['patch_cost_audit']['cost']==3 and result['artifact_application']['raw_source']['status']=='proved'
+    assert result['artifact_application']['raw_source']['artifact_sha256']==sha(result['patch_v'])
+
+
 @pytest.mark.parametrize('mode',['timeout','error','candidate-wrong','candidate-not-cheaper','bad-proof-sha','bad-proof-source'])
 def test_unknown_or_wrong_search_results_cannot_replace_proved_baseline(baseline,monkeypatch,mode):
     import netx.providers.patch_improvement as provider

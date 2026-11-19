@@ -61,3 +61,17 @@ structural-source focus trials remained unknown. Scope hints improve the
 small synthetic search, but no Agent token savings or contest speedup follows
 from that fact. New controlled Agent and official resource evaluations remain
 necessary.
+# Improving a proved patch
+
+`improve_patch(shared_material=true, evidence_id=…, artifact_sha256=…)` ties
+the search to the selected proved patch. The target pool starts with the
+incumbent cuts and adds immediate original fanins and fanouts. The source pool
+starts with incumbent imports and cuts and adds two original fanin levels.
+`pool_cap` bounds each pool. If the incumbent cuts alone exceed the cap, this
+phase returns unknown.
+
+The solver first searches at the smaller of 8 and one below the audited
+incumbent cost. Each proposed patch must pass fresh whole-graph and independent
+raw-source equivalence before it can replace the incumbent. This search is
+opt-in and keeps the selected incumbent available if no cheaper artifact
+proves.
