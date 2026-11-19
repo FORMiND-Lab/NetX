@@ -394,6 +394,20 @@ A demonstrably serial subsequent observation can bound the preceding capture;
 otherwise the completed trial end is only a conservative upper bound. Live
 frozen experiments retain their original schema and evidence.
 
+A separate readback audit can recover a bound from a frozen run whose
+native archive retained tool logs and MCP responses. It joins a complete
+lab file-read response by its exact result digest, checks the response bytes
+against the independently proved final artifact, and uses the guest wall
+timestamp and the recorded case deadline. This bounds the availability of
+those exact bytes. Earlier unread revisions and the exact creation time
+remain unobserved.
+
+For the frozen native ECO `test09` NetX arm, a full lab read logged at
+59.55 seconds contained the exact independently proved cost-4 patch.
+The model workflow then continued to its deadline without a completed
+turn or complete provider usage. The artifact readback and the original
+workflow timeout are both retained.
+
 
 ### Fixed full-corpus evaluation and completed ECO audit
 
