@@ -27,6 +27,38 @@ def test_single_cube_is_one_source_operator():
     assert source_cost(text,top='top')['cost']==1
 
 
+def test_recovered_unsigned_square_exposes_narrow_product_without_changing_signed_comparison(tmp_path):
+    a, b = ast.Var('a'), ast.Var('b')
+    words = [Word('a', [0, 1, 2], True), Word('b', list(range(3, 11)), True)]
+    expr = ast.Cmp('>', ast.Pow(a, 2), b)
+    text = ast.expr_to_verilog('top', words, {'y': (expr, 1, False)}, {'b'},
+                              narrow_unsigned_squares=True)
+    operations = source_cost(text, top='top')['operations']
+    product, = [op for op in operations if op['operator'] == '*']
+    assert product['width'] == 6 and product['signed'] is False
+    path = tmp_path / 'square.v'
+    aig = tmp_path / 'square.aig'
+    path.write_text(text)
+    _to_aig(str(path), str(aig), 'top', 10.)
+    inputs = [(x, y) for x in range(8) for y in (0, 4, 49, 50, 128, 255)]
+    actual = sim_words(parse_aiger(str(aig)), {'a': [x for x, _ in inputs], 'b': [y for _, y in inputs]})
+    assert actual['y'] == [int(x * x > (y if y < 128 else y - 256)) for x, y in inputs]
+
+
+def test_typed_emission_certificate_checks_exact_unsigned_square_bytes():
+    from netx.circuit.netlist import Netlist
+    from netx.verify.artifact import verify_polynomial_export
+
+    a = Word('a', [0, 1, 2], True)
+    y = Word('y', list(range(3, 9)), False)
+    target = Netlist(in_words=[a], out_words=[y])
+    specs = {'y': (ast.Pow(ast.Var('a'), 2), 6, False)}
+    text = ast.expr_to_verilog('top', [a], specs, narrow_unsigned_squares=True)
+    proof = verify_polynomial_export(target, text, specs, set(), 5.)
+    assert proof['status'] == 'proved'
+    assert verify_polynomial_export(target, text.replace('a * a', 'a + a'), specs, set(), 5.) is None
+
+
 def test_dynamic_power_is_left_unsupported(tmp_path):
     import pytest,subprocess
     path=tmp_path/'dynamic.v';path.write_text('module top(a,b,y);input [2:0] a,b;output [7:0] y;assign y=a**b;endmodule')

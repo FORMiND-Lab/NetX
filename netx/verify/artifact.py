@@ -61,6 +61,37 @@ def verify_closed_source_pair(original, original_top, candidate, expected_ports,
                 {'po': word.name, 'width': word.width, 'status': 'proved'} for word in a.out_words])
     return proof
 
+def verify_polynomial_export(original, text, outputs, signed_inputs, timeout):
+    """Prove the exact emitted words with an independent typed RTL frontend."""
+    from .polynomial_rtl import actual_outputs, specification
+    from .rtl_text import validate_text
+
+    if timeout <= 0 or set(outputs) != {word.name for word in original.out_words}:
+        return None
+    deadline = time.monotonic() + timeout
+    widths = {word.name: word.width for word in original.in_words}
+    cap = 20_000
+    try:
+        validate_text(text)
+        left = deadline - time.monotonic()
+        if left <= 0:
+            return None
+        actual, _ = actual_outputs(text, original.in_words, original.out_words, left, cap=cap)
+        checks = []
+        for word in original.out_words:
+            expr, width, _signed = outputs[word.name]
+            if width != word.width or actual[word.name] != specification(expr, widths, width, signed_inputs, cap):
+                return None
+            checks.append({'po': word.name, 'width': width, 'status': 'proved',
+                           'expression': ast.to_string(expr), 'signed_inputs': sorted(signed_inputs)})
+        if checks and time.monotonic() < deadline:
+            return {'status': 'proved', 'method': 'typed-rtl-polynomial-output-certificates',
+                    'artifact_sha256': hashlib.sha256(text.encode()).hexdigest(), 'outputs': checks}
+    except (OSError, KeyError, ValueError, RecursionError, subprocess.SubprocessError):
+        pass
+    return None
+
+
 def verify_export(original, text, outputs, signed_inputs, legal=None, timeout=30.0):
     """Prove emitted `top` has exactly the specified interface and output values.
 

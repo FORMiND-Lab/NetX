@@ -290,11 +290,21 @@ def recover(session, flow='netx', abc_timeout=10.0, egraph=False, *,
         out['candidate_verilog'] = text
         out['artifact_status'] = 'unverified'
         if all_proved:
-            from netx.verify.artifact import verify_export
+            from netx.verify.artifact import verify_export, verify_polynomial_export
             compact = None
             if flow == 'netx':
                 compact = _compact_mux_artifact(session, text, outputs, signed,
                                                 min(5., abc_timeout), deadline_monotonic)
+                if compact is None:
+                    narrowed = expr_to_verilog('top', session.nl.in_words, outputs, signed,
+                                               narrow_unsigned_squares=True)
+                    if narrowed != text:
+                        budget = min(5., abc_timeout)
+                        if deadline_monotonic is not None:
+                            budget = min(budget, deadline_monotonic - time.monotonic())
+                        checked = verify_polynomial_export(session.nl, narrowed, outputs, signed, budget)
+                        if checked is not None:
+                            compact = narrowed, checked
             if compact is None:
                 artifact = verify_export(session.nl, text, outputs, signed,
                                          legal=session.legal, timeout=abc_timeout)

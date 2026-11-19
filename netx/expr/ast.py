@@ -346,7 +346,8 @@ def verilog_name(name: str) -> str:
 
 def expr_to_verilog(module: str, in_words, out_exprs: dict[str, tuple[Expr, int, bool]],
                     signed_inputs: set[str] | None = None, *,
-                    fixed_width_negative_literals: bool = False) -> str:
+                    fixed_width_negative_literals: bool = False,
+                    narrow_unsigned_squares: bool = False) -> str:
     """Emit a word-level Verilog module.
 
     out_exprs: PO name -> (expr, width, signed?). in_words: list of Word.
@@ -427,6 +428,7 @@ def expr_to_verilog(module: str, in_words, out_exprs: dict[str, tuple[Expr, int,
                                           {w.name:w.width for w in in_words}, signed_inputs or set())
         W = max(words_w + 1, precision) if precision is not None else max(128, 2 * words_w + 2)
     signed_inputs = signed_inputs or set()
+    unsigned_widths = {w.name: w.width for w in in_words if w.name not in signed_inputs}
     lines = [f"module {module}("]
     ports = [verilog_name(w.name) for w in in_words] + [verilog_name(n) for n in out_exprs]
     lines.append("  " + ", ".join(ports) + ");")
@@ -507,6 +509,13 @@ def expr_to_verilog(module: str, in_words, out_exprs: dict[str, tuple[Expr, int,
             if e.k < 0:raise ValueError('negative integer exponents are unsupported')
             if e.k == 0:return f"{W}'sd1"
             if e.k == 1:return fmt(e.a)
+            if (narrow_unsigned_squares and e.k == 2 and isinstance(e.a, Var)
+                    and e.a.name in unsigned_widths):
+                # Preserve the arithmetic carrier's width and signedness
+                # while exposing the original unsigned operand to synthesis.
+                name = verilog_name(e.a.name)
+                product = wire(f"{name} * {name}", min(W, 2 * unsigned_widths[e.a.name]), False)
+                return wire(product)
             return f"({fmt(e.a)} ** {e.k})"
         if isinstance(e, Shl):
             return f"({fmt(e.a)} << {fmt(e.b)})"
