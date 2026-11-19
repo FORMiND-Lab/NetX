@@ -171,9 +171,12 @@ benchmark retains both evidence IDs.
 
 The first complete fixed `netx` cold run used the exact 30 original PA-30
 inputs and one Debian ARM64 vCPU. Its application proved 15 submissions
-and recorded 15 unknowns in 902.90 workflow seconds. Subsequent whole-file
-checks linked 14 of its submitted artifacts to the original inputs through
-closed-source CEC or exact typed polynomial equivalence. The `test19`
+and recorded 15 unknowns in 902.90 workflow seconds. Independent
+whole-file checks linked all 15 submitted artifacts to the original inputs.
+The checks used closed-source CEC, exact typed polynomial equivalence and
+exhaustive control cofactors with a proved word relation on both sides.
+Across these 15 matching inputs, source costs sum to 310 for the fixed
+NetX outputs and 152 for the published RTLREX outputs. The `test19`
 fixed result passed equivalence at source cost 173, compared with 49 for
 the published reference.
 
@@ -186,6 +189,21 @@ to propose degree-two expressions for all 43 outputs. After shared
 equality-saturation extraction, the emitted artifact cost 49 and passed
 a direct all-output original-source CEC. The `test19` diagnostic has a
 separate scope from the fixed cohort.
+
+At `922a0ae`, the regular NetX recovery operation probes degree-two
+multilinear coefficients directly modulo each output width. This retains
+Boolean arithmetic operands and avoids a signed-centered lift before
+taking mixed differences. Bounded full-width simulation selects candidates.
+Equivalent gated products can share mux branches and a common scale
+across outputs. Every selected expression must pass the existing checker
+before the emitted RTL is verified. An unproved modular hypothesis falls
+back to the existing word flow. This path has no egraph dependency.
+
+On the original `test19`, the standard fixed CLI and stdio MCP `recover`
+produced byte-identical RTL with egraph disabled. The CLI workflow took
+219.48 seconds and the MCP workflow took 213.20 seconds on the shared
+macOS host. Both reported source cost 49. A separate direct closed-source
+CEC checked all 43 original output words against those exact bytes.
 
 ```sh
 python -m benchmarks.framework --suite reverse --flows netx-portfolio \
