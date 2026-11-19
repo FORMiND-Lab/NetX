@@ -361,3 +361,11 @@ largest component's entire 16,384-assignment domain in 67.52 seconds. The
 receipt bound the 511 distinct residual graph proofs and all 16,384 indexes
 to the original netlist SHA-256 and the exact candidate. This receipt covers
 the selected component.
+
+The single-vCPU Debian `recover_portfolio` runs at `4506a95` and `4719ebd`
+both regenerated and proved the same cost-46 `test26` RTL. The newer run
+finished in 508.855 seconds, down from 712.801 seconds. The 22 partition
+operations took 374.421 and 471.997 seconds respectively. The final
+whole-artifact proof took 32.056 and 139.297 seconds respectively. Both runs
+proved all 22,016 raw indexes and used the same original source and final
+RTL bytes, contest budget, and EDA binaries.
