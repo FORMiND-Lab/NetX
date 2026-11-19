@@ -246,6 +246,14 @@ The previous fixed weighted artifact cost 123 and the published RTLREX
 artifact costs 17. The CLI took 21.52 seconds and the MCP operation took
 8.85 seconds end to end in separate macOS runs.
 
+Small raw input domains also support recovery of scalar thresholds of a
+shared affine output word. At `b4f95e8`, the exact original `test25` produced
+byte-identical cost-19 RTL through the fixed CLI and the stdio MCP `recover`
+operation. Both used closed-source CEC to check all 21 outputs. A separate
+exhaustive check elaborated both files and confirmed all 4,096 raw-input
+assignments. The CLI took 0.69 seconds and the MCP workflow took 1.09 seconds
+on macOS. The published RTLREX artifact also has source cost 19.
+
 ```sh
 python -m benchmarks.framework --suite reverse --flows netx-portfolio \
   --profile contest-time --jobs 1 --proof-timeout 60 --out results/reverse-portfolio
