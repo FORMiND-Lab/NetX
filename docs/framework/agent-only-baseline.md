@@ -299,6 +299,22 @@ The targeted one-vCPU Debian run at `dab6305` also selected the cost-7
 unary-boundary patch and verified all outputs from the original inputs.
 The full fixed workflow took 192.18 seconds.
 
+The full one-vCPU Debian rerun used the same original inputs, tool
+executables and 3,600-second case cap. All 14 patches passed independent
+all-output checks in 1,614.51 total workflow seconds. Source cost moved
+from 170 to 154 because `test10` fell from 23 to 7. The other thirteen costs
+tied. Two Yosys fallback processes on `test03` hit the 3 GiB guest memory
+limit, and the portfolio retained the independently proved cost-11 patch.
+An inventory of the guest archive matched every tracked NetX Python file
+to `dab6305`. The guest fingerprint also counted eight inert macOS
+AppleDouble metadata files.
+
+Matching published case labels against the minimum reported costs of
+Table 5.1 and Table 5.3 in Yen-Ju Lee's 2024 thesis gives eleven lower costs
+and three ties. The thesis omits input hashes and emitted patches, so this
+comparison is conditional on the case-label correspondence.
+[Thesis, pp. 35–36](https://doi.org/10.6342/NTU202403494)
+
 The exact SOP fallback at `7ff6357` shares identical inversions and binary
 subexpressions before Verilog emission. A targeted macOS `test03` replay
 emitted both the previous and shared representations of each of the same 13
