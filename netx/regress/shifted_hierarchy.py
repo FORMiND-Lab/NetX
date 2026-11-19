@@ -13,6 +13,7 @@ import time
 
 from netx.circuit.netlist import Netlist, Word
 from netx.circuit.sim import pack_word_values, simulate, sim_words, to_signed, unpack_word_values
+from netx.contracts.decomposition import MAX_COMPONENT_CONTEXTS
 from netx.expr import ast
 
 SAMPLE_LANES = 8
@@ -187,7 +188,7 @@ class _Hierarchy:
         self.widths = {w.name: w.width for w in graph.in_words}
         self.used = set(self.widths) | {w.name for w in graph.out_words}
 
-    def add(self, expr, bits, name=None, controls=(), chunk=1024):
+    def add(self, expr, bits, name=None, controls=(), chunk=MAX_COMPONENT_CONTEXTS):
         if bits is None:
             return None
         if len(set(bits)) != len(bits) or set(bits) & {b for word in self.words for b in word.bits}:

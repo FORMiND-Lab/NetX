@@ -412,6 +412,15 @@ times was 226.67 seconds. The previous chunk run of the same source and
 candidate took 1,733.03 seconds for that component. Both component timings
 were measured on macOS in separate runs on the same host.
 
+The shifted hierarchy also schedules a complete interpolation domain in one
+chunk when it fits the existing protocol bound. This lets repeated exact
+cofactor digests share a proof across the domain. The scaled accumulator
+retains smaller chunks. A long call can return a proved prefix when it
+reaches its time or trace limit, and the same scheduler covers the remainder.
+For the wide `test26` interpolation, one call proved all 16,384
+assignments in 154.45 seconds using 511 BDD calls and 15,873 identical
+cofactor reuses.
+
 The priority-affine recovery path enumerates the single-bit controls of
 each output and estimates word coefficients in each cofactor. It can
 discover an internal sum from the bit graph and use it as an independent
@@ -499,6 +508,17 @@ candidate, with a separate corpus and leakage audit if learned models are used.
 The [DAC2025 official presentation](https://62dac.conference-program.com/presentation/?id=RESEARCH1943&sess=sess129)
 remains the primary source for the rectification-set validation comparison.
 None of these references has been counted as a reproduced baseline result.
+
+The ICCAD 2021 [official finalist recordings](https://www.iccad-contest.org/2021/Winners.html)
+describe FRAIG and cut matching for second place and SAT sweeping,
+structural target selection, target removal and ABC resynthesis for third.
+The recordings publish no per-case patch files or exact solver settings.
+An independent structural-sweeping reconstruction used all 14 original
+G1/R2 pairs, then graded every emitted patch against the raw inputs. Its
+total cost was 741 and the frozen NetX matrix cost 154. This measures a
+presentation-derived reconstruction on the same files. The published
+contest submissions and newer ECO systems still require their own
+artifact-backed comparison.
 
 The fixed NetX flow now enumerates small control words under a total four-bit
 control budget, instead of accepting only one-bit controls. Each complete
