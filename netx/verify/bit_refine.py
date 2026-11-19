@@ -41,7 +41,9 @@ def prove_pair(nl,timeout=120,*,max_depth=2,max_nodes=500000,max_work=50000000,m
         v=n if cofactored and not fixed else cofactor(n,fixed)
         left=min(probe_seconds,deadline-time.monotonic())
         if left<=0:reason='cofactor preprocessing deadline';return 'unknown'
-        r=bdd_pair(v,left,max_nodes=max_nodes,max_work=max_work,max_cache=max_cache);node={'path':path,'fixed':dict(fixed),'view_digest':view_digest(v),'bdd':r};records.append(node)
+        gc_fraction = .7 if cofactored and not fixed else .5
+        r=bdd_pair(v,left,max_nodes=max_nodes,max_work=max_work,max_cache=max_cache,gc_fraction=gc_fraction)
+        node={'path':path,'fixed':dict(fixed),'view_digest':view_digest(v),'bdd':r};records.append(node)
         if time.monotonic()>=deadline:reason='late refined node';return 'unknown'
         if r['status']=='proved':
             low=(int(path,2) if path else 0)<<(max_depth-len(path));high=low+(1<<(max_depth-len(path)))

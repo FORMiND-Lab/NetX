@@ -14,6 +14,9 @@ from netx.circuit.sim import simulate
 class Limit(ValueError):pass
 
 
+class NodeLimit(Limit):pass
+
+
 class Store:
     """Canonical nodes with a complemented bit in each reference.
 
@@ -55,7 +58,7 @@ class Store:
         ref=self.unique.get(key)
         if ref is None:
             count=len(self.nodes)
-            if count>self.max_nodes:raise Limit('BDD node bound')
+            if count>self.max_nodes:raise NodeLimit('BDD node bound')
             ref=count<<1
             self.nodes.append(key)
             self.unique[key]=ref
@@ -170,6 +173,16 @@ def paired_gate_order(n):
     return order
 
 
+def _gate_value(store, gate, roots):
+    inputs = [roots[bit] for bit in gate.ins]
+    op = {'nand':'and','nor':'or','xnor':'xor'}.get(gate.kind,gate.kind)
+    value = inputs[0]
+    if op not in ('buf','not'):
+        for other in inputs[1:]:
+            value = store.apply(op,value,other)
+    return value ^ (gate.kind in ('not','nand','nor','xnor'))
+
+
 def prove_pair(nl,timeout=30,*,order='control-first-output-support',max_nodes=500000,max_work=20000000,max_cache=250000,gc_fraction=0.5):
     started=time.monotonic();r={'status':'unknown','method':'exact-actual-pair-interleaved-gc-reduced-ordered-bdd','counterexample':None,
         'scope':'Every independent input bit of this exact supplied graph; both complete output words. Free-cut differences do not refute the complete artifact.'}
@@ -190,7 +203,8 @@ def prove_pair(nl,timeout=30,*,order='control-first-output-support',max_nodes=50
         if n.const1 is not None:roots[n.const1]=1
         r.update(view_digest=view_digest(n),input_bits=len(n.pis),order=order if isinstance(order,str) else 'explicit',variable_order=ordered,
             node_encoding='regular-low-complemented-edges',
-            max_nodes=max_nodes,max_work=max_work,max_cache=max_cache,processed_gates=0)
+            max_nodes=max_nodes,max_work=max_work,max_cache=max_cache,gc_fraction=gc_fraction,
+            processed_gates=0,node_limit_retries=0)
         gates=paired_gate_order(n);uses=Counter(n.pos)
         for gate in gates:uses.update(gate.ins)
         roots={bit:root for bit,root in roots.items() if uses[bit]}
@@ -211,11 +225,17 @@ def prove_pair(nl,timeout=30,*,order='control-first-output-support',max_nodes=50
         release_equal_outputs(range(len(output_pairs)))
         for g in gates:
             if r['processed_gates']%64==0 and time.monotonic()>=deadline:raise Limit('BDD deadline')
-            ins=[roots[b] for b in g.ins];op={'nand':'and','nor':'or','xnor':'xor'}.get(g.kind,g.kind)
-            value=ins[0]
-            if op not in ('buf','not'):
-                for b in ins[1:]:value=store.apply(op,value,b)
-            if g.kind in ('not','nand','nor','xnor'):value^=1
+            try:
+                value = _gate_value(store,g,roots)
+            except NodeLimit:
+                # The interrupted apply left no active frames. Keep only
+                # committed roots and recompute the whole gate once.
+                before = store.reclaimed
+                roots = store.collect(roots)
+                if store.reclaimed == before:
+                    raise
+                r['node_limit_retries'] += 1
+                value = _gate_value(store,g,roots)
             roots[g.out]=value;r['processed_gates']+=1
             for bit in g.ins:
                 uses[bit]-=1

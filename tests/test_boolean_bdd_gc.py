@@ -1,5 +1,6 @@
 import itertools,time
 import pytest
+from netx.circuit.netlist import Gate, Netlist, Word
 from netx.verify import bdd_pair as bdd
 from test_boolean_bdd_pair import test_random_gate_pairs_against_independent_complete_scalar_truth_tables as random_check
 from test_boolean_bdd_pair import xor_pair
@@ -55,3 +56,22 @@ def test_collection_deadline_cannot_produce_positive(monkeypatch):
     monkeypatch.setattr(bdd.Store,'collect',slow)
     r=bdd.prove_pair(xor_pair(),timeout=1,gc_fraction=.000001)
     assert r['status']=='unknown'
+
+def test_node_limited_gate_reclaims_dead_nodes_before_recomputing():
+    # This graph fills the node store during a wide OR even with only 25
+    # nodes allowed. Unreachable temporaries can be dropped before the retry.
+    gates = [
+        Gate('or', 15, (4, 2, 6, 8)), Gate('xor', 18, (2, 7)),
+        Gate('xor', 19, (6, 8)), Gate('or', 21, (18, 3, 19)),
+        Gate('or', 24, (18, 6, 1, 0)), Gate('or', 26, (2, 21)),
+        Gate('or', 29, (26, 15, 2, 2)), Gate('not', 31, (24,)),
+        Gate('not', 32, (31,)), Gate('xor', 33, (24, 29)),
+        Gate('xor', 34, (24, 33)),
+    ]
+    inputs = list(range(9))
+    n = Netlist(n_nets=35, pis=inputs, pos=[24, 29, 32, 34], gates=gates,
+                in_words=[Word('x', inputs, True)],
+                out_words=[Word('lhs', [24, 29], False), Word('rhs', [32, 34], False)])
+    proof = bdd.prove_pair(n, max_nodes=25)
+    assert proof['status'] == 'proved' and proof['compared_output_bits'] == 2
+    assert proof['node_limit_retries'] == 1 and proof['peak_nodes'] == 25
