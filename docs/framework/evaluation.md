@@ -956,7 +956,9 @@ RTL bytes and added the recovered PI expressions with explicit signed widths.
 The grader proved that submission in 23.207 seconds. At `403c3df`, the production
 MCP flow generated and exported the signed witnesses itself. A fresh independent
 grading run proved the exported cost-23 artifact in 23.565 seconds. The original
-paired Agent trial keeps its recorded unknown status.
+paired Agent trial keeps its recorded unknown status. The same production MCP
+flow exported a witness for `test09`. The partitioned grader proved the cost-3
+artifact in 117.457 seconds against the original source.
 
 ## Source-verified guided ECO
 
