@@ -61,6 +61,14 @@ def operations(task):
                 'budget_s':{'type':'number','minimum':0.001,'maximum':1800}},
                 'required':['verilog','decomposition','word','controls','start','count'],'additionalProperties':False}}
         specs['check_artifact']['description']+=' component_proofs accepts only same-session host-authenticated local chunk evidence IDs. Actual graphs and scopes are reconstructed, all raw controls must be covered exactly once, and the complete raw-source bridge plus universal wiring are rechecked. Missing coverage remains unknown with no hidden solve for that component.'
+        specs['check_rewrite'] = {
+            'description':'Verify revised RTL against a proved RTL artifact selected by its same-session evidence ID and SHA. Check every named output in the original input domain and link the original-source proof by transitivity. The result includes the new source RTL cost.',
+            'schema':{'type':'object','properties':{
+                'evidence_id':{'type':'string','pattern':'^[0-9a-f]{64}$'},
+                'artifact_sha256':{'type':'string','pattern':'^[0-9a-f]{64}$','description':'SHA-256 of the already proved baseline RTL.'},
+                'verilog':{'type':'string','minLength':1,'maxLength':2000000},
+                'abc_timeout':{'type':'number','minimum':0.001,'maximum':MAX_PROOF_TIMEOUT}},
+                'required':['evidence_id','artifact_sha256','verilog'],'additionalProperties':False}}
         specs['recover_arithmetic']={'description':'Explicit bounded arithmetic recovery or checking of ALL original combinational outputs. Fresh exact cut/SAT identities, Boolean polynomials, independently interpreted actual RTL and raw-source bridge; saved word/solved labels ignored. Optional outputs are REQUIRED specifications (expr and optional signed input names), not ignored witnesses. Optional verilog is the actual closed candidate to check; otherwise emit checked expressions. Read-only: no word/solved-state admission. polynomial_backend selects sparse (default) or exact weighted moment DAGs. With weighted, max_terms bounds final materialized PI polynomials; intermediate stores are bounded by500000 nodes,500000000 total and10000000 per-stage work, plus deadline. Allow a sufficient outer timeout for frontend and all proof stages; unknown does not establish incorrectness.',
             'schema':{'type':'object','properties':{
                 'outputs':{'type':'object','minProperties':1,'maxProperties':256,'additionalProperties':{

@@ -89,6 +89,36 @@ def test_rejected_proof_does_not_admit_overlay(target,tmp_path):
     assert not invoke(app,sid,'inspect_ir')['result']['word_nodes']
 
 
+def test_rewrite_links_only_the_same_session_exact_proved_artifact(target,tmp_path):
+    from hashlib import sha256
+    app = Investigation(tmp_path/'db')
+    sid = app.open({'path':str(target)})['session_id']
+    def rtl(expression):
+        return 'module top(input [1:0] a,b, output [2:0] y); assign y='+expression+'; endmodule'
+    base = rtl("(a+b)^3'b000")
+    proved = invoke(app,sid,'check_artifact',verilog=base)
+    assert proved['status']=='proved'
+    artifact_sha = sha256(base.encode()).hexdigest()
+    new = rtl('a+b')
+    before = app.ledger.get(sid)[2]
+    args = {'evidence_id':proved['evidence_id'],'artifact_sha256':artifact_sha}
+    revised = invoke(app,sid,'check_rewrite',verilog=new,**args)
+    assert revised['status']=='proved'
+    result = revised['result']
+    assert result['artifact_proof']['baseline']['evidence_id']==proved['evidence_id']
+    assert result['artifact_proof']['artifact_sha256']==sha256(new.encode()).hexdigest()
+    assert result['rtl_cost_audit']['candidate_cost']==1
+    assert result['original_source_sha256']==sha256(target.read_bytes()).hexdigest()
+    assert app.ledger.get(sid)[2]==before
+    wrong = invoke(app,sid,'check_rewrite',verilog=rtl('a-b'),**args)
+    assert wrong['status']=='refuted'
+    with pytest.raises(ValueError,match='selected artifact SHA mismatch'):
+        invoke(app,sid,'check_rewrite',verilog=new,**{**args,'artifact_sha256':'0'*64})
+    second = app.open({'path':str(target)})['session_id']
+    with pytest.raises(ValueError,match='bound target'):
+        invoke(app,second,'check_rewrite',verilog=new,**args)
+
+
 def test_deadline_and_schema(target,tmp_path):
     app=Investigation(tmp_path/'db');sid=app.open({'path':str(target)})['session_id']
     before=app.ledger.get(sid)[2]

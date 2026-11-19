@@ -25,7 +25,7 @@ def status_of(operation,result):
     if status in ('presumed','undecided','unknown','unsolved'):return 'unknown'
     if status=='candidate':return 'candidate'
     if result.get('cec')=='equiv':return 'proved'
-    if operation in ('check','commit','replace','recover','verify_ir','finalize','check_artifact','recover_arithmetic') and status in ('equiv','verified','proved'):return 'proved'
+    if operation in ('check','commit','replace','recover','verify_ir','finalize','check_artifact','check_rewrite','recover_arithmetic') and status in ('equiv','verified','proved'):return 'proved'
     if operation in ('validate','joint_validate'):
         return 'proved' if result.get('valid') is True else 'refuted' if result.get('valid') is False else 'unknown'
     if result.get('error'):return 'error'
@@ -118,9 +118,10 @@ class Investigation:
             if call.arguments.get('decomposition_backend','expressions') not in ('actual','actual_partition','actual_refined') or 'decomposition' not in call.arguments:
                 raise ValueError('component proofs require explicit actual decomposition')
             component_proofs=select_components(self.ledger,call.session_id,target,call.arguments,rev)
-        if call.operation=='improve_patch':
-            from .artifacts import improvement_input
-            selected_revision,selected_artifact=improvement_input(self.ledger,call.session_id,
+        if call.operation in ('improve_patch','check_rewrite'):
+            from .artifacts import improvement_input, rewrite_input
+            select_input = rewrite_input if call.operation=='check_rewrite' else improvement_input
+            selected_revision,selected_artifact=select_input(self.ledger,call.session_id,
                 call.arguments['evidence_id'],call.arguments['artifact_sha256'])
             if selected_revision!=rev:raise Conflict('session changed while selecting the baseline artifact')
         started=time.monotonic()
@@ -136,11 +137,15 @@ class Investigation:
                                      'method':proof['result'].get('method')})
         with tempfile.TemporaryDirectory(prefix='call-',dir=self.ledger.root) as directory:
             answer=run({'target':target,'state':state,'operation':call.operation,'arguments':call.arguments,'check_proofs':check_proofs,'selected_artifact':selected_artifact,'component_proofs':component_proofs},directory,call.timeout)
-        if (call.operation=='prove_component_chunk' or component_proofs) and time.monotonic()-started>=call.timeout:
+        if (call.operation in ('prove_component_chunk','check_rewrite') or component_proofs) and time.monotonic()-started>=call.timeout:
             # Include response decoding and temporary-directory cleanup in this
             # new proof path's admission deadline, not just solver runtime.
-            answer={'timeout':True,'reason':'late complete component proof response',
-                    'result':dict(answer.get('result',{}),status='unknown',complete=False)}
+            late=dict(answer.get('result',{}),status='unknown',complete=False)
+            reason='late complete component proof response'
+            if call.operation=='check_rewrite':
+                reason='late complete rewrite proof response'
+                late.update(artifact_status='unknown',artifact_proof=dict(late.get('artifact_proof',{}),status='unknown'))
+            answer={'timeout':True,'reason':reason,'result':late}
         result=answer.get('result',{})
         if answer.get('timeout'):status='unknown'
         elif answer.get('error'):status='error'

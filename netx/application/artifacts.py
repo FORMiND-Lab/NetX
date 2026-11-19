@@ -147,6 +147,26 @@ def improvement_input(ledger,session_id,evidence_id,artifact_sha256):
                      'artifact_sha256':artifact_sha256,'source_revision':record['revision']}
 
 
+def rewrite_input(ledger,session_id,evidence_id,artifact_sha256):
+    """Select an authenticated full-interface combinational RTL proof."""
+    import base64
+    revision,target,record,text=select_artifact(ledger,session_id,evidence_id,artifact_sha256)
+    result=record['result']
+    proof=result.get('artifact_proof',{})
+    source_sha=hashlib.sha256(base64.b64decode(target['files'][target['primary']])).hexdigest()
+    if (target['task']!='reverse'
+            or record['operation'] not in ('check_artifact','check_rewrite')
+            or record['status']!='proved' or result.get('artifact_status')!='proved'
+            or result.get('scope')!='combinational-all-original-outputs'
+            or result.get('original_source_sha256')!=source_sha
+            or 'legal_domain' not in result
+            or proof.get('status')!='proved' or proof.get('artifact_sha256')!=artifact_sha256):
+        raise ValueError('rewrite requires an authenticated complete original-source artifact proof')
+    return revision,{'verilog':text,'artifact_sha256':artifact_sha256,'source_sha256':source_sha,
+                     'legal_domain':result['legal_domain'],'evidence_id':record['evidence_id'],
+                     'revision':record['revision']}
+
+
 def export_artifact(ledger,session_id,evidence_id,artifact_sha256,directory,*,deadline=None,include_decomposition=True):
     _deadline(deadline)
     revision,target,record,text=select_artifact(ledger,session_id,evidence_id,artifact_sha256)

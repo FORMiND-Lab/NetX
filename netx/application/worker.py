@@ -81,6 +81,11 @@ def main():
             elif op=='prove_component_chunk':
                 from netx.verify.component_chunks import prove
                 result=prove(s,deadline_monotonic=request['worker_deadline_monotonic'],**args)
+            elif op=='check_rewrite':
+                from netx.providers.rtl_artifact import check_rewrite
+                result=check_rewrite(s,request['selected_artifact'],args['verilog'],
+                                     abc_timeout=args.get('abc_timeout',30.),
+                                     deadline_monotonic=request['worker_deadline_monotonic'])
             elif op=='finalize':
                 from netx.providers.recovery import finalize
                 result=finalize(s,**args)

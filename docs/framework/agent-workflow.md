@@ -12,6 +12,12 @@
 
 Reverse inputs must not include evaluator reference RTL or source-identifying benchmark answers. ECO legitimately includes its old and new specifications. These task contracts must not be conflated.
 
+After a whole-artifact proof with `check_artifact`, use `check_rewrite` to
+verify a revised RTL against the selected artifact. Supply the baseline's
+evidence ID and SHA-256 with the revised Verilog. The operation checks all
+public outputs in the same original input domain, links the proofs and
+reports the revised RTL's source cost.
+
 Use `verify_ir` after an overlay is assembled. This checks the emitted hybrid
 artifact across all original output bits, rather than relying only on the
 individual replacement proofs. Fetch large Verilog fields using

@@ -7,6 +7,7 @@ from pathlib import Path
 import tempfile
 import time
 from netx.api.exprparse import parse_expr
+from netx.domain.identity import digest
 from netx.expr.ast import variables
 from netx.providers.rtl_cost import audit_result
 from netx.verify.artifact import verify_hybrid_public
@@ -282,3 +283,41 @@ def check_artifact(
         ],
     }
     return audit_result(session, out)
+
+
+def check_rewrite(session, baseline, verilog, abc_timeout=30., *, deadline_monotonic):
+    """Verify an exact revised artifact starting from a host-validated proof."""
+    abc_timeout = _budget(abc_timeout)
+    if session.focus_spec or session.states or digest(dict(session.legal))!=digest(baseline['legal_domain']):
+        raise ValueError('rewrite requires the same original combinational view and input domain')
+    path = Path(session.path)
+    source_sha = hashlib.sha256(path.read_bytes()).hexdigest()
+    baseline_sha = hashlib.sha256(baseline['verilog'].encode()).hexdigest()
+    if source_sha!=baseline['source_sha256'] or baseline_sha!=baseline['artifact_sha256']:
+        raise ValueError('rewrite source or baseline hash mismatch')
+    validate_text(verilog)
+    artifact_sha = hashlib.sha256(verilog.encode()).hexdigest()
+    left = min(abc_timeout,deadline_monotonic-time.monotonic())
+    if left<=0:
+        raise TimeoutError('rewrite operation deadline')
+    with tempfile.TemporaryDirectory(prefix='netx-rewrite-') as directory:
+        reference = lower_text(baseline['verilog'],Path(directory)/'baseline.aig',left)
+        left = min(abc_timeout,deadline_monotonic-time.monotonic())
+        if left<=0:
+            raise TimeoutError('rewrite lowering consumed the deadline')
+        equivalence = verify_hybrid_public(reference,verilog,{},legal=session.legal,
+                                            timeout=left,strict_source=True)
+    status = equivalence['status']
+    if (equivalence['artifact_sha256']!=artifact_sha
+            or hashlib.sha256(path.read_bytes()).hexdigest()!=source_sha
+            or time.monotonic()>=deadline_monotonic):
+        status = 'unknown'
+    proof = {'status':status,'artifact_sha256':artifact_sha,'method':'transitive-source-rtl-equivalence',
+             'outputs':equivalence['outputs'],'rewrite_equivalence':equivalence,
+             'baseline':{k:baseline[k] for k in ('evidence_id','revision','artifact_sha256')}}
+    return audit_result(session,{
+        'status':status,'artifact_status':status,'artifact_proof':proof,'candidate_verilog':verilog,
+        'scope':'combinational-all-original-outputs','original_source_sha256':source_sha,
+        'legal_domain':dict(session.legal),'outputs_total':len(reference.out_words),
+        'proved_outputs':sum(o['status']=='proved' for o in proof['outputs']),
+    })
