@@ -113,6 +113,28 @@ and all component inputs and public outputs. The Agent runs under its contest
 workflow deadline, and this external grader has a separate 7,200-second cap.
 Compare its results under the same grader mode and keep prior raw and hybrid
 runs as separate profiles.
+
+### Frozen ECO test10 and test12 follow-up
+
+The two paired cases used NetX `6d9a6de`, GPT-6 Astra with high reasoning, a
+3,600-second workflow cap, fresh task contexts, and the same external raw ECO
+checker. Test12 used fresh trials after the earlier interruption. Proofs of the
+final files use the same scalar primitive cost audit.
+
+| Case | Tools | Final cost | Workflow seconds | First observed at final cost (s) | Input + output tokens | Uncached input + output tokens |
+| --- | --- | ---: | ---: | ---: | ---: | ---: |
+| test10 | Generic lab | 7 | 787.8 | 81.5 | 944,938 | 74,538 |
+| test10 | Generic lab + NetX | 7 | 573.2 | 406.2 | 2,521,074 | 104,178 |
+| test12 | Generic lab | 16 | 480.1 | 228.5 | 614,235 | 49,243 |
+| test12 | Generic lab + NetX | 16 | 715.7 | 197.6 | 2,682,350 | 115,310 |
+
+First-observed times come from post-tool captures graded independently after
+the agents finished. A capture can occur after file creation. Both cases are
+public development examples. Workflow timings include time spent trying
+further improvements after the final-cost artifact had been observed. The
+shared macOS host and cloud inference give wall-time measurements with the
+contest case deadline, with separate certification still needed for the
+competition resource profile.
 Record the exact plain Python, Yosys, ABC and Arisca binaries; override their
 paths explicitly when the defaults do not match the NetX comparison arm.
 
