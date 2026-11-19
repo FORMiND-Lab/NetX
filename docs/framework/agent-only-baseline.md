@@ -299,6 +299,17 @@ The targeted one-vCPU Debian run at `dab6305` also selected the cost-7
 unary-boundary patch and verified all outputs from the original inputs.
 The full fixed workflow took 192.18 seconds.
 
+The exact SOP fallback at `7ff6357` shares identical inversions and binary
+subexpressions before Verilog emission. A targeted macOS `test03` replay
+emitted both the previous and shared representations of each of the same 13
+SAT-derived covers within the synthesis process. Their combined gate
+operation count fell from 154,286 to 28,977 with identical supports. The
+shared fallback produced a patch whose optimized source cost was 17,446.
+The actual patch passed the parsed-graph check and an independent all-output
+raw-source CEC against the original G1/R2. This diagnostic measures the
+bitwise fallback. The fixed portfolio had already produced a proved
+cost-11 candidate using its paired-input stage.
+
 ### Paired Agent pilot with Linux tools and grading
 
 At `b317f01`, the authenticated model client ran on the host and forwarded
