@@ -260,6 +260,28 @@ proof occurred earlier in the same chunk. The audit retains a record for every
 raw assignment. Compact responses retain interval bounds, local completion and
 counts of solver calls and reused leaves.
 
+Component chunks send the already constant-folded raw-control view directly
+to the first BDD probe. Deeper Shannon branches still form exact bit
+cofactors for their additional assignments. The saved chunk and its reuse
+continue to bind the same exact paired graph and each raw-control index.
+
+At `1eac76f`, a serial paired diagnostic used the exact archived plain-Agent
+`test26` RTL, original netlist and physical cut bindings. Both arms proved
+all 336 selected raw contexts and produced identical per-context view
+digests. The existing chunk consumer checked the scope and covered count for
+each interval. These timings include chunk preparation and trace generation.
+
+| Component | Contexts | Previously (s) | Direct root (s) |
+|---|---:|---:|---:|
+| `base` | 256 | 18.093 | 16.308 |
+| `lane0` | 64 | 5.940 | 5.218 |
+| `weights` | 16 | 14.807 | 14.974 |
+| Total | 336 | 38.840 | 36.500 |
+
+On 256 deterministic generated paired graphs, both paths agreed with
+exhaustive Boolean enumeration on all 1,024 cofactors. The cases included
+342 proofs and 682 refutations across the remaining independent inputs.
+
 The final call still rechecks the full canonical/raw original bridge and
 universal wiring of EVERY component input and EVERY public output. Local body
 facts cannot hide a wrong component connection, even when all body relations

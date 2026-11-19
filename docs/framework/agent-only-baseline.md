@@ -295,6 +295,9 @@ inputs derived and proved a cost-7 patch in 5.83 seconds from target open
 through proof export. The public case's repair shape informed the search
 scope. Both discovery runs used only the original case files and the same
 bounded structural search policy.
+The targeted one-vCPU Debian run at `dab6305` also selected the cost-7
+unary-boundary patch and verified all outputs from the original inputs.
+The full fixed workflow took 192.18 seconds.
 
 ### Paired Agent pilot with Linux tools and grading
 
