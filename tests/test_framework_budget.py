@@ -96,6 +96,8 @@ def test_eco_portfolio_ranks_only_verified_proposals(tmp_path,monkeypatch,checke
         def export(self,*args):pass
     monkeypatch.setattr(framework,'Investigation',App)
     _,row=framework.run_case(tmp_path,'eco2021',tmp_path/'test02','symbolic',3600,eco_strategy=strategy)
+    if strategy=='sparse-portfolio' and checked=='unknown':
+        operations=operations+['propose_shared_material','propose_shared_material']
     assert [c['operation'] for c in calls]==operations
     if strategy=='material-portfolio':
         assert calls[1]['arguments']['max_repairs']==4 and calls[1]['timeout']<=75.
@@ -114,6 +116,43 @@ def test_eco_portfolio_ranks_only_verified_proposals(tmp_path,monkeypatch,checke
     assert [x['evidence_id'] for x in row[stage]['attempts']]==['search','staged','checked']
     assert row['status']=='proved'
     assert row['evidence_id']==('checked' if checked=='proved' else 'frontier')
+
+
+@pytest.mark.parametrize('winner', ['frontier','shared-imports','binary-material'])
+def test_extended_material_stops_at_a_verified_cost_target(tmp_path,monkeypatch,winner):
+    patch='module top_eco(a,y);input a;output y;buf g(y,a);endmodule'
+    extended_calls=[]
+
+    def proved(name,cost):
+        return {'status':'proved','evidence_id':name,'result':{'patch_v':patch,
+                'patch_cost_audit':{'cost':cost},'artifact_application':{'status':'proved'}}}
+
+    class App:
+        def __init__(self,*args):pass
+        def open(self,*args,**kwargs):return {'session_id':'s','target_digest':'d','status':'observed'}
+        def export(self,*args):pass
+
+        def call(self,spec):
+            operation,args=spec['operation'],spec['arguments']
+            if operation=='solve' and args['strategy']=='frontier':
+                return proved('frontier',4 if winner=='frontier' else 9)
+            if operation=='propose_shared_material' and args['max_cost']==4:
+                stage='binary-material' if args['gate_slots'] else 'shared-imports'
+                extended_calls.append((stage,args['source_slots'],args['max_repairs']))
+                if stage==winner:
+                    return {'status':'candidate','evidence_id':stage,'result':{'candidates':[{'patch_v':patch}]}}
+            if operation=='propose_patch':
+                return {'status':'candidate','evidence_id':'staged','result':{}}
+            if operation=='combine':
+                return proved(extended_calls[-1][0],4)
+            return {'status':'unknown','evidence_id':operation,'result':{}}
+
+    monkeypatch.setattr(framework,'Investigation',App)
+    _,row=framework.run_case(tmp_path,'eco2021',tmp_path/'case','symbolic',3600,eco_strategy='sparse-portfolio')
+    assert row['selected_strategy']==winner
+    assert row['result']['patch_cost_audit']['cost']==4
+    expected=[('shared-imports',4,8),('binary-material',2,2)]
+    assert extended_calls==expected[:['frontier','shared-imports','binary-material'].index(winner)]
 
 
 def test_short_remaining_case_time_is_reported_as_effective_backend_limit(tmp_path,monkeypatch):

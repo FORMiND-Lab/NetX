@@ -50,5 +50,8 @@ following 75-second stage tries pairs of rectified input bits with up to
 three-leaf Boolean functions. A 60-second stage then tries whole-word input
 permutations or phase changes with small output corrections. The next stage
 enumerates a narrow control word and looks for shared phase changes inside
-the original circuit. Each proposal
-uses the same staging, full-output proof and actual cost audit.
+the original circuit. After the earlier strategies, two bounded searches
+try up to four direct old-driver imports or two imports and one binary root.
+Each has a source cost cap of four and a stage limit of 100 seconds. The
+runner skips either stage once it has a verified patch costing four or less.
+Each proposal uses the same staging, full-output proof and actual cost audit.

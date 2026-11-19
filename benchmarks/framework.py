@@ -26,11 +26,15 @@ ECO_STRATEGIES = {
     'frontier': ('frontier',),
     'portfolio': ('frontier','bitwise'),
     'material-portfolio': ('frontier','shared-material','bitwise'),
-    'sparse-portfolio': ('frontier','shared-pi','paired-pi','word-rewire','control-phase','shared-material','bitwise'),
+    'sparse-portfolio': ('frontier','shared-pi','paired-pi','word-rewire','control-phase','shared-material','bitwise',
+                         'shared-imports','binary-material'),
 }
 MATERIAL_OPTIONS = {
     'source_cap':512,'target_cap':512,'source_slots':2,'gate_slots':0,
     'max_cost':2,'max_repairs':4,'max_iterations':300,'conflicts':200000,
+}
+EXTENDED_MATERIAL_OPTIONS = {
+    'source_cap':512,'target_cap':512,'max_cost':4,'max_iterations':350,'conflicts':100000,
 }
 PI_SHARING_OPTIONS = {
     'source_cap':128,'target_cap':512,'max_cost':2,'max_iterations':256,'conflicts':200000,
@@ -49,7 +53,22 @@ ECO_PROPOSALS = {
     'word-rewire': ('propose_word_rewire', WORD_REWIRE_OPTIONS, 60., 'word_rewire_stage'),
     'control-phase': ('propose_control_phase', {}, 45., 'control_phase_stage'),
     'shared-material': ('propose_shared_material', MATERIAL_OPTIONS, 100., 'material_stage'),
+    'shared-imports': ('propose_shared_material',
+                       {**EXTENDED_MATERIAL_OPTIONS,'source_slots':4,'gate_slots':0,'max_repairs':8},
+                       100., 'shared_imports_stage'),
+    'binary-material': ('propose_shared_material',
+                        {**EXTENDED_MATERIAL_OPTIONS,'source_slots':2,'gate_slots':1,'max_repairs':2},
+                        100., 'binary_material_stage'),
 }
+
+
+def _eco_quality(trial):
+    payload = trial.get('result',{})
+    cost = payload.get('patch_cost_audit',{}).get('cost')
+    proved = trial['status']=='proved'
+    if proved and payload.get('artifact_application',{}).get('status')=='proved' and type(cost) is int:
+        return 0, cost, 0
+    return 1, float('inf'), 0 if proved else 1
 
 
 def _proposal_trial(app, session, deadline, operation, options):
@@ -127,6 +146,12 @@ def run_case(root,suite,path,flow,timeout,proof_timeout=10.0,eco_strategy="bitwi
                 limit=min(120.,remaining/3) if strategy=='frontier' and len(strategies)>1 else remaining
                 if strategy in ECO_PROPOSALS:
                     operation,options,maximum,stage_key=ECO_PROPOSALS[strategy]
+                    if strategy in ('shared-imports','binary-material') and any(
+                        _eco_quality(prior)[1] <= options['max_cost'] for _,prior in trials
+                    ):
+                        row[stage_key]={'options':options,'attempts':[],
+                                        'reason':'verified patch meets the extended material cost target'}
+                        continue
                     stage_limit=min(maximum,remaining/3)
                     trial,attempts=_proposal_trial(app,opened['session_id'],now+stage_limit,operation,options)
                     row[stage_key]={'budget_seconds':stage_limit,'options':options,'attempts':attempts}
@@ -139,11 +164,7 @@ def run_case(root,suite,path,flow,timeout,proof_timeout=10.0,eco_strategy="bitwi
                 trials.append((strategy,trial))
             if not trials:
                 row.update(status='unknown',reason='opening exhausted budget');return name,row
-            def quality(trial):
-                payload=trial.get('result',{});cost=payload.get('patch_cost_audit',{}).get('cost')
-                valid=trial['status']=='proved' and payload.get('artifact_application',{}).get('status')=='proved' and type(cost) is int
-                return (0 if valid else 1,cost if valid else float('inf'),0 if trial['status']=='proved' else 1)
-            selected,result=min(trials,key=lambda item:quality(item[1]))
+            selected,result=min(trials,key=lambda item:_eco_quality(item[1]))
             row['eco_strategy']=eco_strategy;row['selected_strategy']=selected
             row['strategy_trials']=[{'strategy':strategy,'status':trial['status'],'evidence_id':trial['evidence_id'],
                                     'reason':trial.get('reason'),'cost':trial.get('result',{}).get('patch_cost_audit',{}).get('cost'),
