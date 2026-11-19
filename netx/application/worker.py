@@ -81,6 +81,9 @@ def main():
             elif op=='prove_component_chunk':
                 from netx.verify.component_chunks import prove
                 result=prove(s,deadline_monotonic=request['worker_deadline_monotonic'],**args)
+            elif op=='propose_shifted_hierarchy':
+                from netx.providers.recovery import propose_shifted_hierarchy
+                result=propose_shifted_hierarchy(s,deadline_monotonic=request['worker_deadline_monotonic'],**args)
             elif op=='check_rewrite':
                 from netx.providers.rtl_artifact import check_rewrite
                 result=check_rewrite(s,request['selected_artifact'],args['verilog'],

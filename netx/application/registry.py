@@ -62,6 +62,9 @@ def operations(task):
                 'budget_s':{'type':'number','minimum':0.001,'maximum':1800}},
                 'required':['verilog','decomposition','word','controls','start','count'],'additionalProperties':False}}
         specs['check_artifact']['description']+=' component_proofs accepts only same-session host-authenticated local chunk evidence IDs. Actual graphs and scopes are reconstructed, all raw controls must be covered exactly once, and the complete raw-source bridge plus universal wiring are rechecked. Missing coverage remains unknown with no hidden solve for that component.'
+        specs['propose_shifted_hierarchy']={
+            'description':'Read-only search for a word-level shifted multiply-add hierarchy in the original gate-level target. Returns sampled candidate Verilog, a physical decomposition, and an artifact-bound schedule for prove_component_chunk. Complete admission requires check_artifact with the actual_refined backend and all saved chunks.',
+            'schema':{'type':'object','properties':{},'additionalProperties':False}}
         specs['check_rewrite'] = {
             'description':'Verify revised RTL against a proved RTL artifact selected by its same-session evidence ID and SHA. Check every named output in the original input domain and link the original-source proof by transitivity. The result includes the new source RTL cost.',
             'schema':{'type':'object','properties':{

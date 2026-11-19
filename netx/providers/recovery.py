@@ -8,6 +8,26 @@ from netx.flow.wolfex import _substitute_po_vars
 from netx.verify.cec import check_expr
 
 
+def propose_shifted_hierarchy(session, *, deadline_monotonic):
+    from netx.regress.shifted_hierarchy import propose
+
+    if session.focus_spec or session.states or Path(session.path).suffix != '.v':
+        return {'status':'unsupported','reason':'requires the original combinational Verilog target'}
+    proposal = propose(session.base, deadline_monotonic)
+    if proposal is None:
+        return {'status':'unknown','reason':'bounded shifted hierarchy search found no complete candidate'}
+    artifact, decomposition, schedule = proposal
+    artifact_sha = hashlib.sha256(artifact.encode()).hexdigest()
+    original_sha = hashlib.sha256(Path(session.path).read_bytes()).hexdigest()
+    return audit_result(session, {
+        'status':'candidate','artifact_status':'unverified','candidate_verilog':artifact,
+        'candidate_sha256':artifact_sha,'original_source_sha256':original_sha,
+        'decomposition':decomposition,
+        'partition_plan':{'artifact_sha256':artifact_sha,'components':schedule},
+        'method':'shifted multiply-add hierarchy',
+    })
+
+
 def _direct_recovery(session, engine, timeout, deadline_monotonic, shifted_proof_timeout):
     source = Path(session.path)
     if source.suffix != '.v' or session.focus_spec or session.states:

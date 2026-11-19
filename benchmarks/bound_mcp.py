@@ -10,7 +10,8 @@ from netx.application.registry import describe_operations
 
 POLICIES=('atomic','mixed','arithmetic')
 
-OVERLAY_OPS={'group','locate','alias_candidates','replace','retract','inspect_ir','export_ir','verify_ir','prove_component_chunk'}
+OVERLAY_OPS={'group','locate','alias_candidates','replace','retract','inspect_ir','export_ir','verify_ir',
+             'prove_component_chunk','propose_shifted_hierarchy'}
 
 
 def available(app,sid,policy):

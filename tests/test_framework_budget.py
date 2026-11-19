@@ -280,6 +280,39 @@ def test_reverse_portfolio_reserves_larger_weighted_budget_for_large_source(tmp_
     assert row['proof_budget']['weighted_operation_reservation_seconds'] == 360.
 
 
+@pytest.mark.parametrize('matching', [True, False])
+def test_shifted_hierarchy_fallback_requires_actual_artifact_identity(monkeypatch, matching):
+    import hashlib
+    import time
+
+    source = 'module top(input a, output q); assign q = a; endmodule'
+    sha = hashlib.sha256(source.encode()).hexdigest()
+    decomposition = {'entries':[{'name':'cut','component':{}}]}
+    schedule = {'artifact_sha256':sha,'components':[
+        {'word':'cut','controls':['a'],'contexts':2,'chunk_size':2}]}
+    calls = []
+
+    class App:
+        def call(self, spec):
+            calls.append(spec)
+            return {'status':'candidate','evidence_id':'proposal','result':{
+                'candidate_verilog':source,'decomposition':decomposition,'partition_plan':schedule}}
+
+    def prove(app, sid, args, jobs, deadline):
+        assert args == {'verilog':source,'decomposition':decomposition}
+        assert jobs == [dict(word='cut',controls=['a'],start=0,count=2,contexts=2)]
+        proof = {'status':'proved','artifact_sha256':sha if matching else 'other'}
+        return {'status':'proved','evidence_id':'complete','result':{
+            'candidate_verilog':source,'artifact_proof':proof}}, [], None
+
+    monkeypatch.setattr(framework, 'prove_partitioned_artifact', prove)
+    result, stage = framework._shifted_hierarchy_trial(App(), 'session', time.monotonic()+28800.)
+    assert calls[0]['operation'] == 'propose_shifted_hierarchy'
+    assert stage['partition_count'] == 1
+    assert stage['status'] == ('proved' if matching else 'unknown')
+    assert (result is not None) == matching
+
+
 @pytest.mark.parametrize('method,incumbent,cost,expected_calls,expected', [
     ('modular-quadratic', 11, 6, 2, 'weighted'),
     ('modular-quadratic', 11, 11, 2, 'netx'),

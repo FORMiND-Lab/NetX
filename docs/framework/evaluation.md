@@ -366,6 +366,22 @@ emitted byte-identical cost-25 RTL. The bridge now aligns original port
 names and bit order before importing the two equivalent AIGER graphs
 directly for all-output CEC.
 
+`propose_shifted_hierarchy` derives shifted multiply-add components from
+the original bit graph. It matches component word signatures, then
+probes the remaining graph with the discovered words as independent inputs
+to infer scaling, accumulation and the control paths. The application
+returns a sampled RTL proposal, a physical decomposition and a schedule
+bound to the artifact SHA. The fixed portfolio can call the same chunk
+and whole-artifact operations available through MCP after its first two
+strategies return unknown. Every local range, component input connection
+and public output must prove before the portfolio selects the artifact.
+
+The CLI and stdio MCP proposed identical cost-46 RTL for `test26`. The
+proposal has 14 components and 44 component input connections. The
+universal wiring check passed, and a real MCP call proved the first 32
+assignments of one component. These are scoped checks; the complete
+artifact proof runs separately.
+
 ## GPT and contest-time profiles
 
 The user selected a reasoning-capable GPT model, left MCP selection to this

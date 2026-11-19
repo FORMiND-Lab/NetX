@@ -16,6 +16,7 @@ import platform
 import time
 import os
 from benchmarks.contest_rules import PROFILES,eco_patch_cost
+from netx.application.partitioning import COMPOSITION_RESERVE_SECONDS, partition_jobs, prove_partitioned_artifact
 from netx.application.service import Investigation
 from netx.api.session import MAX_PROOF_TIMEOUT
 from netx.domain.identity import implementation_id
@@ -119,6 +120,41 @@ def _proposal_trial(app, session, deadline, operation, options):
     return result, attempts
 
 
+def _shifted_hierarchy_trial(app, sid, deadline):
+    remaining = deadline - time.monotonic()
+    if remaining <= COMPOSITION_RESERVE_SECONDS:
+        return None, None
+    proposal = app.call(dict(session_id=sid, operation='propose_shifted_hierarchy',
+                             arguments={}, timeout=min(12., remaining/4)))
+    if proposal.get('result',{}).get('omitted'):
+        proposal = app.ledger.evidence(proposal['evidence_id'])
+    stage = {'strategy':'shifted-hierarchy','status':proposal['status'],
+             'proposal_evidence_id':proposal['evidence_id']}
+    if proposal['status'] != 'candidate':
+        return None, stage
+    try:
+        result = proposal['result']
+        artifact = result['candidate_verilog']
+        artifact_sha = hashlib.sha256(artifact.encode()).hexdigest()
+        decomposition = result['decomposition']
+        jobs = partition_jobs(result['partition_plan'], artifact_sha, decomposition)
+        verified, attempts, reason = prove_partitioned_artifact(
+            app, sid, {'verilog':artifact,'decomposition':decomposition}, jobs, deadline)
+    except (KeyError, TypeError, ValueError) as exc:
+        return None, dict(stage,status='unknown',reason=str(exc))
+    stage.update(status=verified['status'] if verified else 'unknown', reason=reason, attempts=attempts,
+                 artifact_sha256=artifact_sha, partition_count=len(jobs))
+    if verified and verified.get('result',{}).get('omitted'):
+        verified = app.ledger.evidence(verified['evidence_id'])
+    if verified and verified['status'] == 'proved':
+        proof = verified['result'].get('artifact_proof',{})
+        if (proof.get('status') == 'proved' and proof.get('artifact_sha256') == artifact_sha
+                and artifact == verified['result'].get('candidate_verilog')):
+            return verified, dict(stage,evidence_id=verified['evidence_id'])
+        stage.update(status='unknown',reason='verified artifact identity did not match proposal')
+    return None, stage
+
+
 def run_case(root,suite,path,flow,timeout,proof_timeout=10.0,eco_strategy="bitwise"):
     started=time.monotonic()
     spec={'path':str(path/'top_primitive.v')} if suite=='reverse' else {
@@ -184,6 +220,12 @@ def run_case(root,suite,path,flow,timeout,proof_timeout=10.0,eco_strategy="bitwi
                         cheaper=type(old_cost) is int and type(new_cost) is int and new_cost<old_cost
                         if result['status']!='proved' or cheaper:
                             selected,result='weighted',candidate
+                if result['status']!='proved' and source.is_file():
+                    verified, hierarchy = _shifted_hierarchy_trial(app, opened['session_id'], started+timeout)
+                    if hierarchy is not None:
+                        trials.append(hierarchy)
+                    if verified is not None:
+                        selected,result='shifted-hierarchy',verified
                 row.update(strategy_trials=trials,selected_strategy=selected)
         else:
             strategies=ECO_STRATEGIES[eco_strategy]
