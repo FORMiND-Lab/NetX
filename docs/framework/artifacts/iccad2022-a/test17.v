@@ -1,5 +1,5 @@
 module top(
-  in1, in2, in3, out1, out4, out2, out3, out5, out6);
+  in1, in2, in3, out1, out2, out3, out4, out5, out6);
   input [30:0] in1;
   wire signed [33:0] in1$x = in1;
   input [31:0] in2;

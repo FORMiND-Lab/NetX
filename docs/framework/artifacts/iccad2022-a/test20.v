@@ -54,7 +54,7 @@ module arithmetic_generated(
   wire signed [20:0] arithmetic_output_0$full = (((((((arithmetic_input_12$x ? 21'sd0 : (arithmetic_input_0$x * arithmetic_input_6$x)) + (arithmetic_input_14$x ? 21'sd0 : (arithmetic_input_1$x * arithmetic_input_7$x))) + (arithmetic_input_16$x ? 21'sd0 : (arithmetic_input_2$x * arithmetic_input_8$x))) + (arithmetic_input_18$x ? 21'sd0 : (arithmetic_input_3$x * arithmetic_input_9$x))) + (arithmetic_input_20$x ? 21'sd0 : (arithmetic_input_10$x * arithmetic_input_4$x))) + (arithmetic_input_22$x ? 21'sd0 : (arithmetic_input_11$x * arithmetic_input_5$x))) + arithmetic_input_24$x);
   assign arithmetic_output_0 = arithmetic_output_0$full;
 endmodule
-module top(\in1 , \in8 , \in12 , \in16 , \in20 , \in24 , \in2 , \in9 , \in13 , \in17 , \in21 , \in25 , \in3 , \in4 , \in6 , \in7 , \in10 , \in11 , \in14 , \in15 , \in18 , \in19 , \in22 , \in23 , \in5 , \out1 );
+module top(\in1 , \in2 , \in3 , \in4 , \in5 , \in6 , \in7 , \in8 , \in9 , \in10 , \in11 , \in12 , \in13 , \in14 , \in15 , \in16 , \in17 , \in18 , \in19 , \in20 , \in21 , \in22 , \in23 , \in24 , \in25 , \out1 );
 input [8:0] \in1 ;
 input [8:0] \in8 ;
 input [8:0] \in12 ;

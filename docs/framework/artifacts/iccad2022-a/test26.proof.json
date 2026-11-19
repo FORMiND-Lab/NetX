@@ -1,5 +1,5 @@
 {
-  "artifact_sha256": "6d865fb17263ad3490335f5b0b730057d7368bef7ba2f6718d0344879832a0c3",
+  "artifact_sha256": "0042cfd6382fda2ffe39c44d7ee576743a8b687d361a3ccfd454678519c5e0d2",
   "decomposition": {
     "entries": [
       {
@@ -458,7 +458,7 @@
   },
   "outputs": {},
   "partition": {
-    "artifact_sha256": "6d865fb17263ad3490335f5b0b730057d7368bef7ba2f6718d0344879832a0c3",
+    "artifact_sha256": "0042cfd6382fda2ffe39c44d7ee576743a8b687d361a3ccfd454678519c5e0d2",
     "components": [
       {
         "chunk_size": 1024,

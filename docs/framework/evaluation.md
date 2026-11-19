@@ -1108,11 +1108,15 @@ RTLREX link reused a previously verified strict SMT proof and independently
 matched the original source hash to the fresh NetX proof. All 14 FunctionalECO
 patches also passed fresh application and CEC against the raw G1/R2 files.
 
-An independent typed frontend confirmed matching names, directions,
-widths, signedness and ranges on all 30 released PA-30 interfaces.
-Fourteen released top headers use a different port order than the originals.
-The released equivalence result binds ports by name. Positional instantiation
-requires the original order.
+The original `2123a8d` release preserved the named interfaces and
+reordered the formal port lists of 14 cases. A fresh single-vCPU Debian run
+at `0a4e8e4` generated all 30 current artifacts in 1,412.450 summed workflow
+seconds. Fourteen files changed only in the top-level port list, and 16
+retained identical bytes. Independent replay proved every exact artifact
+against the original raw netlist and checked the order, names, directions,
+widths, signedness and ranges with a typed frontend. Total typed RTL cost
+was 492 versus RTLREX's 498. The release audit now also checks the
+positional port contract.
 
 ~~~sh
 python -m benchmarks.framework --suite reverse --profile contest-time \

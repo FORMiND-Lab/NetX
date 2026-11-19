@@ -11,13 +11,14 @@ See [architecture and REA correspondence](docs/framework/architecture.md),
 [evaluation protocol](docs/framework/evaluation.md), and
 [executed validation/results](docs/framework/validation.md).
 
-On single-vCPU Debian, `2123a8d` proved all 30 ICCAD2022 A recovery outputs
+On single-vCPU Debian, `0a4e8e4` proved all 30 ICCAD2022 A recovery outputs
 and `a7169a7` proved all 14 ICCAD2021 A patches. On the same public inputs,
 typed RTL cost was 492 versus RTLREX's 498 and patch cost was 152 versus
 FunctionalECO's 431.
 The [per-case results](docs/framework/public-contest-results.json) record costs,
 times and hashes for the published [recovered RTL](docs/framework/artifacts/iccad2022-a)
-and [functional ECO patches](docs/framework/artifacts/iccad2021-a).
+and [functional ECO patches](docs/framework/artifacts/iccad2021-a). All 30
+recovered top modules retain the formal port order of the original source.
 The [evaluation](docs/framework/evaluation.md#source-verified-public-contest-results)
 records proof methods, deadlines and the matched Agent baseline. Run
 `python -m benchmarks.public_artifacts` from the checkout to re-score and

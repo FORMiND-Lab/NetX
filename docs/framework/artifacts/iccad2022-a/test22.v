@@ -100,7 +100,7 @@ module arithmetic_generated(
   wire signed [69:0] arithmetic_output_0$full = (((((arithmetic_input_24$x * arithmetic_input_4$x) + (netx_t1 * netx_t3)) + (netx_t5 * netx_t7)) + (((netx_t9 * netx_t11) + (netx_t13 * netx_t15)) + (arithmetic_input_25$x * arithmetic_input_5$x))) + ((((netx_t17 * netx_t19) + (netx_t21 * netx_t23)) + (netx_t25 * netx_t27)) + (((netx_t29 * netx_t31) + (netx_t33 * netx_t35)) + ((netx_t37 * netx_t39) + (netx_t41 * netx_t43)))));
   assign arithmetic_output_0 = arithmetic_output_0$full;
 endmodule
-module top(\in1 , \in2 , \in3 , \in4 , \in5 , \in7 , \in9 , \in10 , \in11 , \in12 , \in13 , \in14 , \in15 , \in16 , \in17 , \in18 , \in19 , \in20 , \in21 , \in22 , \in23 , \in24 , \in25 , \in26 , \in6 , \in8 , \out1 );
+module top(\in1 , \in2 , \in3 , \in4 , \in5 , \in6 , \in7 , \in8 , \in9 , \in10 , \in11 , \in12 , \in13 , \in14 , \in15 , \in16 , \in17 , \in18 , \in19 , \in20 , \in21 , \in22 , \in23 , \in24 , \in25 , \in26 , \out1 );
 input [31:0] \in1 ;
 input [31:0] \in2 ;
 input [31:0] \in3 ;

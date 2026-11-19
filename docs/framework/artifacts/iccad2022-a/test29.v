@@ -48,7 +48,7 @@ module arithmetic_generated(
   wire signed [27:0] arithmetic_output_0$full = (arithmetic_input_3$x ? (arithmetic_input_1$x - netx_t9) : ((arithmetic_input_0$x + arithmetic_input_2$x) + netx_t9));
   assign arithmetic_output_0 = arithmetic_output_0$full;
 endmodule
-module top(\in1 , \in2 , \in4 , \in3 , \in5 , \in6 , \in7 , \in8 , \in9 , \in10 , \in12 , \in11 , \in13 , \in14 , \in15 , \in16 , \in17 , \out1 );
+module top(\in1 , \in2 , \in3 , \in4 , \in5 , \in6 , \in7 , \in8 , \in9 , \in10 , \in11 , \in12 , \in13 , \in14 , \in15 , \in16 , \in17 , \out1 );
 input [3:0] \in1 ;
 input [25:0] \in2 ;
 input [25:0] \in4 ;
