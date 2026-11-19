@@ -169,6 +169,24 @@ Both attempts use only the original gate-level netlist. The weighted result
 must contain a proved emitted artifact to replace the first result, and the
 benchmark retains both evidence IDs.
 
+The first complete fixed `netx` cold run used the exact 30 original PA-30
+inputs and one Debian ARM64 vCPU. Its application proved 15 submissions
+and recorded 15 unknowns in 902.90 workflow seconds. Subsequent whole-file
+checks linked 14 of its submitted artifacts to the original inputs through
+closed-source CEC or exact typed polynomial equivalence. The `test19`
+fixed result passed equivalence at source cost 173, compared with 49 for
+the published reference.
+
+A macOS `test04` CLI replay of the weighted fallback finished in 55.96
+seconds. The initial word flow was inconclusive. The weighted provider
+emitted a cost-6 artifact from the original netlist, and a separate
+candidate-to-RTLREX check linked the same bytes to the original.
+An original-input `test19` diagnostic used modular mixed differences
+to propose degree-two expressions for all 43 outputs. After shared
+equality-saturation extraction, the emitted artifact cost 49 and passed
+a direct all-output original-source CEC. The `test19` diagnostic has a
+separate scope from the fixed cohort.
+
 ```sh
 python -m benchmarks.framework --suite reverse --flows netx-portfolio \
   --profile contest-time --jobs 1 --proof-timeout 60 --out results/reverse-portfolio
