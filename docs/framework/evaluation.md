@@ -933,6 +933,11 @@ its proof, and bounded tactic diagnostics. It leaves the current analysis
 view intact. The external grader rechecks the final bytes, including any
 exported hierarchy and partition schedule.
 
+A single-vCPU Debian run of the public API at `4f3d55d` recovered all 30
+cases in 1,813.519 summed workflow seconds. Each raw input and generated
+RTL matched its independently proved counterpart byte for byte. Typed
+source cost totaled 497 compared with 498 for the published RTLREX set.
+
 On the local macOS transport check, CLI recovered `test27` at cost 48 in
 79.327 seconds. Stdio MCP recovered `test26` at cost 46 in 740.055 seconds.
 It completed 22 scheduled chunks and composed their proofs. Each exported
