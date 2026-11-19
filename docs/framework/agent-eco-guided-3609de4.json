@@ -746,5 +746,231 @@
         }
       }
     }
+  ],
+  "execution_order": [
+    {
+      "suite": "eco2021",
+      "case": "test03",
+      "netx_policy": "guided-eco",
+      "grader": "raw",
+      "model": "gpt-6-astra",
+      "reasoning": "high"
+    },
+    {
+      "suite": "eco2021",
+      "case": "test03",
+      "netx_policy": null,
+      "grader": "raw",
+      "model": "gpt-6-astra",
+      "reasoning": "high"
+    },
+    {
+      "suite": "eco2021",
+      "case": "test02",
+      "netx_policy": null,
+      "grader": "raw",
+      "model": "gpt-6-astra",
+      "reasoning": "high"
+    },
+    {
+      "suite": "eco2021",
+      "case": "test02",
+      "netx_policy": "guided-eco",
+      "grader": "raw",
+      "model": "gpt-6-astra",
+      "reasoning": "high"
+    },
+    {
+      "suite": "eco2021",
+      "case": "test10",
+      "netx_policy": null,
+      "grader": "raw",
+      "model": "gpt-6-astra",
+      "reasoning": "high"
+    },
+    {
+      "suite": "eco2021",
+      "case": "test10",
+      "netx_policy": "guided-eco",
+      "grader": "raw",
+      "model": "gpt-6-astra",
+      "reasoning": "high"
+    },
+    {
+      "suite": "eco2021",
+      "case": "test13",
+      "netx_policy": "guided-eco",
+      "grader": "raw",
+      "model": "gpt-6-astra",
+      "reasoning": "high"
+    },
+    {
+      "suite": "eco2021",
+      "case": "test13",
+      "netx_policy": null,
+      "grader": "raw",
+      "model": "gpt-6-astra",
+      "reasoning": "high"
+    },
+    {
+      "suite": "eco2021",
+      "case": "test14",
+      "netx_policy": null,
+      "grader": "raw",
+      "model": "gpt-6-astra",
+      "reasoning": "high"
+    },
+    {
+      "suite": "eco2021",
+      "case": "test14",
+      "netx_policy": "guided-eco",
+      "grader": "raw",
+      "model": "gpt-6-astra",
+      "reasoning": "high"
+    },
+    {
+      "suite": "eco2021",
+      "case": "test01",
+      "netx_policy": "guided-eco",
+      "grader": "raw",
+      "model": "gpt-6-astra",
+      "reasoning": "high"
+    },
+    {
+      "suite": "eco2021",
+      "case": "test01",
+      "netx_policy": null,
+      "grader": "raw",
+      "model": "gpt-6-astra",
+      "reasoning": "high"
+    },
+    {
+      "suite": "eco2021",
+      "case": "test04",
+      "netx_policy": null,
+      "grader": "raw",
+      "model": "gpt-6-astra",
+      "reasoning": "high"
+    },
+    {
+      "suite": "eco2021",
+      "case": "test04",
+      "netx_policy": "guided-eco",
+      "grader": "raw",
+      "model": "gpt-6-astra",
+      "reasoning": "high"
+    },
+    {
+      "suite": "eco2021",
+      "case": "test05",
+      "netx_policy": "guided-eco",
+      "grader": "raw",
+      "model": "gpt-6-astra",
+      "reasoning": "high"
+    },
+    {
+      "suite": "eco2021",
+      "case": "test05",
+      "netx_policy": null,
+      "grader": "raw",
+      "model": "gpt-6-astra",
+      "reasoning": "high"
+    },
+    {
+      "suite": "eco2021",
+      "case": "test06",
+      "netx_policy": null,
+      "grader": "raw",
+      "model": "gpt-6-astra",
+      "reasoning": "high"
+    },
+    {
+      "suite": "eco2021",
+      "case": "test06",
+      "netx_policy": "guided-eco",
+      "grader": "raw",
+      "model": "gpt-6-astra",
+      "reasoning": "high"
+    },
+    {
+      "suite": "eco2021",
+      "case": "test07",
+      "netx_policy": "guided-eco",
+      "grader": "raw",
+      "model": "gpt-6-astra",
+      "reasoning": "high"
+    },
+    {
+      "suite": "eco2021",
+      "case": "test07",
+      "netx_policy": null,
+      "grader": "raw",
+      "model": "gpt-6-astra",
+      "reasoning": "high"
+    },
+    {
+      "suite": "eco2021",
+      "case": "test08",
+      "netx_policy": null,
+      "grader": "raw",
+      "model": "gpt-6-astra",
+      "reasoning": "high"
+    },
+    {
+      "suite": "eco2021",
+      "case": "test08",
+      "netx_policy": "guided-eco",
+      "grader": "raw",
+      "model": "gpt-6-astra",
+      "reasoning": "high"
+    },
+    {
+      "suite": "eco2021",
+      "case": "test09",
+      "netx_policy": "guided-eco",
+      "grader": "raw",
+      "model": "gpt-6-astra",
+      "reasoning": "high"
+    },
+    {
+      "suite": "eco2021",
+      "case": "test09",
+      "netx_policy": null,
+      "grader": "raw",
+      "model": "gpt-6-astra",
+      "reasoning": "high"
+    },
+    {
+      "suite": "eco2021",
+      "case": "test11",
+      "netx_policy": "guided-eco",
+      "grader": "raw",
+      "model": "gpt-6-astra",
+      "reasoning": "high"
+    },
+    {
+      "suite": "eco2021",
+      "case": "test11",
+      "netx_policy": null,
+      "grader": "raw",
+      "model": "gpt-6-astra",
+      "reasoning": "high"
+    },
+    {
+      "suite": "eco2021",
+      "case": "test12",
+      "netx_policy": null,
+      "grader": "raw",
+      "model": "gpt-6-astra",
+      "reasoning": "high"
+    },
+    {
+      "suite": "eco2021",
+      "case": "test12",
+      "netx_policy": "guided-eco",
+      "grader": "raw",
+      "model": "gpt-6-astra",
+      "reasoning": "high"
+    }
   ]
 }

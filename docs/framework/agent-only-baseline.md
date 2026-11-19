@@ -107,6 +107,24 @@ Example (macOS with the tested sandbox runtime):
 Use `--suite reverse --case test01` (or `--suite eco2021 --case test01`)
 instead of `--pilot` for one audited fixture. The output directory must be new.
 
+The [published ICCAD2021 A paired report](agent-eco-guided-3609de4.json)
+contains its original execution order. With Codex CLI and the EDA tools
+available on Linux, run that schedule on the current checkout with
+
+```sh
+.venv/bin/python -m benchmarks.agent_only \
+  --paired-plan docs/framework/agent-eco-guided-3609de4.json \
+  --client /absolute/path/codex --arisca /absolute/path/arisca \
+  --out /absolute/path/new-matched-eco-run
+```
+
+The runner checks the public input hashes and requires one pure and one
+NetX-assisted trial per case with the same model, reasoning and grader. It
+keeps the original order and the contest workflow limits. Each trial has
+an isolated workspace and its own final grade and token receipt.
+`summary.json` lists matched time, verified cost and both token counts once
+both arms of a case finish.
+
 For large reverse artifacts, `--grader partitioned` lets either arm submit
 `work/partition_plan.json` alongside an artifact-bound decomposition in
 `work/witnesses.json`. The plan names raw controls and requests bounded

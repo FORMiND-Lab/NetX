@@ -1,9 +1,48 @@
 import json
 from pathlib import Path
+import sys
 import time
 import pytest
 from benchmarks.agent_only import configuration,audit_trajectory,instructions
 from benchmarks.agent_only_tools import Lab,linux_sandbox,safe_open,sandbox_profile
+
+
+def test_paired_runner_keeps_frozen_order_and_one_arm_per_case(tmp_path, monkeypatch):
+    from benchmarks import agent_only
+
+    pure = {'suite':'eco2021','case':'test01','netx_policy':None,
+            'grader':'raw','model':'mock-model','reasoning':'high'}
+    guided = dict(pure, netx_policy='guided-eco')
+    plan = tmp_path/'schedule.json'
+    plan.write_text(json.dumps({'execution_order':[guided,pure]}))
+    out = tmp_path/'run'
+    observed = []
+
+    def trial(args, suite, case, trial_out, _anonymous):
+        observed.append((suite,case,args.netx_policy,trial_out.name))
+        return {'status':'proved','quality_accepted':True,'within_case_deadline':True,
+                'seconds':1.,'cost_audit':{'cost':3},'usage_complete':True,
+                'usage':{'input_tokens':100,'cached_input_tokens':90,'output_tokens':5}}
+
+    monkeypatch.setattr(agent_only,'run_trial',trial)
+    monkeypatch.setattr(sys,'argv',['agent_only','--client','/codex','--arisca','/arisca',
+                                   '--paired-plan',str(plan),'--out',str(out)])
+    agent_only.main()
+    assert observed == [
+        ('eco2021','test01','guided-eco','00-eco2021-test01-guided-eco'),
+        ('eco2021','test01',None,'01-eco2021-test01-pure'),
+    ]
+    summary = json.loads((out/'summary.json').read_bytes())
+    assert summary['complete'] and summary['completed']==2
+    assert summary['plan']['case_budgets']=={'eco2021':3600}
+    pair, = summary['paired_metrics']
+    assert pair['arms']['pure']['input_plus_output_tokens']==105
+    assert pair['arms']['netx']['uncached_input_plus_output_tokens']==15
+    assert pair['arms']['netx']['verified_cost']==3
+
+    plan.write_text(json.dumps([guided,dict(pure, grader='partitioned')]))
+    with pytest.raises(ValueError, match='same model, reasoning and grader'):
+        agent_only.paired_plan(plan)
 
 
 def test_plain_tools_and_no_netx_capabilities_in_configuration(tmp_path):

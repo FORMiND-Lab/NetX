@@ -4,6 +4,7 @@ Default baseline exposes generic MCP files/programs only. The explicit
 --netx-policy arm adds a separate bound NetX MCP server to the SAME isolated lab;
 --grader hybrid provides symmetric external final-file grading for either arm.
 --grader partitioned also accepts an independent component replay schedule.
+--paired-plan runs a fixed sequence of matched pure and NetX-assisted trials.
 """
 from __future__ import annotations
 import argparse
@@ -359,27 +360,112 @@ def run_trial(args,suite,case_name,trial_out,anonymous):
     (trial_out/'report.json').write_text(json.dumps(report,indent=2));return report
 
 
+def paired_plan(path):
+    """Validate a matched schedule before opening any model sessions."""
+    document = json.loads(Path(path).read_bytes())
+    trials = document.get('execution_order') if isinstance(document, dict) else document
+    required = {'suite', 'case', 'netx_policy', 'grader', 'model', 'reasoning'}
+    if not isinstance(trials, list) or not trials:
+        raise ValueError('expected a trial list or an execution_order list')
+    pairs = {}
+    for trial in trials:
+        if not isinstance(trial, dict) or trial.keys() != required:
+            raise ValueError('each trial requires suite, case, netx_policy, grader, model and reasoning')
+        suite, case, policy = trial['suite'], trial['case'], trial['netx_policy']
+        if suite not in tuple(PROFILES) or not isinstance(case, str):
+            raise ValueError('invalid suite or case')
+        if (policy is not None and policy not in POLICIES
+                or trial['grader'] not in ('raw', 'hybrid', 'partitioned')
+                or any(not isinstance(trial[key], str) or not trial[key].strip()
+                       for key in ('model', 'reasoning'))):
+            raise ValueError('invalid trial policy, grader, model or reasoning')
+        public_input(suite, case)
+        pairs.setdefault((suite, case), []).append(trial)
+    for key, members in pairs.items():
+        if (len(members) != 2 or sum(trial['netx_policy'] is None for trial in members) != 1
+                or any(members[0][field] != members[1][field] for field in ('grader', 'model', 'reasoning'))):
+            raise ValueError(f'{key[0]} {key[1]} must have one trial per arm with the same model, reasoning and grader')
+    return trials
+
+
+def paired_metrics(trials, reports):
+    pairs = {}
+    for trial, report in zip(trials, reports):
+        arm = 'pure' if trial['netx_policy'] is None else 'netx'
+        usage = report.get('usage', {})
+        total = uncached = None
+        if report.get('usage_complete') and {'input_tokens','output_tokens'} <= usage.keys():
+            total = usage['input_tokens'] + usage['output_tokens']
+            if 'cached_input_tokens' in usage:
+                uncached = total - usage['cached_input_tokens']
+        accepted = bool(report.get('quality_accepted') and report.get('within_case_deadline'))
+        metrics = {'status':report['status'],'accepted':accepted,'workflow_seconds':report['seconds'],
+                   'verified_cost':report['cost_audit'].get('cost') if accepted else None,
+                   'input_plus_output_tokens':total,'uncached_input_plus_output_tokens':uncached}
+        key = (trial['suite'], trial['case'])
+        pairs.setdefault(key, {})[arm] = metrics
+    return [{'suite':suite,'case':case,'arms':arms}
+            for (suite,case), arms in pairs.items() if len(arms)==2]
+
+
 def main():
-    parser=argparse.ArgumentParser(description=__doc__);parser.add_argument('--client',required=True);parser.add_argument('--model',required=True);parser.add_argument('--reasoning',default='high')
+    parser=argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('--client',required=True)
+    parser.add_argument('--model')
+    parser.add_argument('--reasoning')
     linux=sys.platform=='linux'
     parser.add_argument('--python',default='/usr/bin/python3' if linux else '/opt/homebrew/bin/python3')
     parser.add_argument('--yosys',default='/usr/bin/yosys' if linux else '/usr/local/bin/yosys')
     parser.add_argument('--abc',default=(shutil.which('yosys-abc') or '/usr/bin/berkeley-abc') if linux else '/usr/local/bin/yosys-abc')
     parser.add_argument('--arisca',required=True)
-    parser.add_argument('--netx-policy',choices=POLICIES,help='Explicit additive arm: identical isolated lab plus bound NetX MCP');parser.add_argument('--grader',choices=['raw','hybrid','partitioned'],default='raw');parser.add_argument('--out',required=True);parser.add_argument('--pilot',action='store_true');parser.add_argument('--suite',choices=['reverse','eco2021']);parser.add_argument('--case');args=parser.parse_args()
-    planned=PILOT if args.pilot else [(args.suite,args.case)]
-    if not all(s and c for s,c in planned):parser.error('select --pilot or both --suite and --case')
+    parser.add_argument('--netx-policy',choices=POLICIES,help='Explicit additive arm: identical isolated lab plus bound NetX MCP')
+    parser.add_argument('--grader',choices=['raw','hybrid','partitioned'])
+    parser.add_argument('--out',required=True)
+    parser.add_argument('--pilot',action='store_true')
+    parser.add_argument('--suite',choices=['reverse','eco2021'])
+    parser.add_argument('--case')
+    parser.add_argument('--paired-plan', type=Path, help='JSON matched schedule or published result with execution_order')
+    args=parser.parse_args()
+    if args.paired_plan:
+        if any((args.pilot,args.suite,args.case,args.model,args.reasoning,args.netx_policy,args.grader)):
+            parser.error('--paired-plan supplies the case selection, policy, model, reasoning and grader')
+        try:
+            trials = paired_plan(args.paired_plan)
+        except (OSError, ValueError, TypeError) as exc:
+            parser.error(str(exc))
+        plan = {'schema':'agent-only-matched-plan.v1','execution_order':trials,
+                'case_budgets':{row['suite']:PROFILES[row['suite']]['seconds'] for row in trials},
+                'no_reference_answers':True,'sota_claim':False}
+    else:
+        planned=PILOT if args.pilot else [(args.suite,args.case)]
+        if not args.model or not all(s and c for s,c in planned):
+            parser.error('supply --model and select --pilot or both --suite and --case')
+        args.reasoning = args.reasoning or 'high'
+        args.grader = args.grader or 'raw'
+        trials = [{'suite':s,'case':c,'model':args.model,'reasoning':args.reasoning,
+                   'netx_policy':args.netx_policy,'grader':args.grader} for s,c in planned]
+        plan={'schema':'agent-only-plan.v1','planned':[{'suite':s,'case':c,'id':s+'-'+c} for s,c in planned],
+              'model':args.model,'reasoning':args.reasoning,'netx_policy':args.netx_policy,'final_grader':args.grader,
+              'case_budgets':{s:PROFILES[s]['seconds'] for s,c in planned},'repeats':1,
+              'scope':'predeclared small pilot, not a whole-corpus comparison','no_reference_answers':True,'sota_claim':False}
     out=Path(args.out).resolve();out.mkdir(parents=True,exist_ok=False)
-    plan={'schema':'agent-only-plan.v1','planned':[{'suite':s,'case':c,'id':s+'-'+c} for s,c in planned],
-          'model':args.model,'reasoning':args.reasoning,'netx_policy':args.netx_policy,'final_grader':args.grader,'case_budgets':{s:PROFILES[s]['seconds'] for s,c in planned},'repeats':1,
-          'scope':'predeclared small pilot, not a whole-corpus comparison','no_reference_answers':True,'sota_claim':False}
     (out/'plan.json').write_text(json.dumps(plan,indent=2));rows={}
     def save():
-        (out/'summary.json').write_text(json.dumps({'plan':plan,'planned':len(planned),'completed':len(rows),'complete':len(rows)==len(planned),'rows':rows,'sota_claim':False},indent=2))
+        summary = {'plan':plan,'planned':len(trials),'completed':len(rows),
+                   'complete':len(rows)==len(trials),'rows':rows,'sota_claim':False}
+        if args.paired_plan:
+            summary['paired_metrics'] = paired_metrics(trials, list(rows.values()))
+        (out/'summary.json').write_text(json.dumps(summary,indent=2))
     save()
-    for suite,case in planned:
-        identifier=suite+'-'+case;anonymous=out/'anonymous'/uuid.uuid4().hex
-        report=run_trial(args,suite,case,out/'trials'/identifier,anonymous);rows[identifier]=report;save()
+    for index, trial in enumerate(trials):
+        suite,case=trial['suite'],trial['case']
+        identifier=suite+'-'+case
+        if args.paired_plan:
+            identifier=f'{index:02d}-{identifier}-{trial["netx_policy"] or "pure"}'
+        anonymous=out/'anonymous'/uuid.uuid4().hex
+        trial_args=argparse.Namespace(**(vars(args) | trial))
+        report=run_trial(trial_args,suite,case,out/'trials'/identifier,anonymous)
+        rows[identifier]=report;save()
         print(identifier,report['status'],report['quality_accepted'],round(report['seconds'],2),report.get('cost_audit',{}).get('cost'),flush=True)
         if report['status']=='infrastructure-error':break
 
