@@ -965,14 +965,23 @@ paired Agent trial keeps its recorded unknown status. The same production MCP
 flow exported a witness for `test09`. The partitioned grader proved the cost-3
 artifact in 117.457 seconds against the original source.
 
-A separate macOS regrade at `38cc361` used the original cost-3 RTL bytes and
-recorded witness from the `bf8a2c4` pure Agent's `test09` submission. The
-checker proved both the original netlist and the submitted RTL against the
-same shifted arithmetic expression in 120.674 seconds with a 180-second
-backend limit. The frozen Linux trial used a 120-second backend limit and
-returned unknown. An experimental range normalization of zero-padded input
-slices produced equivalent proof results. With a 180-second cap, the two
-original-side probes took 132.277 and 132.590 seconds on macOS.
+A frozen `bf8a2c4` Agent pilot ran the same GPT-6 Astra high-reasoning model
+with the pure tool lab and the lab plus the reverse portfolio on `test12`
+and `test09`. The partitioned grader used a 120-second backend limit.
+
+| Case | Arm | Frozen grade | Audited RTL cost | Workflow seconds | Tokens |
+| --- | --- | --- | ---: | ---: | ---: |
+| `test12` | Pure | Proved | 23 | 160.014 | 378,919 |
+| `test12` | NetX | Unknown | 23 | 396.975 | 846,666 |
+| `test09` | Pure | Unknown | 3 | 1,510.564 | 4,221,152 |
+| `test09` | NetX | Unknown | 3 | 641.111 | 938,093 |
+
+A separate macOS regrade at `38cc361` used each arm's exact `test09` RTL
+bytes and recorded witness with a 180-second backend limit. The checker
+proved each submitted file against the original netlist in 120.674 seconds
+for the pure arm and 114.934 seconds for NetX. Direct closed-source CEC also
+proved the two exported files equivalent. Frozen grades and Agent workflow
+metrics come from the original Linux trials.
 
 ## Verified control-sensitive RTL reductions
 
@@ -1087,5 +1096,13 @@ results use the frozen atomic-operation policy at `b317f01`.
 
 A separate `guided-eco` policy adds only `solve(strategy="guided")` to the
 functional ECO tool catalog. It uses the same target-bound MCP service and
-independent final-file grader. Its Agent results should be tracked against a
-new matched pure arm under the same model, toolchain and contest budgets.
+independent final-file grader. The matched `3609de4` cohort runs GPT-6 Astra
+at high reasoning on single-vCPU Debian with the 3,600-second case limit.
+
+The first three independently verified pairs, `test03`, `test02` and
+`test10`, each matched in patch cost and totaled 20 per arm. Pure used
+5,436.391 workflow seconds and 16,273,776 tokens. Guided used 1,267.006
+seconds and 4,539,915 tokens. The largest observed difference was `test10`.
+Pure used 3,471.279 seconds and 12,146,632 tokens. Guided used 585.848
+seconds and 2,159,344 tokens. Both exported proved cost-7 patches. These
+are interim measurements from three of the 14 planned pairs.
