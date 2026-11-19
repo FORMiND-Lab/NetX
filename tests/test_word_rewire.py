@@ -67,6 +67,20 @@ def test_initially_equal_extra_output_remains_in_actual_resimulation_and_full_pr
     assert all(prove(c,p['patch_v'],5.)['status']=='proved' for p in r['candidates'])
 
 
+def test_word_rewire_shares_output_corrections_and_retains_an_old_unary_tap():
+    source = Path(__file__).parents[1] / 'benchmarks' / 'iccad21' / 'test13'
+    target = Case2021(str(source))
+    result = propose(target, budget_s=10., max_profiles=128, support_cap=256,
+                     patterns_count=1024, max_refinements=0)
+    candidate = result['candidates'][0]
+    assert candidate['cost'] == 38
+    assert not candidate['whole_artifact_proved']
+    from netx.verify.source_patch import verify
+    proof = verify(source / 'g1.v', source / 'r2.v', candidate['patch_v'], 10.)
+    assert proof['status'] == 'proved'
+    assert proof['artifact_sha256'] == candidate['artifact_sha256']
+
+
 @pytest.mark.parametrize('changes',[{'max_profiles':0},{'support_cap':257},{'beam':17},{'max_candidates':0},{'patterns_count':127},{'patterns_count':True},{'budget_s':float('inf')},{'max_refinements':5},{'max_refinements':True},{'conflicts':0}])
 def test_invalid_word_bounds_rejected(tmp_path,changes):
     c=case(tmp_path,MUX_A,MUX_B)

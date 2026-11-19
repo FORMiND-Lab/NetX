@@ -394,7 +394,9 @@ artifact has 14 components and 44 component input connections. The
 complete replay proved every component, the original-source bridge and
 both public outputs. It resumed the same authenticated investigation and
 reused seven validated chunks, so its wall time does not measure a fresh
-fixed run.
+fixed run. A separate single-vCPU Debian fixed run started from the
+original netlist and independently produced the same cost-46 artifact
+in 2,902.43 seconds.
 
 The priority-affine recovery path enumerates the single-bit controls of
 each output and estimates word coefficients in each cofactor. It can

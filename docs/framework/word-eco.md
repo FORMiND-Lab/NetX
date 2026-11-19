@@ -22,6 +22,15 @@ correction at public output points. These corrections can reuse the original
 output drivers with repaired fanins through `_in` imports. Every public output,
 including initially equal outputs, remains an obligation.
 
+When a PI map leaves several output corrections, the search can share
+them through a driver in their common fan-in. It tries an unchanged output
+as a control for the override. It can keep a direct unary tap on the old
+driver and complement the remaining output phases. Candidates still go
+through complete all-fanout application and the same proof operations.
+On ICCAD 2021 `test13`, this reduced the fixed patch cost from 39 to 38.
+The macOS fixed workflow and stdio MCP emitted identical patch bytes.
+Independent raw-source CEC proved the applied patch against R2.
+
 An actual scalar patch is emitted with original physical names and all-fanout
 semantics. Full graph application rejects cycles/ambiguous targets, then the
 actual composed graph is resimulated over every public output. Actual source

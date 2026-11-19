@@ -145,6 +145,63 @@ def _residual_options(library, target, actual, desired, sources, mask, check):
     return sorted(options.values(), key=lambda item: library.cost([item]))[:8]
 
 
+def _shared_control_plans(graph, probe, library, fixed, packed, values, desired, signature,
+                          lanes, mask, incumbent_cost, check):
+    """Try sharing several output corrections through one original driver."""
+    changed = {bit for bit, expected in desired.items() if signature(values[bit]) != expected}
+    if not 2 <= len(changed) <= 8 or len(graph.gates) > 1024:
+        return []
+    controls = [bit for bit in desired if bit not in changed][:8]
+    shared = set.intersection(*({g.out for g in graph.fanin_cone([bit])[1]} for bit in changed))
+    gates = graph.topo_gates()
+    sites = [g.out for g in reversed(gates) if g.out in shared and g.out not in desired][:32]
+    candidates = {}
+    for site in sites:
+        taps = [gate for gate in gates
+                if gate.kind in ('buf', 'not') and gate.ins == (site,) and gate.out not in desired][:3]
+        # An explicitly retained unary tap continues to read the old driver.
+        retained = [(), *((gate,) for gate in taps)]
+        if len(taps) > 1:
+            retained.append(tuple(taps))
+        for control in controls:
+            for phase in (False, True):
+                source = ~values[control] if phase else values[control]
+                control_ref = ('old', control)
+                if phase:
+                    control_ref = library.invert(control_ref)
+                for kind, replacement in (('and', values[site] & source),
+                                           ('or', values[site] | source),
+                                           ('xor', values[site] ^ source)):
+                    if np.array_equal(replacement, values[site]):
+                        continue
+                    for keep in retained:
+                        check()
+                        force = {site: replacement, **{gate.out: values[gate.out] for gate in keep}}
+                        seen = simulate(probe, packed, lanes, forced=force)
+                        flips = []
+                        for bit, expected in desired.items():
+                            actual = signature(seen[bit])
+                            if actual == expected:
+                                continue
+                            if actual ^ mask != expected:
+                                break
+                            flips.append(bit)
+                        else:
+                            root = library.gate(kind, [('old', site), control_ref])
+                            plan = dict(fixed)
+                            plan[site] = library.describe(site, root)
+                            for gate in keep:
+                                tap = library.gate(gate.kind, [('old', site)])
+                                plan[gate.out] = library.describe(gate.out, tap)
+                            for bit in flips:
+                                plan[bit] = library.describe(bit, library.invert(('old', bit)))
+                            cost = library.cost(list(plan.values()))
+                            if cost < incumbent_cost:
+                                key = tuple((bit, opt['root']) for bit, opt in sorted(plan.items()))
+                                candidates[key] = cost, plan
+    return [plan for _, plan in sorted(candidates.values(), key=lambda item: item[0])[:4]]
+
+
 def propose(case,*,budget_s=60.,max_profiles=128,support_cap=128,beam=8,
             max_candidates=8,patterns_count=1024,max_refinements=2,conflicts=50000):
     validate_limits('propose_word_rewire', locals())
@@ -267,7 +324,13 @@ def propose(case,*,budget_s=60.,max_profiles=128,support_cap=128,beam=8,
                             following.append(p)
                     unique={tuple((n,tuple(o['root'])) for n,o in sorted(p.items())):p for p in following}
                     plans=sorted(unique.values(),key=lambda p:(lib.cost(list(p.values())),len(p),repr(sorted((n,o['root']) for n,o in p.items()))))[:beam]
-                for plan in plans:
+                def variations():
+                    yield from plans
+                    if fixed and plans and not single_phase:
+                        yield from _shared_control_plans(
+                            a, probe, lib, fixed, actual_pi, values, desired,
+                            signature, lanes, mask, lib.cost(list(plans[0].values())), check)
+                for plan in variations():
                     check()
                     if not plan:continue
                     chosen=[o for n,o in sorted(plan.items())]
