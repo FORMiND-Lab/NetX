@@ -225,6 +225,16 @@ fixed portfolio in 3.62 seconds. The `test23` portfolio compared two proved
 artifacts and selected the weighted cost-6 result over the modular cost-11
 result. These elapsed times describe separate shared-host runs.
 
+The weighted provider can lower products guarded by original one-bit
+inputs to conditionals. Complementary products can share one conditional.
+The original candidate remains available while the provider checks the
+new file's typed source cost, closed interface and actual RTL polynomials.
+The selected artifact must have strictly lower measured cost. In a macOS
+portfolio replay at `492a83c`, `test20` and `test23` selected weighted
+artifacts of cost 18 and 3, matching the published RTLREX costs. The previous
+fixed weighted artifacts cost 24 and 6. Fresh checks from the original
+netlists proved both exact final files.
+
 ```sh
 python -m benchmarks.framework --suite reverse --flows netx-portfolio \
   --profile contest-time --jobs 1 --proof-timeout 60 --out results/reverse-portfolio
