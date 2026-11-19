@@ -10,6 +10,7 @@ import hashlib
 from pathlib import Path
 import subprocess
 import tempfile
+import time
 from netx.circuit.aiger import parse_aiger
 from netx.expr import ast
 from netx.verify.cec import _to_aig, check_expr
@@ -24,6 +25,41 @@ def _rename(value, names):
     if isinstance(value, list):return [_rename(x,names) for x in value]
     return value
 
+
+def verify_closed_source_pair(original, original_top, candidate, expected_ports, timeout):
+    """Direct complete named combinational CEC on the exact two source texts."""
+    from .cec import _abc_cec
+    from .rtl_text import lower_text
+
+    deadline = time.monotonic() + timeout
+    proof = {'status': 'unknown', 'method': 'direct closed-source whole-output CEC',
+             'artifact_sha256': hashlib.sha256(candidate.encode()).hexdigest()}
+    def remaining():
+        left = deadline - time.monotonic()
+        if left <= 0:
+            raise TimeoutError('complete source CEC deadline')
+        return left
+
+    with tempfile.TemporaryDirectory(prefix='netx-source-pair-') as directory:
+        left = Path(directory) / 'original.aig'
+        right = Path(directory) / 'candidate.aig'
+        try:
+            a = lower_text(original, left, remaining(), original_top, max_source_bytes=128 * 1024 * 1024)
+            b = lower_text(candidate, right, remaining())
+            for graph in (a, b):
+                interface = sorted((word.name, word.width, word.is_input)
+                                   for word in graph.in_words + graph.out_words)
+                if interface != expected_ports:
+                    return dict(proof, reason='named port interface differs from the original scope')
+            status, detail = _abc_cec(str(left), str(right), remaining())
+            remaining()
+        except (OSError, ValueError, subprocess.SubprocessError) as exc:
+            return dict(proof, reason=f'{type(exc).__name__}: {exc}'[:1200])
+        proof['detail'] = detail[-2000:]
+        if status == 'equiv':
+            proof.update(status='proved', outputs=[
+                {'po': word.name, 'width': word.width, 'status': 'proved'} for word in a.out_words])
+    return proof
 
 def verify_export(original, text, outputs, signed_inputs, legal=None, timeout=30.0):
     """Prove emitted `top` has exactly the specified interface and output values.

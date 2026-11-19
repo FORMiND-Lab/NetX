@@ -254,3 +254,29 @@ def test_reverse_portfolio_reserves_weighted_fallback_and_admits_only_proof(tmp_
         assert call['arguments']=={'polynomial_backend':'weighted','budget_s':90.}
         assert call['timeout']<=95.
         assert row['evidence_id']==('second' if selected=='weighted' else 'first')
+
+
+@pytest.mark.parametrize('cost,expected', [(6, 'weighted'), (11, 'netx'), (33, 'netx')])
+def test_reverse_portfolio_keeps_cheapest_proved_modular_artifact(tmp_path,monkeypatch,cost,expected):
+    calls=[]
+    output='module top(input a, output b); assign b=a; endmodule'
+
+    class App:
+        def __init__(self,*args):pass
+        def open(self,*args,**kwargs):return {'session_id':'s','target_digest':'d','status':'observed'}
+        def export(self,*args):pass
+        def call(self,spec):
+            operation=spec['operation']
+            calls.append(operation)
+            payload={'artifact_status':'proved','candidate_verilog':output}
+            if operation=='recover':
+                payload.update(recovery_method='modular-quadratic',rtl_cost_audit={'candidate_cost':11})
+                return {'status':'proved','evidence_id':'first','result':payload}
+            payload['rtl_cost_audit']={'candidate_cost':cost}
+            return {'status':'proved','evidence_id':'second','result':payload}
+
+    monkeypatch.setattr(framework,'Investigation',App)
+    _,row=framework.run_case(tmp_path,'reverse',tmp_path/'test01','netx-portfolio',28800,60.)
+    assert calls==['recover','recover_arithmetic']
+    assert row['selected_strategy']==expected and row['status']=='proved'
+    assert len(row['strategy_trials'])==2

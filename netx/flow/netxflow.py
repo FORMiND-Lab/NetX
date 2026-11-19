@@ -16,6 +16,7 @@ from __future__ import annotations
 
 import random
 import time
+from functools import cached_property
 
 from ..circuit.netlist import Netlist, Word
 from ..circuit.sim import sim_words
@@ -249,7 +250,8 @@ class NetxFlow:
 
     _po_reports_signed: dict[str, bool]
 
-    def _modular_outputs(self, started: float) -> FlowResult | None:
+    @cached_property
+    def modular_hypotheses(self):
         bit_inputs = {name for name, width in self.widths.items() if width == 1}
         if not bit_inputs:
             return None
@@ -271,7 +273,15 @@ class NetxFlow:
                 return None
             forms[po.name] = simplify(expr)
 
-        shared = share_boolean_products(forms, bit_inputs)
+        return forms, share_boolean_products(forms, bit_inputs)
+
+    def _modular_outputs(self, started: float) -> FlowResult | None:
+        if self.modular_hypotheses is None:
+            return None
+        forms, shared = self.modular_hypotheses
+        words = self._po_order()
+        rng = random.Random(0)
+        deadline = time.monotonic() + 90.
         out = FlowResult(self.nl.name)
         for po in words:
             before = time.monotonic()

@@ -40,3 +40,16 @@ def test_shared_boolean_products_preserve_all_values_and_share_datapaths():
         assert {key: evaluate(expr, env) for key, expr in rewritten.items()} == {
             key: evaluate(expr, env) for key, expr in exprs.items()
         }
+
+
+def test_direct_closed_source_proof_checks_every_named_output():
+    from netx.verify.artifact import verify_closed_source_pair
+
+    original = "module original(input a, b, output y, z); assign y=a; assign z=b; endmodule"
+    correct = "module top(input b, a, output z, y); assign y=a; assign z=b; endmodule"
+    wrong = "module top(input b, a, output z, y); assign y=a; assign z=~b; endmodule"
+    ports = [('a', 1, True), ('b', 1, True), ('y', 1, False), ('z', 1, False)]
+    proved = verify_closed_source_pair(original, 'original', correct, ports, 10.)
+    assert proved['status'] == 'proved'
+    assert {word['po'] for word in proved['outputs']} == {'y', 'z'}
+    assert verify_closed_source_pair(original, 'original', wrong, ports, 10.)['status'] == 'unknown'

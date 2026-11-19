@@ -151,7 +151,9 @@ def run_case(root,suite,path,flow,timeout,proof_timeout=10.0,eco_strategy="bitwi
                 selected='netx'
                 trials=[{'strategy':selected,'status':result['status'],'evidence_id':result['evidence_id']}]
                 left=min(reserved,started+timeout-time.monotonic())
-                if result['status']!='proved' and left>=.01:
+                incumbent=result['result']
+                modular=incumbent.get('recovery_method')=='modular-quadratic'
+                if (result['status']!='proved' or modular) and left>=.01:
                     candidate=app.call(dict(session_id=opened['session_id'],operation='recover_arithmetic',
                         arguments={'polynomial_backend':'weighted','budget_s':min(90., .95*left)},timeout=left))
                     if candidate.get('result',{}).get('omitted'):
@@ -160,7 +162,11 @@ def run_case(root,suite,path,flow,timeout,proof_timeout=10.0,eco_strategy="bitwi
                     trials.append({'strategy':'weighted','status':candidate['status'],
                                    'evidence_id':candidate['evidence_id'],'operation_budget_seconds':left})
                     if candidate['status']==payload.get('artifact_status')=='proved' and payload.get('candidate_verilog'):
-                        selected,result='weighted',candidate
+                        old_cost=incumbent.get('rtl_cost_audit',{}).get('candidate_cost')
+                        new_cost=payload.get('rtl_cost_audit',{}).get('candidate_cost')
+                        cheaper=type(old_cost) is int and type(new_cost) is int and new_cost<old_cost
+                        if result['status']!='proved' or cheaper:
+                            selected,result='weighted',candidate
                 row.update(strategy_trials=trials,selected_strategy=selected)
         else:
             strategies=ECO_STRATEGIES[eco_strategy]

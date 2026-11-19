@@ -1,13 +1,54 @@
+import hashlib
+from pathlib import Path
+
 from netx.providers.rtl_cost import audit_result
-from netx.expr.ast import to_string, expr_to_verilog, variables
+from netx.expr.ast import cost, to_string, expr_to_verilog, variables
 from netx.flow.wolfex import _substitute_po_vars
 from netx.verify.cec import check_expr
 
+
+def _direct_modular_recovery(session, engine, timeout):
+    source = Path(session.path)
+    if source.suffix != '.v' or session.focus_spec or session.states:
+        return None
+    if engine.modular_hypotheses is None:
+        return None
+    from netx.expr.share import shared_cost
+    from netx.verify.artifact import verify_closed_source_pair
+    from netx.verify.source_patch import _primitive_keywords
+
+    _, shared = engine.modular_hypotheses
+    view = session.nl
+    widths = {word.name: word.width for word in view.out_words}
+    outputs = {name: (expr, widths[name], False) for name, expr in shared.items()}
+    candidate = expr_to_verilog('top', view.in_words, outputs)
+    raw = source.read_bytes()
+    text, normalizations = _primitive_keywords(raw.decode())
+    interface = sorted((word.name, word.width, word.is_input) for word in view.in_words + view.out_words)
+    proof = verify_closed_source_pair(text, session.base.name, candidate, interface, min(timeout, 30.))
+    if proof['status'] != 'proved' or raw != source.read_bytes():
+        return None
+    source_sha = hashlib.sha256(raw).hexdigest()
+    proof.update(original_source_sha256=source_sha, primitive_keyword_normalizations=normalizations)
+    rows = [dict(po=name, status='proved', method='NetX modular quadratic', cost=cost(expr),
+                 expr=to_string(expr), proof=proof['method']) for name, (expr, _, _) in outputs.items()]
+    return {
+        'status': 'proved', 'outputs': rows, 'proved_outputs': len(rows), 'outputs_total': len(rows),
+        'artifact_status': 'proved', 'artifact_proof': proof, 'candidate_verilog': candidate,
+        'original_source_sha256': source_sha, 'recovery_method': 'modular-quadratic',
+        'candidate_cost': shared_cost(shared), 'cost_metric': 'NetX expression shared cost (not official RTL cost)',
+        'stats': dict(engine.stats),
+        'equivalence_argument': 'All named outputs of the actual artifact proved directly against the original source for all inputs.',
+    }
 
 def recover(session, flow='netx', abc_timeout=10.0, egraph=False):
     if flow == 'netx':
         from netx.flow.netxflow import NetxFlow
         engine = NetxFlow(session.nl, seed=session.seed, abc_timeout=abc_timeout, use_egraph=egraph)
+        if not egraph:
+            direct = _direct_modular_recovery(session, engine, abc_timeout)
+            if direct is not None:
+                return audit_result(session, direct)
     else:
         from netx.flow.wolfex import WolfexFlow
         engine = WolfexFlow(session.nl, seed=session.seed, abc_timeout=abc_timeout, use_egraph=egraph)
@@ -42,6 +83,8 @@ def recover(session, flow='netx', abc_timeout=10.0, egraph=False):
            'proved_outputs':sum(r['status']=='proved' for r in rows),'outputs_total':len(session.nl.out_words),
            'candidate_cost':res.total_cost,'cost_metric':'NetX expression shared cost (not independently scored official RTL cost)',
            'stats':res.stats}
+    if rows and all(row['method']=='NetX modular quadratic' for row in rows):
+        out['recovery_method']='modular-quadratic'
     if len(outputs)==len(session.nl.out_words):
         out['candidate_verilog'] = expr_to_verilog('top',session.nl.in_words,outputs,signed)
         out['artifact_status'] = 'unverified'

@@ -164,10 +164,11 @@ equivalence check was inconclusive.
 
 The fixed `netx-portfolio` flow reserves up to 95 seconds for the
 source-certified weighted arithmetic provider. It runs the normal NetX word
-flow first and uses the fallback only when the first attempt lacks a proof.
-Both attempts use only the original gate-level netlist. The weighted result
-must contain a proved emitted artifact to replace the first result, and the
-benchmark retains both evidence IDs.
+flow first and uses the weighted provider when that attempt lacks a proof
+or uses modular quadratic recovery. Both attempts use only the original
+gate-level netlist. When both artifacts prove, the lower measured source
+cost wins, with ties going to the first result. The benchmark retains both
+evidence IDs.
 
 The first complete fixed `netx` cold run used the exact 30 original PA-30
 inputs and one Debian ARM64 vCPU. Its application proved 15 submissions
@@ -204,6 +205,15 @@ produced byte-identical RTL with egraph disabled. The CLI workflow took
 219.48 seconds and the MCP workflow took 213.20 seconds on the shared
 macOS host. Both reported source cost 49. A separate direct closed-source
 CEC checked all 43 original output words against those exact bytes.
+
+The closed-source CEC can also serve as the admission check for a modular
+candidate inside `recover`. Both complete named interfaces must agree
+with the original scope. An inconclusive direct attempt leaves the
+existing per-output verification and word-flow fallback available. In a
+separate macOS run, `test19` produced the same bytes and completed the
+fixed portfolio in 3.62 seconds. The `test23` portfolio compared two proved
+artifacts and selected the weighted cost-6 result over the modular cost-11
+result. These elapsed times describe separate shared-host runs.
 
 ```sh
 python -m benchmarks.framework --suite reverse --flows netx-portfolio \
