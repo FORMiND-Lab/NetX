@@ -23,6 +23,7 @@ from netx.domain.identity import implementation_id
 
 REVERSE_FLOWS = ('netx', 'wolfex', 'netx-portfolio')
 WEIGHTED_FALLBACK_SECONDS = 95.
+WEIGHTED_REFINEMENT_MIN_COST = 32
 
 
 ECO_STRATEGIES = {
@@ -153,7 +154,9 @@ def run_case(root,suite,path,flow,timeout,proof_timeout=10.0,eco_strategy="bitwi
                 left=min(reserved,started+timeout-time.monotonic())
                 incumbent=result['result']
                 modular=incumbent.get('recovery_method')=='modular-quadratic'
-                if (result['status']!='proved' or modular) and left>=.01:
+                old_cost=incumbent.get('rtl_cost_audit',{}).get('candidate_cost')
+                refine=type(old_cost) is int and old_cost>=WEIGHTED_REFINEMENT_MIN_COST
+                if (result['status']!='proved' or modular or refine) and left>=.01:
                     candidate=app.call(dict(session_id=opened['session_id'],operation='recover_arithmetic',
                         arguments={'polynomial_backend':'weighted','budget_s':min(90., .95*left)},timeout=left))
                     if candidate.get('result',{}).get('omitted'):
@@ -162,7 +165,6 @@ def run_case(root,suite,path,flow,timeout,proof_timeout=10.0,eco_strategy="bitwi
                     trials.append({'strategy':'weighted','status':candidate['status'],
                                    'evidence_id':candidate['evidence_id'],'operation_budget_seconds':left})
                     if candidate['status']==payload.get('artifact_status')=='proved' and payload.get('candidate_verilog'):
-                        old_cost=incumbent.get('rtl_cost_audit',{}).get('candidate_cost')
                         new_cost=payload.get('rtl_cost_audit',{}).get('candidate_cost')
                         cheaper=type(old_cost) is int and type(new_cost) is int and new_cost<old_cost
                         if result['status']!='proved' or cheaper:

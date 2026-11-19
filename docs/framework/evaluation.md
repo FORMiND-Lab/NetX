@@ -297,6 +297,16 @@ bodies, 18 component input bindings and all six public outputs. The typed
 cost matches the RTLREX artifact. Direct whole-file CEC timed out at 120
 seconds on a separate flat candidate, before the hierarchical proof.
 
+Weighted recovery groups additive terms that use the same literal factor,
+including terms left after folding complementary Boolean products into
+muxes. The fixed portfolio gives candidates with an audited cost of at
+least 32 up to 95 seconds for weighted recovery and selects a replacement
+only when the emitted RTL proves equivalent and has lower typed cost.
+On `test21`, the CLI selected a cost-31 artifact over its cost-57 first
+result in 9.63 seconds. A direct stdio MCP weighted invocation produced
+the same bytes in 2.54 seconds, and a fresh original-source check proved
+them in 1.87 seconds. The typed cost matches the published RTLREX cost.
+
 ```sh
 python -m benchmarks.framework --suite reverse --flows netx-portfolio \
   --profile contest-time --jobs 1 --proof-timeout 60 --out results/reverse-portfolio

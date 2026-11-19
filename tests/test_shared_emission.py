@@ -1,6 +1,6 @@
 import itertools
 from netx.expr import ast
-from netx.expr.share import lower_guarded_products
+from netx.expr.share import factor_scaled_addends, lower_guarded_products
 from netx.circuit.netlist import Word
 from netx.circuit.aiger import parse_aiger
 from netx.circuit.sim import sim_words
@@ -56,3 +56,17 @@ def test_complementary_boolean_products_lower_to_one_conditional():
     for s, x, y, n in itertools.product(range(2), range(-3, 5), range(-3, 5), (-2, 1)):
         values = dict(selector=s, a=x, b=y, offset=n)
         assert ast.evaluate(candidate, values) == ast.evaluate(original, values)
+
+
+def test_equal_constant_factors_across_additive_tree(tmp_path):
+    a, b = ast.Var('a'), ast.Var('b')
+    signed = ast.Mod2k(b, 3, True)
+    original = ast.Add(ast.Add(ast.Mul(a, ast.Const(-3)), b),
+                       ast.Mul(ast.Const(-3), signed))
+    expected = ast.Add(b, ast.Mul(ast.Const(-3), ast.Add(a, signed)))
+    candidate = factor_scaled_addends(original)
+    assert candidate == expected
+    for x, y in itertools.product(range(8), repeat=2):
+        values = {'a': x, 'b': y}
+        assert ast.evaluate(candidate, values) == ast.evaluate(original, values)
+    check(tmp_path, {'y': (candidate, 6, False)}, 4)

@@ -258,3 +258,25 @@ def lower_guarded_products(expr: Expr, bit_inputs: set[str]) -> Expr:
                                 if isinstance(value := getattr(node, name), Expr)})
 
     return lower(expr) if bit_inputs else expr
+
+
+def factor_scaled_addends(expr: Expr) -> Expr:
+    """Collect equal literal factors in the outer additive region."""
+    if not isinstance(expr, Add):
+        return expr
+
+    groups: dict[int, list[Expr]] = {}
+    plain = []
+    for term in _flatten(expr, Add):
+        if isinstance(term, Mul):
+            if isinstance(term.a, Const):
+                groups.setdefault(term.a.val, []).append(term.b)
+                continue
+            if isinstance(term.b, Const):
+                groups.setdefault(term.b.val, []).append(term.a)
+                continue
+        plain.append(term)
+    if all(len(addends) == 1 for addends in groups.values()):
+        return expr
+    return _fold_add(plain + [Mul(Const(scale), _fold_add(addends))
+                              for scale, addends in groups.items()])

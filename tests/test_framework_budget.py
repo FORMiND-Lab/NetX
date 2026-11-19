@@ -256,8 +256,17 @@ def test_reverse_portfolio_reserves_weighted_fallback_and_admits_only_proof(tmp_
         assert row['evidence_id']==('second' if selected=='weighted' else 'first')
 
 
-@pytest.mark.parametrize('cost,expected', [(6, 'weighted'), (11, 'netx'), (33, 'netx')])
-def test_reverse_portfolio_keeps_cheapest_proved_modular_artifact(tmp_path,monkeypatch,cost,expected):
+@pytest.mark.parametrize('method,incumbent,cost,expected_calls,expected', [
+    ('modular-quadratic', 11, 6, 2, 'weighted'),
+    ('modular-quadratic', 11, 11, 2, 'netx'),
+    ('modular-quadratic', 11, 33, 2, 'netx'),
+    ('netx', 57, 31, 2, 'weighted'),
+    ('netx', 57, 63, 2, 'netx'),
+    ('netx', 31, 30, 1, 'netx'),
+])
+def test_reverse_portfolio_keeps_cheapest_proved_artifact(
+    tmp_path, monkeypatch, method, incumbent, cost, expected_calls, expected
+):
     calls=[]
     output='module top(input a, output b); assign b=a; endmodule'
 
@@ -270,13 +279,13 @@ def test_reverse_portfolio_keeps_cheapest_proved_modular_artifact(tmp_path,monke
             calls.append(operation)
             payload={'artifact_status':'proved','candidate_verilog':output}
             if operation=='recover':
-                payload.update(recovery_method='modular-quadratic',rtl_cost_audit={'candidate_cost':11})
+                payload.update(recovery_method=method,rtl_cost_audit={'candidate_cost':incumbent})
                 return {'status':'proved','evidence_id':'first','result':payload}
             payload['rtl_cost_audit']={'candidate_cost':cost}
             return {'status':'proved','evidence_id':'second','result':payload}
 
     monkeypatch.setattr(framework,'Investigation',App)
     _,row=framework.run_case(tmp_path,'reverse',tmp_path/'test01','netx-portfolio',28800,60.)
-    assert calls==['recover','recover_arithmetic']
+    assert calls==['recover','recover_arithmetic'][:expected_calls]
     assert row['selected_strategy']==expected and row['status']=='proved'
-    assert len(row['strategy_trials'])==2
+    assert len(row['strategy_trials'])==expected_calls

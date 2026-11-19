@@ -96,10 +96,10 @@ def _cofactor_expression(poly, base, max_terms, selectors, remaining):
 
 def _verified_compact_emission(base, expressions, polys, source_polys, original_text, root,
                                max_terms, timeout):
-    from netx.expr.share import lower_guarded_products, shared_cost
+    from netx.expr.share import factor_scaled_addends, lower_guarded_products, shared_cost
 
     selectors = {word.bits[0]: ast.Var(word.name) for word in base.in_words if word.width == 1}
-    if not selectors or timeout <= 0:
+    if timeout <= 0:
         return None
     deadline = time.monotonic() + timeout
     original = {name: expr for name, (expr, _) in expressions.items()}
@@ -114,8 +114,15 @@ def _verified_compact_emission(base, expressions, polys, source_polys, original_
 
     def candidate_forms():
         gated = {name: lower_guarded_products(expr, bit_inputs) for name, expr in original.items()}
-        if shared_cost(gated) < shared_cost(original):
-            yield {name: (expr, expressions[name][1]) for name, expr in gated.items()}, "Boolean-gated products"
+        factored = {name: factor_scaled_addends(expr) for name, expr in gated.items()}
+        if factored != gated:
+            yield ({name: (expr, expressions[name][1]) for name, expr in factored.items()},
+                   "shared constant factors")
+        if gated != original and shared_cost(gated) < shared_cost(original):
+            yield ({name: (expr, expressions[name][1]) for name, expr in gated.items()},
+                   "Boolean-gated products")
+        if not selectors:
+            return
         compact = dict(expressions)
         for name, expr in original.items():
             if shared_cost({name: expr}) >= 32:
