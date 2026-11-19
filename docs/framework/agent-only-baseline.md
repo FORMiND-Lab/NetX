@@ -326,6 +326,15 @@ raw-source CEC against the original G1/R2. This diagnostic measures the
 bitwise fallback. The fixed portfolio had already produced a proved
 cost-11 candidate using its paired-input stage.
 
+On the same one-vCPU, 3 GiB Debian toolchain, the original-input
+`test03` portfolio at `7ff6357` finished in 467.65 seconds. Its bitwise
+fallback passed independent raw-source CEC at optimized source cost
+18,081. The earlier fallback was unresolved after two kernel OOM kills.
+The new run recorded zero kernel OOM kills and retained the byte-identical
+cost-11 paired-input patch as the final candidate. The guest's tracked
+implementation files matched `7ff6357`. Eleven inert AppleDouble metadata
+files contributed to the reported guest implementation fingerprint.
+
 ### Paired Agent pilot with Linux tools and grading
 
 At `b317f01`, the authenticated model client ran on the host and forwarded
@@ -348,6 +357,16 @@ Workflow wall time includes model, client, transport and tools. Final grading
 is timed separately. A single guest vCPU limits concurrent local execution.
 The host model client uses cloud inference. These are one-repeat matched pilots
 on the two listed cases.
+
+In the separate full-cohort experiment at the same frozen revision, the
+NetX arm of reverse `test26` submitted a cost-46 RTL in 3,495.05 seconds
+within its 7,200-second cap. It used 17,192,035 input-plus-output tokens
+including cached input, and 180,707 uncached-input-plus-output tokens.
+The final checker independently proved both 16-bit outputs against the
+original netlist in 2,896.06 seconds. A separate direct word-level SMT
+miter passed both outputs against the published RTLREX artifact, whose
+source cost was also 46. This row is a single completed arm of the native
+pair. The matched generic-lab result remains pending at this checkpoint.
 
 The native ECO `test02` trace isolated two large discovery responses. Focused
 MCP views now page long constant-repair histories and shared-material witness
