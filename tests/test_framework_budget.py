@@ -219,3 +219,38 @@ def test_recovery_large_backend_budget_reaches_real_worker_and_artifact_proof(tm
     assert full['budget_seconds']==30
     with pytest.raises(ValidationError):
         validate('reverse','recover',{'abc_timeout':MAX_PROOF_TIMEOUT+.1})
+
+
+@pytest.mark.parametrize('first,second,selected', [
+    ('proved', 'unknown', 'netx'),
+    ('unknown', 'unknown', 'netx'),
+    ('unknown', 'proved', 'weighted'),
+])
+def test_reverse_portfolio_reserves_weighted_fallback_and_admits_only_proof(tmp_path,monkeypatch,first,second,selected):
+    calls=[]
+    output='module top(input a, output b); assign b=a; endmodule'
+
+    class App:
+        def __init__(self,*args):pass
+        def open(self,*args,**kwargs):return {'session_id':'s','target_digest':'d','status':'observed'}
+        def export(self,*args):pass
+        def call(self,spec):
+            calls.append(spec)
+            if spec['operation']=='recover':
+                return {'status':first,'evidence_id':'first','result':{}}
+            payload={'artifact_status':second,'candidate_verilog':output}
+            return {'status':second,'evidence_id':'second','result':payload}
+
+    monkeypatch.setattr(framework,'Investigation',App)
+    _,row=framework.run_case(tmp_path,'reverse',tmp_path/'test01','netx-portfolio',28800,60.)
+    first_call=calls[0]
+    assert first_call['arguments']['flow']=='netx' and first_call['timeout']<=28800-95
+    assert row['selected_strategy']==selected and row['budget_seconds']==28800
+    if first=='proved':
+        assert len(calls)==1
+    else:
+        call=calls[1]
+        assert call['operation']=='recover_arithmetic'
+        assert call['arguments']=={'polynomial_backend':'weighted','budget_s':90.}
+        assert call['timeout']<=95.
+        assert row['evidence_id']==('second' if selected=='weighted' else 'first')

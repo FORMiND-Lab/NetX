@@ -21,6 +21,10 @@ from netx.api.session import MAX_PROOF_TIMEOUT
 from netx.domain.identity import implementation_id
 
 
+REVERSE_FLOWS = ('netx', 'wolfex', 'netx-portfolio')
+WEIGHTED_FALLBACK_SECONDS = 95.
+
+
 ECO_STRATEGIES = {
     'bitwise': ('bitwise',),
     'frontier': ('frontier',),
@@ -127,18 +131,36 @@ def run_case(root,suite,path,flow,timeout,proof_timeout=10.0,eco_strategy="bitwi
         if remaining<=0:
             row.update(status='unknown',reason='opening exhausted budget');return name,row
         if suite=='reverse':
-            effective=min(proof_timeout,remaining/4)
+            portfolio=flow=='netx-portfolio'
+            reserved=min(WEIGHTED_FALLBACK_SECONDS, remaining/4) if portfolio else 0.
+            initial_budget=remaining-reserved
+            effective=min(proof_timeout,initial_budget/4)
             row['proof_budget']={
                 'requested_backend_seconds':proof_timeout,
                 'effective_backend_seconds':effective,
                 'api_maximum_backend_seconds':MAX_PROOF_TIMEOUT,
-                'operation_deadline_seconds':remaining,
-                'allocation':'min(requested, remaining case time / 4)',
+                'operation_deadline_seconds':initial_budget,
+                'allocation':'min(requested, initial operation budget / 4)',
                 'semantics':'per backend/stage, not aggregate proof wall time; preprocessing may have separate limits; outer operation deadline remains enforced',
             }
-            args={'flow':flow,'abc_timeout':effective,'egraph':False}
-            result=app.call(dict(session_id=opened['session_id'],operation='recover',arguments=args,timeout=remaining))
+            args={'flow':'netx' if portfolio else flow,'abc_timeout':effective,'egraph':False}
+            result=app.call(dict(session_id=opened['session_id'],operation='recover',arguments=args,timeout=initial_budget))
             if result.get('result',{}).get('omitted'):result=app.ledger.evidence(result['evidence_id'])
+            if portfolio:
+                selected='netx'
+                trials=[{'strategy':selected,'status':result['status'],'evidence_id':result['evidence_id']}]
+                left=min(reserved,started+timeout-time.monotonic())
+                if result['status']!='proved' and left>=.01:
+                    candidate=app.call(dict(session_id=opened['session_id'],operation='recover_arithmetic',
+                        arguments={'polynomial_backend':'weighted','budget_s':min(90., .95*left)},timeout=left))
+                    if candidate.get('result',{}).get('omitted'):
+                        candidate=app.ledger.evidence(candidate['evidence_id'])
+                    payload=candidate['result']
+                    trials.append({'strategy':'weighted','status':candidate['status'],
+                                   'evidence_id':candidate['evidence_id'],'operation_budget_seconds':left})
+                    if candidate['status']==payload.get('artifact_status')=='proved' and payload.get('candidate_verilog'):
+                        selected,result='weighted',candidate
+                row.update(strategy_trials=trials,selected_strategy=selected)
         else:
             strategies=ECO_STRATEGIES[eco_strategy]
             trials=[]
@@ -221,7 +243,7 @@ def main():
         if not 0<args.timeout<=28800:p.error('invalid diagnostic budget')
     if not 1<=args.jobs<=8:p.error('invalid concurrency')
     if not 0<args.proof_timeout<=MAX_PROOF_TIMEOUT:p.error('invalid per-proof timeout')
-    if set(args.flows.split(','))-{'netx','wolfex'}:p.error('unknown recovery flow')
+    if set(args.flows.split(','))-set(REVERSE_FLOWS):p.error('unknown recovery flow')
     budgets={suite:PROFILES[suite]['seconds'] if args.profile=='contest-time' else args.timeout for suite in ('reverse','eco2021')}
     root=Path(args.out).resolve();root.mkdir(parents=True,exist_ok=False)
     base=Path(__file__).parent
@@ -238,7 +260,7 @@ def main():
               'resource_compliance':'not certified; contest-time matches deadlines only; original contest additionally requires Linux and no parallel computation',
               'proof_timeout_seconds':args.proof_timeout,
               'proof_budget_policy':{'api_maximum_backend_seconds':MAX_PROOF_TIMEOUT,
-                                     'allocation':'min(requested, remaining case time / 4)',
+                                     'allocation':'min(requested, initial operation budget / 4)',
                                      'semantics':'per backend/stage; preprocessing may have separate limits; not aggregate proof wall time',
                                      'comparison':'matching allowed caps does not match actual backend schedules or consumed time'},
               'eco_strategy':args.eco_strategy,'policy':'fixed symbolic; no paid model invocation','metrics':{
