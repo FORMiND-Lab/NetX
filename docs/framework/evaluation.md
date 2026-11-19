@@ -56,6 +56,12 @@ for the final patch optimizer and measures synthesis at supplied targets.
 ABC selected support using unit signal weights and final costs were
 measured with the ICCAD 2021 formula.
 
+Repeating that supplied-cut control on the exact released `a7169a7` patches
+gave costs of 152 for NetX and 1,026 for ABC after the same export optimizer.
+NetX cost less on nine cases and tied on five. Both sets passed independent
+raw-source verification on all 14 cases. The [current control audit](eco-runeco-fixed-cuts-a7169a7.json)
+records the exact inputs, patch hashes and executable fingerprints.
+
 ## Suites
 
 - ICCAD 2022 Problem A: 30 testcase circuits for learning arithmetic operations from gate-level circuits. Reverse agents receive only the implementation and declared input/output interface. Release/testcase duplicates are not counted twice.
@@ -1380,4 +1386,17 @@ same cost of 11. Pure took 1,218.003 seconds and 2,903,626 tokens, while
 guided took 359.211 seconds and 811,215 tokens. Across the 13 verified
 pairs, pure totaled 12,380.203 seconds, 29,718,553 tokens and cost 140.
 Guided totaled 7,600.210 seconds, 26,243,863 tokens and cost 136.
-`test12` is the final planned pair.
+
+The final `test12` pair passed independent raw-source verification at
+cost 16 in both arms. Pure used 1,266.716 seconds and 2,896,587 tokens.
+Guided used 823.170 seconds and 1,614,954 tokens.
+
+All 14 pairs are complete. Pure totaled **13,646.919** workflow seconds,
+**32,615,140** input-plus-output tokens and patch cost **156**. Guided
+totaled **8,423.380** seconds, **27,858,817** input-plus-output tokens and
+patch cost **152**. All 28 final patches passed verification against the
+original G1/R2 bytes and stayed within the 3,600-second workflow cap.
+Tokens include cached input. Uncached input plus output totaled **1,013,604**
+for pure and **1,127,297** for guided. The workflow timings include cloud
+inference. The [per-case receipt summary](agent-eco-guided-3609de4.json)
+records source and patch digests, model usage, and tool-call counts.
