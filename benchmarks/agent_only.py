@@ -210,6 +210,12 @@ def instructions(suite,budget,netx_policy=None,grader='raw'):
                  'The result records the cheapest proved patch returned by the search, with an evidence ID and '
                  'artifact_application.artifact_sha256 for explicit export. Use subsequent tools when they can '
                  'improve the exported patch or when the guided operation is inconclusive.')
+    if netx_policy=='reverse-portfolio' and suite=='reverse':
+        prompt+=(' This tool policy exposes recover_portfolio on the original target. Request its schema and use '
+                 'an outer timeout of 1500 seconds when enough case time remains, with abc_timeout=60. '
+                 'For a proved result, use the returned artifact SHA and evidence ID to export it early. '
+                 'Export supplies any decomposition and partition schedule needed for independent checking. '
+                 'Investigate further if the result is inconclusive or there is evidence for a cheaper submission.')
     if netx_policy=='arithmetic' and suite=='reverse':
         prompt+=(' This explicitly declared arithmetic policy additionally exposes recover_arithmetic, '
                  'a bounded whole-interface arithmetic producer/checker using fresh source facts. '

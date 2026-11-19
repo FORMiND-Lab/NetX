@@ -420,6 +420,37 @@ def test_reverse_portfolio_app_publishes_a_source_bound_artifact_and_preserves_s
     assert sha256((out/'candidate.v').read_bytes()).hexdigest() == artifact_hash
 
 
+def test_portfolio_export_installs_a_bound_partition_plan(tmp_path, monkeypatch):
+    from hashlib import sha256
+    from netx.application import artifacts
+
+    text = 'module top(input a, output y);assign y=a;endmodule'
+    digest = sha256(text.encode()).hexdigest()
+    decomposition = {'schema':'netx.decomposition.v1', 'entries':[
+        {'name':'cut', 'bits':['x'], 'expr':'a',
+         'component':{'instance_path':['part'], 'output':'y', 'inputs':{'a':'a'}}}]}
+    plan = {'artifact_sha256':digest, 'components':[
+        {'word':'cut', 'controls':['a'], 'contexts':2, 'chunk_size':2}]}
+    result = {'verification_hints':{'artifact_sha256':digest, 'outputs':{}, 'decomposition':decomposition},
+              'portfolio':{'selected_strategy':'shifted-hierarchy', 'strategy_trials':[
+                  {'strategy':'shifted-hierarchy', 'status':'proved', 'partition_plan':plan}]}}
+    record = {'operation':'recover_portfolio', 'status':'proved', 'revision':1, 'result':result}
+    target = {'task':'reverse', 'target_digest':'source'}
+    monkeypatch.setattr(artifacts, 'select_artifact', lambda *args:(1,target,record,text))
+
+    exported = artifacts.export_artifact(None,'session','evidence',digest,tmp_path)
+    assert set(exported['files']) == {'candidate.v','witnesses.json','partition_plan.json'}
+    assert json.loads((tmp_path/'partition_plan.json').read_text()) == plan
+    assert json.loads((tmp_path/'witnesses.json').read_text())['decomposition'] == decomposition
+    assert (tmp_path/'candidate.v').read_text() == text
+    previous = (tmp_path/'partition_plan.json').read_bytes()
+    plan['artifact_sha256'] = 'wrong'
+    with pytest.raises(ValueError, match='artifact SHA mismatch'):
+        artifacts.export_artifact(None,'session','evidence',digest,tmp_path)
+    assert (tmp_path/'partition_plan.json').read_bytes() == previous
+    assert (tmp_path/'candidate.v').read_text() == text
+
+
 @pytest.mark.parametrize('method,incumbent,cost,expected_calls,expected', [
     ('modular-quadratic', 11, 6, 2, 'weighted'),
     ('modular-quadratic', 11, 11, 2, 'netx'),

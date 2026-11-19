@@ -8,7 +8,7 @@ from netx.application.service import Investigation
 from netx.application.presentation import present_evidence
 from netx.application.registry import describe_operations
 
-POLICIES=('atomic','mixed','arithmetic','guided-eco')
+POLICIES=('atomic','mixed','arithmetic','guided-eco','reverse-portfolio')
 
 OVERLAY_OPS={'group','locate','alias_candidates','replace','retract','inspect_ir','export_ir','verify_ir',
              'prove_component_chunk','propose_shifted_hierarchy'}
@@ -18,7 +18,8 @@ def available(app,sid,policy):
     if policy not in POLICIES:raise ValueError('unknown tool policy')
     result=app.operations(sid)
     blocked={'recover','recover_portfolio','solve','rectify_all'}
-    if policy!='arithmetic':blocked.add('recover_arithmetic')
+    if policy not in ('arithmetic','reverse-portfolio'):blocked.add('recover_arithmetic')
+    if policy=='reverse-portfolio':blocked.remove('recover_portfolio')
     if policy=='guided-eco' and 'solve' in result:
         solve=result['solve']
         schema=solve['schema']
@@ -95,7 +96,7 @@ def create_server(app,sid,deadline,policy,response_view='compact',batch_calls=Fa
             """
             remaining()
             return app.export_artifact(sid,evidence_id,artifact_sha256,artifact_directory,
-                                       deadline=deadline,include_decomposition=policy in ('mixed','arithmetic'))
+                                       deadline=deadline,include_decomposition=policy in ('mixed','arithmetic','reverse-portfolio'))
 
     return server
 

@@ -237,6 +237,16 @@ class Investigation:
             omitted={'omitted':True,'bytes':len(text),'keys':list(record['result']),
                      'hint':'read evidence/result fields with evidence API'}
             if index is not None:omitted.update(index)
+            if record.get('operation')=='recover_portfolio':
+                source=record['result']
+                omitted.update({k:source[k] for k in ('artifact_status','proof_input_view','original_source_sha256')
+                                if k in source})
+                for name, value in (
+                    ('artifact_sha256', source.get('artifact_proof',{}).get('artifact_sha256')),
+                    ('selected_strategy', source.get('portfolio',{}).get('selected_strategy')),
+                    ('candidate_cost', source.get('rtl_cost_audit',{}).get('candidate_cost')),
+                ):
+                    if value is not None:omitted[name]=value
             if record.get('operation')=='prove_component_chunk':
                 fields=('status','complete','start','count','requested_count','planned','bdd_calls',
                         'native_bdd_calls','native_bdd_proofs','identical_cofactors_reused','reason')

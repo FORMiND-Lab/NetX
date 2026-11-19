@@ -20,8 +20,8 @@ proof and composition. The result carries one selected artifact and a
 proof tied to its exact bytes, plus tactic outcomes and receipt hashes.
 An isolated investigation starts from the original snapshot and leaves
 the current analysis state intact. On a hierarchy result, the trace also
-carries the bound `partition_plan` and the export supplies decomposition
-hints for separate rechecking. Export the selected artifact with its SHA-256.
+carries the bound `partition_plan`. Export saves that plan and decomposition
+hints alongside the RTL for separate rechecking. Export the selected artifact with its SHA-256.
 
 For functional ECO, `solve` with `{"strategy":"guided","budget_s":120}`
 runs bounded patch tactics against the original G1/R2. It returns the lowest

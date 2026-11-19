@@ -68,6 +68,16 @@ def test_new_policy_adds_only_explicit_arithmetic_and_keeps_target_binding(tmp_p
     )
 
 
+def test_reverse_portfolio_policy_adds_one_workflow_to_arithmetic(tmp_path):
+    _, app, sid = investigation(tmp_path)
+    old = available(app, sid, "arithmetic")
+    current = available(app, sid, "reverse-portfolio")
+    assert "recover_portfolio" in current
+    assert {k:v for k,v in current.items() if k!="recover_portfolio"} == old
+    assert "recover_portfolio" in instructions("reverse", 28800, "reverse-portfolio", "partitioned")
+    assert "recover_portfolio" not in instructions("reverse", 28800, "arithmetic", "partitioned")
+
+
 def test_guided_eco_policy_changes_only_the_functional_eco_catalog(tmp_path):
     from jsonschema import Draft202012Validator
 

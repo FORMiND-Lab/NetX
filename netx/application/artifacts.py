@@ -55,7 +55,7 @@ def _install(directory,files,deadline,clean_hints):
         if clean_hints and 'witnesses.json' not in files:
             try:os.unlink('witnesses.json',dir_fd=fd)
             except FileNotFoundError:pass
-        for name in sorted(files,key=lambda n:n!='witnesses.json'):
+        for name in sorted(files,key=lambda n:n.endswith('.v')):
             os.replace(pending[name],name,src_dir_fd=fd,dst_dir_fd=fd);del pending[name]
     finally:
         for temporary in pending.values():
@@ -183,6 +183,21 @@ def export_artifact(ledger,session_id,evidence_id,artifact_sha256,directory,*,de
     if task=='reverse':
         hints=_hints(record,artifact_sha256,include_decomposition)
         if hints is not None:files['witnesses.json']=hints
+        if (record['operation']=='recover_portfolio' and record['status']=='proved' and include_decomposition
+                and record['result'].get('portfolio', {}).get('selected_strategy')=='shifted-hierarchy'):
+            from .partitioning import partition_jobs
+
+            trials=record['result']['portfolio']['strategy_trials']
+            selected=[trial for trial in trials
+                      if trial['strategy']=='shifted-hierarchy' and trial['status']=='proved']
+            if hints is None or len(selected)!=1:
+                raise ValueError('expected a proved hierarchy with decomposition and one partition plan')
+            plan=selected[0]['partition_plan']
+            partition_jobs(plan,artifact_sha256,json.loads(hints)['decomposition'])
+            plan_bytes=json.dumps(plan,sort_keys=True,ensure_ascii=False).encode()
+            if len(plan_bytes)>65536:
+                raise ValueError('partition plan exceeds65536 bytes')
+            files['partition_plan.json']=plan_bytes
     _install(directory,files,deadline,task=='reverse')
     return {'status':'observed','proof_admission':False,'session_id':session_id,
             'target_digest':target['target_digest'],'source_evidence_id':evidence_id,
