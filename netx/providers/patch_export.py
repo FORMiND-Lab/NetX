@@ -69,8 +69,15 @@ def optimize(text,timeout=30.0):
         except ValueError:report['original_cost']=None
         with tempfile.TemporaryDirectory(prefix='netx-patch-export-') as tmp:
             work=Path(tmp);source=work/'original.v';source.write_text(text)
-            script='read_verilog original.v; hierarchy -check -top top_eco; proc; flatten; opt; techmap; opt; abc -g AND,NAND,OR,NOR,XOR,XNOR; clean; write_json optimized.json'
-            subprocess.run([YOSYS,'-q','-p',script],cwd=work,capture_output=True,check=True,timeout=left())
+            # The command-line parser in Yosys 0.52 splits -p on commas.
+            script = work/'optimize.ys'
+            script.write_text('\n'.join((
+                'read_verilog original.v', 'hierarchy -check -top top_eco',
+                'proc', 'flatten', 'opt', 'techmap', 'opt',
+                'abc -g AND,NAND,OR,NOR,XOR,XNOR', 'clean', 'write_json optimized.json',
+                '',
+            )))
+            subprocess.run([YOSYS,'-q','-s',script.name],cwd=work,capture_output=True,check=True,timeout=left())
             candidate=emit_scalar(json.loads((work/'optimized.json').read_text())['modules']['top_eco'])
             audit=eco_patch_cost(candidate);report['optimized_cost']=audit['cost']
             if report['original_cost'] is not None and audit['cost']>=report['original_cost']:
@@ -87,5 +94,8 @@ def optimize(text,timeout=30.0):
                 return text,dict(report,status='unknown',reason='optimized artifact not proved equivalent; retained original')
             return candidate,dict(report,status='proved',selected_cost=audit['cost'],
                                   artifact_sha256=hashlib.sha256(candidate.encode()).hexdigest())
+    except subprocess.CalledProcessError as exc:
+        detail = (exc.stderr or b'').decode(errors='replace').strip()
+        return text,dict(report,reason=(detail or str(exc))[:1000])
     except (OSError,ValueError,KeyError,subprocess.SubprocessError) as exc:
         return text,dict(report,reason=str(exc)[:1000])
