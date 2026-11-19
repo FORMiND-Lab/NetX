@@ -335,3 +335,29 @@ names and avoid rebuilding the graph solely to hash it. The original and new
 reconstruction paths matched all 2,048 sampled graph digests from the base
 certificate. Construction and hashing took 11.19 and 6.78 seconds respectively
 in alternating order on the development host.
+
+### Exact control-only transfer classes
+
+For large raw control domains, the chunk prover and verifier evaluate the
+control-only subgraph across every assignment using packed bit vectors.
+Assignments with identical values at its boundary induce the same remaining
+gate graph. The boundary includes any control-only output bits and the values
+entering gates with independent inputs. One graph digest can therefore serve
+multiple assignments. The final verifier rebuilds the classes from its own
+source and artifact pair. Every raw index still needs an authenticated,
+in-budget receipt and the final source bridge and wiring proofs still apply.
+
+On the cost-46 `test26` artifact, an alternating-order development-host
+recheck compared all 22,016 ordered residual graph digests across seven
+components. The digests matched at every index. Graph reconstruction and
+hashing took 114.04 seconds when performed at every index and 10.39 seconds
+with transfer classes. The latter reconstructed 2,018 graphs. The test used
+the verified artifact and component map, so these times measure graph
+preparation for proof generation or replay.
+
+In a fresh stdio MCP session, `propose_shifted_hierarchy` regenerated the
+same RTL from the original netlist. `prove_component_chunk` then proved the
+largest component's entire 16,384-assignment domain in 67.52 seconds. The
+receipt bound the 511 distinct residual graph proofs and all 16,384 indexes
+to the original netlist SHA-256 and the exact candidate. This receipt covers
+the selected component.
