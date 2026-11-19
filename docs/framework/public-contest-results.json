@@ -329,7 +329,7 @@
     }
   },
   "ICCAD2021-A": {
-    "netx_solver_revision": "5cff725a8953c51f9665fd6f50f8def215e974bd",
+    "netx_solver_revision": "a7169a797ccd648d8358ddad565949666a649f5f",
     "endpoint": "solve(strategy=guided)",
     "reference": "FunctionalECO",
     "reference_revision": "0210fde0bf277e7a9aba882704d5f5be9a89803a",
@@ -344,8 +344,8 @@
       "lower": 10,
       "equal": 4
     },
-    "netx_workflow_seconds": 828.081,
-    "netx_independent_audit_sha256": "68aa6a818e96055ad7dfd52df329265fd8e4617f9ee206cc6191105fbfa54b72",
+    "netx_workflow_seconds": 817.107,
+    "netx_independent_audit_sha256": "16f3ee0261adcf54a9323e03a41babc4b6481d101987f561a8ef4633e41360f0",
     "reference_independent_audit_sha256": "e11252f0f0d983f532c73de7e8877f7f6742c162066d879c42e104fbfc3d9587",
     "rows": [
       {
@@ -361,7 +361,7 @@
         "netx_patch_sha256": "3af2f32a6a2374e9a1a928a85b1dd58d233c3a358dd0313a715200eee051e6cf",
         "functionaleco_independent_raw_proof": "proved",
         "functionaleco_patch_sha256": "8f39439babf4f03e2161abb8b4fbc92f95fb0eeb53334946f2ffc0967ef36ea7",
-        "netx_workflow_seconds": 5.8
+        "netx_workflow_seconds": 7.1
       },
       {
         "case": "test02",
@@ -376,7 +376,7 @@
         "netx_patch_sha256": "4566e36af2e20b0f9763aa556c7a20219c469ec3195a4a06b690d3aa42db94aa",
         "functionaleco_independent_raw_proof": "proved",
         "functionaleco_patch_sha256": "2cd9c6b84fdae1ad328461819c0e5f597132ed1481dd65106f2b9722873cfbd2",
-        "netx_workflow_seconds": 67.029
+        "netx_workflow_seconds": 69.341
       },
       {
         "case": "test03",
@@ -391,7 +391,7 @@
         "netx_patch_sha256": "4f90b2d65ef44fb2a2ad5ba39b49c49f7ca558d209be83f7c920b9b86c3c04ad",
         "functionaleco_independent_raw_proof": "proved",
         "functionaleco_patch_sha256": "af6714ec24b56bcd17c576da55c0e7d491ec1c1f28c5d37aaefbd64bcd53565f",
-        "netx_workflow_seconds": 111.171
+        "netx_workflow_seconds": 114.129
       },
       {
         "case": "test04",
@@ -406,7 +406,7 @@
         "netx_patch_sha256": "ec95751d8bcc42826b3244eb6a5d1f6ab1918153d5dd94eff96d965ba5750380",
         "functionaleco_independent_raw_proof": "proved",
         "functionaleco_patch_sha256": "7e38b6ddb4ea50050502cc1500073cbf828f07f38d3536c1403419d9eee9311d",
-        "netx_workflow_seconds": 2.151
+        "netx_workflow_seconds": 2.008
       },
       {
         "case": "test05",
@@ -421,7 +421,7 @@
         "netx_patch_sha256": "c25832d63183eed9efdd57b6cefd95b89e384ebd8bdba2d83cec9848b8e3353a",
         "functionaleco_independent_raw_proof": "proved",
         "functionaleco_patch_sha256": "d92d8f26a5786dd117d333b54a9037289e30cf0d30c1a4c0fc89cea7a94a58f2",
-        "netx_workflow_seconds": 2.048
+        "netx_workflow_seconds": 1.97
       },
       {
         "case": "test06",
@@ -436,7 +436,7 @@
         "netx_patch_sha256": "2c3000179035f8fa4d3f3a4d1d287997a18e1c816033634b31a9850a0933320d",
         "functionaleco_independent_raw_proof": "proved",
         "functionaleco_patch_sha256": "4c6959ab0f991ea46861dfaaecec75097fdcdbcaa03233344766ae263069f5aa",
-        "netx_workflow_seconds": 25.811
+        "netx_workflow_seconds": 24.917
       },
       {
         "case": "test07",
@@ -451,7 +451,7 @@
         "netx_patch_sha256": "351a73fad887e42e63928f1145f1ffa280068f78e53c4debafaa37bcf9b35e50",
         "functionaleco_independent_raw_proof": "proved",
         "functionaleco_patch_sha256": "82ea254d0d4e459ad84996f0837c6216faba2389cc9a0f2555e6dbe851842d05",
-        "netx_workflow_seconds": 25.63
+        "netx_workflow_seconds": 25.065
       },
       {
         "case": "test08",
@@ -466,7 +466,7 @@
         "netx_patch_sha256": "c8c619c13afa2aee0007564099812c25759605a4333555fc554de39347ad3d6b",
         "functionaleco_independent_raw_proof": "proved",
         "functionaleco_patch_sha256": "b18499afce6a8d846dcfc7db60f99c975d51278b88f22372d5a87574470be4a0",
-        "netx_workflow_seconds": 53.861
+        "netx_workflow_seconds": 53.929
       },
       {
         "case": "test09",
@@ -481,7 +481,7 @@
         "netx_patch_sha256": "9357c26246d014235674f8191acce4b88cc1ea220113667e3eb51d2349c059cc",
         "functionaleco_independent_raw_proof": "proved",
         "functionaleco_patch_sha256": "a420ec5128cda0712e488248a21b852513fa5491311a5185d81797562189f19a",
-        "netx_workflow_seconds": 232.919
+        "netx_workflow_seconds": 218.954
       },
       {
         "case": "test10",
@@ -496,7 +496,7 @@
         "netx_patch_sha256": "51dd4bd1a2c586abea4ab24a6406bf2f2b818f2e4f3d668a435aae82981871eb",
         "functionaleco_independent_raw_proof": "proved",
         "functionaleco_patch_sha256": "a696229417bad50c8603a5b790c902267294a59ae0b35579a39b9daaaeef40b7",
-        "netx_workflow_seconds": 162.055
+        "netx_workflow_seconds": 163.703
       },
       {
         "case": "test11",
@@ -511,7 +511,7 @@
         "netx_patch_sha256": "02fef3123117748e3c4abdccca2f78f21f6f350b751b9cfcf880316d5eaab8c1",
         "functionaleco_independent_raw_proof": "proved",
         "functionaleco_patch_sha256": "bcded3db4b8f1f91e4e0d5934118fe878e458ddde2f72cdf11e55f28e7fd2981",
-        "netx_workflow_seconds": 19.681
+        "netx_workflow_seconds": 20.163
       },
       {
         "case": "test12",
@@ -526,7 +526,7 @@
         "netx_patch_sha256": "13c4f4898361434a0230ee6cd3f5258c30d4c29931bc5d59e10e57e5dd340701",
         "functionaleco_independent_raw_proof": "proved",
         "functionaleco_patch_sha256": "0119ca1a05a599dc8a34bb7e20dc23dc6c4e678748e031a7a8ac8a0567fa9183",
-        "netx_workflow_seconds": 23.907
+        "netx_workflow_seconds": 25.08
       },
       {
         "case": "test13",
@@ -541,7 +541,7 @@
         "netx_patch_sha256": "1b8ce998545b4cf572ca62051b97bea013eb2fbe0b6a7984826243e93e659107",
         "functionaleco_independent_raw_proof": "proved",
         "functionaleco_patch_sha256": "2e1e353662b87d7849597f7c18c0cad01cec7cf71c2fc913130412bcba25bbea",
-        "netx_workflow_seconds": 72.844
+        "netx_workflow_seconds": 67.236
       },
       {
         "case": "test14",
@@ -556,7 +556,7 @@
         "netx_patch_sha256": "64235254f4ab335c07ff7fe4ff299f4b4417c634748ab31463acf3dd7dd9ccb1",
         "functionaleco_independent_raw_proof": "proved",
         "functionaleco_patch_sha256": "e24e8feb9be1cd9a429db1e3c23e2e33d441fa320cd42f74bba52fb893fd3b29",
-        "netx_workflow_seconds": 23.174
+        "netx_workflow_seconds": 23.512
       }
     ]
   }

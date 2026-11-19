@@ -1060,11 +1060,12 @@ independent certificates. Fresh independent original-source proofs verify
 the two new artifacts for `test06` and `test28`. Total typed source cost
 is 492 versus 498 for the published RTLREX artifacts.
 
-The `5cff725` single-vCPU ECO run proved all 14 ICCAD2021 A patches at total
-cost 152, versus 431 for FunctionalECO. See the
-[per-case results](public-contest-results.json) for exact artifact and input
-hashes and the [matched Agent cohort](#complete-matched-agent-cohort-at-b317f01)
-for model workflow times and tokens. The artifact comparisons use the published
+The `a7169a7` single-vCPU ECO run proved all 14 ICCAD2021 A patches at total
+cost 152, versus 431 for FunctionalECO. The published
+[PA-30 RTL](artifacts/iccad2022-a) and [ECO patches](artifacts/iccad2021-a)
+are the exact NetX outputs in the [per-case results](public-contest-results.json).
+The [matched Agent cohort](#complete-matched-agent-cohort-at-b317f01) records
+model workflow times and tokens. The artifact comparisons use the published
 cost formulas and independently checked outputs. Reference solver timings use
 separate environments.
 
@@ -1207,6 +1208,18 @@ verified the actual exported bytes against original G1/R2. The public
 FunctionalECO comparison remains 431 on those inputs. The current per-case
 manifest records the reverse and ECO solver revisions separately.
 
+The follow-up at `a7169a7` limits shared-material search to costs below a
+proved incumbent, skips unused source and gate slots, and reduces stage
+slices as the limit tightens. On the same input bytes, single vCPU, toolchain
+and case limit, the full run completed in 817.107 summed workflow seconds.
+All 14 patch hashes matched `5cff725`, and independent verification reran on
+all 14. Cumulative tactic time through the first proof at the final cost
+fell from 232.254 to 165.245 seconds for `test09` and from 161.399 to
+107.446 seconds for `test10`. End-to-end times were 232.919 to 218.954 and
+162.055 to 163.703 seconds, respectively. A separate stdio MCP trial on
+`test02` proved the same cost-two artifact. Its three subsequent
+shared-material attempts each searched only cost-one patches.
+
 Under the case-number alignment described above, these NetX costs are lower
 in 11 cases and tie in three against the lower of the thesis results with
 `runeco` and the published per-case contest best. The table-based comparison
@@ -1315,3 +1328,11 @@ and 360,461 tokens. Guided used 109.291 seconds and 345,325 tokens.
 At eleven matched cases, pure totaled 10,698.101 seconds, 25,865,917 tokens
 and cost 125. Guided totaled 6,639.934 seconds, 23,837,072 tokens and
 cost 121.
+
+The twelfth pair, `test09`, passed independent raw-source verification
+at cost 4 in each arm. Pure used 464.099 seconds and 949,010 tokens.
+Guided used 601.065 seconds and 1,595,576 tokens. Across the 12 verified
+pairs, pure totaled 11,162.200 workflow seconds, 26,814,927 tokens and
+patch cost 129. Guided totaled 7,241.000 seconds, 25,432,648 tokens and
+patch cost 125. The remaining cases in the cohort are `test11` and
+`test12`.

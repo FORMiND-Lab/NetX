@@ -1,0 +1,34 @@
+module top(
+  in1, in2, in3, out1, out4, out2, out3, out5, out6);
+  input [30:0] in1;
+  wire signed [33:0] in1$x = in1;
+  input [31:0] in2;
+  wire signed [33:0] in2$x = in2;
+  input [31:0] in3;
+  wire signed [33:0] in3$x = in3;
+  output [32:0] out1;
+  output [32:0] out4;
+  output out2;
+  output out3;
+  output out5;
+  output out6;
+  wire signed [33:0] netx_t0 = (34'sd2 + in1$x);
+  wire signed [33:0] netx_t1 = (in2$x - netx_t0);
+  wire signed [33:0] out1$full = netx_t1;
+  assign out1 = out1$full;
+  wire signed [33:0] netx_t2 = (in3$x - netx_t0);
+  wire signed [33:0] out4$full = netx_t2;
+  assign out4 = out4$full;
+  wire signed [33:0] netx_t3 = (netx_t1 >= 34'sd8);
+  wire signed [33:0] out2$full = netx_t3;
+  assign out2 = out2$full;
+  wire signed [33:0] netx_t4 = (netx_t1 < 34'sh3fffffffc);
+  wire signed [33:0] out3$full = netx_t4;
+  assign out3 = out3$full;
+  wire signed [33:0] netx_t5 = (netx_t2 >= 34'sd8);
+  wire signed [33:0] out5$full = netx_t5;
+  assign out5 = out5$full;
+  wire signed [33:0] netx_t6 = (netx_t2 < 34'sh3fffffffc);
+  wire signed [33:0] out6$full = netx_t6;
+  assign out6 = out6$full;
+endmodule
