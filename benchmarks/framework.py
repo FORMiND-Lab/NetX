@@ -21,6 +21,52 @@ from netx.api.session import MAX_PROOF_TIMEOUT
 from netx.domain.identity import implementation_id
 
 
+ECO_STRATEGIES = {
+    'bitwise': ('bitwise',),
+    'frontier': ('frontier',),
+    'portfolio': ('frontier','bitwise'),
+    'material-portfolio': ('frontier','shared-material','bitwise'),
+}
+MATERIAL_OPTIONS = {
+    'source_cap':512,'target_cap':512,'source_slots':2,'gate_slots':0,
+    'max_cost':2,'max_repairs':4,'max_iterations':300,'conflicts':200000,
+}
+
+
+def _material_trial(app, session, deadline):
+    """Search a bounded sparse family, then verify each staged candidate."""
+    attempts = []
+
+    def call(operation, arguments, timeout):
+        result = app.call(dict(session_id=session,operation=operation,arguments=arguments,timeout=timeout))
+        attempts.append({'operation':operation,'evidence_id':result['evidence_id'],'status':result['status'],
+                         'timeout_seconds':timeout})
+        if result.get('result',{}).get('omitted'):
+            return app.ledger.evidence(result['evidence_id'])
+        return result
+
+    timeout = min(75., (deadline-time.monotonic())*.75)
+    if timeout<.05:
+        return None, attempts
+    result = call('propose_shared_material',{**MATERIAL_OPTIONS,'budget_s':min(60.,timeout*.8)},timeout)
+    if result['status']!='candidate':
+        return result, attempts
+    for candidate in result['result']['candidates']:
+        time_left = deadline-time.monotonic()
+        if time_left<.05:
+            break
+        staged = call('propose_patch',{'verilog':candidate['patch_v']},min(5.,time_left/4))
+        if staged['status']!='candidate':
+            continue
+        time_left = deadline-time.monotonic()
+        if time_left<.05:
+            break
+        result = call('combine',{'abc_timeout':min(15.,time_left/4)},min(20.,time_left))
+        if result['status']=='proved':
+            break
+    return result, attempts
+
+
 def run_case(root,suite,path,flow,timeout,proof_timeout=10.0,eco_strategy="bitwise"):
     started=time.monotonic()
     spec={'path':str(path/'top_primitive.v')} if suite=='reverse' else {
@@ -50,18 +96,25 @@ def run_case(root,suite,path,flow,timeout,proof_timeout=10.0,eco_strategy="bitwi
             result=app.call(dict(session_id=opened['session_id'],operation='recover',arguments=args,timeout=remaining))
             if result.get('result',{}).get('omitted'):result=app.ledger.evidence(result['evidence_id'])
         else:
-            strategies=['frontier','bitwise'] if eco_strategy=='portfolio' else [eco_strategy]
-            if set(strategies)-{'frontier','bitwise'}:raise ValueError('invalid ECO strategy')
+            strategies=ECO_STRATEGIES[eco_strategy]
             trials=[]
             for strategy in strategies:
-                remaining=timeout-(time.monotonic()-started)
+                now=time.monotonic()
+                remaining=started+timeout-now
                 if remaining<=0:break
                 # Commit each result separately. A slower second tactic cannot
                 # erase the first tactic's verified artifact on timeout.
                 limit=min(120.,remaining/3) if strategy=='frontier' and len(strategies)>1 else remaining
-                args={'strategy':strategy,'budget_s':min(20.,remaining/4)}
-                trial=app.call(dict(session_id=opened['session_id'],operation='solve',arguments=args,timeout=limit))
-                if trial.get('result',{}).get('omitted'):trial=app.ledger.evidence(trial['evidence_id'])
+                if strategy=='shared-material':
+                    stage_limit=min(100.,remaining/3)
+                    trial,attempts=_material_trial(app,opened['session_id'],now+stage_limit)
+                    row['material_stage']={'budget_seconds':stage_limit,'options':MATERIAL_OPTIONS,'attempts':attempts}
+                    if trial is None:
+                        continue
+                else:
+                    args={'strategy':strategy,'budget_s':min(20.,remaining/4)}
+                    trial=app.call(dict(session_id=opened['session_id'],operation='solve',arguments=args,timeout=limit))
+                    if trial.get('result',{}).get('omitted'):trial=app.ledger.evidence(trial['evidence_id'])
                 trials.append((strategy,trial))
             if not trials:
                 row.update(status='unknown',reason='opening exhausted budget');return name,row
@@ -108,7 +161,7 @@ def main():
     p.add_argument('--profile',choices=['diagnostic','contest-time'],default='diagnostic')
     p.add_argument('--timeout',type=float,help='Diagnostic case budget; default 60 seconds')
     p.add_argument('--jobs',type=int,default=1)
-    p.add_argument('--eco-strategy',choices=['bitwise','frontier','portfolio'],default='portfolio')
+    p.add_argument('--eco-strategy',choices=ECO_STRATEGIES,default='portfolio')
     p.add_argument('--proof-timeout',type=float,default=10.0,help=f'Per-backend/stage limit, independently recorded from the case deadline (max {MAX_PROOF_TIMEOUT:g} seconds)')
     p.add_argument('--cases',default='')
     p.add_argument('--out',required=True)

@@ -58,6 +58,37 @@ def test_eco_portfolio_preserves_proved_artifact_after_second_timeout(tmp_path,m
     assert row['strategy_trials'][1]['status']=='unknown'
 
 
+@pytest.mark.parametrize('checked', ['proved','unknown'])
+def test_material_portfolio_ranks_only_verified_patches(tmp_path,monkeypatch,checked):
+    patch='module top_eco(a,y);input a;output y;buf g(y,a);endmodule'
+    calls=[]
+    class App:
+        def __init__(self,*args):pass
+        def open(self,*args,**kwargs):return {'session_id':'s','target_digest':'d','status':'observed'}
+        def call(self,spec):
+            calls.append(spec)
+            op=spec['operation']
+            if op=='propose_shared_material':
+                return {'status':'candidate','evidence_id':'search','result':{'candidates':[{'patch_v':patch}]}}
+            if op=='propose_patch':
+                return {'status':'candidate','evidence_id':'staged','result':{}}
+            if op=='combine':
+                return {'status':checked,'evidence_id':'checked','result':{'patch_v':patch,'patch_cost_audit':{'cost':1},
+                         'artifact_application':{'status':checked}}}
+            if spec['arguments']['strategy']=='frontier':
+                return {'status':'proved','evidence_id':'frontier','result':{'patch_v':patch,'patch_cost_audit':{'cost':5},
+                         'artifact_application':{'status':'proved'}}}
+            return {'status':'unknown','evidence_id':'bitwise','result':{}}
+        def export(self,*args):pass
+    monkeypatch.setattr(framework,'Investigation',App)
+    _,row=framework.run_case(tmp_path,'eco2021',tmp_path/'test02','symbolic',3600,eco_strategy='material-portfolio')
+    assert [c['operation'] for c in calls]==['solve','propose_shared_material','propose_patch','combine','solve']
+    assert calls[1]['arguments']['max_repairs']==4 and calls[1]['timeout']<=75.
+    assert [x['evidence_id'] for x in row['material_stage']['attempts']]==['search','staged','checked']
+    assert row['status']=='proved'
+    assert row['evidence_id']==('checked' if checked=='proved' else 'frontier')
+
+
 def test_short_remaining_case_time_is_reported_as_effective_backend_limit(tmp_path,monkeypatch):
     calls=[]
     class App:

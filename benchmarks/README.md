@@ -28,3 +28,17 @@ It does not count release/testcase duplicates twice. Historical paper metadata
 is evaluator-only and is not supplied to the application or the agent.
 The import commit is the immediate data provenance; a contest submission should
 also check these files against the official distribution and scorer version.
+The fixed ECO portfolio can include sparse shared-material search.
+
+```sh
+python -m benchmarks.framework --suite eco2021 --profile contest-time \
+  --eco-strategy material-portfolio --out results/eco-material
+```
+
+Every case tries
+frontier copy, sparse shared material, and bitwise synthesis in that order.
+The middle stage has at most 100 seconds within the same case deadline. It
+searches for up to four rectified sites, two original imports and no binary
+roots, with a source cost cap of two. The application stages and checks each
+candidate before the runner ranks it. Compare with `--eco-strategy portfolio`
+on the same inputs and toolchain.
