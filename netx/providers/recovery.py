@@ -14,6 +14,7 @@ def _direct_recovery(session, engine, timeout, deadline_monotonic):
     from netx.expr.share import shared_cost
     from netx.regress.threshold import affine_threshold_hypotheses
     from netx.regress.comparison import controlled_comparison_hypotheses, wide_comparison_hypotheses
+    from netx.providers.rtl_artifact import check_artifact
     from netx.verify.artifact import verify_closed_source_pair
     from netx.verify.source_patch import _primitive_keywords
 
@@ -69,12 +70,25 @@ def _direct_recovery(session, engine, timeout, deadline_monotonic):
         if checked is not None:
             return checked
 
+    from netx.regress.squared_comparison import propose as propose_squared_comparisons
+
+    squared = propose_squared_comparisons(view)
+    if squared is not None and timeout > 0:
+        forms, artifact, decomposition = squared
+        checked = check_artifact(session, artifact, decomposition=decomposition,
+                                 abc_timeout=min(timeout, 45.), arithmetic_timeout=0.,
+                                 deadline_monotonic=deadline_monotonic)
+        proof = checked.get('artifact_proof', {})
+        if checked['status'] == 'proved' and proof.get('method') == 'external-decomposition-compositional-certificate':
+            return dict(proved(forms, 'NetX sum-of-squares comparisons', 'squared-comparisons',
+                               checked['original_source_sha256'], artifact, proof),
+                        equivalence_argument='The original cut replays, actual component bodies, and universal residual wiring all prove.')
+
     from netx.regress.shifted import full_input_shifted_hypothesis
 
     shifted = full_input_shifted_hypothesis(view)
     if shifted is None:
         return None
-    from netx.providers.rtl_artifact import check_artifact
 
     output = view.out_words[0]
     candidate = expr_to_verilog('top', view.in_words, {output.name: (shifted, output.width, False)})
