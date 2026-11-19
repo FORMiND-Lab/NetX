@@ -140,7 +140,8 @@ def run_case(root,suite,path,flow,timeout,proof_timeout=10.0,eco_strategy="bitwi
                 'effective_backend_seconds':effective,
                 'api_maximum_backend_seconds':MAX_PROOF_TIMEOUT,
                 'operation_deadline_seconds':initial_budget,
-                'allocation':'min(requested, initial operation budget / 4)',
+                'allocation':('min(requested, initial operation budget / 4)' if portfolio
+                              else 'min(requested, remaining case time / 4)'),
                 'semantics':'per backend/stage, not aggregate proof wall time; preprocessing may have separate limits; outer operation deadline remains enforced',
             }
             args={'flow':'netx' if portfolio else flow,'abc_timeout':effective,'egraph':False}

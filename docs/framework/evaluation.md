@@ -162,6 +162,18 @@ Direct and linked proofs establish whole-output equivalence for 29 of the
 The remaining file fell below the contest reduction threshold and its
 equivalence check was inconclusive.
 
+The fixed `netx-portfolio` flow reserves up to 95 seconds for the
+source-certified weighted arithmetic provider. It runs the normal NetX word
+flow first and uses the fallback only when the first attempt lacks a proof.
+Both attempts use only the original gate-level netlist. The weighted result
+must contain a proved emitted artifact to replace the first result, and the
+benchmark retains both evidence IDs.
+
+```sh
+python -m benchmarks.framework --suite reverse --flows netx-portfolio \
+  --profile contest-time --jobs 1 --proof-timeout 60 --out results/reverse-portfolio
+```
+
 ## GPT and contest-time profiles
 
 The user selected a reasoning-capable GPT model, left MCP selection to this
