@@ -279,6 +279,13 @@ cap, these macOS workflows took 131.90 and 119.50 seconds. The CLI replay with
 a 60-second per-backend cap finished in 220.59 seconds with unknown status.
 These runs used the same contest workflow deadline.
 
+The comparator path also reconstructs finite Boolean control cofactors over
+word operands. On `test13`, `58ed491` found the original signed comparisons,
+shared the normalized affine thresholds and proved all five outputs. The
+fixed CLI and stdio MCP emitted byte-identical cost-17 RTL in 8.13 and 8.41
+seconds on macOS. A separate check of those bytes against the original source
+proved every output. The typed cost matches the RTLREX artifact.
+
 ```sh
 python -m benchmarks.framework --suite reverse --flows netx-portfolio \
   --profile contest-time --jobs 1 --proof-timeout 60 --out results/reverse-portfolio
