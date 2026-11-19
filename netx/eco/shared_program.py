@@ -18,6 +18,21 @@ def simple_cycles(k):
     return [p for length in range(2,k+1) for p in permutations(range(k),length) if p[0]==min(p)]
 
 
+def _order_slots(c, rows):
+    """Require each selected slot to follow a strictly smaller selection."""
+    for previous, current in zip(rows, rows[1:]):
+        if not current:
+            continue
+        c.add([-current[0]])
+        earlier = previous[0]
+        for index, selector in enumerate(current[1:], 1):
+            c.add([-selector, earlier])
+            if index + 1 < len(current):
+                prefix = c.new_var()
+                c.gate_or(prefix, [earlier, previous[index]])
+                earlier = prefix
+
+
 def selectors(c,a,sources,targets,source_slots=4,gate_slots=3,max_cost=8,check=lambda:None):
     if type(source_slots) is not int or not 1<=source_slots<=4 or type(gate_slots) is not int or not 0<=gate_slots<=3:raise ValueError('source/gate slot bound')
     universe=sorted((set(a.pis)|set(a.driver_map()))-{a.const0,a.const1})
@@ -27,7 +42,7 @@ def selectors(c,a,sources,targets,source_slots=4,gate_slots=3,max_cost=8,check=l
         check();_atmost(c,row,1);v=c.new_var();c.gate_or(v,row);se.append(v)
     for i in range(1,source_slots):
         c.add([-se[i],se[i-1]])
-        for j,v in enumerate(ss[i]):c.add([-v]+ss[i-1][:j])
+    _order_slots(c,ss)
     descriptors=[(i,j,t) for i,j in combinations(range(source_slots),2) for t in TRUTHS]
     gs=[[c.new_var() for _ in descriptors] for _ in range(gate_slots)];ge=[];uses=[]
     for row in gs:
@@ -39,7 +54,7 @@ def selectors(c,a,sources,targets,source_slots=4,gate_slots=3,max_cost=8,check=l
         for flag,(i,j,_) in zip(row,descriptors):c.add([-flag,se[i]]);c.add([-flag,se[j]])
     for i in range(1,gate_slots):
         c.add([-ge[i],ge[i-1]])
-        for j,v in enumerate(gs[i]):c.add([-v]+gs[i-1][:j])
+    _order_slots(c,gs)
     labels=[('const',0),('const',1)]+[('source',i,phase) for i in range(source_slots) for phase in (0,1)]+[('gate',i,phase) for i in range(gate_slots) for phase in (0,1)]
     local={t:[c.new_var() for _ in labels] for t in targets};selected={}
     for t,row in local.items():

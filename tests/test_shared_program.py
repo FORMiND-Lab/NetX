@@ -25,6 +25,26 @@ def test_cycle_family_contains_every_directed_cycle_through_four_sources():
     assert sorted(map(len,simple_cycles(4))).count(4)==6
 
 
+def test_slot_prefixes_accept_exactly_the_strictly_increasing_selections():
+    from netx.eco.shared_program import _order_slots
+
+    cnf = Cnf()
+    slots = [[cnf.new_var() for _ in range(4)] for _ in range(3)]
+    _order_slots(cnf, slots)
+    _order_slots(cnf, [[], []])
+    solver = SatSolver(cnf)
+    try:
+        for choices in itertools.product(range(-1, 4), repeat=len(slots)):
+            assumptions = [var if pos == selected else -var
+                           for slot, selected in zip(slots, choices)
+                           for pos, var in enumerate(slot)]
+            used = [pos for pos in choices if pos >= 0]
+            expected = list(choices) == sorted(set(used)) + [-1] * (len(slots) - len(used))
+            assert solver.solve(assumptions) is expected, choices
+    finally:
+        solver.close()
+
+
 @pytest.mark.parametrize('k',[1,2,3,4])
 def test_old_source_cycles_of_each_length_are_excluded(k,tmp_path):
     old='module top(p,y);input ['+str(k-1)+':0] p;output ['+str(k-1)+':0] y;'+''.join(f'buf(y[{i}],p[{i}]);' for i in range(k))+'endmodule';c=case(tmp_path,old,old);a=c.g1

@@ -10,7 +10,10 @@ Each target keeps its original driver or selects a constant, either phase of
 a source import, or either phase of a shared gate root. Roots cover all ten
 essential two-input functions: five complementary truth classes and an output
 phase. Distinct source slots and distinct ordered root descriptors remove
-permutation and complement duplicates. All enabled imports and roots must be
+permutation and complement duplicates. Each selector implies a prefix OR of
+its preceding slot's smaller choices. The shared prefixes keep the number of
+order-constraint literals linear in the number of choices per slot.
+All enabled imports and roots must be
 used. The encoded cost equals the actual union of imported signals, material
 binary gates and one physical literal. BUF/NOT outputs do not add import cost;
 both literal polarities share one dependency-free constant target.
