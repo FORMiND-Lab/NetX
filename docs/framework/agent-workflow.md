@@ -35,6 +35,12 @@ source cost among the patches that passed both graph and independent raw-source
 whole-output checks. The evidence reports the selected tactic, time to the
 first proved patch, and the outcome of each attempt. Existing staged edits
 stay in the session. Export the patch from the returned evidence ID.
+Each material search records its cost cap. After a whole-output and
+raw-source proof admits a patch, subsequent material families search only
+costs below that patch. The SAT encoding drops import and binary slots
+that cannot fit the cap.
+Tightening the cost cap reduces the discovery budget proportionally. A
+cost-one follow-up uses at most the unit-cost stage's eight-second slot.
 
 After a whole-artifact proof with `check_artifact`, use `check_rewrite` to
 verify a revised RTL against the selected artifact. Supply the baseline's

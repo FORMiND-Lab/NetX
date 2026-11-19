@@ -165,7 +165,13 @@ def test_guided_eco_returns_after_the_first_source_verified_unit_cost_patch():
     assert result['tactic_attempts'][-1]['artifact_sha256'] == checksum
 
 
-def test_guided_eco_caps_material_search_using_the_latest_verified_incumbent():
+@pytest.mark.parametrize('frontier_cost, final_cost, expected_caps', [
+    (4, 3, [2, 3, 2, 2]),
+    (2, 2, [1, 1, 1, 1]),
+])
+def test_guided_eco_caps_material_search_using_the_latest_verified_incumbent(
+    frontier_cost, final_cost, expected_caps
+):
     from hashlib import sha256
     import time
     from netx.application.eco_portfolio import guided
@@ -184,21 +190,24 @@ def test_guided_eco_caps_material_search_using_the_latest_verified_incumbent():
 
     def run(operation, arguments, limit, candidate):
         if operation == 'solve':
-            return proved(4)
+            return proved(frontier_cost)
         if operation == 'propose_shared_material':
             cap = arguments['max_cost']
             seen.append((arguments['gate_slots'], arguments.get('unary_boundaries', False), cap))
-            if arguments['gate_slots'] == 1:
+            if cap == 1:
+                assert arguments['budget_s'] <= 8. * .52
+            if arguments['gate_slots'] == 1 and cap == 3:
                 return {'result': {'status': 'candidate', 'candidates': [{'patch_v': patch}]}}
         if operation == 'combine':
             return proved(3)
         return {'result': {'status': 'unknown'}}
 
     result = guided(run, hashes, budget_s=160., deadline_monotonic=time.monotonic() + 160.)
-    assert seen == [(0, False, 2), (1, False, 3), (3, True, 2), (0, False, 2)]
-    assert result['selected_tactic'] == 'binary-material'
-    assert result['patch_cost_audit']['cost'] == 3
-    assert [a['search_cost_cap'] for a in result['tactic_attempts'] if 'search_cost_cap' in a] == [2, 3, 2, 2]
+    assert seen == [(gates, unary, cap) for (gates, unary), cap in
+                    zip([(0, False), (1, False), (3, True), (0, False)], expected_caps, strict=True)]
+    assert result['selected_tactic'] == ('binary-material' if final_cost < frontier_cost else 'frontier')
+    assert result['patch_cost_audit']['cost'] == final_cost
+    assert [a['search_cost_cap'] for a in result['tactic_attempts'] if 'search_cost_cap' in a] == expected_caps
 
 
 @pytest.mark.parametrize('checked', ['proved','unknown'])

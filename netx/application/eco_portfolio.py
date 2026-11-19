@@ -105,7 +105,17 @@ def guided(run, source_hashes, *, budget_s, deadline_monotonic):
         if operation == 'propose_shared_material' and best is not None:
             if best_cost <= 1:
                 return False
-            options = dict(options, max_cost=min(options['max_cost'], best_cost - 1))
+            maximum_cost = options['max_cost']
+            cost_cap = min(maximum_cost, best_cost - 1)
+            if cost_cap < maximum_cost:
+                # Keep a unit-cost refinement short once a valid fallback
+                # exists. Other tightened searches keep a proportional slice.
+                slot *= cost_cap / maximum_cost
+                if cost_cap == 1:
+                    slot = min(slot, ECO_PROPOSALS['unit-cost-pi'][2])
+                options = dict(options, max_cost=cost_cap)
+        if slot < 1.:
+            return False
         stage_deadline = time.monotonic() + slot
         # Bound discovery separately so verification gets its own wall-clock slice.
         proposal = observe(tactic, operation, dict(options, budget_s=slot * .52), slot * .66)
