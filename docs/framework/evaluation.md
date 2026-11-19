@@ -286,10 +286,27 @@ fixed CLI and stdio MCP emitted byte-identical cost-17 RTL in 8.13 and 8.41
 seconds on macOS. A separate check of those bytes against the original source
 proved every output. The typed cost matches the RTLREX artifact.
 
+The fixed recovery path also infers physical word cuts for sums of squares
+from original-net bit signatures and cone support. It accepts the generated
+hierarchy only after the original source bridge, original word-cut replays,
+actual component bodies and universal residual wiring have all proved.
+At `9068b35`, `test28` generated a cost-27 artifact in 26.67 seconds through
+the fixed CLI and the same bytes in 26.83 seconds through stdio MCP on macOS.
+A separate replay proved nine original word cuts, nine actual component
+bodies, 18 component input bindings and all six public outputs. The typed
+cost matches the RTLREX artifact. Direct whole-file CEC timed out at 120
+seconds on a separate flat candidate, before the hierarchical proof.
+
 ```sh
 python -m benchmarks.framework --suite reverse --flows netx-portfolio \
   --profile contest-time --jobs 1 --proof-timeout 60 --out results/reverse-portfolio
 ```
+
+The one-vCPU Debian `fb82244` run completed all 30 fixed trials in 1,216.69
+seconds. Independent checks, including typed polynomial equality to certified
+RTLREX references for two difficult cases, proved all 20 generated artifacts.
+On those same 20 inputs, the source-cost sum was 248 for NetX and 214 for
+RTLREX. Ten trials remained unknown.
 
 ## GPT and contest-time profiles
 
