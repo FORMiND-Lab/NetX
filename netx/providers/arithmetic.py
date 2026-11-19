@@ -372,6 +372,14 @@ def recover_arithmetic(
             )
             proof["original_public_port_binding"] = mapping
             proof["primitive_keyword_normalizations"] = changes
+            # Finish the heavyweight source frontend before allocating the
+            # polynomial stores. The original-source relation is independent
+            # of the candidate and is still checked by the same named CEC.
+            bridge = original_bridge(bridge_base, original, root, remaining())
+            proof["original_bridge"] = bridge
+            if bridge["status"] != "proved":
+                raise ValueError("independent original-source bridge did not prove")
+            del bridge_base, original, boundary, normalized
             polys, observations = recover_polynomials(
                 base,
                 deadline=deadline,
@@ -441,10 +449,6 @@ def recover_arithmetic(
                 raise ValueError(
                     "actual RTL polynomial differs from original; no equivalence established"
                 )
-            bridge = original_bridge(bridge_base, original, root, remaining())
-            proof["original_bridge"] = bridge
-            if bridge["status"] != "proved":
-                raise ValueError("independent original-source bridge did not prove")
             if verilog is None and outputs is None:
                 compact = _verified_compact_emission(
                     base, expressions, polys, source_polys, text, root, max_terms,

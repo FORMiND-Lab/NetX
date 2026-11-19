@@ -177,7 +177,8 @@ def run_case(root,suite,path,flow,timeout,proof_timeout=10.0,eco_strategy="bitwi
                     payload=candidate['result']
                     trials.append({'strategy':'weighted','status':candidate['status'],
                                    'evidence_id':candidate['evidence_id'],'operation_budget_seconds':left,
-                                   'arithmetic_budget_seconds':weighted_budget})
+                                   'arithmetic_budget_seconds':weighted_budget,
+                                   'reason':candidate.get('reason') or payload.get('reason')})
                     if candidate['status']==payload.get('artifact_status')=='proved' and payload.get('candidate_verilog'):
                         new_cost=payload.get('rtl_cost_audit',{}).get('candidate_cost')
                         cheaper=type(old_cost) is int and type(new_cost) is int and new_cost<old_cost
