@@ -277,6 +277,14 @@ patches passed the independent raw-source proof. The workflows took 58.67
 and 257.25 seconds, respectively. The `test12`, `test08` and `test09` runs
 are case-specific evaluations of their respective snapshots.
 
+The subsequent `23c36d7` full Linux matrix used the same 14 original cases,
+one-vCPU Debian toolchain, and 3,600-second case cap. All patches passed the
+independent all-output check in 1,582.54 total workflow seconds. Source cost
+fell from 191 to 170. `test08` and `test09` both reached 4, `test12` reached
+16 and `test14` reached 51. The other ten costs tied. Two Yosys fallback
+processes on `test03` were killed by the 3 GiB guest's memory limit. Its
+separately proved cost-11 patch was retained.
+
 At `dab6305`, a targeted macOS fixed-runner evaluation for `test10` used the
 original G1/R1/R2 files and proved a cost-7 patch. The bitwise stage in the
 same run had produced a proved cost-23 patch. Unary-boundary search selected

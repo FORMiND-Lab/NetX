@@ -146,6 +146,10 @@ those cases. The corresponding NetX and RTLREX artifact costs each sum to
 232. The public implementation exposes four extraction families. This
 comparison measures those generated artifacts against the archived
 references under a common proof and cost policy.
+Direct and linked proofs establish whole-output equivalence for 29 of the
+30 generated files.
+The remaining file fell below the contest reduction threshold and its
+equivalence check was inconclusive.
 
 ## GPT and contest-time profiles
 
