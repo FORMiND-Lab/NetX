@@ -248,6 +248,14 @@ is timed separately. A single guest vCPU limits concurrent local execution.
 The host model client uses cloud inference. These are one-repeat matched pilots
 on the two listed cases.
 
+The native ECO `test02` trace isolated two large discovery responses. Focused
+MCP views now page long constant-repair histories and shared-material witness
+lists through the existing evidence reader. In an offline replay of the exact
+records, the two response texts fell from 18,011 to 6,857 bytes and from
+23,860 to 16,070 bytes. The paged fields have content digests and exact read
+arguments. Status, scope and the other provider fields were equal. This replay
+measured serialized response bytes, with zero additional model calls.
+
 
 ### Snapshot time semantics
 

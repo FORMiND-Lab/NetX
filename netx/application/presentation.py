@@ -33,7 +33,8 @@ PAGED_PATHS = (
 )
 OPERATION_TRACE_PATHS = {
     'prove_component_chunk': (('leaves',),),
-    'propose_shared_material': (('history',),),
+    'constant_repair': (('history',),),
+    'propose_shared_material': (('history',), ('witnesses',)),
 }
 
 

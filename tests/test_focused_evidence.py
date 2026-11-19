@@ -123,7 +123,9 @@ def test_no_paged_fields_keeps_compact_response_exact():
 
 @pytest.mark.parametrize(('operation', 'field'), [
     ('prove_component_chunk', 'leaves'),
+    ('constant_repair', 'history'),
     ('propose_shared_material', 'history'),
+    ('propose_shared_material', 'witnesses'),
 ])
 def test_operation_trace_keeps_exact_coverage_and_paged_diagnostics(operation, field):
     trace = [{'status': 'proved', 'detail': 'y' * 4400},
