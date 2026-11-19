@@ -280,3 +280,9 @@ time on the shared Darwin development host was 2,679.6 seconds, compared
 with 7,269.0 seconds for the earlier proof of the same bytes. This experiment
 used an archived NetX artifact and its existing component map. It measures
 proof replay for a known artifact, separately from fresh recovery.
+
+A follow-up changed cofactor reconstruction to preserve validated pair output
+names and avoid rebuilding the graph solely to hash it. The original and new
+reconstruction paths matched all 2,048 sampled graph digests from the base
+certificate. Construction and hashing took 11.19 and 6.78 seconds respectively
+in alternating order on the development host.

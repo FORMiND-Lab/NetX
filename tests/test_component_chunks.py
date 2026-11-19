@@ -154,6 +154,19 @@ def test_large_component_results_keep_local_completion_visible():
     assert result['bdd_calls']==511 and result['identical_cofactors_reused']==15873
 
 
+def test_cofactor_preserves_distinct_raw_input_and_pair_output_names():
+    from netx.verify.component_chunks import pair_at
+    from netx.verify.bit_refine import prove_pair
+    from test_actual_bit_partition import gated_pair
+
+    pair = gated_pair()
+    pair.in_words[0].name = 'lhs'
+    pair.out_words[0].name = 'lhsx'
+    view = pair_at(pair, schema(pair, ['control']), 3)
+    assert [word.name for word in view.in_words + view.out_words] == ['lhs','lhsx','rhs']
+    assert prove_pair(view)['status'] == 'proved'
+
+
 def test_missing_bridge_still_blocks_complete_chunk_inventory(tmp_path,monkeypatch):
     from netx.verify import actual_hierarchy as hierarchy
     from netx.providers.rtl_artifact import check_artifact

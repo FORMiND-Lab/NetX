@@ -54,11 +54,15 @@ def assignment(controls,index):
 
 
 def pair_at(pair,controls,index):
+    """Specialize a validated actual pair without duplicating its graph."""
     width=pair.out_words[0].width
     view,word=circuit(pair,Word('all_paired_bits',list(pair.pos),False),assignment(controls,index))
-    view.out_words=[Word('lhs',word.bits[:width],False),Word('rhs',word.bits[width:],False)]
+    view.out_words=[Word(pair.out_words[0].name,word.bits[:width],False),
+                    Word(pair.out_words[1].name,word.bits[width:],False)]
     view.pos=list(word.bits)
-    return _snapshot(view)
+    # Fresh BDD proofs validate this output. Cached proofs compare its exact
+    # graph identity with the already validated view from the original proof.
+    return view
 
 
 def prepare(session,text,proposal,word,remaining):

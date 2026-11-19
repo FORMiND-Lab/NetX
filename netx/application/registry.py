@@ -48,7 +48,8 @@ def operations(task):
                                            'decomposition_backend':{'enum':['expressions','actual','actual_partition','actual_refined']},
                                            'arithmetic_timeout':{'type':'number','minimum':0,'maximum':MAX_PROOF_TIMEOUT},
                                            'polynomial_backend':{'enum':['sparse','weighted']},
-                                           'abc_timeout':{'type':'number','minimum':0.001,'maximum':MAX_PROOF_TIMEOUT}},'required':['verilog'],'additionalProperties':False}}
+                                           'abc_timeout':{'type':'number','minimum':0.001,'maximum':MAX_PROOF_TIMEOUT,
+                                              'description':'In actual hierarchy modes, this is the shared budget for the source bridge, all local checks, saved chunk validation, and final wiring.'}},'required':['verilog'],'additionalProperties':False}}
         specs['prove_component_chunk']={'description':'Prove an explicit raw-control interval of one actual component versus the original independent free-cut graph. Identical residual graphs may reuse a proof from an earlier assignment in this interval, while every raw assignment is recorded. Large intervals can return unknown at the time or trace size limit. Fresh source/candidate elaboration and physical bindings; every remaining input is universal. Local fact only: host status observed, no whole-artifact or expression/IR admission. Supply returned immutable evidence IDs through check_artifact.component_proofs with an explicit actual backend; full raw coverage, original bridge and universal component-input/public-output wiring remain mandatory.',
             'schema':{'type':'object','properties':{
                 'verilog':{'type':'string','minLength':1,'maxLength':2000000},
