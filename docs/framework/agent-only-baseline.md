@@ -111,6 +111,12 @@ ranges. The evaluator constructs the actual component pairs and runs its own
 proofs in a fresh session. The final check covers the original source bridge
 and all component inputs and public outputs. The Agent runs under its contest
 workflow deadline, and this external grader has a separate 7,200-second cap.
+Either arm can also submit an intermediate `work/reference.v`, with optional
+`work/reference_witnesses.json` and `work/reference_partition_plan.json` bound
+to that file's SHA-256. The evaluator proves the reference against the original
+before checking equivalence between the reference and `work/candidate.v`.
+Both checks share the external cap. The evaluator scores the final candidate's
+bytes, and the reference never contributes a score.
 Compare its results under the same grader mode and keep prior raw and hybrid
 runs as separate profiles.
 

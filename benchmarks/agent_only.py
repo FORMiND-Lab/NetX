@@ -153,7 +153,10 @@ def instructions(suite,budget,netx_policy=None,grader='raw'):
         prompt+=(' If exact component proofs need raw control partitions, you may also write work/partition_plan.json. '
                  'Use {"artifact_sha256":"SHA256 of final candidate.v","components":[{"word":"a component name from the decomposition","controls":["ordered independent raw input names"],"contexts":TOTAL,"chunk_size":SIZE}]}. '
                  'TOTAL is 2 raised to the sum of the selected raw-word widths. Choose at most 14 total control bits, at most 9 bits per word, and at most 64 planned chunks across all components. '
-                 'The final evaluator constructs the actual cut pair per component and proves each range afresh before checking all wiring. Both tool conditions can submit the same scheduling hints.')
+                 'The final evaluator constructs the actual cut pair per component and proves each range afresh before checking all wiring. Both tool conditions can submit the same scheduling hints. '
+                 'If your final RTL simplifies an easier-to-prove intermediate RTL, optionally write that intermediate module to work/reference.v. '
+                 'Use work/reference_witnesses.json and work/reference_partition_plan.json for its hints, binding their artifact_sha256 to reference.v. '
+                 'The evaluator independently proves the reference against the original and then compares the final candidate against the reference, using the same external time cap. Only candidate.v is scored.')
     if netx_policy is not None:
         if netx_policy not in POLICIES:raise ValueError('invalid NetX policy')
         prompt=prompt.replace('with the lab MCP tools only.','with the lab and target-bound netx MCP tools.').replace(
@@ -161,6 +164,7 @@ def instructions(suite,budget,netx_policy=None,grader='raw'):
             'The netx MCP server adds schema-discovered symbolic analysis and proof operations for this same snapshot; the lab still cannot import NetX source.')
         prompt+=(' Discover netx operation_schemas(summary=true), then request exact schemas using operation=NAME. You may combine your own programs with the NetX tools. '
                  'For reverse RTL use check_artifact(verilog=TEXT,witnesses=OPTIONAL_PI_EXPRESSIONS) to check all original outputs; candidate or unknown is not proof. '
+                 'After that whole-source proof, check_rewrite(verilog=REVISED_TEXT,evidence_id=SELECTED_ID,artifact_sha256=EXACT_BASELINE_SHA) can verify simplifications against the exact proved RTL. '
                  'For ECO use propose_patch and combine. After a whole-source proof, improve_patch(evidence_id=SELECTED_ID,artifact_sha256=EXACT_SHA,budget_s=SECONDS) seeks a strictly cheaper independently proved patch and retains the selected incumbent on an inconclusive attempt; it does not stage the returned result. A proof alone does not submit a file. '
                  'To save a selected NetX result without copying its RTL through your text, call netx.export_artifact with that exact evidence_id and artifact_sha256 '
                  '(available in artifact_proof, artifact_application, rtl_cost_audit.candidate_sha256 or retained-field text_sha256). '

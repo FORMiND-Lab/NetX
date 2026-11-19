@@ -141,6 +141,56 @@ def test_external_partition_schedule_replays_in_the_grader_session(tmp_path):
     assert fallback['status']=='proved'
 
 
+@pytest.mark.parametrize('mode', ['equiv', 'wrong-final', 'wrong-reference'])
+def test_external_grader_replays_reference_before_scoring_final_bytes(tmp_path, mode):
+    from benchmarks.agent_only import grade
+
+    case = tmp_path/'case'
+    case.mkdir()
+    (case/'top_primitive.v').write_text(ORIGINAL)
+    anonymous = tmp_path/'anonymous'
+    work = anonymous/'work'
+    work.mkdir(parents=True)
+    output = tmp_path/'grade'
+    output.mkdir()
+    reference = RTL.replace('z=a&b', 'z=a|b') if mode == 'wrong-reference' else RTL
+    final = 'module top(input a,b,c,output y,z);assign y=a^b^c;assign z=a&b;endmodule'
+    if mode == 'wrong-final':
+        final = final.replace('z=a&b', 'z=a|b')
+    reference_sha = hashlib.sha256(reference.encode()).hexdigest()
+    final_sha = hashlib.sha256(final.encode()).hexdigest()
+    (work/'candidate.v').write_text(final)
+    (work/'reference.v').write_text(reference)
+    (work/'reference_witnesses.json').write_text(json.dumps({
+        'artifact_sha256': reference_sha, 'decomposition': PROPOSAL,
+    }))
+    (work/'reference_partition_plan.json').write_text(json.dumps({
+        'artifact_sha256': reference_sha,
+        'components': [{'word': 'p', 'controls': ['a'], 'contexts': 2, 'chunk_size': 1}],
+    }))
+
+    result = grade('reverse', case, anonymous, output, timeout=5., mode='partitioned')
+    replay = result['rewrite_reference']
+    assert replay['artifact_sha256'] == reference_sha
+    assert result['artifact_sha256'] == final_sha
+    if mode == 'wrong-final':
+        assert result['status'] == replay['status'] == 'refuted'
+        assert result['evidence_id'] == replay['rewrite_evidence_id']
+    elif mode == 'wrong-reference':
+        assert replay['status'] == 'refuted' and 'rewrite_evidence_id' not in replay
+        assert result['status'] == 'proved'
+        assert result['proof']['method'] != 'transitive-source-rtl-equivalence'
+    else:
+        assert result['status'] == replay['status'] == 'proved'
+        assert replay['partition_plan']['status'] == 'proved'
+        assert len(replay['partition_plan']['attempts']) == 3
+        assert result['proof']['method'] == 'transitive-source-rtl-equivalence'
+        assert result['proof']['baseline']['evidence_id'] == replay['evidence_id']
+        assert result['proof']['artifact_sha256'] == final_sha
+        assert result['cost_audit']['candidate_sha256'] == final_sha
+        assert result['cost_audit']['cost'] == 3
+
+
 def test_native_export_is_untrusted_and_can_recheck_actual_artifact(tmp_path):
     from netx.providers.mixed import compose_public,verification_hints
     s=session(tmp_path);assert s.replace('p',['middle'],'a^b')['status']=='equiv'
