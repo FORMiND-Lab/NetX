@@ -160,7 +160,10 @@ enumeration/CEC. It does not use the expression proposal as a function.
 The BDD kernel uses one fixed PI order, reduced unique nodes and exact Boolean
 apply operations. Equality requires identical canonical roots for EVERY bit of
 both complete output words. Complemented references share a node with its
-negation. Variable order uses structural support only as a
+negation. Recursive apply splits at the earliest of its two node levels, so
+its newly combined children already satisfy the variable ordering invariant.
+External node construction still validates edge and order constraints.
+Variable order uses structural support only as a
 cost heuristic. Alternating output-bit cones and collecting unreachable nodes
 between complete gate operations reduce storage; all live roots are remapped,
 and caches are cleared before IDs can be reused. A separating input must replay

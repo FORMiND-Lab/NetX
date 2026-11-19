@@ -42,20 +42,25 @@ class Store:
         return lo^phase,hi^phase
 
     def mk(self,var,lo,hi):
-        self.tick()
         if not 0<=var<self.nvars or min(lo,hi)<0 or (max(lo,hi)>>1)>=len(self.nodes):raise ValueError('invalid BDD edge')
+        if lo!=hi and min(self.level(lo),self.level(hi))<=var:raise ValueError('unordered BDD child')
+        return self._intern(var,lo,hi)
+
+    def _intern(self,var,lo,hi):
+        """Intern children already known to be below the selected variable."""
+        self.tick()
         if lo==hi:return lo
-        if min(self.level(lo),self.level(hi))<=var:raise ValueError('unordered BDD child')
         phase=lo&1
         key=(var,lo^phase,hi^phase)
         ref=self.unique.get(key)
         if ref is None:
-            if self.node_count>=self.max_nodes:raise Limit('BDD node bound')
-            ref=len(self.nodes)<<1
+            count=len(self.nodes)
+            if count>self.max_nodes:raise Limit('BDD node bound')
+            ref=count<<1
             self.nodes.append(key)
             self.unique[key]=ref
             self.allocated+=1
-            self.peak_nodes=max(self.peak_nodes,self.node_count)
+            if count>self.peak_nodes:self.peak_nodes=count
         return ref^phase
 
     def apply(self,op,a,b):
@@ -79,11 +84,15 @@ class Store:
         if cached is not None:
             self.hits+=1
             return cached^phase
-        a_level,b_level=self.level(a),self.level(b)
+        # Terminal shortcuts above leave two valid nonterminal references.
+        # Splitting at their earliest level leaves only later variables, so
+        # the recursively constructed children need no second order check.
+        a_level,al,ah=self.nodes[a>>1]
+        b_level,bl,bh=self.nodes[b>>1]
         var=min(a_level,b_level)
-        al,ah=self.children(a) if a_level==var else (a,a)
-        bl,bh=self.children(b) if b_level==var else (b,b)
-        result=self.mk(var,self.apply(op,al,bl),self.apply(op,ah,bh))
+        al,ah=(al^(a&1),ah^(a&1)) if a_level==var else (a,a)
+        bl,bh=(bl^(b&1),bh^(b&1)) if b_level==var else (b,b)
+        result=self._intern(var,self.apply(op,al,bl),self.apply(op,ah,bh))
         if self.max_cache:
             if len(self.cache)>=self.max_cache:self.cache.clear();self.cache_clears+=1
             self.cache[key]=result
