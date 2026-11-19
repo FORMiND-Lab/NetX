@@ -137,6 +137,34 @@ def test_guided_eco_retries_timed_out_material_search_after_frontier():
     assert any(a.get('retry') for a in result['tactic_attempts'])
 
 
+def test_guided_eco_returns_after_the_first_source_verified_unit_cost_patch():
+    from hashlib import sha256
+    import time
+    from netx.application.eco_portfolio import guided
+
+    hashes = {'g1.v': 'old', 'r2.v': 'new'}
+    patch = 'module top_eco(a,y);input a;output y;buf g(y,a);endmodule'
+    checksum = sha256(patch.encode()).hexdigest()
+    calls = []
+
+    def run(operation, arguments, limit, candidate):
+        calls.append(operation)
+        if operation == 'propose_pi_sharing':
+            assert arguments['max_cost'] == 1
+            assert 0 < arguments['budget_s'] < limit <= 8.
+            return {'result': {'status': 'candidate', 'candidates': [{'patch_v': patch, 'cost': 1}]}}
+        assert operation == 'combine' and candidate == patch
+        return {'result': {'cec': 'equiv', 'patch_v': patch, 'patch_cost_audit': {'cost': 1},
+                           'artifact_application': {'status': 'proved', 'artifact_sha256': checksum,
+                               'raw_source': {'status': 'proved', 'artifact_sha256': checksum,
+                                              'source_sha256': hashes}}}}
+
+    result = guided(run, hashes, budget_s=100., deadline_monotonic=time.monotonic() + 100.)
+    assert calls == ['propose_pi_sharing', 'combine']
+    assert result['selected_tactic'] == 'unit-cost-pi'
+    assert result['tactic_attempts'][-1]['artifact_sha256'] == checksum
+
+
 @pytest.mark.parametrize('checked', ['proved','unknown'])
 @pytest.mark.parametrize('strategy,proposal,stage,operations', [
     ('material-portfolio','propose_shared_material','material_stage',
