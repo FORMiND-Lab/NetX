@@ -2,7 +2,7 @@
   "netx_environment": "Debian ARM64, single vCPU, CPU-only deterministic solver runs",
   "scope": "Verified exported artifact quality on the public contest case sets. Workflow durations describe the NetX runs.",
   "ICCAD2022-A": {
-    "netx_solver_revision": "4506a9562546d53c9e283a78fc3b14ce3e1e3709",
+    "netx_solver_revision": "4719ebdb41948079336cd6a6e42ace6f57dfcf56",
     "endpoint": "recover_portfolio",
     "reference": "RTLREX",
     "reference_revision": "1f167a5b57e0d6c111f31ea0dfa5d0ebe40729ce",
@@ -17,8 +17,8 @@
       "equal": 27,
       "lower": 3
     },
-    "netx_workflow_seconds": 1720.651,
-    "native_run_manifest_sha256": "f90ca0fe1bf67d135d5daeb3c9c28658e1ac1ada18dd96c7177840b3e4f3a615",
+    "netx_workflow_seconds": 1442.538,
+    "native_run_manifest_sha256": "b5ac89eb7ad7e7fff872bfcd6568a51c7496a060c3ad8daf3af383af8d2e1a54",
     "independent_netx_proof_bundle_sha256": "413ed4191d56198947e5aaa0dbb25fb8b84cd84fb4169d9529a42dd083e4a7f9",
     "reference_equivalence_bundle_sha256": "b0773174a336c7eface2ed67c0565dc3045a62f04edbb22e3a3a78ffbbb832b6",
     "rows": [
@@ -29,7 +29,7 @@
         "rtlrex_rtl_sha256": "cf31208c062dc96b0740d71b51e762efd4508e7c4112467f411b512fc62f50b1",
         "netx_typed_source_cost": 2,
         "rtlrex_typed_source_cost": 2,
-        "netx_workflow_seconds": 1.13,
+        "netx_workflow_seconds": 1.082,
         "netx_proof": "independent-proof-matched-by-both-hashes"
       },
       {
@@ -39,7 +39,7 @@
         "rtlrex_rtl_sha256": "a511067fe5202b0703ab5dc820d94779d84d6dc25d49b902362e3c52c1e8d71a",
         "netx_typed_source_cost": 2,
         "rtlrex_typed_source_cost": 2,
-        "netx_workflow_seconds": 1.103,
+        "netx_workflow_seconds": 1.106,
         "netx_proof": "independent-proof-matched-by-both-hashes"
       },
       {
@@ -49,7 +49,7 @@
         "rtlrex_rtl_sha256": "8db3cf739c2108dfc8ebecb3aa717760e7ed6dcbefbc155c3663bf1934f0de9e",
         "netx_typed_source_cost": 3,
         "rtlrex_typed_source_cost": 3,
-        "netx_workflow_seconds": 1.644,
+        "netx_workflow_seconds": 1.595,
         "netx_proof": "independent-proof-matched-by-both-hashes"
       },
       {
@@ -59,7 +59,7 @@
         "rtlrex_rtl_sha256": "bfbcc5f3c71c25bfc943b0f5aee00f0c45a8152402e135f1366e1c9ecc43a27c",
         "netx_typed_source_cost": 6,
         "rtlrex_typed_source_cost": 6,
-        "netx_workflow_seconds": 136.551,
+        "netx_workflow_seconds": 135.74,
         "netx_proof": "independent-proof-matched-by-both-hashes"
       },
       {
@@ -69,7 +69,7 @@
         "rtlrex_rtl_sha256": "b7b6f00a8d29a15cd4041a4b686fae2380519c493cfc2087ff479a71daf72c20",
         "netx_typed_source_cost": 6,
         "rtlrex_typed_source_cost": 6,
-        "netx_workflow_seconds": 35.25,
+        "netx_workflow_seconds": 8.582,
         "netx_proof": "independent-proof-matched-by-both-hashes"
       },
       {
@@ -79,7 +79,7 @@
         "rtlrex_rtl_sha256": "eaad127e2bdd954d61a2194172770172b030775f06707cb75172b0731b6d50c2",
         "netx_typed_source_cost": 3,
         "rtlrex_typed_source_cost": 3,
-        "netx_workflow_seconds": 5.977,
+        "netx_workflow_seconds": 5.724,
         "netx_proof": "independent-proof-matched-by-both-hashes"
       },
       {
@@ -89,7 +89,7 @@
         "rtlrex_rtl_sha256": "d8e01f8f3026b07fdd16e0f40c71f52b1fc81192fe64eb3d0c173dcb984eb6c6",
         "netx_typed_source_cost": 6,
         "rtlrex_typed_source_cost": 6,
-        "netx_workflow_seconds": 59.466,
+        "netx_workflow_seconds": 55.802,
         "netx_proof": "independent-proof-matched-by-both-hashes"
       },
       {
@@ -99,7 +99,7 @@
         "rtlrex_rtl_sha256": "9405f15be663a61c109fb5d8fb676de27dd21417b676e17a99b5354b55e69a52",
         "netx_typed_source_cost": 4,
         "rtlrex_typed_source_cost": 4,
-        "netx_workflow_seconds": 4.64,
+        "netx_workflow_seconds": 4.382,
         "netx_proof": "independent-proof-matched-by-both-hashes"
       },
       {
@@ -109,7 +109,7 @@
         "rtlrex_rtl_sha256": "22da352587c75c6afa45eb4851f1fc742a7e9a320676ac173908369d3452b36c",
         "netx_typed_source_cost": 3,
         "rtlrex_typed_source_cost": 3,
-        "netx_workflow_seconds": 151.506,
+        "netx_workflow_seconds": 120.903,
         "netx_proof": "independent-proof-matched-by-both-hashes"
       },
       {
@@ -119,7 +119,7 @@
         "rtlrex_rtl_sha256": "8a5e673025ee9454871dc71529224cf7b5f4b6f10705b34bdff315a2c0f743dd",
         "netx_typed_source_cost": 4,
         "rtlrex_typed_source_cost": 4,
-        "netx_workflow_seconds": 38.105,
+        "netx_workflow_seconds": 35.27,
         "netx_proof": "independent-proof-matched-by-both-hashes"
       },
       {
@@ -129,7 +129,7 @@
         "rtlrex_rtl_sha256": "25e60403c01fff8797b3421072abdbc555146513abfeafb0ebe23d7883dd6a83",
         "netx_typed_source_cost": 2,
         "rtlrex_typed_source_cost": 2,
-        "netx_workflow_seconds": 10.318,
+        "netx_workflow_seconds": 9.466,
         "netx_proof": "independent-proof-matched-by-both-hashes"
       },
       {
@@ -139,7 +139,7 @@
         "rtlrex_rtl_sha256": "31a9bb1502afc9e528f2b367237ea9a05be9fbc9f263fd72fd5db4f7e77be325",
         "netx_typed_source_cost": 23,
         "rtlrex_typed_source_cost": 23,
-        "netx_workflow_seconds": 22.565,
+        "netx_workflow_seconds": 21.289,
         "netx_proof": "independent-proof-matched-by-both-hashes"
       },
       {
@@ -149,7 +149,7 @@
         "rtlrex_rtl_sha256": "b9615263538efa876d8f20d66cb5916212166398f51ca58e0e00c2b1ace7952c",
         "netx_typed_source_cost": 15,
         "rtlrex_typed_source_cost": 17,
-        "netx_workflow_seconds": 2.228,
+        "netx_workflow_seconds": 2.073,
         "netx_proof": "fresh-original-source-equivalence"
       },
       {
@@ -159,7 +159,7 @@
         "rtlrex_rtl_sha256": "85b996577457408f68e8bf2840b7cbd31682092d24b3645a4442a73b383d8b07",
         "netx_typed_source_cost": 2,
         "rtlrex_typed_source_cost": 2,
-        "netx_workflow_seconds": 1.334,
+        "netx_workflow_seconds": 1.27,
         "netx_proof": "independent-proof-matched-by-both-hashes"
       },
       {
@@ -169,7 +169,7 @@
         "rtlrex_rtl_sha256": "216facd2aee114912a692d12af92f619ec67a81476be7a68d2734973bb184c52",
         "netx_typed_source_cost": 9,
         "rtlrex_typed_source_cost": 9,
-        "netx_workflow_seconds": 16.161,
+        "netx_workflow_seconds": 15.252,
         "netx_proof": "independent-proof-matched-by-both-hashes"
       },
       {
@@ -179,7 +179,7 @@
         "rtlrex_rtl_sha256": "0e0fee6819d1bd9a87b3db76087e81072be26a07711dfccb7e29f1b70a3b063c",
         "netx_typed_source_cost": 5,
         "rtlrex_typed_source_cost": 5,
-        "netx_workflow_seconds": 1.391,
+        "netx_workflow_seconds": 1.336,
         "netx_proof": "independent-proof-matched-by-both-hashes"
       },
       {
@@ -189,7 +189,7 @@
         "rtlrex_rtl_sha256": "a814da35309d33ce0fd306fd1a448a3b82c9a9fb72836f8dd54a01d717ddfdae",
         "netx_typed_source_cost": 7,
         "rtlrex_typed_source_cost": 7,
-        "netx_workflow_seconds": 1.68,
+        "netx_workflow_seconds": 1.618,
         "netx_proof": "independent-proof-matched-by-both-hashes"
       },
       {
@@ -199,7 +199,7 @@
         "rtlrex_rtl_sha256": "46f2670dc11bc74428921ec7686e325e8bedb57b083c80c79be7b386fb0edd91",
         "netx_typed_source_cost": 6,
         "rtlrex_typed_source_cost": 6,
-        "netx_workflow_seconds": 6.061,
+        "netx_workflow_seconds": 5.784,
         "netx_proof": "independent-proof-matched-by-both-hashes"
       },
       {
@@ -209,7 +209,7 @@
         "rtlrex_rtl_sha256": "aae863c33bbf92dee3895ff7ee61480fbf57a8ac0ef5097aab72303f7a3e8822",
         "netx_typed_source_cost": 49,
         "rtlrex_typed_source_cost": 49,
-        "netx_workflow_seconds": 3.825,
+        "netx_workflow_seconds": 3.597,
         "netx_proof": "independent-proof-matched-by-both-hashes"
       },
       {
@@ -219,7 +219,7 @@
         "rtlrex_rtl_sha256": "30adf08cb52fae1ec951e4c8aee5469475ec3a3c0b7d97754dec4536b626227c",
         "netx_typed_source_cost": 18,
         "rtlrex_typed_source_cost": 18,
-        "netx_workflow_seconds": 31.218,
+        "netx_workflow_seconds": 29.618,
         "netx_proof": "independent-proof-matched-by-both-hashes"
       },
       {
@@ -229,7 +229,7 @@
         "rtlrex_rtl_sha256": "565639b67c4af181d9b14b5d9ddaa5978c00969adf7105aa49083e703343cd09",
         "netx_typed_source_cost": 31,
         "rtlrex_typed_source_cost": 31,
-        "netx_workflow_seconds": 16.592,
+        "netx_workflow_seconds": 15.851,
         "netx_proof": "independent-proof-matched-by-both-hashes"
       },
       {
@@ -239,7 +239,7 @@
         "rtlrex_rtl_sha256": "dacf54cd32900dc72ff52ac3ead4128ac7c5dc522400f23777f0e658c406408f",
         "netx_typed_source_cost": 25,
         "rtlrex_typed_source_cost": 25,
-        "netx_workflow_seconds": 181.946,
+        "netx_workflow_seconds": 171.69,
         "netx_proof": "independent-proof-matched-by-both-hashes"
       },
       {
@@ -249,7 +249,7 @@
         "rtlrex_rtl_sha256": "a3e59b47f98de6678602bc13b8f65cb12bca4ae33f2135b5f85038921a224cbb",
         "netx_typed_source_cost": 3,
         "rtlrex_typed_source_cost": 3,
-        "netx_workflow_seconds": 2.417,
+        "netx_workflow_seconds": 2.232,
         "netx_proof": "independent-proof-matched-by-both-hashes"
       },
       {
@@ -259,7 +259,7 @@
         "rtlrex_rtl_sha256": "61311d4cb05dc3562df64f5cefe9ae00d633e62fdf1157891d61bcd5e686d8ea",
         "netx_typed_source_cost": 86,
         "rtlrex_typed_source_cost": 86,
-        "netx_workflow_seconds": 113.251,
+        "netx_workflow_seconds": 111.051,
         "netx_proof": "independent-proof-matched-by-both-hashes"
       },
       {
@@ -269,7 +269,7 @@
         "rtlrex_rtl_sha256": "79153445c6fc9ca4182bdd6fa95540429127f6eba216abde0655325698513ce6",
         "netx_typed_source_cost": 19,
         "rtlrex_typed_source_cost": 19,
-        "netx_workflow_seconds": 1.043,
+        "netx_workflow_seconds": 1.036,
         "netx_proof": "independent-proof-matched-by-both-hashes"
       },
       {
@@ -279,7 +279,7 @@
         "rtlrex_rtl_sha256": "199d424a56facaa511b4604581bd81f855e79c3bb69e695c3d2e33c605c148a2",
         "netx_typed_source_cost": 46,
         "rtlrex_typed_source_cost": 46,
-        "netx_workflow_seconds": 712.801,
+        "netx_workflow_seconds": 508.855,
         "netx_proof": "independent-proof-matched-by-both-hashes"
       },
       {
@@ -289,7 +289,7 @@
         "rtlrex_rtl_sha256": "592c391bc87940c89adc038dfa52a306d89d327e29b878e364e44baeef24aa2e",
         "netx_typed_source_cost": 48,
         "rtlrex_typed_source_cost": 49,
-        "netx_workflow_seconds": 77.71,
+        "netx_workflow_seconds": 84.055,
         "netx_proof": "independent-proof-matched-by-both-hashes"
       },
       {
@@ -299,7 +299,7 @@
         "rtlrex_rtl_sha256": "1d6d1ee3af029daaef657ce18e63d40d446bd30395f75464b687baf60df15fd2",
         "netx_typed_source_cost": 27,
         "rtlrex_typed_source_cost": 27,
-        "netx_workflow_seconds": 26.559,
+        "netx_workflow_seconds": 27.062,
         "netx_proof": "independent-proof-matched-by-both-hashes"
       },
       {
@@ -309,7 +309,7 @@
         "rtlrex_rtl_sha256": "5f3ba18065c868e45e4507917eeaa2c086a41535a88bcee9e00f6e2abf21e8f0",
         "netx_typed_source_cost": 14,
         "rtlrex_typed_source_cost": 17,
-        "netx_workflow_seconds": 20.908,
+        "netx_workflow_seconds": 22.044,
         "netx_proof": "fresh-original-source-equivalence"
       },
       {
@@ -319,7 +319,7 @@
         "rtlrex_rtl_sha256": "b787ace04b2b976ad512c1cbd5364daf383c7a6e67170e679921d918998dd85a",
         "netx_typed_source_cost": 18,
         "rtlrex_typed_source_cost": 18,
-        "netx_workflow_seconds": 35.271,
+        "netx_workflow_seconds": 37.173,
         "netx_proof": "independent-proof-matched-by-both-hashes"
       }
     ]
