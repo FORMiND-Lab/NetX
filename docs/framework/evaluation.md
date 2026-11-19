@@ -572,6 +572,9 @@ the installed Yosys default power map refuses general `$pow` cells. Dynamic
 and negative exponents remain unsupported by this proof path. Exhaustive small
 signed/unsigned examples compare the synthesized artifact against AST semantics;
 source cost is audited before verification lowering.
+Automatic recovery can emit a single exact-width unsigned multiplication for
+the square of an unsigned input when an independent typed polynomial
+certificate proves the emitted bytes.
 
 The GPT experiment harness monitors explicit transport-error JSONL events.
 After at least three known network/routing errors spanning five minutes, with
@@ -1049,6 +1052,14 @@ with 508.855 seconds in the previous run. Four cases with no hierarchy
 proposal still proved by weighted arithmetic. The large-source weighted
 route also proved `test22`.
 
+The full rerun at `2123a8d` combines hierarchy-first recovery with exact-width
+unsigned square emission. On the same single-vCPU Debian toolchain it proved
+all 30 cases in 1,397.396 summed workflow seconds. `test26` took 427.434
+seconds. The raw-input digests and 28 emitted RTL digests match the earlier
+independent certificates. Fresh independent original-source proofs verify
+the two new artifacts for `test06` and `test28`. Total typed source cost
+is 492 versus 498 for the published RTLREX artifacts.
+
 The `5cff725` single-vCPU ECO run proved all 14 ICCAD2021 A patches at total
 cost 152, versus 431 for FunctionalECO. See the
 [per-case results](public-contest-results.json) for exact artifact and input
@@ -1104,6 +1115,8 @@ mean area 5,013.781 µm² and mean maximum delay 1.504373 ns for NetX.
 That is 0.90% higher area and 0.83% lower delay relative to RTLREX.
 `test13` retains the measured area tradeoff of 461.244 versus 229.558 µm²
 alongside its lower typed source cost of 15 versus 17.
+Every selected mapping input also matches the 30 exact RTL hashes from the
+fresh `2123a8d` recovery run.
 
 ## Source-verified guided ECO
 
@@ -1200,6 +1213,22 @@ in 11 cases and tie in three against the lower of the thesis results with
 uses the stated competition corpus and numeric order. Artifact-based ranking
 against those finalists requires their original submissions and input hashes.
 
+The normalization can also be checked independently of numeric case order.
+Assuming the reported table covers the same 14 cases and patch-cost
+definition, set each pair's numerator to its smaller cost and use exact
+rational dynamic programming to minimize the NetX score minus the reference
+score over all one-to-one alignments. At `5cff725` the minimum margin is
+**1.907488** points over the reported per-case contest virtual best.
+It remains **1.329616** points over a stricter reference that takes the lower
+of each contest virtual-best cost and the thesis result with its published
+`runeco` improvements. The calculation uses published table values and
+NetX's independently verified costs. It leaves the exact finalist artifacts
+and corpus identity as separate evidence requirements.
+
+~~~sh
+python -m benchmarks.eco_alignment
+~~~
+
 ## Complete matched Agent cohort at b317f01
 
 For ICCAD2022 A, the pure Agent and Agent with NetX each passed 28 of 30, with
@@ -1274,3 +1303,15 @@ seconds and 882,156 tokens. Guided used 135.976 seconds and 345,528 tokens.
 At nine pairs the pure arm totaled 9,775.705 seconds, 24,895,127 tokens
 and cost 119. The guided arm totaled 6,321.438 seconds, 22,986,765 tokens
 and cost 115.
+
+The `test07` pair proved at cost 2 in both arms. Pure took 661.040 seconds
+and 610,329 tokens. Guided took 209.205 seconds and 504,982 tokens.
+At ten matched cases, pure totaled 10,436.745 seconds, 25,505,456 tokens
+and cost 121. Guided totaled 6,530.643 seconds, 23,491,747 tokens and cost
+117. All 20 patches passed the independent raw-source check.
+
+The `test08` pair then proved cost 4 in both arms. Pure used 261.356 seconds
+and 360,461 tokens. Guided used 109.291 seconds and 345,325 tokens.
+At eleven matched cases, pure totaled 10,698.101 seconds, 25,865,917 tokens
+and cost 125. Guided totaled 6,639.934 seconds, 23,837,072 tokens and
+cost 121.
