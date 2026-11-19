@@ -84,6 +84,21 @@ def test_weighted_addition_accepts_long_variable_paths_with_exact_coefficients()
     assert m.add(right, left) == summed
 
 
+def test_weighted_collection_reclaims_dead_nodes_across_substitutions():
+    width = 16
+    variables = list(range(100))
+    expected = Poly.var(0, width)
+    d = WeightedPolynomial(expected, variables, Budget(time.monotonic() + 5))
+    d.manager.max_nodes = 64
+    for var in variables[:-1]:
+        replacement = Poly.const(1, width) + Poly.var(var + 1, width).scale(3)
+        expected = expected.substitute(var, replacement)
+        d.substitute(var, replacement)
+    assert d.to_poly(2) == expected
+    assert 0 < d.manager.collections < len(variables) - 1
+    assert d.manager.peak_store <= d.manager.max_nodes
+
+
 def test_wrong_precision_expired_budget_and_invalid_replacement_are_not_admitted():
     with pytest.raises(ArithmeticLimit):
         WeightedManager([0], 4, Budget(time.monotonic() - 1))

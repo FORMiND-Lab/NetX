@@ -20,6 +20,13 @@ are divided only while lowering precision; only odd units are inverted.
 This avoids treating a zero divisor as an invertible field element. Primitive
 nodes normalize their first minimum-valuation coefficient to1. Projection,
 canonical interning and cache invalidation preserve this finite-ring meaning.
+Addition visits cofactors with an explicit worklist in low-then-high order.
+It keeps the same work charges, canonical edges and cache eviction order
+for paths longer than the Python recursion limit. Dead nodes are reclaimed
+after the allocated store crosses a threshold based on the last compacted
+size. On allocation exhaustion, an uncommitted substitution can reclaim
+dead nodes from its previous root and try once more within the same stage
+budget. The node and total-work limits still apply.
 The implementation uses the moment/weighted-edge idea described by
 [Bryant and Chen, DAC1995](https://www.cs.cmu.edu/~bryant/pubdir/dac95a.pdf);
 the precision-aware modular normalization here is independently implemented.

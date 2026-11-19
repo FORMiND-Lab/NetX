@@ -17,6 +17,10 @@ class WeightedLimit(ValueError):
     pass
 
 
+class _AllocatedNodeLimit(WeightedLimit):
+    pass
+
+
 class WeightedManager:
     def __init__(self, variables, width, budget, max_nodes=500000, max_work=500000000):
         if (
@@ -72,7 +76,7 @@ class WeightedManager:
 
     def allocate(self, node, count):
         if len(self.nodes) >= self.max_nodes:
-            raise WeightedLimit("weighted allocated-node bound")
+            raise _AllocatedNodeLimit("weighted allocated-node bound")
         n = len(self.nodes)
         self.nodes.append(node)
         self.counts.append(count)
@@ -331,7 +335,6 @@ class WeightedManager:
         self.times.clear()
         self.truncated.clear()
         self.collections += 1
-        self.stage_start = self.work
         return result
 
 
@@ -340,6 +343,7 @@ class WeightedPolynomial:
         self.manager = WeightedManager(variables, initial.mod_bits, budget)
         self.root = self.manager.encode(initial)
         self.maximum_terms = self.manager.counts[self.root[1]]
+        self.nodes_after_collection = len(self.manager.nodes)
 
     def has_var(self, var):
         m = self.manager
@@ -355,10 +359,26 @@ class WeightedPolynomial:
             raise ValueError("weighted replacement violates DAG")
         if not self.has_var(var):
             return
-        lo, hi = m.cofactors(self.root, m.width)
-        self.root = m.add(lo, m.multiply(m.encode(replacement), hi))
+        m.stage_start = m.work
+
+        def substituted():
+            lo, hi = m.cofactors(self.root, m.width)
+            return m.add(lo, m.multiply(m.encode(replacement), hi))
+
+        try:
+            result = substituted()
+        except _AllocatedNodeLimit:
+            # The previous root is still valid. Reclaim dead nodes, then
+            # retry within this substitution's original work allowance.
+            self.root = m.collect(self.root)
+            self.nodes_after_collection = len(m.nodes)
+            result = substituted()
+        self.root = result
         self.maximum_terms = max(self.maximum_terms, m.counts[self.root[1]])
-        self.root = m.collect(self.root)
+        threshold = min(m.max_nodes // 2, max(4096, 2 * self.nodes_after_collection))
+        if len(m.nodes) >= threshold:
+            self.root = m.collect(self.root)
+            self.nodes_after_collection = len(m.nodes)
 
     def to_poly(self, cap):
         return self.manager.decode(self.root, cap)

@@ -259,6 +259,27 @@ def test_reverse_portfolio_reserves_weighted_fallback_and_admits_only_proof(tmp_
         assert row['evidence_id']==('second' if selected=='weighted' else 'first')
 
 
+def test_reverse_portfolio_reserves_larger_weighted_budget_for_large_source(tmp_path, monkeypatch):
+    calls = []
+
+    class App:
+        def __init__(self, *args): pass
+        def open(self, *args, **kwargs): return {'session_id':'s','target_digest':'d','status':'observed'}
+        def export(self, *args): pass
+        def call(self, spec):
+            calls.append(spec)
+            return {'status':'unknown','evidence_id':'e','result':{}}
+
+    monkeypatch.setattr(framework, 'Investigation', App)
+    with (tmp_path / 'top_primitive.v').open('wb') as fixture:
+        fixture.truncate(framework.LARGE_WEIGHTED_SOURCE_BYTES)
+    _, row = framework.run_case(tmp_path, 'reverse', tmp_path, 'netx-portfolio', 28800, 60.)
+    assert calls[0]['timeout'] <= 28800 - 360
+    assert calls[1]['timeout'] == 360.
+    assert calls[1]['arguments']['budget_s'] == 342.
+    assert row['proof_budget']['weighted_operation_reservation_seconds'] == 360.
+
+
 @pytest.mark.parametrize('method,incumbent,cost,expected_calls,expected', [
     ('modular-quadratic', 11, 6, 2, 'weighted'),
     ('modular-quadratic', 11, 11, 2, 'netx'),

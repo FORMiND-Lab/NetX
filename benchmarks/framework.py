@@ -23,6 +23,8 @@ from netx.domain.identity import implementation_id
 
 REVERSE_FLOWS = ('netx', 'wolfex', 'netx-portfolio')
 WEIGHTED_FALLBACK_SECONDS = 95.
+LARGE_WEIGHTED_FALLBACK_SECONDS = 360.
+LARGE_WEIGHTED_SOURCE_BYTES = 8 * 1024 * 1024
 WEIGHTED_REFINEMENT_MIN_COST = 32
 SHIFTED_PROOF_SECONDS = 300.
 
@@ -134,7 +136,11 @@ def run_case(root,suite,path,flow,timeout,proof_timeout=10.0,eco_strategy="bitwi
             row.update(status='unknown',reason='opening exhausted budget');return name,row
         if suite=='reverse':
             portfolio=flow=='netx-portfolio'
-            reserved=min(WEIGHTED_FALLBACK_SECONDS, remaining/4) if portfolio else 0.
+            weighted_cap=WEIGHTED_FALLBACK_SECONDS
+            source=path/'top_primitive.v'
+            if portfolio and source.is_file() and source.stat().st_size>=LARGE_WEIGHTED_SOURCE_BYTES:
+                weighted_cap=LARGE_WEIGHTED_FALLBACK_SECONDS
+            reserved=min(weighted_cap, remaining/4) if portfolio else 0.
             initial_budget=remaining-reserved
             effective=min(proof_timeout,initial_budget/4)
             row['proof_budget']={
@@ -151,6 +157,7 @@ def run_case(root,suite,path,flow,timeout,proof_timeout=10.0,eco_strategy="bitwi
                 shifted=min(max(proof_timeout, SHIFTED_PROOF_SECONDS), initial_budget/4)
                 args['shifted_proof_timeout']=shifted
                 row['proof_budget']['shifted_backend_seconds']=shifted
+                row['proof_budget']['weighted_operation_reservation_seconds']=reserved
             result=app.call(dict(session_id=opened['session_id'],operation='recover',arguments=args,timeout=initial_budget))
             if result.get('result',{}).get('omitted'):result=app.ledger.evidence(result['evidence_id'])
             if portfolio:
@@ -162,13 +169,15 @@ def run_case(root,suite,path,flow,timeout,proof_timeout=10.0,eco_strategy="bitwi
                 old_cost=incumbent.get('rtl_cost_audit',{}).get('candidate_cost')
                 refine=type(old_cost) is int and old_cost>=WEIGHTED_REFINEMENT_MIN_COST
                 if (result['status']!='proved' or modular or refine) and left>=.01:
+                    weighted_budget=min(weighted_cap-5., .95*left)
                     candidate=app.call(dict(session_id=opened['session_id'],operation='recover_arithmetic',
-                        arguments={'polynomial_backend':'weighted','budget_s':min(90., .95*left)},timeout=left))
+                        arguments={'polynomial_backend':'weighted','budget_s':weighted_budget},timeout=left))
                     if candidate.get('result',{}).get('omitted'):
                         candidate=app.ledger.evidence(candidate['evidence_id'])
                     payload=candidate['result']
                     trials.append({'strategy':'weighted','status':candidate['status'],
-                                   'evidence_id':candidate['evidence_id'],'operation_budget_seconds':left})
+                                   'evidence_id':candidate['evidence_id'],'operation_budget_seconds':left,
+                                   'arithmetic_budget_seconds':weighted_budget})
                     if candidate['status']==payload.get('artifact_status')=='proved' and payload.get('candidate_verilog'):
                         new_cost=payload.get('rtl_cost_audit',{}).get('candidate_cost')
                         cheaper=type(old_cost) is int and type(new_cost) is int and new_cost<old_cost
@@ -277,6 +286,10 @@ def main():
               'proof_budget_policy':{'api_maximum_backend_seconds':MAX_PROOF_TIMEOUT,
                                      'allocation':'min(requested, initial operation budget / 4)',
                                      'portfolio_shifted_allocation':f'min(max(requested, {SHIFTED_PROOF_SECONDS:g}), initial operation budget / 4)',
+                                     'portfolio_weighted_reservation':{
+                                         'default_seconds':WEIGHTED_FALLBACK_SECONDS,
+                                         'large_source_seconds':LARGE_WEIGHTED_FALLBACK_SECONDS,
+                                         'large_source_min_bytes':LARGE_WEIGHTED_SOURCE_BYTES},
                                      'semantics':'per backend/stage; preprocessing may have separate limits; not aggregate proof wall time',
                                      'comparison':'matching allowed caps does not match actual backend schedules or consumed time'},
               'eco_strategy':args.eco_strategy,'policy':'fixed symbolic; no paid model invocation','metrics':{
