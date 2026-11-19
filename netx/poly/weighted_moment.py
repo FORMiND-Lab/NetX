@@ -177,31 +177,46 @@ class WeightedManager:
 
     def add(self, a, b, p=None):
         p = self.width if p is None else p
-        self.tick()
-        self.check(a, p)
-        self.check(b, p)
-        if a == ZERO:
-            return b
-        if b == ZERO:
-            return a
-        key = (p, min(a, b), max(a, b))
-        out = self.cached(self.plus, key)
-        if out is not None:
-            return out
-        av, bv = self.rank_of(a), self.rank_of(b)
-        if av == bv == self.end:
-            out = self.constant(a[0] + b[0], p)
-        elif av == bv:
-            al, ah = self.cofactors(a, p)
-            bl, bh = self.cofactors(b, p)
-            out = self.node(p, av, self.add(al, bl, p), self.add(ah, bh, p))
-        elif av < bv:
-            al, ah = self.cofactors(a, p)
-            out = self.node(p, av, self.add(al, b, p), ah)
-        else:
-            bl, bh = self.cofactors(b, p)
-            out = self.node(p, bv, self.add(a, bl, p), bh)
-        return self.remember(self.plus, key, out)
+        # Evaluate subproblems in low-then-high order. Rebuild frames keep an
+        # unchanged high edge, or pop its sum when both highs require work.
+        pending = [(a, b)]
+        values = []
+        while pending:
+            frame = pending.pop()
+            if len(frame) == 3:
+                key, var, high = frame
+                if high is None:
+                    high = values.pop()
+                low = values.pop()
+                values.append(self.remember(self.plus, key, self.node(p, var, low, high)))
+                continue
+
+            a, b = frame
+            self.tick()
+            self.check(a, p)
+            self.check(b, p)
+            if a == ZERO or b == ZERO:
+                values.append(b if a == ZERO else a)
+                continue
+            key = (p, min(a, b), max(a, b))
+            cached = self.cached(self.plus, key)
+            if cached is not None:
+                values.append(cached)
+                continue
+            av, bv = self.rank_of(a), self.rank_of(b)
+            if av == bv == self.end:
+                values.append(self.remember(self.plus, key, self.constant(a[0] + b[0], p)))
+            elif av == bv:
+                al, ah = self.cofactors(a, p)
+                bl, bh = self.cofactors(b, p)
+                pending.extend(((key, av, None), (ah, bh), (al, bl)))
+            elif av < bv:
+                al, ah = self.cofactors(a, p)
+                pending.extend(((key, av, ah), (al, b)))
+            else:
+                bl, bh = self.cofactors(b, p)
+                pending.extend(((key, bv, bh), (a, bl)))
+        return values.pop()
 
     def multiply(self, a, b, p=None):
         p = self.width if p is None else p

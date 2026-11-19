@@ -68,6 +68,22 @@ def test_weighted_exponential_family_is_compact_but_final_decode_is_bounded():
     assert m.counts[value[1]] == 1 << 40 and len(m.nodes) < 50
 
 
+def test_weighted_addition_accepts_long_variable_paths_with_exact_coefficients():
+    variables = list(range(1600))
+    m = WeightedManager(variables, 7, Budget(time.monotonic() + 10))
+    one = m.constant(1)
+    left = right = ZERO
+    for var in reversed(variables):
+        if var % 2:
+            left = m.node(7, var, left, one)
+        else:
+            right = m.node(7, var, right, one)
+    summed = m.add(left, right)
+    expected = Poly({frozenset({var}): 1 for var in variables}, 7)
+    assert m.decode(summed, len(variables)) == expected
+    assert m.add(right, left) == summed
+
+
 def test_wrong_precision_expired_budget_and_invalid_replacement_are_not_admitted():
     with pytest.raises(ArithmeticLimit):
         WeightedManager([0], 4, Budget(time.monotonic() - 1))
