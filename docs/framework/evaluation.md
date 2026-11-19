@@ -81,6 +81,31 @@ and ECO signal-validation work listed in the
 [DAC 2025 official program](https://archive.dac.com/portals/0/62dac/program/62dacprogram.860185f3fd.pdf).
 These are comparison candidates, not reproduced results of this branch.
 
+## RTLREX comparison on ICCAD 2022 Problem A
+
+RTLREX reports 30/30 high-level recoveries on PA-30. Its public snapshot
+`1f167a5b57e0d6c111f31ea0dfa5d0ebe40729ce` includes the final source RTL and
+historical proof receipts for all 30 cases. All 30 input hashes match NetX's
+published-case inputs byte for byte. The NetX typed source-cost audit reproduces
+all 30 of the paper's Table V costs on those exact RTL files.
+[Preprint](https://arxiv.org/html/2611.10798v1) · [RTLREX artifacts](https://github.com/wuqian-tang/RTLREX/tree/1f167a5b57e0d6c111f31ea0dfa5d0ebe40729ce/experiments/pa30-arithmetic)
+
+For the frozen Agent evaluation at NetX `b0616a39`, the comparison includes
+NetX finals with an independent whole-artifact proof and at least 70% reduction
+against primitive gate count. Across those 29 cases, syntax costs sum to 449
+for NetX and 452 for RTLREX. NetX is lower on tests 13, 27 and 29, equal on 24
+cases, and higher on tests 19 and 21. The pure-Agent arm qualifies on a
+different set of 26 cases, with total cost 459 versus RTLREX's 337 on that set.
+The original NetX Agent trial for test26 remains inconclusive. A later
+tester-directed component proof established equivalence for a separate
+test26 artifact and has separate provenance.
+
+This comparison re-scores frozen artifacts and checks RTLREX receipt
+identities. A new matched run would need fresh proof replay for the RTLREX
+artifacts and consistent rules for generation, resource use, and independent
+review of word-level representation. The published proof receipts omit
+some artifacts needed to replay the original proof routes.
+
 ## GPT and contest-time profiles
 
 The user selected a reasoning-capable GPT model, left MCP selection to this
