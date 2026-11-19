@@ -11,6 +11,7 @@ LARGE_WEIGHTED_FALLBACK_SECONDS = 360.
 LARGE_WEIGHTED_SOURCE_BYTES = 8 * 1024 * 1024
 WEIGHTED_REFINEMENT_MIN_COST = 32
 SHIFTED_PROOF_SECONDS = 300.
+EARLY_HIERARCHY_HEADROOM_SECONDS = 1800.
 
 
 def shifted_hierarchy_trial(app, sid, deadline):
@@ -70,6 +71,20 @@ def run_portfolio(app, sid, *, deadline, remaining, proof_timeout, source_size):
         result = app.ledger.evidence(result['evidence_id'])
     selected = 'netx'
     trials = [{'strategy':selected, 'status':result['status'], 'evidence_id':result['evidence_id']}]
+    hierarchy = None
+    hierarchy_deadline = deadline - reserved
+    if (result['status'] != 'proved'
+            and source_size is not None and source_size < LARGE_WEIGHTED_SOURCE_BYTES
+            and hierarchy_deadline - time.monotonic()
+            >= COMPOSITION_RESERVE_SECONDS + EARLY_HIERARCHY_HEADROOM_SECONDS):
+        # A recovered hierarchy has a finite, source-bound proof schedule.
+        # Preserve the full weighted fallback window if that schedule fails.
+        verified, hierarchy = shifted_hierarchy_trial(app, sid, hierarchy_deadline)
+        if hierarchy is not None:
+            trials.append(hierarchy)
+        if verified is not None:
+            return verified, {'proof_budget':budget, 'strategy_trials':trials,
+                              'selected_strategy':'shifted-hierarchy'}
     left = min(reserved, deadline-time.monotonic())
     incumbent = result['result']
     modular = incumbent.get('recovery_method') == 'modular-quadratic'
@@ -91,7 +106,7 @@ def run_portfolio(app, sid, *, deadline, remaining, proof_timeout, source_size):
             cheaper = type(old_cost) is int and type(new_cost) is int and new_cost < old_cost
             if result['status'] != 'proved' or cheaper:
                 selected, result = 'weighted', candidate
-    if result['status'] != 'proved' and source_size is not None:
+    if result['status'] != 'proved' and source_size is not None and hierarchy is None:
         verified, hierarchy = shifted_hierarchy_trial(app, sid, deadline)
         if hierarchy is not None:
             trials.append(hierarchy)

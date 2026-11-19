@@ -421,6 +421,40 @@ def test_shifted_hierarchy_fallback_requires_actual_artifact_identity(monkeypatc
     assert (result is not None) == matching
 
 
+@pytest.mark.parametrize('proved', [True, False])
+def test_long_reverse_budget_can_prove_hierarchy_before_weighted_fallback(monkeypatch, proved):
+    from netx.application import reverse_portfolio as portfolio
+
+    calls = []
+    verified = {'status': 'proved', 'evidence_id': 'certificate', 'result': {}}
+
+    class App:
+        def call(self, spec):
+            calls.append(spec['operation'])
+            if spec['operation'] == 'recover':
+                return {'status': 'unknown', 'evidence_id': 'initial', 'result': {}}
+            assert spec['operation'] == 'recover_arithmetic'
+            assert spec['timeout'] == 95. and spec['arguments']['budget_s'] == 90.
+            return {**verified, 'result': {'artifact_status': 'proved', 'candidate_verilog': 'candidate'}}
+
+    def hierarchy(app, sid, deadline):
+        calls.append('prove-hierarchy')
+        assert deadline == 28800. - 95.
+        stage = {'strategy': 'shifted-hierarchy', 'status': 'proved' if proved else 'unknown'}
+        return (verified if proved else None), stage
+
+    monkeypatch.setattr(portfolio.time, 'monotonic', lambda: 0.)
+    monkeypatch.setattr(portfolio, 'shifted_hierarchy_trial', hierarchy)
+    result, trace = portfolio.run_portfolio(App(), 's', deadline=28800., remaining=28800.,
+                                          proof_timeout=60., source_size=10000)
+    assert result['status'] == 'proved'
+    expected = ['recover', 'prove-hierarchy']
+    if not proved:
+        expected.append('recover_arithmetic')
+    assert calls == expected
+    assert trace['selected_strategy'] == ('shifted-hierarchy' if proved else 'weighted')
+
+
 def test_reverse_portfolio_app_publishes_a_source_bound_artifact_and_preserves_state(tmp_path):
     from hashlib import sha256
     from netx.application.service import Investigation
