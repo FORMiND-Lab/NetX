@@ -177,6 +177,18 @@ competition resource profile.
 Record the exact plain Python, Yosys, ABC and Arisca binaries; override their
 paths explicitly when the defaults do not match the NetX comparison arm.
 
+### Linux recheck of the full frozen ECO cohort
+
+We replayed the 28 exact final patches from `b0616a39` against the official
+G1/R2 files with the raw-source checker on a one-vCPU Debian ARM64 guest.
+Stock Yosys and ABC proved all original outputs for all 14 designs in each
+arm. The typed patch cost sums were 154 for the NetX arm and 156 for the
+generic lab. Every row retained its patch digest, both
+original-netlist digests, and ABC verdict.
+
+The run used already generated artifacts. The original model workflow
+timings and resource evidence remain bound to their original trials.
+
 
 ### Snapshot time semantics
 
