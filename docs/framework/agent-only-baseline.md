@@ -167,6 +167,26 @@ Its full regrade took 2,720.97 seconds on the shared macOS host. The two
 whole-artifact replays establish proof repeatability at their recorded
 settings. They were unsynchronized runs under different host load.
 
+### Frozen test26 Agent pair on Debian ARM64
+
+Both arms used GPT-6 Astra with high reasoning, one Linux vCPU for local
+work, the original gate netlist, source snapshot `b317f01`, and the same
+partitioned external evaluator. The workflow cap was 28,800 seconds and
+the separate evaluation cap was 7,200 seconds. Both exact final RTL
+files passed the full original-output grade. The NetX arm used the
+arithmetic MCP policy.
+
+| Arm | RTL cost | Workflow (s) | External grading (s) | Input + output tokens | Uncached input + output tokens |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Generic lab | 90 | 1,706.112 | 3,479.925 | 5,688,497 | 122,289 |
+| Generic lab + NetX | 46 | 3,495.046 | 2,896.058 | 17,192,035 | 180,707 |
+
+The cost reduction came with 1,788.933 additional workflow seconds and
+11,503,538 additional total tokens. Both arms reported complete provider
+usage. The generic-lab tool log contains the exact proved final bytes by
+1,680.239 workflow seconds. The comparison measures one case under this
+model and policy.
+
 ### Frozen ECO test10 and test12 follow-up
 
 The two paired cases used NetX `6d9a6de`, GPT-6 Astra with high reasoning, a

@@ -181,6 +181,16 @@ NetX outputs and 152 for the published RTLREX outputs. The `test19`
 fixed result passed equivalence at source cost 173, compared with 49 for
 the published reference.
 
+The first complete fixed weighted fallback run used the same 30 original
+inputs on one Debian ARM64 vCPU at `1d2a6ab`. It produced 20 independently
+proved artifacts in 1,476.08 workflow seconds. Weighted recovery added
+`test04`, `test20`, `test23`, `test29` and `test30` to the earlier 15.
+Independent rereads established equivalence through closed-source CEC,
+exact original and candidate byte identity, or whole-source typed
+polynomial equivalence to a proved endpoint. On these same 20 inputs,
+NetX's aggregate source cost was 493 and RTLREX's published cost was 214.
+The proof count and costs describe this frozen fixed policy.
+
 A macOS `test04` CLI replay of the weighted fallback finished in 55.96
 seconds. The initial word flow was inconclusive. The weighted provider
 emitted a cost-6 artifact from the original netlist, and a separate
