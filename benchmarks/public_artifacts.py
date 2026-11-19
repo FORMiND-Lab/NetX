@@ -35,6 +35,19 @@ def proof_inputs(path, artifact_sha):
     return document
 
 
+def port_contract(text):
+    """Read the ordered typed public interface from the independently compiled RTL."""
+    from pyslang import ast, syntax
+
+    compilation = ast.Compilation()
+    compilation.addSyntaxTree(syntax.SyntaxTree.fromText(text))
+    roots = [root for root in compilation.getRoot().topInstances if root.name == 'top']
+    if len(roots) != 1 or any(d.isError() for d in compilation.getAllDiagnostics()):
+        raise ValueError('cannot read the typed top-level interface')
+    return [(p.name, p.direction.name, p.type.bitWidth, p.type.isSigned, str(p.type.fixedRange))
+            for p in roots[0].body.portList]
+
+
 def prove_rtl(source, text, source_sha, artifact_sha, hints):
     from netx.application.partitioning import partition_jobs, prove_partitioned_artifact
     from netx.application.service import Investigation
@@ -101,6 +114,10 @@ def audit_case(job):
             if syntax['cost_by_operator'].get('primitive', 0):
                 raise ValueError('released RTL contains residual primitive gates')
             summary.update(cost=cost, source_sha256=source_sha, reduction=reduction['reduction'])
+            if row.get('netx_interface') == 'original-positional-port-order':
+                if port_contract(normalized) != port_contract(text):
+                    raise ValueError('recovered RTL does not preserve the original positional interface')
+                summary['port_contract'] = 'original-positional-port-order'
             if not score_only:
                 hints = proof_inputs(path.with_suffix('.proof.json'), artifact_sha)
                 summary['proof'] = prove_rtl(source, text, source_sha, artifact_sha, hints)

@@ -55,6 +55,12 @@ mask normalizes to an unsigned truncation of the same width.
 
 The immutable bit graph remains the canonical semantics. A word is an ordered list of bit-net identities, least-significant bit first. Grouping is an explicit hypothesis about organization, not a functional proof. A replacement adds a word expression with modulo-width semantics, signed operand views, dependencies and any proof context. Only a proved replacement enters the active overlay.
 
+Structural Verilog retains the source module's formal port order alongside
+its analysis words. Full-interface recovery and finalization use that order
+when emitting the public header. The existing artifact check certifies the
+exact emitted bytes. Focused views and internal helper modules use their own
+interfaces.
+
 Unrecovered logic remains in the residual gate graph. `inspect_ir` exposes both the words and residual gates; `export_ir` lowers word definitions and residual gates into one Verilog hierarchy. `export_ir` packs outputs into a collision-free internal port in original output-bit order for analysis. `finalize(mode="mixed")` instead emits the original public port names and widths, lowers proved word replacements together with residual gates, and independently checks the actual resulting module against all original output bits. Automatic finalization uses this path when partial recovery cannot produce complete input-only output expressions. A semantic proof alone does not establish the competition cost-reduction threshold. Lowering a sequential step view yields a combinational transition relation, not recovered clocked RTL. Retraction removes dependent abstractions without deleting the original netlist.
 
 Local cut proofs quantify over all values at the cut. A refutation there can be unreachable in the complete design. `replace` can widen through earlier proved definitions and records the context used. A step-view proof is never promoted to reset-based sequential equivalence.
