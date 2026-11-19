@@ -291,6 +291,21 @@ construction time fell from 2.59 to 1.76 seconds. All 640 generated test
 cofactor graphs also matched the former implementation exactly. This
 measurement covers cofactor construction on the shared Darwin host.
 
+A source-locked one-vCPU Debian run compared garbage collection thresholds
+of 50%, 70%, and 85% with the same 500,000-node limit. Every arm proved all
+48 selected `test26` contexts. The 24 `weights` checks took 106.54, 96.57,
+and 94.87 seconds, respectively. Their peak node counts were 355,842,
+426,194, and 478,175. The higher thresholds traded peak nodes for less
+collection work. The guest logged zero kernel OOM kills.
+
+The first BDD check of an already folded context uses the 70% threshold.
+If a gate fills the store, the verifier can collect dead nodes from the
+committed roots and then recompute that entire gate once. A retry after
+collection runs only when collection reclaimed nodes. The original node,
+work, and deadline bounds still apply. Independent complete truth tables
+checked the positive and negative results of 1,152 bounded calls on 192
+generated paired graphs.
+
 The final call still rechecks the full canonical/raw original bridge and
 universal wiring of EVERY component input and EVERY public output. Local body
 facts cannot hide a wrong component connection, even when all body relations
