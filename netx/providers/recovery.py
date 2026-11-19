@@ -1,5 +1,6 @@
 import hashlib
 from pathlib import Path
+import time
 
 from netx.providers.rtl_cost import audit_result
 from netx.expr.ast import cost, to_string, expr_to_verilog, variables
@@ -101,6 +102,33 @@ def _direct_recovery(session, engine, timeout, deadline_monotonic):
                 equivalence_argument='The original and actual emitted output each prove against the same shifted-polynomial witness.')
 
 
+def _compact_mux_artifact(session, text, outputs, signed, timeout, deadline):
+    from netx.expr.share import share_mux_addends
+    from netx.verify.artifact import verify_export
+
+    if deadline is not None:
+        timeout = min(timeout, (deadline - time.monotonic()) / (4 * (len(outputs) + 1)))
+    if timeout < 1.:
+        return None
+    forms = {name: expr for name, (expr, _, _) in outputs.items()}
+    compact = share_mux_addends(forms)
+    if compact == forms:
+        return None
+    specs = {name: (expr, *outputs[name][1:]) for name, expr in compact.items()}
+    candidate = expr_to_verilog('top', session.nl.in_words, specs, signed)
+    try:
+        from exp.rtl_cost import source_cost
+
+        if source_cost(candidate, top='top')['cost'] >= source_cost(text, top='top')['cost']:
+            return None
+    except (ImportError, OSError, UnicodeError, ValueError, TypeError, RuntimeError):
+        return None
+    proof = verify_export(session.nl, candidate, outputs, signed, legal=session.legal, timeout=timeout)
+    if proof['status'] == 'proved':
+        return candidate, dict(proof, emission='verified shared mux addends')
+    return None
+
+
 def recover(session, flow='netx', abc_timeout=10.0, egraph=False, *, deadline_monotonic=None):
     if flow == 'netx':
         from netx.flow.netxflow import NetxFlow
@@ -146,12 +174,20 @@ def recover(session, flow='netx', abc_timeout=10.0, egraph=False, *, deadline_mo
     if rows and all(row['method']=='NetX modular quadratic' for row in rows):
         out['recovery_method']='modular-quadratic'
     if len(outputs)==len(session.nl.out_words):
-        out['candidate_verilog'] = expr_to_verilog('top',session.nl.in_words,outputs,signed)
+        text = expr_to_verilog('top', session.nl.in_words, outputs, signed)
+        out['candidate_verilog'] = text
         out['artifact_status'] = 'unverified'
         if all_proved:
             from netx.verify.artifact import verify_export
-            artifact = verify_export(session.nl,out['candidate_verilog'],outputs,signed,
-                                     legal=session.legal,timeout=abc_timeout)
+            compact = None
+            if flow == 'netx':
+                compact = _compact_mux_artifact(session, text, outputs, signed,
+                                                min(5., abc_timeout), deadline_monotonic)
+            if compact is None:
+                artifact = verify_export(session.nl, text, outputs, signed,
+                                         legal=session.legal, timeout=abc_timeout)
+            else:
+                out['candidate_verilog'], artifact = compact
             out['artifact_status'] = artifact['status']
             out['artifact_proof'] = artifact
             out['equivalence_argument'] = 'Every original and emitted output is proved equal to the same expanded expression, with identical input interpretation and legal domain.'

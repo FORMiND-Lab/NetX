@@ -307,6 +307,14 @@ result in 9.63 seconds. A direct stdio MCP weighted invocation produced
 the same bytes in 2.54 seconds, and a fresh original-source check proved
 them in 1.87 seconds. The typed cost matches the published RTLREX cost.
 
+The fixed recovery path also moves common additive terms outside muxes
+and reuses sums across outputs. It checks the new RTL against the already
+proved output expressions before selecting the lower-cost artifact.
+On `test15`, this lowers the typed cost from 14 to 9, matching RTLREX.
+The fixed CLI and stdio MCP took 15.29 and 15.88 seconds on macOS and
+emitted identical RTL. A separate original-source check proved all three
+outputs of those same bytes.
+
 ```sh
 python -m benchmarks.framework --suite reverse --flows netx-portfolio \
   --profile contest-time --jobs 1 --proof-timeout 60 --out results/reverse-portfolio

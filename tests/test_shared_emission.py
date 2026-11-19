@@ -1,6 +1,6 @@
 import itertools
 from netx.expr import ast
-from netx.expr.share import factor_scaled_addends, lower_guarded_products
+from netx.expr.share import factor_scaled_addends, lower_guarded_products, share_mux_addends
 from netx.circuit.netlist import Word
 from netx.circuit.aiger import parse_aiger
 from netx.circuit.sim import sim_words
@@ -70,3 +70,20 @@ def test_equal_constant_factors_across_additive_tree(tmp_path):
         values = {'a': x, 'b': y}
         assert ast.evaluate(candidate, values) == ast.evaluate(original, values)
     check(tmp_path, {'y': (candidate, 6, False)}, 4)
+
+
+def test_mux_addends_expose_cross_output_sums(tmp_path):
+    a, b = ast.Var('a'), ast.Var('b')
+    high, low = ast.Slice(a, 1, 1), ast.Slice(a, 0, 0)
+    product = ast.Mul(a, b)
+    base = ast.Add(product, a)
+    bumped = ast.Add(base, ast.Const(3))
+    yes = ast.Add(ast.Add(product, b), ast.Add(a, ast.Const(3)))
+    no = ast.Ite(low, ast.Add(ast.Add(product, b), a), b)
+    forms = {'base': base, 'bumped': bumped, 'y': ast.Ite(high, yes, no)}
+    compact = share_mux_addends(forms)
+    assert compact['y'] == ast.Add(b, ast.Ite(high, bumped, ast.Ite(low, base, ast.Const(0))))
+    for x, y in itertools.product(range(8), repeat=2):
+        values = {'a': x, 'b': y}
+        assert ast.evaluate(compact['y'], values) == ast.evaluate(forms['y'], values)
+    check(tmp_path, {name: (expr, 7, False) for name, expr in compact.items()}, 8)

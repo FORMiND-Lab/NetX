@@ -11,6 +11,7 @@ syntactically different but identical-by-commutativity subtrees unify.
 
 from __future__ import annotations
 
+from collections import Counter
 from dataclasses import replace
 
 from .ast import (Add, BitAnd, BitNot, BitOr, BitXor, Cmp, Concat, Const, Eq, Expr, Ite, Mod2k, Mul, Ne, Neg,
@@ -280,3 +281,45 @@ def factor_scaled_addends(expr: Expr) -> Expr:
         return expr
     return _fold_add(plain + [Mul(Const(scale), _fold_add(addends))
                               for scale, addends in groups.items()])
+
+
+def share_mux_addends(exprs: dict[str, Expr]) -> dict[str, Expr]:
+    """Move unconditional addends outside muxes and expose shared output sums."""
+    def addends(expr):
+        return Counter(map(normalize, _flatten(expr, Add)))
+
+    def hoist(expr):
+        if not isinstance(expr, Ite):
+            return expr
+        yes, no = hoist(expr.t), hoist(expr.f)
+        left, right = addends(yes), addends(no)
+        common = left & right
+        if not common:
+            return Ite(expr.c, yes, no)
+        t = _fold_add(list((left - common).elements()) or [Const(0)])
+        f = _fold_add(list((right - common).elements()) or [Const(0)])
+        return Add(_fold_add(list(common.elements())), Ite(expr.c, t, f))
+
+    def regroup(expr, known):
+        if isinstance(expr, Ite):
+            return Ite(expr.c, regroup(expr.t, known), regroup(expr.f, known))
+        if not isinstance(expr, Add):
+            return expr
+        terms = addends(expr)
+        for other, required in reversed(known):
+            if required <= terms:
+                residual = [regroup(term, known) for term in (terms - required).elements()]
+                return _fold_add([other] + residual)
+        return _fold_add([regroup(term, known) for term in terms.elements()])
+
+    hoisted = {name: hoist(expr) for name, expr in exprs.items()}
+    if hoisted == exprs:
+        return exprs
+    known = []
+    shared = dict(exprs)
+    for name in sorted(exprs, key=lambda name: shared_cost({name: hoisted[name]})):
+        expr = regroup(hoisted[name], known)
+        if isinstance(expr, Add):
+            known.append((expr, addends(expr)))
+        shared[name] = expr
+    return shared
