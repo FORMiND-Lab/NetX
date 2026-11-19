@@ -25,6 +25,28 @@ def _square(name):
     return ast.Mul(operand, operand)
 
 
+def _unsigned_norm(module, operands, squared, widths, output, width):
+    """Keep each square at its exact unsigned product width before adding."""
+    lines = [f'module {module}({", ".join((*operands, output))});']
+    lines.extend(f'  input [{widths[name] - 1}:0] {name};' for name in operands)
+    lines.append(f'  output [{width - 1}:0] {output};')
+    used = set(operands) | {output}
+    summands = []
+    for operand in operands:
+        if operand not in squared:
+            summands.append(operand)
+            continue
+        product = f'square_{len(summands)}'
+        while product in used:
+            product += 'x'
+        used.add(product)
+        lines.append(f'  wire [{2 * widths[operand] - 1}:0] {product};')
+        lines.append(f'  assign {product} = {operand} * {operand};')
+        summands.append(product)
+    lines.append(f'  assign {output} = {" + ".join(summands)};')
+    return '\n'.join([*lines, 'endmodule'])
+
+
 def propose(graph: Netlist) -> tuple[dict[str, ast.Expr], str, dict] | None:
     """Propose explicit hierarchical RTL and its original-cut proof obligations.
 
@@ -134,16 +156,17 @@ def _emit(graph, candidates, parts, sides):
             pair = parts[group]
             leftover, = set(group) - set(pair)
             operands = (bindings[pair], leftover)
+            squared = (leftover,)
             expr = ast.Add(ast.Var(operands[0]), _square(leftover))
             expressions[group] = ast.Add(expressions[pair], _square(leftover))
         else:
             operands = group
+            squared = operands
             expr = expressions[group] = ast.Add(*map(_square, operands))
         out = 'value'
         while out in operands:
             out += 'x'
-        modules.append(ast.expr_to_verilog(module, [Word(n, list(range(widths[n])), True) for n in operands],
-                                           {out: (expr, width, False)}))
+        modules.append(_unsigned_norm(module, operands, squared, widths, out, width))
         lines.append(f'wire [{width - 1}:0] {name};')
         wiring = ', '.join([f'.{n}({n})' for n in operands] + [f'.{out}({name})'])
         lines.append(f'{module} {instance}({wiring});')

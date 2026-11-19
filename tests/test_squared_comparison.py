@@ -15,4 +15,8 @@ def test_squared_comparison_discovers_shared_cuts_from_the_original_graph():
     entries = decomposition['entries']
     assert sorted(len(item['bits']) for item in entries) == [23] * 3 + [24] * 6
     assert {bit for item in entries for bit in item['bits']} <= set(graph.net_names.values())
-    assert source_cost(text, top='top')['cost'] == 27
+    audit = source_cost(text, top='top')
+    assert audit['cost'] == 27
+    products = [op for op in audit['operations'] if op['operator'] == '*']
+    assert len(products) == 12
+    assert all(op['width'] == 22 and op['signed'] is False for op in products)
