@@ -925,6 +925,30 @@ reference. The check binds the original source and submitted RTL by SHA-256.
 
 [Published RTLREX comparison artifacts](https://github.com/wuqian-tang/RTLREX/tree/1f167a5b57e0d6c111f31ea0dfa5d0ebe40729ce/experiments/pa30-arithmetic)
 
+## Public reverse portfolio
+
+`recover_portfolio` uses the fixed recovery strategy on the original target
+snapshot through CLI and MCP. The operation returns one selected artifact,
+its proof, and bounded tactic diagnostics. It leaves the current analysis
+view intact. The external grader rechecks the final bytes, including any
+exported hierarchy and partition schedule.
+
+On the local macOS transport check, CLI recovered `test27` at cost 48 in
+79.327 seconds. Stdio MCP recovered `test26` at cost 46 in 740.055 seconds.
+It completed 22 scheduled chunks and composed their proofs. Each exported
+RTL and original source matched the SHA-256 of the independently proved
+single-vCPU Debian artifact.
+
+```sh
+python -m benchmarks.framework --suite reverse --profile contest-time \
+  --flows netx-portfolio-api --proof-timeout 60 --out results/public-reverse
+```
+
+The `reverse-portfolio` Agent policy is an explicit addition to the earlier
+arithmetic policy. Pure and earlier NetX policies keep their original
+capabilities. The new arm's final file uses the same independent partition
+grader as its paired pure Agent.
+
 ## Source-verified guided ECO
 
 `solve(strategy="guided")` uses the same application entry point in CLI and
