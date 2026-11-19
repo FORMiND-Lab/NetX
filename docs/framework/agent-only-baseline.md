@@ -225,6 +225,17 @@ was 651.28 and 844.00 seconds, respectively. The audit independently parsed
 each patch's cost and checked its digest against the retained proof and the
 original input digests. This pair used zero model calls.
 
+Two later one-vCPU Linux runs used the same original inputs and EDA binaries.
+`cb5146b` added factored sharing of raw input bits and proved all 14 patches
+at total cost 630 in 891.47 seconds. `test06` and `test07` fell from 79 and
+87 to 2 each. `21751b4` added bounded paired-input Boolean functions and
+proved all 14 at total cost 414 in 1,012.02 seconds. `test03` fell from 227
+to 11. The other cost results agreed with the preceding run. These separate
+cohorts describe observed workflow time. No model was used in either run.
+The targeted `a75c2a1` Linux check added word-level input rewiring and reduced
+`test13` from 111 to 39, with independent all-output proof. It used the same
+input and EDA digests as the preceding cohort and took 9.47 seconds.
+
 ### Paired Agent pilot with Linux tools and grading
 
 At `b317f01`, the authenticated model client ran on the host and forwarded
