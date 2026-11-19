@@ -27,6 +27,7 @@ WORD_REWIRE_OPTIONS = {
     'patterns':1024,'max_refinements':4,'conflicts':100000,
 }
 ECO_PROPOSALS = {
+    'unit-cost-pi': ('propose_pi_sharing', {**PI_SHARING_OPTIONS, 'max_cost': 1}, 8., 'unit_cost_pi_stage'),
     'shared-pi': ('propose_pi_sharing', PI_SHARING_OPTIONS, 45., 'pi_sharing_stage'),
     'paired-pi': ('propose_pi_functions', PI_FUNCTION_OPTIONS, 75., 'paired_pi_stage'),
     'word-rewire': ('propose_word_rewire', WORD_REWIRE_OPTIONS, 60., 'word_rewire_stage'),
@@ -42,9 +43,9 @@ ECO_PROPOSALS = {
 }
 
 
-# Start with word/data proposals and reserve the unstructured search for a
-# case whose bounded proposals have produced no verified patch.
-_GUIDED = ('paired-pi', 'word-rewire', 'control-phase', 'shared-pi', 'frontier',
+# Probe the smallest supported import library before searching broader
+# word/data proposals, then retain the usual cost-two search if needed.
+_GUIDED = ('unit-cost-pi', 'paired-pi', 'word-rewire', 'control-phase', 'shared-pi', 'frontier',
            'shared-material', 'shared-imports', 'binary-material', 'unary-boundaries', 'bitwise')
 _MATERIAL_REFINEMENT = {'shared-imports', 'binary-material', 'unary-boundaries'}
 _RETURN_RESERVE = .30

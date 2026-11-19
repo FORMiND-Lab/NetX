@@ -90,7 +90,8 @@ def test_guided_eco_keeps_a_source_bound_patch_after_later_failures():
     assert result['selected_tactic'] == 'paired-pi'
     assert result['patch_v'] == patch and result['patch_cost_audit']['cost'] == 3
     assert result['first_verified_seconds'] is not None
-    assert result['tactic_attempts'][1]['artifact_sha256'] == checksum
+    paired_proof, = [a for a in result['tactic_attempts'] if a['tactic'] == 'paired-pi' and a['status'] == 'proved']
+    assert paired_proof['artifact_sha256'] == checksum
     frontier, = [a for a in result['tactic_attempts'] if a['tactic'] == 'frontier']
     assert frontier['status'] == 'unknown'
     assert any(a['reason'] == 'deadline exceeded' for a in result['tactic_attempts'])
