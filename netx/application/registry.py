@@ -108,6 +108,13 @@ def operations(task):
         fields = specs[name]['schema']['properties']
         for field, (minimum, maximum) in limits.items():
             fields[field].update(minimum=minimum, maximum=maximum, default=params[field].default)
+    specs['solve']['description'] = (
+        'Search for a functional ECO patch. Bitwise and frontier are fixed single strategies. '
+        'Guided runs bounded structural and symbolic tactics from the original G1/R2, retains the cheapest '
+        'patch proved by graph and raw-source whole-output checks, and reports each attempt. '
+        'Guided leaves staged edits untouched and accepts a budget of up to 1800 seconds.')
+    strategy = specs['solve']['schema']['properties']['strategy']
+    strategy['enum'] = ['bitwise','frontier','guided']
     rectify = specs['rectify']['schema']
     rectify['anyOf'] = [{'required': ['bit']}, {'required': ['g1_bit']}]
     rectify['properties']['bit']['description'] = 'The rectify_index from overview. Negative positions count from the end.'

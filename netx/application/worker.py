@@ -34,6 +34,20 @@ def main():
             else:
                 from netx.eco.joint_resubstitution import search
                 result=search(Case2021(str(inputs)),**args)
+        elif op=='solve' and target['task']=='eco2021' and args.get('strategy')=='guided':
+            from hashlib import sha256
+            from netx.application.eco_portfolio import guided
+            from netx.application.process import run
+
+            def run_tactic(operation, arguments, seconds, candidate):
+                with tempfile.TemporaryDirectory(prefix='eco-tactic-', dir=root) as phase:
+                    stage = {} if candidate is None else {'artifact_candidate': candidate}
+                    return run({'target':target, 'state':stage, 'operation':operation, 'arguments':arguments},
+                               phase, seconds, own_group=False)
+
+            source_hashes = {name:sha256((inputs/name).read_bytes()).hexdigest() for name in ('g1.v','r2.v')}
+            result = guided(run_tactic, source_hashes, budget_s=args.get('budget_s',60.),
+                            deadline_monotonic=request['worker_deadline_monotonic'])
         elif op=='improve_patch' and target['task']=='eco2021':
             from netx.providers.patch_improvement import improve
             from netx.application.process import run

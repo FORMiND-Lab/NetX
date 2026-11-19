@@ -58,6 +58,43 @@ def test_eco_portfolio_preserves_proved_artifact_after_second_timeout(tmp_path,m
     assert row['strategy_trials'][1]['status']=='unknown'
 
 
+def test_guided_eco_keeps_a_source_bound_patch_after_later_failures():
+    from hashlib import sha256
+    import time
+    from netx.application.eco_portfolio import guided
+
+    hashes = {'g1.v': 'old', 'r2.v': 'new'}
+    patch = 'module top_eco(a,y);input a;output y;buf g(y,a);endmodule'
+    checksum = sha256(patch.encode()).hexdigest()
+    calls = []
+
+    def proved(cost, sources):
+        return {'cec': 'equiv', 'patch_v': patch, 'patch_cost_audit': {'cost': cost},
+                'artifact_application': {'status': 'proved', 'artifact_sha256': checksum,
+                    'raw_source': {'status': 'proved', 'artifact_sha256': checksum,
+                                   'source_sha256': sources}}}
+
+    def run(operation, arguments, limit, candidate):
+        calls.append((operation, arguments))
+        assert 0 < limit < 40
+        if operation == 'propose_pi_functions':
+            return {'result': {'status': 'candidate', 'candidates': [{'patch_v': patch}]}}
+        if operation == 'combine':
+            assert candidate == patch
+            return {'result': proved(3, hashes)}
+        if operation == 'solve':
+            return {'result': proved(1, {'g1.v': 'different', 'r2.v': 'new'})}
+        return {'timeout': True, 'reason': 'deadline exceeded'}
+
+    result = guided(run, hashes, budget_s=40., deadline_monotonic=time.monotonic() + 40.)
+    assert result['selected_tactic'] == 'paired-pi'
+    assert result['patch_v'] == patch and result['patch_cost_audit']['cost'] == 3
+    assert result['first_verified_seconds'] is not None
+    assert result['tactic_attempts'][1]['artifact_sha256'] == checksum
+    assert any(a['reason'] == 'deadline exceeded' for a in result['tactic_attempts'])
+    assert [args['strategy'] for operation, args in calls if operation == 'solve'] == ['frontier']
+
+
 @pytest.mark.parametrize('checked', ['proved','unknown'])
 @pytest.mark.parametrize('strategy,proposal,stage,operations', [
     ('material-portfolio','propose_shared_material','material_stage',

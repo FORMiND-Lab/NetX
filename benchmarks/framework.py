@@ -16,6 +16,8 @@ import platform
 import time
 import os
 from benchmarks.contest_rules import PROFILES,eco_patch_cost
+from netx.application.eco_portfolio import (ECO_PROPOSALS, MATERIAL_OPTIONS, EXTENDED_MATERIAL_OPTIONS,
+    UNARY_BOUNDARY_OPTIONS, PI_SHARING_OPTIONS, PI_FUNCTION_OPTIONS, WORD_REWIRE_OPTIONS)
 from netx.application.partitioning import COMPOSITION_RESERVE_SECONDS, partition_jobs, prove_partitioned_artifact
 from netx.application.service import Investigation
 from netx.api.session import MAX_PROOF_TIMEOUT
@@ -32,47 +34,12 @@ SHIFTED_PROOF_SECONDS = 300.
 
 ECO_STRATEGIES = {
     'bitwise': ('bitwise',),
+    'guided': ('guided',),
     'frontier': ('frontier',),
     'portfolio': ('frontier','bitwise'),
     'material-portfolio': ('frontier','shared-material','bitwise'),
     'sparse-portfolio': ('frontier','shared-pi','paired-pi','word-rewire','control-phase','shared-material','bitwise',
                          'shared-imports','binary-material','unary-boundaries'),
-}
-MATERIAL_OPTIONS = {
-    'source_cap':512,'target_cap':512,'source_slots':2,'gate_slots':0,
-    'max_cost':2,'max_repairs':4,'max_iterations':300,'conflicts':200000,
-}
-EXTENDED_MATERIAL_OPTIONS = {
-    'source_cap':512,'target_cap':512,'max_cost':4,'max_iterations':350,'conflicts':100000,
-}
-UNARY_BOUNDARY_OPTIONS = {
-    'source_cap':128,'target_cap':128,'source_slots':4,'gate_slots':3,'max_cost':7,
-    'max_repairs':3,'max_iterations':512,'conflicts':120000,'unary_boundaries':True,
-}
-PI_SHARING_OPTIONS = {
-    'source_cap':128,'target_cap':512,'max_cost':2,'max_iterations':256,'conflicts':200000,
-}
-PI_FUNCTION_OPTIONS = {
-    'pi_cap':64,'pair_cap':512,'source_cap':256,'selector_cap':16,
-    'patterns':256,'max_leaves':3,'max_refinements':4,
-}
-WORD_REWIRE_OPTIONS = {
-    'max_profiles':512,'support_cap':256,'beam':12,'max_candidates':8,
-    'patterns':1024,'max_refinements':4,'conflicts':100000,
-}
-ECO_PROPOSALS = {
-    'shared-pi': ('propose_pi_sharing', PI_SHARING_OPTIONS, 45., 'pi_sharing_stage'),
-    'paired-pi': ('propose_pi_functions', PI_FUNCTION_OPTIONS, 75., 'paired_pi_stage'),
-    'word-rewire': ('propose_word_rewire', WORD_REWIRE_OPTIONS, 60., 'word_rewire_stage'),
-    'control-phase': ('propose_control_phase', {}, 45., 'control_phase_stage'),
-    'shared-material': ('propose_shared_material', MATERIAL_OPTIONS, 100., 'material_stage'),
-    'shared-imports': ('propose_shared_material',
-                       {**EXTENDED_MATERIAL_OPTIONS,'source_slots':4,'gate_slots':0,'max_repairs':8},
-                       100., 'shared_imports_stage'),
-    'binary-material': ('propose_shared_material',
-                        {**EXTENDED_MATERIAL_OPTIONS,'source_slots':2,'gate_slots':1,'max_repairs':2},
-                        100., 'binary_material_stage'),
-    'unary-boundaries': ('propose_shared_material',UNARY_BOUNDARY_OPTIONS,30.,'unary_boundary_stage'),
 }
 
 
@@ -251,7 +218,8 @@ def run_case(root,suite,path,flow,timeout,proof_timeout=10.0,eco_strategy="bitwi
                     if trial is None:
                         continue
                 else:
-                    args={'strategy':strategy,'budget_s':min(20.,remaining/4)}
+                    budget=min(1800.,remaining) if strategy=='guided' else min(20.,remaining/4)
+                    args={'strategy':strategy,'budget_s':budget}
                     trial=app.call(dict(session_id=opened['session_id'],operation='solve',arguments=args,timeout=limit))
                     if trial.get('result',{}).get('omitted'):trial=app.ledger.evidence(trial['evidence_id'])
                 trials.append((strategy,trial))

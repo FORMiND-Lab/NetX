@@ -12,6 +12,13 @@
 
 Reverse inputs must not include evaluator reference RTL or source-identifying benchmark answers. ECO legitimately includes its old and new specifications. These task contracts must not be conflated.
 
+For functional ECO, `solve` with `{"strategy":"guided","budget_s":120}`
+runs bounded patch tactics against the original G1/R2. It returns the lowest
+source cost among the patches that passed both graph and independent raw-source
+whole-output checks. The evidence reports the selected tactic, time to the
+first proved patch, and the outcome of each attempt. Existing staged edits
+stay in the session. Export the patch from the returned evidence ID.
+
 After a whole-artifact proof with `check_artifact`, use `check_rewrite` to
 verify a revised RTL against the selected artifact. Supply the baseline's
 evidence ID and SHA-256 with the revised Verilog. The operation checks all
