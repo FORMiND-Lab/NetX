@@ -3,6 +3,7 @@
 Default baseline exposes generic MCP files/programs only. The explicit
 --netx-policy arm adds a separate bound NetX MCP server to the SAME isolated lab;
 --grader hybrid provides symmetric external final-file grading for either arm.
+--grader partitioned also accepts an independent component replay schedule.
 """
 from __future__ import annotations
 import argparse
@@ -38,7 +39,8 @@ def evaluator_identity():
            'netx/circuit/aiger.py','netx/domain/patch_cost.py','exp/rtl_cost.py',
            'netx/providers/rtl_artifact.py','netx/verify/rtl_text.py','netx/verify/artifact.py','benchmarks/programming_grade.py',
            'netx/contracts/decomposition.py','netx/verify/decomposition.py','netx/verify/compositional.py','netx/application/artifacts.py',
-           'benchmarks/bound_mcp.py']
+            'benchmarks/bound_mcp.py','netx/verify/component_chunks.py','netx/verify/bdd_pair.py',
+            'netx/verify/bit_partition.py','netx/verify/actual_hierarchy.py']
     versions={}
     for name in ('numpy','pyslang','mcp','psutil'):
         try:versions[name]=importlib.metadata.version(name)
@@ -137,7 +139,7 @@ def instructions(suite,budget,netx_policy=None,grader='raw'):
         'No prebuilt NetX recovery, IR, patching or verification APIs are available. Do not use prior benchmark answers or inspect data outside the anonymous case. '
         'Use evidence; simulation alone is not proof. Produce the smallest correct artifact you can and describe any unresolved issues. '
         'An independent evaluator will verify and score the final file after the run; your text alone cannot establish success.')
-    if grader=='hybrid' and suite=='reverse':
+    if grader in ('hybrid','partitioned') and suite=='reverse':
         prompt+=(' Optionally write work/witnesses.json with exactly {"artifact_sha256":"SHA256 of final candidate.v","outputs":{"OUTPUT":"PI-only expression"}}. '
                  'Expressions may use original input names, arithmetic/Boolean operators, fixed shifts, slices, concatenation and ternary conditionals. '
                  'These are untrusted proof hints checked against both original and final RTL; omit outputs without a witness. Simulation or a witness alone cannot prove correctness. '
@@ -147,6 +149,11 @@ def instructions(suite,budget,netx_policy=None,grader='raw'):
                  'and component with instance_path (array of actual instance names from top), output (single result port), inputs (expression-variable to actual-input-port mapping). '
                  'Selected component instances must not overlap; each actual single-output component, every input connection, residual logic and every original output is rechecked. '
                  'These definitions are optional hypotheses, not saved proofs; the checker also independently bridges the original source to its named bit graph.')
+    if grader=='partitioned' and suite=='reverse':
+        prompt+=(' If exact component proofs need raw control partitions, you may also write work/partition_plan.json. '
+                 'Use {"artifact_sha256":"SHA256 of final candidate.v","components":[{"word":"a component name from the decomposition","controls":["ordered independent raw input names"],"contexts":TOTAL,"chunk_size":SIZE}]}. '
+                 'TOTAL is 2 raised to the sum of the selected raw-word widths. Choose at most 14 total control bits, at most 9 bits per word, and at most 64 planned chunks across all components. '
+                 'The final evaluator constructs the actual cut pair per component and proves each range afresh before checking all wiring. Both tool conditions can submit the same scheduling hints.')
     if netx_policy is not None:
         if netx_policy not in POLICIES:raise ValueError('invalid NetX policy')
         prompt=prompt.replace('with the lab MCP tools only.','with the lab and target-bound netx MCP tools.').replace(
@@ -175,10 +182,10 @@ def instructions(suite,budget,netx_policy=None,grader='raw'):
 
 def grade(suite,case,anonymous,out,timeout=120,mode='raw'):
     """Trusted evaluator only; no result from this function is returned to Agent."""
-    if mode not in ('raw','hybrid'):raise ValueError('unknown final grader')
-    if mode=='hybrid' and suite=='reverse':
+    if mode not in ('raw','hybrid','partitioned'):raise ValueError('unknown final grader')
+    if mode in ('hybrid','partitioned') and suite=='reverse':
         from benchmarks.programming_grade import grade_final_rtl
-        return grade_final_rtl(case,anonymous,out,timeout)
+        return grade_final_rtl(case,anonymous,out,timeout,partitioned=mode=='partitioned')
     from netx.verify.cec import _to_aig,_abc_cec
     from netx.circuit.aiger import parse_aiger
     artifact=anonymous/'work'/('candidate.v' if suite=='reverse' else 'patch.v')
@@ -228,7 +235,7 @@ def run_trial(args,suite,case_name,trial_out,anonymous):
     if not isolation['passed']:
         report={'status':'infrastructure-error','quality_accepted':False,'reason':'isolation probe failed','seconds':0.,'usage':{}}
         (trial_out/'report.json').write_text(json.dumps(report,indent=2));return report
-    if netx_policy or grader=='hybrid':os.environ.update(NETX_ARISCA=programs['arisca'],NETX_ARISCA_MODE='single')
+    if netx_policy or grader in ('hybrid','partitioned'):os.environ.update(NETX_ARISCA=programs['arisca'],NETX_ARISCA_MODE='single')
     budget=PROFILES[suite]['seconds'];started=time.monotonic();deadline=time.time()+budget
     files={'top_primitive.v':'circuit.v'} if suite=='reverse' else {'g1.v':'G1.v','r1.v':'R1.v','r2.v':'R2.v'}
     for original,anonymous_name in files.items():shutil.copyfile(case/original,anonymous/'inputs'/anonymous_name)
@@ -304,7 +311,7 @@ def run_trial(args,suite,case_name,trial_out,anonymous):
 def main():
     parser=argparse.ArgumentParser(description=__doc__);parser.add_argument('--client',required=True);parser.add_argument('--model',required=True);parser.add_argument('--reasoning',default='high')
     parser.add_argument('--python',default='/opt/homebrew/bin/python3');parser.add_argument('--yosys',default='/usr/local/bin/yosys');parser.add_argument('--abc',default='/usr/local/bin/yosys-abc');parser.add_argument('--arisca',required=True)
-    parser.add_argument('--netx-policy',choices=POLICIES,help='Explicit additive arm: identical isolated lab plus bound NetX MCP');parser.add_argument('--grader',choices=['raw','hybrid'],default='raw');parser.add_argument('--out',required=True);parser.add_argument('--pilot',action='store_true');parser.add_argument('--suite',choices=['reverse','eco2021']);parser.add_argument('--case');args=parser.parse_args()
+    parser.add_argument('--netx-policy',choices=POLICIES,help='Explicit additive arm: identical isolated lab plus bound NetX MCP');parser.add_argument('--grader',choices=['raw','hybrid','partitioned'],default='raw');parser.add_argument('--out',required=True);parser.add_argument('--pilot',action='store_true');parser.add_argument('--suite',choices=['reverse','eco2021']);parser.add_argument('--case');args=parser.parse_args()
     planned=PILOT if args.pilot else [(args.suite,args.case)]
     if not all(s and c for s,c in planned):parser.error('select --pilot or both --suite and --case')
     out=Path(args.out).resolve();out.mkdir(parents=True,exist_ok=False)

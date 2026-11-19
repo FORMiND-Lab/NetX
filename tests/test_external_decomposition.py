@@ -113,6 +113,34 @@ module top(input a0,a1,output [1:0] y);copier #(.W(2)) chosen({a1,a0},y);endmodu
     assert result['witnesses']['decomposition_entries']==2
 
 
+def test_external_partition_schedule_replays_in_the_grader_session(tmp_path):
+    import hashlib,json
+    from benchmarks.agent_only import grade
+    from test_actual_hierarchy import ORIGINAL,RTL,PROPOSAL
+    case=tmp_path/'case';case.mkdir();(case/'top_primitive.v').write_text(ORIGINAL)
+    anonymous=tmp_path/'anonymous';work=anonymous/'work';work.mkdir(parents=True)
+    output=tmp_path/'grade';output.mkdir()
+    sha=hashlib.sha256(RTL.encode()).hexdigest()
+    (work/'candidate.v').write_text(RTL)
+    (work/'witnesses.json').write_text(json.dumps({'artifact_sha256':sha,'decomposition':PROPOSAL}))
+    plan={'artifact_sha256':sha,'components':[{'word':'p','controls':['a'],'contexts':2,'chunk_size':1}]}
+    (work/'partition_plan.json').write_text(json.dumps(plan))
+    result=grade('reverse',case,anonymous,output,timeout=5.,mode='partitioned')
+    assert result['status']=='proved' and result['artifact_sha256']==sha
+    assert result['partition_plan']['status']=='proved'
+    assert len(result['partition_plan']['attempts'])==3
+    proof=result['proof'];assert proof['original_bridge']['status']=='proved'
+    assert proof['components'][0]['chunk_proofs']['proved']==2
+    assert proof['composition']['status']=='equiv'
+
+    plan['components'][0]['proof_id']='a'*64
+    (work/'partition_plan.json').write_text(json.dumps(plan))
+    other=tmp_path/'other';other.mkdir()
+    fallback=grade('reverse',case,anonymous,other,timeout=5.,mode='partitioned')
+    assert fallback['partition_plan']['status']=='ignored'
+    assert fallback['status']=='proved'
+
+
 def test_native_export_is_untrusted_and_can_recheck_actual_artifact(tmp_path):
     from netx.providers.mixed import compose_public,verification_hints
     s=session(tmp_path);assert s.replace('p',['middle'],'a^b')['status']=='equiv'

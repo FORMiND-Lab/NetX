@@ -103,6 +103,16 @@ Example (macOS with the tested sandbox runtime):
 
 Use `--suite reverse --case test01` (or `--suite eco2021 --case test01`)
 instead of `--pilot` for one audited fixture. The output directory must be new.
+
+For large reverse artifacts, `--grader partitioned` lets either arm submit
+`work/partition_plan.json` alongside an artifact-bound decomposition in
+`work/witnesses.json`. The plan names raw controls and requests bounded
+ranges. The evaluator constructs the actual component pairs and runs its own
+proofs in a fresh session. The final check covers the original source bridge
+and all component inputs and public outputs. The Agent runs under its contest
+workflow deadline, and this external grader has a separate 7,200-second cap.
+Compare its results under the same grader mode and keep prior raw and hybrid
+runs as separate profiles.
 Record the exact plain Python, Yosys, ABC and Arisca binaries; override their
 paths explicitly when the defaults do not match the NetX comparison arm.
 
