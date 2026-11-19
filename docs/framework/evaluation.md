@@ -949,6 +949,15 @@ arithmetic policy. Pure and earlier NetX policies keep their original
 capabilities. The new arm's final file uses the same independent partition
 grader as its paired pure Agent.
 
+The first frozen portfolio Agent on `test12` exported the cost-23 RTL with
+the same SHA-256 as the independently proved artifact. The grader's direct
+output miter timed out and returned unknown. A separate replay retained those
+RTL bytes and added the recovered PI expressions with explicit signed widths.
+The grader proved that submission in 23.207 seconds. At `403c3df`, the production
+MCP flow generated and exported the signed witnesses itself. A fresh independent
+grading run proved the exported cost-23 artifact in 23.565 seconds. The original
+paired Agent trial keeps its recorded unknown status.
+
 ## Source-verified guided ECO
 
 `solve(strategy="guided")` uses the same application entry point in CLI and
