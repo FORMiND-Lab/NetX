@@ -206,6 +206,7 @@ def propose(case,*,budget_s=60.,max_profiles=128,support_cap=128,beam=8,
             max_candidates=8,patterns_count=1024,max_refinements=2,conflicts=50000):
     validate_limits('propose_word_rewire', locals())
     start=time.monotonic();deadline=start+budget_s;lib=Library();candidates={};rows=[];sample_info=None;truncated=False;reason=None;support=[];profile_count=0;sample_rejections=graph_rejections=0;priority_info=None;graph_checks=[];counterexamples=[];sampling_rounds=[];all_artifacts=set()
+    reuse_budget = min(12., budget_s * .4)
     def check():
         if time.monotonic()>=deadline:raise TimeoutError('word-rewire deadline')
     try:
@@ -330,17 +331,41 @@ def propose(case,*,budget_s=60.,max_profiles=128,support_cap=128,beam=8,
                         yield from _shared_control_plans(
                             a, probe, lib, fixed, actual_pi, values, desired,
                             signature, lanes, mask, lib.cost(list(plans[0].values())), check)
-                for plan in variations():
+                def record(plan, reused_inputs=False):
+                    nonlocal graph_rejections, sample_rejections
                     check()
-                    if not plan:continue
+                    if not plan:
+                        return None
                     chosen=[o for n,o in sorted(plan.items())]
                     try:text,patched,cost=emit(a,chosen,lib)
-                    except ValueError:graph_rejections+=1;continue
-                    if not matches(patched):sample_rejections+=1;continue
+                    except ValueError:
+                        graph_rejections+=1
+                        return None
+                    if not matches(patched):
+                        sample_rejections+=1
+                        return None
                     key=hashlib.sha256(text.encode()).hexdigest();all_artifacts.add(key);row['sampled_candidate_count']+=1
                     candidate={'patch_v':text,'cost':cost,'artifact_sha256':key,'rewires':len(plan),'repairs':chosen,'input_profile':{'index':index,'label':profile['label'],'words':profile['words']},'status':'candidate','whole_artifact_proved':False,'sampled_all_outputs_match':True,'checked_refinement_counterexamples':len(counterexamples)}
                     if single_phase:candidate['input_profile']['input_bit'] = profile['input_bit']
+                    if reused_inputs:candidate['input_profile']['reused_primary_inputs'] = True
                     if key not in candidates:candidates[key]=candidate
+                    return cost
+
+                accepted_costs = [cost for plan in variations() if (cost := record(plan)) is not None]
+                slot = min(reuse_budget, deadline - time.monotonic())
+                if accepted_costs and fixed and slot >= .5 and profile.get('priority_observation_digest'):
+                    from .word_import_reuse import refine
+
+                    basis = dict(fixed)
+                    for bit, value in desired.items():
+                        if bit not in fixed and (actual_out[bit] ^ value).bit_count() * 4 > len(assignments) * 3:
+                            basis[bit] = lib.describe(bit, lib.invert(('old', bit)))
+                    began = time.monotonic()
+                    cheaper = refine(a, b, lib, basis, raw, lanes, assignments, signature, desired,
+                                     min(accepted_costs) - 1, slot, conflicts)
+                    reuse_budget -= time.monotonic() - began
+                    if cheaper is not None:
+                        record(cheaper, reused_inputs=True)
             if not max_refinements:break
             from .word_graph_probe import probe as graph_probe
             new=[];seen_now={tuple(sorted(v.items())) for v in assignments};queued=set();checks_this_round=0
