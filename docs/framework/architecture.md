@@ -6,7 +6,7 @@ This branch builds on `ir@f47f73031c287eb4e4ce91ab0cc00f44e45252f3` and imports 
 
 Reference inspected: `morluto/rea@40b9c03f996270e944ff07cafb63be15ce903708`.
 
-The upstream `93c8e0c0` architecture still assigns shared CLI/MCP workflows to
+The upstream `b74b314f` architecture assigns shared CLI/MCP workflows to
 the application and retains separate provider bindings and investigation
 records. NetX maps those responsibilities to `Investigation`, the reverse/ECO
 providers, and the SQLite evidence and question ledger. REA now advertises a
@@ -14,8 +14,8 @@ compact catalog and validates calls against canonical schemas. NetX advertises
 the small transport schemas and retrieves task-specific symbolic schemas with
 `operations(summary=true)` followed by `operations(operation=...)`. The same
 application registry validates symbolic requests from CLI and MCP. See the
-[current REA architecture](https://github.com/morluto/rea/blob/93c8e0c0c8e80e3c2379a1c7d2c2a956331cc8e8/docs/architecture/architecture.mermaid)
-and [MCP contracts](https://github.com/morluto/rea/blob/93c8e0c0c8e80e3c2379a1c7d2c2a956331cc8e8/docs/reference/mcp-contracts.md#schema-advertisement).
+[REA architecture](https://github.com/morluto/rea/blob/b74b314fbddffadb731d7cff43ea214f7808133d/docs/architecture/architecture.mermaid)
+and [MCP contracts](https://github.com/morluto/rea/blob/b74b314fbddffadb731d7cff43ea214f7808133d/docs/reference/mcp-contracts.md#schema-advertisement).
 
 | REA source / responsibility | NetX implementation |
 |---|---|

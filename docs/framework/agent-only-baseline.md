@@ -236,6 +236,47 @@ The targeted `a75c2a1` Linux check added word-level input rewiring and reduced
 `test13` from 111 to 39, with independent all-output proof. It used the same
 input and EDA digests as the preceding cohort and took 9.47 seconds.
 
+At `7c9fa60`, the fixed portfolio added word rewiring and control-dependent
+phase repairs to the existing stages. It generated and proved patches for
+all 14 original cases on the same one-vCPU Debian toolchain. The total
+source cost was 191 in 1,217.43 workflow seconds. The original G1/R1/R2
+digests and EDA digests matched the `21751b4` cohort. The independent audit
+checked each exact patch hash, the raw-source all-output proof and the
+published-formula source cost.
+
+| Case | `21751b4` cost | `7c9fa60` cost | Selected stage |
+| --- | ---: | ---: | --- |
+| `test01` | 5 | 3 | Word rewire |
+| `test09` | 9 | 5 | Word rewire |
+| `test11` | 12 | 11 | Word rewire |
+| `test13` | 111 | 39 | Word rewire |
+| `test14` | 198 | 54 | Control phase |
+
+The other nine patch costs tied. The 3 GiB guest killed two Yosys processes
+in fallback work on `test03`. The retained patch from the paired-input stage
+passed the complete raw-source proof. The aggregate elapsed time describes
+this resource-constrained run.
+
+The targeted Linux run of `71c136e` used the same original inputs and tools
+for `test12`. Single-input phase repair with residual output correction
+reduced its cost from 30 to 16, with complete raw-source proof in a
+9.15-second workflow. A separate macOS stdio MCP run at `7c9fa60` generated
+the same initial `test14` control-phase artifact as the 14-case Linux run.
+The macOS scalar rewrite and whole-output proof accepted a cost-51 patch.
+An independent Linux replay also proved that exact cost-51 patch against the
+original sources. In the Linux generation run, Yosys 0.52 interpreted the
+second item of the scalar ABC gate list as a command and the application
+retained the verified cost-54 candidate. Passing the same commands through
+a Yosys script file produced the byte-identical cost-51 patch on Debian and
+passed the raw-source proof.
+
+Targeted Linux runs of `46ac354` used the same original inputs and tools.
+The larger direct-import library reduced `test08` from 7 to 4. The
+two-import, one-binary-root library reduced `test09` from 5 to 4. Both
+patches passed the independent raw-source proof. The workflows took 58.67
+and 257.25 seconds, respectively. The `test12`, `test08` and `test09` runs
+are case-specific evaluations of their respective snapshots.
+
 ### Paired Agent pilot with Linux tools and grading
 
 At `b317f01`, the authenticated model client ran on the host and forwarded

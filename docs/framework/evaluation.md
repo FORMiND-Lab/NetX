@@ -136,6 +136,17 @@ verified test26. Each verified NetX endpoint already had a complete proof
 against its original, so these pair checks link all 30 RTLREX outputs to the
 corresponding original netlists independently of the published proof receipts.
 
+A later standalone run used the public [arith-rtl-recovery open core](https://github.com/JerryFlyTiger/arith-rtl-recovery/tree/e2ba10875b4a373ce0690bb0a5180816b8891375)
+on the same 30 input digests. It emitted all 30 outputs in a serial macOS
+run with the 28,800-second case deadline. Nineteen met the 70% gate-count
+reduction threshold under the shared typed cost audit, and the exact 19
+files were verified by whole-output comparison to their independently
+proved NetX endpoints. The standalone solver's syntax costs sum to 427 on
+those cases. The corresponding NetX and RTLREX artifact costs each sum to
+232. The public implementation exposes four extraction families. This
+comparison measures those generated artifacts against the archived
+references under a common proof and cost policy.
+
 ## GPT and contest-time profiles
 
 The user selected a reasoning-capable GPT model, left MCP selection to this
