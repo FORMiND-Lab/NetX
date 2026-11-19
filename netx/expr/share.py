@@ -11,6 +11,8 @@ syntactically different but identical-by-commutativity subtrees unify.
 
 from __future__ import annotations
 
+from dataclasses import replace
+
 from .ast import (Add, BitAnd, BitNot, BitOr, BitXor, Cmp, Concat, Const, Eq, Expr, Ite, Mod2k, Mul, Ne, Neg,
                   Pow, Shl, Shr, Slice, Sub, Var, to_string)
 
@@ -203,3 +205,56 @@ def share_boolean_products(exprs: dict[str, Expr], bit_inputs: set[str]) -> dict
         body = rewritten[base]
         candidate[name] = Ite(selector, Add(body, operand), body)
     return candidate if shared_cost(candidate) < shared_cost(exprs) else exprs
+
+
+def lower_guarded_products(expr: Expr, bit_inputs: set[str]) -> Expr:
+    """Use raw Boolean operands as selectors and merge complementary products."""
+    def guarded(term):
+        factors = _flatten(term, Mul)
+        if len(factors) < 2:
+            return None
+        for factor in factors:
+            inverted = isinstance(factor, Sub) and factor.a == Const(1)
+            gate = factor.b if inverted else factor
+            if isinstance(gate, Var) and gate.name in bit_inputs:
+                factors.remove(factor)
+                value = factors[0]
+                for other in factors[1:]:
+                    value = Mul(value, other)
+                return gate, inverted, value
+        return None
+
+    def lower(node):
+        if isinstance(node, Add):
+            terms = _flatten(node, Add)
+            waiting = {}
+            paired = set()
+            merged = []
+            for index, term in enumerate(terms):
+                guard = guarded(term)
+                if guard is None:
+                    continue
+                gate, inverted, body = guard
+                complement = waiting.pop((gate, not inverted), None)
+                if complement is None:
+                    waiting.setdefault((gate, inverted), (index, body))
+                    continue
+                other_index, other = complement
+                yes, no = (other, body) if inverted else (body, other)
+                paired.update((index, other_index))
+                merged.append(Ite(gate, lower(yes), lower(no)))
+            merged.extend(lower(term) for index, term in enumerate(terms) if index not in paired)
+            return node if merged == terms else _fold_add(merged)
+        if isinstance(node, Mul):
+            guard = guarded(node)
+            if guard is not None:
+                gate, inverted, body = guard
+                value = lower(body)
+                return Ite(gate, Const(0), value) if inverted else Ite(gate, value, Const(0))
+        if isinstance(node, Concat):
+            return Concat(tuple((lower(part), width) for part, width in node.parts))
+        return replace(node, **{name: lower(value)
+                                for name in node.__dataclass_fields__
+                                if isinstance(value := getattr(node, name), Expr)})
+
+    return lower(expr) if bit_inputs else expr

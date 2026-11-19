@@ -31,6 +31,40 @@ def _span(width):
     return f"[{width-1}:0] " if width > 1 else ""
 
 
+def _verified_gated_emission(base, expressions, source_polys, original_text, root, max_terms, timeout):
+    from netx.expr.share import lower_guarded_products, shared_cost
+
+    bit_inputs = {word.name for word in base.in_words if word.width == 1}
+    if not bit_inputs or timeout <= 0:
+        return None
+    deadline = time.monotonic() + timeout
+
+    def remaining():
+        left = deadline - time.monotonic()
+        if left <= 0:
+            raise ArithmeticLimit('gated emission budget')
+        return left
+
+    try:
+        from exp.rtl_cost import source_cost
+
+        original = {name: expr for name, (expr, _) in expressions.items()}
+        rewritten = {name: lower_guarded_products(expr, bit_inputs) for name, expr in original.items()}
+        if rewritten == original or shared_cost(rewritten) >= shared_cost(original):
+            return None
+        text = _emit(base, {name: (expr, expressions[name][1]) for name, expr in rewritten.items()})
+        if source_cost(text, top="top")["cost"] >= source_cost(original_text, top="top")["cost"]:
+            return None
+        lower_text(text, root / "gated-candidate.aig", remaining())
+        actual, cells = polynomial_rtl.actual_outputs(text, base.in_words, base.out_words, remaining(), max_terms)
+        if time.monotonic() < deadline and actual == source_polys:
+            return text, cells
+    except (ArithmeticLimit, affine_rtl.Unsupported, KeyError, ValueError, TypeError,
+            RuntimeError, ImportError, OSError, subprocess.SubprocessError):
+        return None
+    return None
+
+
 def _emit(base, expressions):
     """Use safe internal names; preserve original public names and bit order."""
     widths = {w.name: w.width for w in base.in_words}
@@ -324,6 +358,16 @@ def recover_arithmetic(
             proof["original_bridge"] = bridge
             if bridge["status"] != "proved":
                 raise ValueError("independent original-source bridge did not prove")
+            if verilog is None and outputs is None:
+                gated = _verified_gated_emission(
+                    base, expressions, source_polys, text, root, max_terms, min(5., remaining() / 2)
+                )
+                if gated is not None:
+                    text, proof["actual_rtl_cells"] = gated
+                    result["candidate_verilog"] = text
+                    artifact_sha = hashlib.sha256(text.encode()).hexdigest()
+                    proof["artifact_sha256"] = artifact_sha
+                    proof["emission"] = "verified Boolean-gated products"
             if hashlib.sha256(path.read_bytes()).hexdigest() != source_sha:
                 raise ValueError("original source changed during arithmetic proof")
             remaining()

@@ -1,5 +1,6 @@
 import itertools
 from netx.expr import ast
+from netx.expr.share import lower_guarded_products
 from netx.circuit.netlist import Word
 from netx.circuit.aiger import parse_aiger
 from netx.circuit.sim import sim_words
@@ -41,3 +42,17 @@ def test_ring_normalization_exposes_shared_sums_without_merging_subtractions(tmp
            'n':(ast.Mod2k(difference,3,True),5,False),
            'ab':(ast.Sub(a,b),5,False),'ba':(ast.Sub(b,a),5,False)}
     check(tmp_path,specs,4)
+
+
+def test_complementary_boolean_products_lower_to_one_conditional():
+    selector, a, b, offset = map(ast.Var, ("selector", "a", "b", "offset"))
+    original = ast.Add(
+        ast.Add(ast.Mul(a, ast.Sub(ast.Const(1), selector)), offset),
+        ast.Mul(selector, b),
+    )
+    assert lower_guarded_products(original, {"a_word_bit"}) == original
+    candidate = lower_guarded_products(original, {"selector"})
+    assert candidate == ast.Add(ast.Ite(selector, b, a), offset)
+    for s, x, y, n in itertools.product(range(2), range(-3, 5), range(-3, 5), (-2, 1)):
+        values = dict(selector=s, a=x, b=y, offset=n)
+        assert ast.evaluate(candidate, values) == ast.evaluate(original, values)
