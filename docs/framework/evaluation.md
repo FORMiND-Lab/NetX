@@ -270,6 +270,15 @@ costs 5 and 7. Both costs match RTLREX. The exact files independently
 passed an all-output CNF miter against their original sources. The stdio
 MCP smoke runs produced those same RTL bytes.
 
+The shifted-polynomial path fits bounded right-shifted expressions from
+original input probes. It admits a candidate only after strict source checks
+prove both the original and actual RTL against the same witness. At `19df4da`,
+`test09` produced byte-identical cost-3 RTL in the fixed CLI and stdio MCP
+workflows, matching the published RTLREX cost. With a 150-second per-backend
+cap, these macOS workflows took 131.90 and 119.50 seconds. The CLI replay with
+a 60-second per-backend cap finished in 220.59 seconds with unknown status.
+These runs used the same contest workflow deadline.
+
 ```sh
 python -m benchmarks.framework --suite reverse --flows netx-portfolio \
   --profile contest-time --jobs 1 --proof-timeout 60 --out results/reverse-portfolio
