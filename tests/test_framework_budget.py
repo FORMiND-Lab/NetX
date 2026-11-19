@@ -118,7 +118,7 @@ def test_eco_portfolio_ranks_only_verified_proposals(tmp_path,monkeypatch,checke
     assert row['evidence_id']==('checked' if checked=='proved' else 'frontier')
 
 
-@pytest.mark.parametrize('winner', ['frontier','shared-imports','binary-material'])
+@pytest.mark.parametrize('winner', ['frontier','shared-imports','binary-material','unary-boundaries'])
 def test_extended_material_stops_at_a_verified_cost_target(tmp_path,monkeypatch,winner):
     patch='module top_eco(a,y);input a;output y;buf g(y,a);endmodule'
     extended_calls=[]
@@ -136,23 +136,29 @@ def test_extended_material_stops_at_a_verified_cost_target(tmp_path,monkeypatch,
             operation,args=spec['operation'],spec['arguments']
             if operation=='solve' and args['strategy']=='frontier':
                 return proved('frontier',4 if winner=='frontier' else 9)
-            if operation=='propose_shared_material' and args['max_cost']==4:
+            if operation=='propose_shared_material' and args.get('unary_boundaries'):
+                stage='unary-boundaries'
+            elif operation=='propose_shared_material' and args['max_cost']==4:
                 stage='binary-material' if args['gate_slots'] else 'shared-imports'
+            else:
+                stage=None
+            if stage:
                 extended_calls.append((stage,args['source_slots'],args['max_repairs']))
                 if stage==winner:
                     return {'status':'candidate','evidence_id':stage,'result':{'candidates':[{'patch_v':patch}]}}
             if operation=='propose_patch':
                 return {'status':'candidate','evidence_id':'staged','result':{}}
             if operation=='combine':
-                return proved(extended_calls[-1][0],4)
+                return proved(extended_calls[-1][0],7 if winner=='unary-boundaries' else 4)
             return {'status':'unknown','evidence_id':operation,'result':{}}
 
     monkeypatch.setattr(framework,'Investigation',App)
     _,row=framework.run_case(tmp_path,'eco2021',tmp_path/'case','symbolic',3600,eco_strategy='sparse-portfolio')
     assert row['selected_strategy']==winner
-    assert row['result']['patch_cost_audit']['cost']==4
-    expected=[('shared-imports',4,8),('binary-material',2,2)]
-    assert extended_calls==expected[:['frontier','shared-imports','binary-material'].index(winner)]
+    assert row['result']['patch_cost_audit']['cost']==(7 if winner=='unary-boundaries' else 4)
+    expected=[('shared-imports',4,8),('binary-material',2,2),('unary-boundaries',4,3)]
+    count=['frontier','shared-imports','binary-material','unary-boundaries'].index(winner)
+    assert extended_calls==expected[:count]
 
 
 def test_short_remaining_case_time_is_reported_as_effective_backend_limit(tmp_path,monkeypatch):

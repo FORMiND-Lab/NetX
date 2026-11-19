@@ -27,7 +27,7 @@ ECO_STRATEGIES = {
     'portfolio': ('frontier','bitwise'),
     'material-portfolio': ('frontier','shared-material','bitwise'),
     'sparse-portfolio': ('frontier','shared-pi','paired-pi','word-rewire','control-phase','shared-material','bitwise',
-                         'shared-imports','binary-material'),
+                         'shared-imports','binary-material','unary-boundaries'),
 }
 MATERIAL_OPTIONS = {
     'source_cap':512,'target_cap':512,'source_slots':2,'gate_slots':0,
@@ -35,6 +35,10 @@ MATERIAL_OPTIONS = {
 }
 EXTENDED_MATERIAL_OPTIONS = {
     'source_cap':512,'target_cap':512,'max_cost':4,'max_iterations':350,'conflicts':100000,
+}
+UNARY_BOUNDARY_OPTIONS = {
+    'source_cap':128,'target_cap':128,'source_slots':4,'gate_slots':3,'max_cost':7,
+    'max_repairs':3,'max_iterations':512,'conflicts':120000,'unary_boundaries':True,
 }
 PI_SHARING_OPTIONS = {
     'source_cap':128,'target_cap':512,'max_cost':2,'max_iterations':256,'conflicts':200000,
@@ -59,6 +63,7 @@ ECO_PROPOSALS = {
     'binary-material': ('propose_shared_material',
                         {**EXTENDED_MATERIAL_OPTIONS,'source_slots':2,'gate_slots':1,'max_repairs':2},
                         100., 'binary_material_stage'),
+    'unary-boundaries': ('propose_shared_material',UNARY_BOUNDARY_OPTIONS,30.,'unary_boundary_stage'),
 }
 
 
@@ -146,11 +151,11 @@ def run_case(root,suite,path,flow,timeout,proof_timeout=10.0,eco_strategy="bitwi
                 limit=min(120.,remaining/3) if strategy=='frontier' and len(strategies)>1 else remaining
                 if strategy in ECO_PROPOSALS:
                     operation,options,maximum,stage_key=ECO_PROPOSALS[strategy]
-                    if strategy in ('shared-imports','binary-material') and any(
+                    if strategy in ('shared-imports','binary-material','unary-boundaries') and any(
                         _eco_quality(prior)[1] <= options['max_cost'] for _,prior in trials
                     ):
                         row[stage_key]={'options':options,'attempts':[],
-                                        'reason':'verified patch meets the extended material cost target'}
+                                        'reason':'verified patch meets the material stage cost target'}
                         continue
                     stage_limit=min(maximum,remaining/3)
                     trial,attempts=_proposal_trial(app,opened['session_id'],now+stage_limit,operation,options)

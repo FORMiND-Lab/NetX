@@ -54,4 +54,8 @@ the original circuit. After the earlier strategies, two bounded searches
 try up to four direct old-driver imports or two imports and one binary root.
 Each has a source cost cap of four and a stage limit of 100 seconds. The
 runner skips either stage once it has a verified patch costing four or less.
+When the best proved patch still costs more than seven, a final 30-second
+stage searches for up to three edits at original inverters and buffers. It
+uses public inputs and the unary gates' original fanins as imports. The
+same stage is available for cases with no proved patch yet.
 Each proposal uses the same staging, full-output proof and actual cost audit.

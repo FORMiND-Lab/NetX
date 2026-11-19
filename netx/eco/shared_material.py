@@ -22,9 +22,12 @@ def pools(a,target_cap,source_cap,raw_only):
 
 def propose(case,*,budget_s=120.,target_cap=512,source_cap=256,source_slots=4,gate_slots=3,
             max_cost=8,max_iterations=256,conflicts=50000,seed_checks=32,raw_only=False,
-            source_bits=None,target_bits=None,start_at_cap=False,max_repairs=512):
+            source_bits=None,target_bits=None,start_at_cap=False,max_repairs=512,unary_boundaries=False):
     validate_limits('propose_shared_material', locals())
     if type(raw_only) is not bool:raise ValueError('raw_only must be Boolean')
+    if type(unary_boundaries) is not bool:raise ValueError('unary_boundaries must be Boolean')
+    if unary_boundaries and (source_bits is not None or target_bits is not None):
+        raise ValueError('unary_boundaries and explicit source_bits or target_bits are mutually exclusive')
     for name,values,cap in [('source_bits',source_bits,source_cap),('target_bits',target_bits,target_cap)]:
         if values is not None and (not isinstance(values,list) or len(values)>cap or any(type(n) is not int or n<0 for n in values) or len(set(values))!=len(values)):
             raise ValueError(name+' must be unique original IDs within its pool cap')
@@ -45,15 +48,27 @@ def propose(case,*,budget_s=120.,target_cap=512,source_cap=256,source_slots=4,ga
         if max(len(a.gates),len(b.gates))>20000 or max(len(a.pis),len(b.pis))>4096 or max(a.n_nets,b.n_nets)>100000:raise ValueError('shared-material graph bound')
         for field in ['in_words','out_words']:
             if {(w.name,w.width) for w in getattr(a,field)}!={(w.name,w.width) for w in getattr(b,field)}:raise ValueError('shared-material interface mismatch')
-        sources,targets,source_total,target_total=pools(a,target_cap,source_cap,raw_only)
         universe=(set(a.pis)|set(a.driver_map()))-{a.const0,a.const1}
+        if unary_boundaries:
+            boundaries=[g for g in a.topo_gates() if g.kind.lower() in ('not','buf') and len(g.ins)==1]
+            targets=list(dict.fromkeys(g.out for g in boundaries if g.out in universe))
+            sources=list(a.pis)
+            if not raw_only:
+                sources.extend(g.ins[0] for g in boundaries)
+            sources=list(dict.fromkeys(n for n in sources if n in universe))
+            source_total,target_total=len(sources),len(targets)
+            sources,targets=sources[:source_cap],targets[:target_cap]
+        else:
+            sources,targets,source_total,target_total=pools(a,target_cap,source_cap,raw_only)
         if source_bits is not None:
             if set(source_bits)-universe or raw_only and set(source_bits)-set(a.pis):raise ValueError('source_bits outside allowed original signals')
             sources=list(source_bits);source_total=len(sources)
         if target_bits is not None:
             if set(target_bits)-universe:raise ValueError('target_bits outside original signals')
             targets=list(target_bits);target_total=len(targets)
-        limits.update(source_selection='explicit' if source_bits is not None else 'bounded original pool',target_selection='explicit' if target_bits is not None else 'bounded original pool')
+        pool_name='unary boundaries' if unary_boundaries else 'bounded original pool'
+        limits.update(source_selection='explicit' if source_bits is not None else pool_name,
+                      target_selection='explicit' if target_bits is not None else pool_name)
         limits.update(source_total=source_total,target_total=target_total,sources_truncated=len(sources)<source_total,targets_truncated=len(targets)<target_total)
         if not targets:return finish('no target points')
         def sink(c):
@@ -83,7 +98,8 @@ def propose(case,*,budget_s=120.,target_cap=512,source_cap=256,source_slots=4,ga
         initial=[('zero',{w.name:0 for w in a.in_words}),('one',{w.name:(1<<w.width)-1 for w in a.in_words})]+[('original-difference',q['inputs']) for q in seeds['witnesses']]
         for origin,inputs in initial:
             if tuple(sorted(inputs.items())) not in seen:trace(inputs,origin)
-        bound=max_cost if start_at_cap else 1
+        bound=max_cost if start_at_cap or unary_boundaries else 1
+        limits['initial_cost_bound']=bound
         for step in range(max_iterations):
             check();assumptions=[lp['bounds'][bound]] if lp['bounds'][bound] is not None else []
             ok=learn.solve(assumptions,conflicts=conflicts);row={'query':step+1,'cost_bound':bound,'learner_status':ok};history.append(row);check();best=min((c['cost'] for c in candidates.values()),default=max_cost+1)

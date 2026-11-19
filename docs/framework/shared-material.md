@@ -78,6 +78,15 @@ structural-source focus trials remained unknown. Scope hints improve the
 small synthetic search, but no Agent token savings or contest speedup follows
 from that fact. New controlled Agent and official resource evaluations remain
 necessary.
+
+`unary_boundaries=true` derives a smaller pool from the original G1 graph.
+It rectifies inverter and buffer outputs and uses their original fanins and
+raw primary inputs as candidate imports. With `raw_only=true`, it limits
+imports to primary inputs. It starts search at `max_cost` and retains the
+same all-output CEGIS, cycle checks, and independent patch proof workflow.
+The request supplies either this derived pool or explicit source and target
+bit lists. The response records the pool sizes, bounds and truncation.
+
 # Improving a proved patch
 
 `improve_patch(shared_material=true, evidence_id=…, artifact_sha256=…)` ties

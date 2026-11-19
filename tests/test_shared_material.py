@@ -1,4 +1,8 @@
+from pathlib import Path
+
 import pytest
+from benchmarks.framework import UNARY_BOUNDARY_OPTIONS
+from netx.application.service import Investigation
 from netx.eco.shared_material import propose
 from netx.providers.eco_proof import prove
 from tests.test_npn_rewire import case
@@ -61,15 +65,39 @@ def test_rectified_sites_and_shared_material_have_independent_bounds(tmp_path):
                for p in exact['candidates'])
 
 
-@pytest.mark.parametrize('kwargs',[{'source_bits':[True]},{'source_bits':[1,1]},{'source_bits':['a']},{'target_bits':[]},{'target_bits':[-1]}])
+@pytest.mark.parametrize('kwargs',[{'source_bits':[True]},{'source_bits':[1,1]},{'source_bits':['a']},{'target_bits':[]},{'target_bits':[-1]},
+                                  {'unary_boundaries':'yes'},{'unary_boundaries':True,'source_bits':[1]}])
 def test_explicit_hypothesis_type_limits_precede_graph_access(kwargs):
     with pytest.raises(ValueError):propose(None,**kwargs)
 
 
+def test_unary_boundaries_recover_three_changes_in_public_eco(tmp_path):
+    directory = Path(__file__).resolve().parents[1]/'benchmarks/iccad21/test10'
+    app = Investigation(tmp_path/'unary')
+    opened = app.open({'path':str(directory/'g1.v'),'task':'eco2021',
+                       'golden':str(directory/'r2.v'),'old_spec':str(directory/'r1.v')})
+    sid = opened['session_id']
+    proposal = app.call({'session_id':sid,'operation':'propose_shared_material',
+                         'arguments':dict(UNARY_BOUNDARY_OPTIONS,budget_s=20.),'timeout':30.})
+    assert proposal['status']=='candidate'
+    result = app.ledger.evidence(proposal['evidence_id'])['result']
+    assert result['limits']['source_selection']=='unary boundaries'
+    assert result['limits']['initial_cost_bound']==7
+    assert not result['proof_admission']
+    candidate = result['candidates'][0]
+    assert candidate['cost']==7 and len(candidate['program']['repairs'])==3
+    staged = app.call({'session_id':sid,'operation':'propose_patch',
+                       'arguments':{'verilog':candidate['patch_v']},'timeout':10.})
+    assert staged['status']=='candidate'
+    verified = app.call({'session_id':sid,'operation':'combine','arguments':{'abc_timeout':5.},'timeout':20.})
+    assert verified['status']=='proved'
+    final = app.ledger.evidence(verified['evidence_id'])['result']
+    assert final['artifact_application']['raw_source']['status']=='proved'
+    assert final['patch_cost_audit']['cost']==7
+
+
 def test_cli_and_live_mcp_select_exact_shared_material_artifact_then_prove(tmp_path):
     import asyncio,copy,hashlib,json,os,subprocess,sys
-    from pathlib import Path
-    from netx.application.service import Investigation
     c=cross_case(tmp_path);root=Path(__file__).resolve().parents[1]
     app=Investigation(tmp_path/'workspace');sid=app.open({'path':str(tmp_path/'g1.v'),'task':'eco2021','golden':str(tmp_path/'r2.v'),'old_spec':str(tmp_path/'r1.v')})['session_id'];before=copy.deepcopy(app.ledger.get(sid)[2])
     env=dict(os.environ,PYTHONPATH=str(root));args={'budget_s':10.,'max_repairs':3,'source_bits':[next(n for n,v in c.g1.net_names.items() if v==name) for name in ['control','q','r']],'target_bits':[next(n for n,v in c.g1.net_names.items() if v==name) for name in ['x','y','z']]}
