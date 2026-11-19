@@ -983,6 +983,20 @@ for the pure arm and 114.934 seconds for NetX. Direct closed-source CEC also
 proved the two exported files equivalent. Frozen grades and Agent workflow
 metrics come from the original Linux trials.
 
+The follow-up `2ae070d` `test12` pair ran the same GPT-6 Astra high-reasoning
+model. NetX used 411.622 seconds and 906,610 tokens and passed its independent
+grade. Pure used 295.940 seconds and 1,147,064 tokens and returned unknown at
+the same grader cap. Both submitted RTL files had cost 23. An exact typed
+polynomial comparison of the two submitted files linked the pure artifact to
+the certified source through the independently verified NetX artifact.
+
+With `f5fb8c4`, the partitioned grader rechecked both exact files against the
+original netlist in a single-vCPU Debian guest, with the same 120-second
+backend limit. The pure and NetX files proved in 17.754 and 18.072 seconds
+respectively. The source-side Arisca proof used each original witness. The
+emitted side was proved by exact polynomial comparison of the actual typed
+RTL against that witness. These regrades preserve the historical trial grades.
+
 ## Verified control-sensitive RTL reductions
 
 At `ec3a3e7`, the public recover portfolio can share affine operand

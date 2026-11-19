@@ -44,6 +44,13 @@ logic, external file tasks, preprocessor directives and black boxes remain
 outside this closed, two-state combinational endpoint. The application owns the
 hard total deadline; `abc_timeout` is a backend limit.
 
+After proving a supplied witness on the original graph, the checker can prove
+the emitted side by comparing exact sparse polynomials of the witness and the
+actual Yosys-lowered word cells. Both polynomials range over independent named
+primary-input bits. Unsupported RTL, a coefficient difference, or a frontend
+timeout falls through to the existing emitted-graph proof. A contiguous low-bit
+mask normalizes to an unsigned truncation of the same width.
+
 ## Mixed bit/word representation
 
 The immutable bit graph remains the canonical semantics. A word is an ordered list of bit-net identities, least-significant bit first. Grouping is an explicit hypothesis about organization, not a functional proof. A replacement adds a word expression with modulo-width semantics, signed operand views, dependencies and any proof context. Only a proved replacement enters the active overlay.
