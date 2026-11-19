@@ -277,6 +277,17 @@ patches passed the independent raw-source proof. The workflows took 58.67
 and 257.25 seconds, respectively. The `test12`, `test08` and `test09` runs
 are case-specific evaluations of their respective snapshots.
 
+At `dab6305`, a targeted macOS fixed-runner evaluation for `test10` used the
+original G1/R1/R2 files and proved a cost-7 patch. The bitwise stage in the
+same run had produced a proved cost-23 patch. Unary-boundary search selected
+three rectification points from original inverter and buffer outputs and
+used primary inputs and the unary gates' fanins as imports. The fixed
+workflow took 188.19 seconds. A separate stdio MCP session with the same
+inputs derived and proved a cost-7 patch in 5.83 seconds from target open
+through proof export. The public case's repair shape informed the search
+scope. Both discovery runs used only the original case files and the same
+bounded structural search policy.
+
 ### Paired Agent pilot with Linux tools and grading
 
 At `b317f01`, the authenticated model client ran on the host and forwarded
