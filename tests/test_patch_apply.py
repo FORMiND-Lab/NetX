@@ -74,7 +74,8 @@ def test_unresolved_recovery_dependency_is_unknown(tmp_path,monkeypatch):
     pos=[SimpleNamespace(po='x',expr=None,status='unsolved',method='',cost=0,signed=False),
          SimpleNamespace(po='y',expr=Var('x'),status='presumed',method='',cost=0,signed=False)]
     result=SimpleNamespace(pos=pos,total_cost=0,stats={})
-    monkeypatch.setattr(netxflow,'NetxFlow',lambda *a,**k:SimpleNamespace(run=lambda:result,signed_words=set()))
+    monkeypatch.setattr(netxflow,'NetxFlow',lambda *a,**k:SimpleNamespace(
+        run=lambda:result,signed_words=set(),modular_hypotheses=None))
     answer=recover(Session(str(source)))
     assert answer['status']=='unknown' and answer['outputs'][1]['dependencies']==['x']
 
