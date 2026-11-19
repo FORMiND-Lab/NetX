@@ -114,6 +114,13 @@ artifact to the original netlist. The direct original-to-rewritten check is
 inconclusive within its 120-second ABC budget. The rewrite is a separate proof
 diagnostic after the frozen Agent evaluation.
 
+A separate offline rewrite of the archived NetX test19 artifact reduces its
+typed source cost from 50 to 49. When both `c*x` and `(2*c)*x` occur,
+equality-saturation can express the larger product as two copies of the smaller
+and extract a shared sum across outputs. The raw checker proves all 43 outputs
+of the revised RTL against the exact original netlist. This replay uses the
+archived candidate and leaves the frozen Agent cost table intact.
+
 ## GPT and contest-time profiles
 
 The user selected a reasoning-capable GPT model, left MCP selection to this

@@ -154,6 +154,26 @@ def test_egraph_rewrites_delta_selection_only_for_boolean_guards():
     assert evaluate(wide, values) == evaluate(original, values) == 5
 
 
+def test_egraph_shares_existing_constant_products_across_outputs():
+    pytest.importorskip("egglog")
+    from netx.api.exprparse import parse_expr
+    from netx.expr.ast import evaluate
+    from netx.expr.eggopt import egg_minimize
+    from netx.expr.share import shared_cost
+
+    widths = {"offset": 3, "scale": 3}
+    original = {name: parse_expr(expr, widths) for name, expr in {
+        "out_near": "offset + 5 * scale", "out_far": "offset + scale * 10",
+    }.items()}
+    optimized = egg_minimize(original, set(), widths)
+    assert shared_cost(optimized) == shared_cost(original) - 1
+    for offset in range(8):
+        for scale in range(8):
+            values = {"offset": offset, "scale": scale}
+            for name, expr in optimized.items():
+                assert evaluate(expr, values) == evaluate(original[name], values)
+
+
 @needs_bench
 def test_simulate_vectors():
     s = Session(TEST01, seed=1)

@@ -14,7 +14,7 @@ import json
 import random
 
 from .ast import (BITWISE, Add, Cmp, Const, Eq, Expr, Ite, Mod2k, Mul, Ne, Neg, Pow,
-                  Shl, Shr, Sub, Var, cost, evaluate)
+                  Shl, Shr, Sub, Var, children, cost, evaluate)
 from .share import shared_cost
 
 _CMP = {"<": "ELt", "<=": "ELe", ">": "EGt", ">=": "EGe"}
@@ -151,6 +151,28 @@ def _node_opcost(op: str, payload) -> float:
     return 0.0   # ENum, EVar, EModK
 
 
+def _shared_double_scales(exprs):
+    """Seed extra forms only when both constant products already occur."""
+    seen = set()
+    scales = {}
+    pending = list(exprs)
+    while pending:
+        expr = pending.pop()
+        if expr in seen:
+            continue
+        seen.add(expr)
+        pending.extend(children(expr))
+        if not isinstance(expr, Mul):
+            continue
+        constant, value = (expr.a, expr.b) if isinstance(expr.a, Const) else (expr.b, expr.a)
+        if isinstance(constant, Const) and constant.val > 1 and not isinstance(value, Const):
+            scales.setdefault((value, constant.val), expr)
+    for (value, factor), small in scales.items():
+        large = scales.get((value, 2 * factor))
+        if large is not None:
+            yield f'(union {to_sexpr(large)} {to_sexpr(Add(small, small))})'
+
+
 def saturate(exprs: dict[str, Expr], bool_vars: set[str],
              node_cap: int = 30_000, iters: int = 8):
     """Run egglog saturation; returns (classes, roots).
@@ -166,6 +188,7 @@ def saturate(exprs: dict[str, Expr], bool_vars: set[str],
         prog.append(f'(Boolish (EVar "{_esc(v)}"))')
     for name, e in exprs.items():
         prog.append(f'(IsRoot "{_esc(name)}" {to_sexpr(e)})')
+    prog.extend(_shared_double_scales(exprs.values()))
     cmds = eg.parse_program("\n".join(prog))
     eg.run_program(*cmds)
     for _ in range(iters):
