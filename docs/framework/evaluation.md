@@ -235,6 +235,17 @@ artifacts of cost 18 and 3, matching the published RTLREX costs. The previous
 fixed weighted artifacts cost 24 and 6. Fresh checks from the original
 netlists proved both exact final files.
 
+The weighted provider also explores bounded exact Boolean cofactors of
+larger recovered polynomials. It factors contributions with identical or
+opposite coefficients across each split. Selection still requires a lower
+typed source cost and equality of all re-lowered output polynomials to the
+certified original ones. At `fb82244`, the original `test29` produced the
+same cost-17 RTL through the fixed CLI and the stdio MCP arithmetic
+operation, and a fresh original-source check proved those exact bytes.
+The previous fixed weighted artifact cost 123 and the published RTLREX
+artifact costs 17. The CLI took 21.52 seconds and the MCP operation took
+8.85 seconds end to end in separate macOS runs.
+
 ```sh
 python -m benchmarks.framework --suite reverse --flows netx-portfolio \
   --profile contest-time --jobs 1 --proof-timeout 60 --out results/reverse-portfolio
