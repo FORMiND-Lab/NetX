@@ -376,3 +376,90 @@ def factor_mux_products(expr: Expr, widths: dict[str, int], signed: set[str]) ->
             if cost < best_cost:
                 best, best_cost = candidate, cost
     return best
+
+
+def compact_priority_arithmetic(expr: Expr, check) -> Expr:
+    """Propose cheaper priority muxes and signed offset selections.
+
+    The caller checks typed RTL cost and equivalence after lowering. Rewrites
+    descend through sums and selections, keeping casts and slices
+    as operands with their existing widths.
+    """
+
+    def add(a, b):
+        if a == Const(0):
+            return b
+        return a if b == Const(0) else Add(a, b)
+
+    def subtract(expr, term):
+        terms = _flatten(expr, Add)
+        if term in terms:
+            terms.remove(term)
+            return _fold_add(terms) if terms else Const(0)
+        return Sub(expr, term)
+
+    def mux(condition, yes, no):
+        return yes if yes == no else Ite(condition, yes, no)
+
+    def shift(expr, term):
+        check()
+        plain = subtract(expr, term)
+        if not isinstance(expr, Ite):
+            return plain
+        distributed = mux(expr.c, shift(expr.t, term), shift(expr.f, term))
+        return cheaper(plain, distributed)
+
+    def cheaper(first, second):
+        return second if shared_cost({"out": second}) < shared_cost({"out": first}) else first
+
+    def compact(node):
+        check()
+        if isinstance(node, Ite):
+            # Delay optimizing the spine until all its priority cases are
+            # visible. Factoring a term seen on three cases can pay for a
+            # subtraction in the default case.
+            cases = []
+            tail = node
+            while isinstance(tail, Ite):
+                cases.append((tail.c, compact(tail.t)))
+                tail = tail.f
+            default = compact(tail)
+
+            def rebuild(cases, default):
+                for control, value in reversed(cases):
+                    default = mux(control, value, default)
+                return default
+
+            best = rebuild(cases, default)
+            for first in range(len(cases)-2):
+                suffix = cases[first:]
+                counts = Counter(t for _, value in suffix for t in set(_flatten(value, Add)))
+                for term in sorted((t for t, n in counts.items() if n >= 3), key=to_string):
+                    check()
+                    residual = [(control, subtract(value, term)) for control, value in suffix]
+                    factored = add(term, rebuild(residual, subtract(default, term)))
+                    best = cheaper(best, rebuild(cases[:first], factored))
+            return best
+        if not isinstance(node, Add):
+            return node
+        a, b = compact(node.a), compact(node.b)
+        chosen = add(a, b)
+        if not isinstance(a, Ite) or not isinstance(b, Ite) or a.c != b.c:
+            return chosen
+        route, phase = (b, a) if isinstance(a.t, Neg) or isinstance(a.f, Neg) else (a, b)
+        negated = isinstance(phase.t, Neg) and phase.t.a == phase.f
+        if not negated and not (isinstance(phase.f, Neg) and phase.f.a == phase.t):
+            return chosen
+        value = compact(phase.f if negated else phase.t)
+        minus, plus = (route.t, route.f) if negated else (route.f, route.t)
+
+        def combine(minus, plus, value):
+            negative, positive = Sub(minus, value), add(plus, value)
+            return mux(a.c, negative, positive) if negated else mux(a.c, positive, negative)
+
+        chosen = cheaper(chosen, combine(minus, plus, value))
+        for term in _flatten(minus, Add)[:8]:
+            chosen = cheaper(chosen, combine(subtract(minus, term), add(plus, term), shift(value, term)))
+        return chosen
+
+    return compact(expr)

@@ -63,7 +63,9 @@ def _direct_recovery(session, engine, timeout, deadline_monotonic, shifted_proof
         return None
     from netx.expr.share import shared_cost
     from netx.regress.threshold import affine_threshold_hypotheses
-    from netx.regress.comparison import controlled_comparison_hypotheses, wide_comparison_hypotheses
+    from netx.regress.comparison import (
+        controlled_comparison_hypotheses, factor_signed_comparison_muxes, wide_comparison_hypotheses,
+    )
     from netx.providers.rtl_artifact import check_artifact
     from netx.verify.artifact import verify_closed_source_pair
     from netx.verify.source_patch import _primitive_keywords
@@ -86,10 +88,22 @@ def _direct_recovery(session, engine, timeout, deadline_monotonic, shifted_proof
             result['verification_hints'] = hints
         return result
 
-    def prove(forms, label, method, budget, *, fixed_width_literals=False):
+    def emit(forms, fixed_width_literals):
         outputs = {name: (expr, widths[name], False) for name, expr in forms.items()}
-        candidate = expr_to_verilog('top', view.in_words, outputs,
-                                    fixed_width_negative_literals=fixed_width_literals)
+        return expr_to_verilog('top', view.in_words, outputs,
+                               fixed_width_negative_literals=fixed_width_literals)
+
+    def prove(forms, label, method, budget, *, fixed_width_literals=False, incumbent=None):
+        candidate = emit(forms, fixed_width_literals)
+        if incumbent is not None:
+            try:
+                from exp.rtl_cost import source_cost
+                before = source_cost(emit(incumbent, fixed_width_literals), top='top')['cost']
+                after = source_cost(candidate, top='top')['cost']
+            except (ImportError, ValueError, RuntimeError, KeyError):
+                return None
+            if after >= before:
+                return None
         raw = source.read_bytes()
         text, normalizations = _primitive_keywords(raw.decode())
         interface = sorted((word.name, word.width, word.is_input) for word in view.in_words + view.out_words)
@@ -140,6 +154,12 @@ def _direct_recovery(session, engine, timeout, deadline_monotonic, shifted_proof
 
     controlled = controlled_comparison_hypotheses(view)
     if controlled is not None:
+        factored = factor_signed_comparison_muxes(controlled)
+        if factored != controlled:
+            checked = prove(factored, 'NetX shared signed comparison operands', 'factored-signed-comparisons',
+                            7.5, fixed_width_literals=True, incumbent=controlled)
+            if checked is not None:
+                return checked
         checked = prove(controlled, 'NetX controlled comparisons', 'controlled-comparisons', 15.,
                         fixed_width_literals=True)
         if checked is not None:

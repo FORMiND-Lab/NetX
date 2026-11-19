@@ -271,3 +271,85 @@ def controlled_comparison_hypotheses(graph: Netlist) -> dict[str, Expr] | None:
                       for low, high in zip(leaves[::2], leaves[1::2])]
         forms[word.name] = leaves[0]
     return forms
+
+
+def factor_signed_comparison_muxes(forms: dict[str, Expr]) -> dict[str, Expr]:
+    """Factor two independent sign controls out of affine comparator leaves.
+
+    A strict comparator contributes the signed affine difference between
+    its operands. A valid sign table has opposite differences across its
+    diagonals. Adding and subtracting a row's differences recovers the two
+    shared operands. Width-bearing casts stay atomic in the coefficient map.
+    """
+    from collections import defaultdict
+    from functools import reduce
+    from netx.expr.ast import Mul, Neg, to_string
+
+    def delta(predicate):
+        if not isinstance(predicate, Cmp) or predicate.op not in ('<', '>'):
+            return None
+        coeffs = defaultdict(int)
+        direction = 1 if predicate.op == '<' else -1
+        stack = [(predicate.a, direction), (predicate.b, -direction)]
+        while stack:
+            expr, sign = stack.pop()
+            if isinstance(expr, (Add, Sub)):
+                stack.extend(((expr.a, sign), (expr.b, -sign if isinstance(expr, Sub) else sign)))
+            elif isinstance(expr, Neg):
+                stack.append((expr.a, -sign))
+            elif isinstance(expr, Mul) and isinstance(expr.a, Const):
+                stack.append((expr.b, sign * expr.a.val))
+            elif isinstance(expr, Mul) and isinstance(expr.b, Const):
+                stack.append((expr.a, sign * expr.b.val))
+            elif isinstance(expr, Const):
+                coeffs[Const(1)] += sign * expr.val
+            else:
+                coeffs[expr] += sign
+        return {expr: coeff for expr, coeff in coeffs.items() if coeff}
+
+    def opposite(coeffs):
+        return {expr: -coeff for expr, coeff in coeffs.items()}
+
+    def affine_operand(first, second, direction):
+        atoms = sorted(first.keys() | second.keys(), key=to_string)
+        values = [(atom, first.get(atom, 0) + direction * second.get(atom, 0)) for atom in atoms]
+        terms = [(atom, coeff // 2) for atom, coeff in values if coeff]
+        if not terms or any(coeff % 2 for _, coeff in values):
+            return None
+        negative = terms[0][1] < 0
+        positives, negatives = [], []
+        for atom, coeff in terms:
+            canonical = -coeff if negative else coeff
+            magnitude = abs(canonical)
+            term = (Const(magnitude) if atom == Const(1)
+                    else atom if magnitude == 1 else Mul(Const(magnitude), atom))
+            (positives if canonical > 0 else negatives).append(term)
+        value = reduce(Add, positives)
+        if negatives:
+            value = Sub(value, reduce(Add, negatives))
+        return value, negative
+
+    def choices(expr):
+        if (not isinstance(expr, Ite) or not isinstance(expr.t, Ite) or not isinstance(expr.f, Ite)
+                or not isinstance(expr.c, Var) or not isinstance(expr.t.c, Var)
+                or expr.t.c != expr.f.c or expr.c == expr.t.c):
+            return
+        d00, d01, d10, d11 = map(delta, (expr.f.f, expr.f.t, expr.t.f, expr.t.t))
+        if not all((d00, d01, d10, d11)) or d11 != opposite(d00) or d10 != opposite(d01):
+            return
+        for second, lhs_control, rhs_control in ((d01, expr.c, expr.t.c), (d10, expr.t.c, expr.c)):
+            lhs = affine_operand(d00, second, 1)
+            rhs = affine_operand(second, d00, -1)
+            if lhs is None or rhs is None:
+                continue
+            def controlled(control, operand):
+                value, negative = operand
+                return Ite(control, value, Neg(value)) if negative else Ite(control, Neg(value), value)
+            yield Cmp('<', controlled(lhs_control, lhs), controlled(rhs_control, rhs))
+
+    result = dict(forms)
+    for name, expr in forms.items():
+        attempts = [dict(result, **{name: candidate}) for candidate in choices(expr)]
+        if attempts:
+            result = min(attempts, key=shared_cost)
+    return result if shared_cost(result) < shared_cost(forms) else forms

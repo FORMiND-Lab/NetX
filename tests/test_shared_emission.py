@@ -104,3 +104,52 @@ def test_mux_products_share_selected_operands(signed):
         val = raw - 4 if signed and raw >= 2 else raw
         env = {'a':x,'b':y,'d':z,'c':val}
         assert ast.evaluate(candidate, env) == ast.evaluate(original, env)
+
+
+def test_priority_arithmetic_shares_bias_across_sign_and_default_cases():
+    from netx.expr.share import compact_priority_arithmetic, shared_cost
+
+    x, y, a, b, c, default, flag, first, second, third = map(
+        ast.Var, ('x', 'y', 'a', 'b', 'c', 'default', 'flag', 'first', 'second', 'third'))
+    tail = ast.Ite(first, x+a, ast.Ite(second, x+b, ast.Ite(third, x+c, default)))
+    original = ast.Ite(flag, ast.Neg(tail), tail) + ast.Ite(flag, x+y, default)
+    candidate = compact_priority_arithmetic(original, lambda: None)
+    assert shared_cost({'y':candidate}) < shared_cost({'y':original})
+    for bits in itertools.product(range(2),repeat=4):
+        for values in ((-8, 1, 2, -3, -5, -1),(7, -4, -6, 5, 3, 0),(0, 0, 0, 0, 0, 0)):
+            env = dict(zip(('flag','first','second','third','x','y','a','b','c','default'), bits+values))
+            assert ast.evaluate(candidate,env) == ast.evaluate(original,env)
+
+
+def test_strict_affine_predicates_share_independently_sign_selected_operands():
+    from netx.expr.share import shared_cost
+    from netx.regress.comparison import factor_signed_comparison_muxes
+
+    x, y, z = [ast.Mod2k(ast.Var(name),3,True) for name in ('x','y','z')]
+    u, v = map(ast.Var, ('u','v'))
+    twice_minus = ast.Const(2)*y-z
+    low = ast.Ite(v,ast.Cmp('<',x,z),ast.Cmp('<',x,twice_minus))
+    high = ast.Ite(v,ast.Cmp('>',x,twice_minus),ast.Cmp('>',x,z))
+    original = {'q':ast.Ite(u,high,low), 'plain':ast.Cmp('<',y,z)}
+    result = factor_signed_comparison_muxes(original)
+    assert result['plain'] == original['plain']
+    assert shared_cost(result) < shared_cost(original)
+    for values in itertools.product(range(8),range(8),range(8),range(2),range(2)):
+        env = dict(zip(('x','y','z','u','v'),values))
+        assert ast.evaluate(result['q'],env) == ast.evaluate(original['q'],env)
+
+
+def test_typed_polynomial_replays_a_raw_bit_conditional_at_output_width():
+    from netx.verify import polynomial_rtl
+
+    selector, a, b = map(ast.Var, ('selector','a','b'))
+    expression = ast.Ite(selector, a+b, b-a)
+    widths = {'selector':1,'a':3,'b':3}
+    polynomial = polynomial_rtl.specification(expression,widths,5,set())
+    for flag, left, right in itertools.product(range(2),range(8),range(8)):
+        env = dict(selector=flag, a=left, b=right)
+        total = sum(value for term,value in polynomial.items()
+                    if term is None or all((env[name] >> bit) & 1 for name,bit in term))
+        assert total % 32 == ast.evaluate(expression,env) % 32
+    with pytest.raises(ValueError, match='unsupported specification operation Ite'):
+        polynomial_rtl.specification(expression,dict(widths,selector=2),5,set())

@@ -374,6 +374,11 @@ def specification(e, widths, precision, signed, cap=200000):
                 a, b = b, a
             if isinstance(a, ast.Var) and isinstance(b, ast.Const):
                 return input_view(a.name, mask=b.val)
+        if isinstance(e, ast.Ite) and isinstance(e.c, ast.Var) and widths[e.c.name] == 1:
+            # A one-bit raw input is exactly 0/1 in the current view.
+            low = rec(e.f)
+            difference = affine._add(rec(e.t), affine._scale(low, -1, mod), mod)
+            return affine._add(low, multiply(rec(e.c), difference, mod, cap), mod)
         if isinstance(e, ast.Add):
             return affine._add(rec(e.a), rec(e.b), mod)
         if isinstance(e, ast.Sub):

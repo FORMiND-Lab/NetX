@@ -96,7 +96,9 @@ def _cofactor_expression(poly, base, max_terms, selectors, remaining):
 
 def _verified_compact_emission(base, expressions, polys, source_polys, original_text, root,
                                max_terms, timeout):
-    from netx.expr.share import factor_scaled_addends, lower_guarded_products, shared_cost
+    from netx.expr.share import (
+        compact_priority_arithmetic, factor_scaled_addends, lower_guarded_products, shared_cost,
+    )
 
     selectors = {word.bits[0]: ast.Var(word.name) for word in base.in_words if word.width == 1}
     if timeout <= 0:
@@ -131,6 +133,10 @@ def _verified_compact_emission(base, expressions, polys, source_polys, original_
                     compact[name] = (candidate, set())
         if compact != expressions:
             yield compact, "Boolean cofactor decomposition"
+            optimized = {name: (compact_priority_arithmetic(expr, remaining), signed)
+                         for name, (expr, signed) in compact.items()}
+            if optimized != compact:
+                yield optimized, "priority mux arithmetic"
 
     try:
         from exp.rtl_cost import source_cost
@@ -145,7 +151,7 @@ def _verified_compact_emission(base, expressions, polys, source_polys, original_
             actual, cells = polynomial_rtl.actual_outputs(text, base.in_words, base.out_words,
                                                            remaining(), max_terms)
             if time.monotonic() < deadline and actual == source_polys:
-                selected, original_cost = (text, cells, method), cost
+                selected, original_cost = (text, cells, method, forms), cost
     except (ArithmeticLimit, ExtractFail, affine_rtl.Unsupported, KeyError, ValueError, TypeError,
             RuntimeError, ImportError, OSError, subprocess.SubprocessError):
         pass
@@ -449,13 +455,15 @@ def recover_arithmetic(
                 raise ValueError(
                     "actual RTL polynomial differs from original; no equivalence established"
                 )
+            hint_forms = [expressions]
             if verilog is None and outputs is None:
                 compact = _verified_compact_emission(
                     base, expressions, polys, source_polys, text, root, max_terms,
                     min(5., remaining() / 2)
                 )
                 if compact is not None:
-                    text, proof["actual_rtl_cells"], method = compact
+                    text, proof["actual_rtl_cells"], method, compact_expressions = compact
+                    hint_forms.insert(0, compact_expressions)
                     result["candidate_verilog"] = text
                     artifact_sha = hashlib.sha256(text.encode()).hexdigest()
                     proof["artifact_sha256"] = artifact_sha
@@ -465,11 +473,13 @@ def recover_arithmetic(
             remaining()
             proof["status"] = result["status"] = result["artifact_status"] = "proved"
             result["proved_outputs"] = len(proof["outputs"])
-            if expressions:
+            for form in hint_forms:
+                if not form:
+                    continue
                 try:
                     hints = {}
                     for w in base.out_words:
-                        expr, signed = expressions[w.name]
+                        expr, signed = form[w.name]
                         expanded = ast.substitute(
                             expr,
                             {
@@ -495,6 +505,8 @@ def recover_arithmetic(
                         "artifact_sha256": artifact_sha,
                         "outputs": hints,
                     }
+                    result.pop("verification_hints_unavailable", None)
+                    break
                 except (ValueError, KeyError, TypeError, RecursionError) as exc:
                     result["verification_hints_unavailable"] = str(exc)[:500]
 
