@@ -53,3 +53,32 @@ def test_direct_closed_source_proof_checks_every_named_output():
     assert proved['status'] == 'proved'
     assert {word['po'] for word in proved['outputs']} == {'y', 'z'}
     assert verify_closed_source_pair(original, 'original', wrong, ports, 10.)['status'] == 'unknown'
+
+
+def test_affine_threshold_hypotheses_share_the_wide_output_and_prove_actual_rtl(tmp_path):
+    from netx.expr.ast import expr_to_verilog
+    from netx.regress.threshold import affine_threshold_hypotheses
+    from netx.verify.artifact import verify_closed_source_pair
+    from netx.verify.rtl_text import lower_text
+
+    source = """
+        module top(input [2:0] a, b, output [3:0] score, output low, high, flag);
+          wire signed [3:0] delta = $signed({1'b0,a}) - $signed({1'b0,b});
+          assign score = delta;
+          assign low = delta < -4'sd2;
+          assign high = delta >= -4'sd2;
+          assign flag = 1'b1;
+        endmodule
+    """
+    netlist = lower_text(source, tmp_path / 'original.aig', 10.)
+    interface = sorted((w.name, w.width, w.is_input) for w in netlist.in_words + netlist.out_words)
+    forms = affine_threshold_hypotheses(netlist)
+    assert forms is not None
+    candidate = expr_to_verilog('top', netlist.in_words,
+        {w.name: (forms[w.name], w.width, False) for w in netlist.out_words}, fixed_width_negative_literals=True)
+    assert "5'sh1e" in candidate
+    assert verify_closed_source_pair(source, 'top', candidate, interface, 10.)['status'] == 'proved'
+
+    nonmonotone = source.replace("delta < -4'sd2", "delta[0]")
+    graph = lower_text(nonmonotone, tmp_path / 'nonmonotone.aig', 10.)
+    assert affine_threshold_hypotheses(graph) is None

@@ -345,7 +345,8 @@ def verilog_name(name: str) -> str:
 
 
 def expr_to_verilog(module: str, in_words, out_exprs: dict[str, tuple[Expr, int, bool]],
-                    signed_inputs: set[str] | None = None) -> str:
+                    signed_inputs: set[str] | None = None, *,
+                    fixed_width_negative_literals: bool = False) -> str:
     """Emit a word-level Verilog module.
 
     out_exprs: PO name -> (expr, width, signed?). in_words: list of Word.
@@ -491,6 +492,8 @@ def expr_to_verilog(module: str, in_words, out_exprs: dict[str, tuple[Expr, int,
             parts = ", ".join(wire(fmt(p),w,False) for p,w in e.parts)
             return wire("{" + parts + "}")
         if isinstance(e, Const):
+            if e.val < 0 and fixed_width_negative_literals:
+                return f"{W}'sh{e.val % (1 << W):x}"
             return f"-{W}'sd{-e.val}" if e.val < 0 else f"{W}'sd{e.val}"
         if isinstance(e, Add):
             return f"({fmt(e.a)} + {fmt(e.b)})"
