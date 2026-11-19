@@ -203,8 +203,9 @@ def propose_word_rewire(st,budget_s:float=60.,max_profiles:int=128,
     """Propose whole-input-word permutations/phases with small PO corrections.
     Original G1/R2 only. Word hypotheses include finite observed impulse/pair
     priority orders, reversal, rotations, adjacent/byte swaps, complements and
-    equal-width word swaps. Bounded parsed-graph counterexamples refine samples;
-    parsed graph qualification is still not independent raw-source admission. Directed/random packed
+    equal-width word swaps. When those fail, small cases can try a single raw
+    input inversion with bounded residual output corrections. Parsed-graph
+    counterexamples refine samples. Directed/random packed
     signatures propose constant, unary or two-old-source PO gates. Every patch
     is actually applied and all outputs resimulated, but this is NOT equivalence
     admission. Explicitly select patch_v, propose_patch, then combine for full

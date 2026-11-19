@@ -113,3 +113,14 @@ def test_deliberately_weak_samples_never_become_artifact_admission(tmp_path,monk
     r=propose(c,budget_s=5.,patterns_count=128,max_profiles=16,max_refinements=0);assert r['status']=='candidate' and not r['proof_admission']
     assert all(not p['whole_artifact_proved'] for p in r['candidates'])
     assert any(prove(c,p['patch_v'],5.)['status']=='refuted' for p in r['candidates'])
+
+
+def test_single_input_phase_with_shared_output_and_residual_changes():
+    fixture = Path(__file__).resolve().parents[1] / 'benchmarks' / 'iccad21' / 'test12'
+    inputs = Case2021(str(fixture))
+    result = propose(inputs, budget_s=20., max_profiles=128, support_cap=256, patterns_count=1024)
+    assert result['status'] == 'candidate' and not result['proof_admission']
+    candidate = result['candidates'][0]
+    assert candidate['input_profile']['label'] == 'single-input-phase'
+    assert not candidate['whole_artifact_proved'] and candidate['cost'] == 16
+    assert prove(inputs, candidate['patch_v'], 5.)['raw_source']['status'] == 'proved'

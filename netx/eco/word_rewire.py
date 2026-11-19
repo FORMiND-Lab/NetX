@@ -1,7 +1,8 @@
 """Word-coherent input rewires plus sampled small output correction proposals.
 
-Only original G1/R2 inputs are read. Whole-word hypotheses bound the PI search;
-packed signatures propose constants/copies/complements/two-input output gates.
+Only original G1/R2 inputs are read. Whole-word hypotheses bound the PI search.
+If they produce no candidate, a bounded single-input phase pass can compose
+shared output flips and small residual corrections.
 Every emitted patch is applied and resimulated over ALL outputs. Sampling is
 never equivalence admission; complete graph/raw-source proof remains external.
 """
@@ -102,6 +103,48 @@ def profiles(words,maximum=128):
     return out,truncated
 
 
+def _single_input_phases(words, previous, remaining):
+    occupied = {tuple(sorted(profile['mapping'].items())) for profile in previous}
+    bits = [bit for word in words for bit in word.bits]
+    if len(bits) > 64:
+        return []
+    result = []
+    for bit in bits:
+        if ((bit, (bit, True)),) not in occupied:
+            result.append({'label': 'single-input-phase', 'mapping': {bit: (bit, True)},
+                           'words': {}, 'input_bit': bit})
+    return result[:remaining]
+
+
+def _residual_options(library, target, actual, desired, sources, mask, check):
+    """Fit the remaining change using the old output and one shared product."""
+    old = ('old', target)
+    required = actual ^ desired
+    families = [('xor', mask)]
+    if not (actual & ~desired):
+        families.append(('or', mask ^ actual))
+    if not (desired & ~actual):
+        families.append(('and', actual))
+    donors = [(value, ('old', bit)) for bit, value in sources if bit != target]
+    donors += [(value ^ mask, library.invert(ref)) for value, ref in donors]
+    options = {}
+    for kind, care in families:
+        for index, (left, source) in enumerate(donors):
+            check()
+            if required & ~left:
+                continue
+            for right, other in donors[index:]:
+                if (left & right & care) != required:
+                    continue
+                product = library.gate('and', [source, other])
+                root = library.gate(kind, [old, library.invert(product) if kind == 'and' else product])
+                if root not in options:
+                    options[root] = library.describe(target, root)
+                if len(options) >= 64:
+                    return sorted(options.values(), key=lambda item: library.cost([item]))[:8]
+    return sorted(options.values(), key=lambda item: library.cost([item]))[:8]
+
+
 def propose(case,*,budget_s=60.,max_profiles=128,support_cap=128,beam=8,
             max_candidates=8,patterns_count=1024,max_refinements=2,conflicts=50000):
     validate_limits('propose_word_rewire', locals())
@@ -127,7 +170,9 @@ def propose(case,*,budget_s=60.,max_profiles=128,support_cap=128,beam=8,
             profile_keys.add(key)
             if len(merged)<max_profiles:merged.append(profile)
             else:truncated=True
-        todo=merged;profile_count=len(todo);probe=_probe_all(a)
+        regular_profiles = len(merged)
+        todo = merged + _single_input_phases(a.in_words, merged, max_profiles - regular_profiles)
+        profile_count=len(todo);probe=_probe_all(a)
         def physical(n,inv=False):
             ref=('old',n);return lib.invert(ref) if inv else ref
         def material(desc):
@@ -150,6 +195,9 @@ def propose(case,*,budget_s=60.,max_profiles=128,support_cap=128,beam=8,
                     desired[x]=value
             sampling_rounds.append({'round':round_index,'patterns':len(assignments),'assignments_sha256':digest(assignments)})
             for index,profile in enumerate(todo):
+                if index == regular_profiles and candidates:
+                    break
+                single_phase = 'input_bit' in profile
                 check();mapping=profile['mapping'];actual_pi={n:(raw[src]^np.uint64(0xffffffffffffffff) if inv else raw[src]) for n,(src,inv) in mapping.items()};actual_pi={**raw,**actual_pi}
                 values=simulate(probe,actual_pi,lanes);old={n:signature(v) for n,v in values.items()};old.update(raw_signatures)
                 actual_out={n:signature(values[n]) for n in desired};fixed={n:lib.describe(n,physical(src,inv)) for n,(src,inv) in mapping.items()};imports={src for src,inv in mapping.values()}
@@ -170,14 +218,15 @@ def propose(case,*,budget_s=60.,max_profiles=128,support_cap=128,beam=8,
                 offer(0,('const',0));offer(mask,('const',1))
                 for n in support:
                     offer(old[n],('old',n,False));offer(old[n]^mask,('old',n,True))
-                for i,x in enumerate(support):
-                    if i%8==0:check()
-                    for y in support[i+1:]:
-                        for kind,ix,iy in _FAMILY:
-                            xx=old[x]^mask if ix else old[x];yy=old[y]^mask if iy else old[y]
-                            value=xx&yy if kind in ('and','nand') else xx|yy if kind in ('or','nor') else xx^yy
-                            if kind in ('nand','nor','xnor'):value^=mask
-                            if value in found:offer(value,('binary',kind,x,y,ix,iy))
+                if not single_phase:
+                    for i,x in enumerate(support):
+                        if i%8==0:check()
+                        for y in support[i+1:]:
+                            for kind,ix,iy in _FAMILY:
+                                xx=old[x]^mask if ix else old[x];yy=old[y]^mask if iy else old[y]
+                                value=xx&yy if kind in ('and','nand') else xx|yy if kind in ('or','nor') else xx^yy
+                                if kind in ('nand','nor','xnor'):value^=mask
+                                if value in found:offer(value,('binary',kind,x,y,ix,iy))
                 options={};missing=[]
                 for n,value in desired.items():
                     if n in mapping:
@@ -189,9 +238,24 @@ def propose(case,*,budget_s=60.,max_profiles=128,support_cap=128,beam=8,
                         if desc==('old',n,False):continue
                         root=material(desc);option=lib.describe(n,root)
                         if option not in choices:choices.append(option)
+                    if single_phase and not choices:
+                        delta = actual_out[n] ^ value
+                        for bit in support:
+                            phase = old[bit]
+                            if delta in (phase, phase ^ mask):
+                                root = lib.gate('xor', [('old', n), physical(bit, phase != delta)])
+                                choices.append(lib.describe(n, root))
                     if not choices:missing.append(n)
                     else:options[n]=choices[:8]
+                if single_phase and 0 < len(missing) <= 2 and not set(missing) & mapping.keys():
+                    for target in missing[:]:
+                        residual = _residual_options(lib, target, actual_out[target], desired[target],
+                                                     [(bit, old[bit]) for bit in support], mask, check)
+                        if residual:
+                            options[target] = residual
+                            missing.remove(target)
                 row={'round':round_index,'index':index,'label':profile['label'],'words':profile['words'],'pi_rewires':len(mapping),'matched_output_bits':len(desired)-len(missing),'missing_g1_bits':missing,'source_count':len(support),'sampled_candidate_count':0};rows.append(row)
+                if single_phase:row['input_bit'] = profile['input_bit']
                 if missing:continue
                 plans=[fixed]
                 for target,choices in options.items():
@@ -212,6 +276,7 @@ def propose(case,*,budget_s=60.,max_profiles=128,support_cap=128,beam=8,
                     if not matches(patched):sample_rejections+=1;continue
                     key=hashlib.sha256(text.encode()).hexdigest();all_artifacts.add(key);row['sampled_candidate_count']+=1
                     candidate={'patch_v':text,'cost':cost,'artifact_sha256':key,'rewires':len(plan),'repairs':chosen,'input_profile':{'index':index,'label':profile['label'],'words':profile['words']},'status':'candidate','whole_artifact_proved':False,'sampled_all_outputs_match':True,'checked_refinement_counterexamples':len(counterexamples)}
+                    if single_phase:candidate['input_profile']['input_bit'] = profile['input_bit']
                     if key not in candidates:candidates[key]=candidate
             if not max_refinements:break
             from .word_graph_probe import probe as graph_probe
@@ -241,7 +306,7 @@ def propose(case,*,budget_s=60.,max_profiles=128,support_cap=128,beam=8,
             if round_index==max_refinements:break
     except (ValueError,KeyError,RecursionError,MemoryError,TimeoutError) as exc:reason=type(exc).__name__+': '+str(exc)
     ordered=sorted((c for c in candidates.values() if c.get('parsed_graph_check',{}).get('status')!='refuted' and (c.get('parsed_graph_check',{}).get('status')=='proved' or c.get('checked_refinement_counterexamples',0)==len(counterexamples))),key=lambda c:(c.get('parsed_graph_check',{}).get('status')!='proved',c['cost'],c['artifact_sha256']))[:max_candidates];nodes=sorted({n for c in ordered+graph_checks for o in c['repairs'] for n in o['nodes']})
-    return {'status':'candidate' if ordered else 'unknown','candidates':ordered,'reason':reason,'seconds':time.monotonic()-start,'method':'word-coherent PI permutation/phase portfolio plus sampled <=2-old-source PO correction',
+    return {'status':'candidate' if ordered else 'unknown','candidates':ordered,'reason':reason,'seconds':time.monotonic()-start,'method':'word-coherent PI permutation/phase portfolio and bounded single-input phase with residual PO corrections',
             'sampling':sample_info,'sampling_rounds':sampling_rounds,'counterexamples':counterexamples,'graph_checks':graph_checks,'priority_observations':priority_info,'profiles':rows,'nodes':{str(n):lib.nodes[n] for n in nodes},'statistics':{'planned_profiles':profile_count,'evaluated_profiles':len(rows),'profiles_truncated':truncated,'source_count':len(support),'sample_rejections_after_actual_application':sample_rejections,'graph_rejections':graph_rejections,'unique_sampled_candidates':len(candidates),'total_distinct_sampled_artifacts':len(all_artifacts),'graph_queries':len(graph_checks),'refinement_rounds':len(sampling_rounds)},
             'limits':{'max_profiles':max_profiles,'support_cap':support_cap,'beam':beam,'max_candidates':max_candidates,'patterns_count':patterns_count,'max_refinements':max_refinements,'conflicts_per_graph_query':conflicts,'graph_queries_per_round':32,'new_counterexamples_per_round':4,'dag_nodes':32768},'proof_admission':False,
             'scope':'Original G1/R2-only finite word-input and output-gate proposals. Old PI imports retain the original raw value; all old gate drivers use repaired fanins. Every public output is resimulated after actual all-fanout application. Directed/random matches and finite impulse/pair order observations are not equivalence or word-semantics proof. Bounded parsed-graph checks are not raw-source/IR/whole-artifact admission. Explicitly stage a candidate and run complete graph plus independent raw-source proof. No full-portfolio/optimum, held-out, hardware or SOTA claim.',

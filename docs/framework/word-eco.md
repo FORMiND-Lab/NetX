@@ -42,6 +42,12 @@ truncation can miss a valid or cheaper repair. Profile matching and lower source
 cost are heuristics, not global optimality or impossibility claims. Cooperative
 checks bound phases; the application-owned worker provides the hard deadline.
 
+When the whole-word profiles find no candidate, designs with up to 64 input
+bits can also try a single raw-PI inversion. The fallback matches output
+phases to existing old-driver signals and attempts corrections involving the
+old output and one two-input product at up to two residual outputs. These
+profiles share the existing profile cap, sample replay and proof boundary.
+
 The same operation is available through application, CLI and stdio MCP:
 
 ```json
