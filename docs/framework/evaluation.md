@@ -45,6 +45,17 @@ ABC does not identify the installed binary's exact compilation commit; record
 the binary SHA separately. Published cost tables still require corpus/scoring
 alignment and must not be substituted for reproduced results.
 
+A subsequent control tested all 14 original G1/R1/R2 triples. ABC used the
+same physical target sets as the independently proved NetX patches, with a
+120-second backend cap per case. The fixed NetX run selected patches with
+total cost 154. ABC's raw output yielded 1,177. Applying the same
+30-second scalar export optimizer to both sets yielded totals of 154 and
+1,026, with ten lower NetX costs and four ties. All 28 final artifacts
+passed both graph and independent raw-source all-output CEC. This controls
+for the final patch optimizer and measures synthesis at supplied targets.
+ABC selected support using unit signal weights and final costs were
+measured with the ICCAD 2021 formula.
+
 ## Suites
 
 - ICCAD 2022 Problem A: 30 testcase circuits for learning arithmetic operations from gate-level circuits. Reverse agents receive only the implementation and declared input/output interface. Release/testcase duplicates are not counted twice.

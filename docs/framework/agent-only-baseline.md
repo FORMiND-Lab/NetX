@@ -360,10 +360,11 @@ on the two listed cases.
 
 In the separate full-cohort experiment at the same frozen revision, the
 NetX arm of reverse `test26` submitted a cost-46 RTL in 3,495.05 seconds
-within its 7,200-second cap. It used 17,192,035 input-plus-output tokens
-including cached input, and 180,707 uncached-input-plus-output tokens.
-The final checker independently proved both 16-bit outputs against the
-original netlist in 2,896.06 seconds. A separate direct word-level SMT
+within the 28,800-second contest workflow cap. It used 17,192,035
+input-plus-output tokens including cached input, and 180,707
+uncached-input-plus-output tokens. The final checker independently proved
+both 16-bit outputs against the original netlist in 2,896.06 seconds under
+its separate 7,200-second partition cap. A separate direct word-level SMT
 miter passed both outputs against the published RTLREX artifact, whose
 source cost was also 46. This row is a single completed arm of the native
 pair. The matched generic-lab result remains pending at this checkpoint.

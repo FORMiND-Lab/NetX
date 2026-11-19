@@ -282,6 +282,15 @@ On 256 deterministic generated paired graphs, both paths agreed with
 exhaustive Boolean enumeration on all 1,024 cofactors. The cases included
 342 proofs and 682 refutations across the remaining independent inputs.
 
+At `f839964`, Shannon refinement folds the validated raw PI assignments
+directly into the paired graph. It preserves the physical IDs and order of
+every remaining input bit, the output bindings and the cofactor digest. On
+256 paired `test26` cofactor builds across `base`, `lane0`, `weights` and
+`correction_path`, the old and new graphs were identical and total cofactor
+construction time fell from 2.59 to 1.76 seconds. All 640 generated test
+cofactor graphs also matched the former implementation exactly. This
+measurement covers cofactor construction on the shared Darwin host.
+
 The final call still rechecks the full canonical/raw original bridge and
 universal wiring of EVERY component input and EVERY public output. Local body
 facts cannot hide a wrong component connection, even when all body relations
