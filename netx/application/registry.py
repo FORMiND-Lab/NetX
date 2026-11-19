@@ -12,7 +12,7 @@ def function_schema(fn, skip=1):
     for name, p in list(inspect.signature(fn).parameters.items())[skip:]:
         types = {'stimuli':'array','g1_bits':'array','support': 'array', 'forbid': 'array', 'cheapest': 'boolean','include_inputs':'boolean','symbolic_seeds':'boolean','fair_roots':'boolean','new_refs':'boolean','path_clauses':'boolean','unary_fallback':'boolean','complements':'boolean','raw_only':'boolean','source_bits':'array','target_bits':'array','source_slots':'integer','gate_slots':'integer',
                  'patterns':'integer','offset':'integer','limit':'integer','top':'integer','bit':'integer','g1_bit':'integer','max_patterns':'integer',
-                 'max_cost':'integer','support_cap':'integer','max_iterations':'integer','logic_pool':'integer','pool_cap':'integer','max_targets':'integer','budget_s':'number','abc_timeout':'number',
+                 'max_cost':'integer','max_repairs':'integer','support_cap':'integer','max_iterations':'integer','logic_pool':'integer','pool_cap':'integer','max_targets':'integer','budget_s':'number','abc_timeout':'number',
                  'cut_cap':'integer','beam':'integer','depth':'integer','max_candidates':'integer','max_pairs':'integer','donor_cap':'integer','conflicts':'integer','max_profiles':'integer','max_refinements':'integer','target_cap':'integer','seed_checks':'integer','pi_cap':'integer','pair_cap':'integer','source_cap':'integer','selector_cap':'integer','function_cap':'integer','completion_cap':'integer','max_leaves':'integer'}
         field = {'type':types.get(name,'string')}
         if name=='pair_mode':field={'enum':['all','partial']}

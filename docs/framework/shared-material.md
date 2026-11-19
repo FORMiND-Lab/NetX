@@ -37,6 +37,11 @@ A bounded pool may omit a repair; a wrong scope or native unknown establishes
 neither ECO impossibility nor a proof. Every public output remains constrained,
 including initially equal outputs and outputs outside the selected target set.
 
+`max_repairs` optionally bounds how many sites in that pool can receive new
+drivers. The learner and verifier enforce the same bound. It leaves the patch
+cost formula and all-output proof obligations unchanged. Its default of 512
+permits every site in the largest supported pool.
+
 Without explicit lists, sources are bounded original PIs followed by public
 outputs and reverse-topological gates; targets are public outputs, PIs and
 reverse-topological gates. Defaults are120 seconds, source_cap256,

@@ -33,8 +33,10 @@ def _order_slots(c, rows):
                 earlier = prefix
 
 
-def selectors(c,a,sources,targets,source_slots=4,gate_slots=3,max_cost=8,check=lambda:None):
+def selectors(c,a,sources,targets,source_slots=4,gate_slots=3,max_cost=8,check=lambda:None,*,max_repairs=512):
     if type(source_slots) is not int or not 1<=source_slots<=4 or type(gate_slots) is not int or not 0<=gate_slots<=3:raise ValueError('source/gate slot bound')
+    if type(max_repairs) is not int or not 1<=max_repairs<=512:
+        raise ValueError('rectified site bound must be in [1, 512]')
     universe=sorted((set(a.pis)|set(a.driver_map()))-{a.const0,a.const1})
     if len(sources)!=len(set(sources)) or set(sources)-set(universe) or len(targets)!=len(set(targets)) or set(targets)-set(universe):raise ValueError('original source/target pool required')
     ss=[[c.new_var() for _ in sources] for _ in range(source_slots)];se=[]
@@ -89,6 +91,9 @@ def selectors(c,a,sources,targets,source_slots=4,gate_slots=3,max_cost=8,check=l
                     for j,used in enumerate(uses[label[1]]):edge(i,j,[new[t],flag,used])
     cycles=simple_cycles(source_slots)
     for cycle in cycles:c.add([-dep[cycle[j],cycle[(j+1)%len(cycle)]] for j in range(len(cycle))])
+    if len(selected)>max_repairs:
+        cardinality=totalizer(c,list(selected.values()),max_repairs+1,check=check)
+        c.add([-cardinality[max_repairs]])
     return {'sources':ss,'source_enabled':se,'gates':gs,'gate_enabled':ge,'descriptors':descriptors,'gate_uses':uses,
         'labels':labels,'local':local,'selected':selected,'features':features,'bounds':bounds,'dependencies':dep,
         'cycle_clauses':cycles,'choices':[v for row in ss+gs+list(local.values()) for v in row]}

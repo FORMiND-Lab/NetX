@@ -69,6 +69,7 @@ PROPOSAL_LIMITS = {
     },
     'propose_shared_material': {
         'target_cap': (1, 512),
+        'max_repairs': (1, 512),
         'source_cap': (1, 512),
         'source_slots': (1, 4),
         'gate_slots': (0, 3),

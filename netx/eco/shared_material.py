@@ -22,7 +22,7 @@ def pools(a,target_cap,source_cap,raw_only):
 
 def propose(case,*,budget_s=120.,target_cap=512,source_cap=256,source_slots=4,gate_slots=3,
             max_cost=8,max_iterations=256,conflicts=50000,seed_checks=32,raw_only=False,
-            source_bits=None,target_bits=None,start_at_cap=False):
+            source_bits=None,target_bits=None,start_at_cap=False,max_repairs=512):
     validate_limits('propose_shared_material', locals())
     if type(raw_only) is not bool:raise ValueError('raw_only must be Boolean')
     for name,values,cap in [('source_bits',source_bits,source_cap),('target_bits',target_bits,target_cap)]:
@@ -30,7 +30,7 @@ def propose(case,*,budget_s=120.,target_cap=512,source_cap=256,source_slots=4,ga
             raise ValueError(name+' must be unique original IDs within its pool cap')
     if target_bits==[]:raise ValueError('target_bits must be nonempty when explicit')
     started=time.monotonic();deadline=started+budget_s;learn=verify=None;history=[];witnesses=[];candidates={};sources=[];targets=[];seeds={};lower=0;unresolved=[]
-    limits={'target_cap':target_cap,'source_cap':source_cap,'source_slots':source_slots,'gate_slots':gate_slots,'max_cost':max_cost,'max_iterations':max_iterations,'conflicts':conflicts,'verifier_conflicts':min(2000000,conflicts*4),'seed_checks':seed_checks,'raw_only':raw_only,'cnf_clauses':2000000,'source_cycle_clause_count':len(simple_cycles(source_slots))}
+    limits={'target_cap':target_cap,'max_repairs':max_repairs,'source_cap':source_cap,'source_slots':source_slots,'gate_slots':gate_slots,'max_cost':max_cost,'max_iterations':max_iterations,'conflicts':conflicts,'verifier_conflicts':min(2000000,conflicts*4),'seed_checks':seed_checks,'raw_only':raw_only,'cnf_clauses':2000000,'source_cycle_clause_count':len(simple_cycles(source_slots))}
     def check():
         if time.monotonic()>=deadline:raise TimeoutError('shared-material deadline')
         for solver in (learn,verify):
@@ -59,8 +59,11 @@ def propose(case,*,budget_s=120.,target_cap=512,source_cap=256,source_slots=4,ga
         def sink(c):
             check()
             if len(c.clauses)>limits['cnf_clauses']:raise ValueError('shared-material CNF clause bound')
-        base=Cnf();lp=selectors(base,a,sources,targets,source_slots,gate_slots,max_cost,lambda:sink(base));learn=SatSolver(base)
-        enc=Tseitin();names,ap,bp=_shared_pi(enc,a,b);vp=selectors(enc.cnf,a,sources,targets,source_slots,gate_slots,max_cost,lambda:sink(enc.cnf))
+        base=Cnf()
+        lp=selectors(base,a,sources,targets,source_slots,gate_slots,max_cost,lambda:sink(base),max_repairs=max_repairs)
+        learn=SatSolver(base)
+        enc=Tseitin();names,ap,bp=_shared_pi(enc,a,b)
+        vp=selectors(enc.cnf,a,sources,targets,source_slots,gate_slots,max_cost,lambda:sink(enc.cnf),max_repairs=max_repairs)
         actual=encode(enc.cnf,vp,ap,a,sources,targets,lambda:sink(enc.cnf));gold=enc.encode(b,bp);byname={w.name:w for w in b.out_words};diff=[]
         for w in a.out_words:
             for x,y in zip(w.bits,byname[w.name].bits):

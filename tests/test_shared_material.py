@@ -32,7 +32,7 @@ def test_unknown_native_results_do_not_prove_lower_bounds_and_close(tmp_path,mon
     assert all(s.closed for s in created)
 
 
-@pytest.mark.parametrize('kwargs',[{'source_slots':5},{'gate_slots':4},{'source_cap':True},{'max_cost':9},{'max_iterations':0},{'raw_only':1},{'budget_s':float('nan')}])
+@pytest.mark.parametrize('kwargs',[{'source_slots':5},{'gate_slots':4},{'source_cap':True},{'max_cost':9},{'max_repairs':0},{'max_iterations':0},{'raw_only':1},{'budget_s':float('nan')}])
 def test_limits_are_checked_before_accessing_graphs(kwargs):
     with pytest.raises(ValueError):propose(None,**kwargs)
 
@@ -48,6 +48,19 @@ def test_explicit_import_and_target_hypotheses_reduce_search_without_admission(t
     assert not wrong['candidates'] and 'outside allowed original' in wrong['reason']
 
 
+def test_rectified_sites_and_shared_material_have_independent_bounds(tmp_path):
+    from tests.test_shared_program import bit
+
+    c=cross_case(tmp_path)
+    sources=[bit(c.g1,n) for n in ['control','q','r']]
+    targets=[bit(c.g1,n) for n in ['x','y','z']]
+    too_few=propose(c,budget_s=10.,source_bits=sources,target_bits=targets,max_repairs=2)
+    assert not too_few['candidates'] and too_few['limits']['max_repairs']==2
+    exact=propose(c,budget_s=10.,source_bits=sources,target_bits=targets,max_repairs=3)
+    assert any(p['cost']==6 and len(p['program']['repairs'])==3 and prove(c,p['patch_v'],5.)['status']=='proved'
+               for p in exact['candidates'])
+
+
 @pytest.mark.parametrize('kwargs',[{'source_bits':[True]},{'source_bits':[1,1]},{'source_bits':['a']},{'target_bits':[]},{'target_bits':[-1]}])
 def test_explicit_hypothesis_type_limits_precede_graph_access(kwargs):
     with pytest.raises(ValueError):propose(None,**kwargs)
@@ -59,7 +72,7 @@ def test_cli_and_live_mcp_select_exact_shared_material_artifact_then_prove(tmp_p
     from netx.application.service import Investigation
     c=cross_case(tmp_path);root=Path(__file__).resolve().parents[1]
     app=Investigation(tmp_path/'workspace');sid=app.open({'path':str(tmp_path/'g1.v'),'task':'eco2021','golden':str(tmp_path/'r2.v'),'old_spec':str(tmp_path/'r1.v')})['session_id'];before=copy.deepcopy(app.ledger.get(sid)[2])
-    env=dict(os.environ,PYTHONPATH=str(root));args={'budget_s':10.,'source_bits':[next(n for n,v in c.g1.net_names.items() if v==name) for name in ['control','q','r']],'target_bits':[next(n for n,v in c.g1.net_names.items() if v==name) for name in ['x','y','z']]}
+    env=dict(os.environ,PYTHONPATH=str(root));args={'budget_s':10.,'max_repairs':3,'source_bits':[next(n for n,v in c.g1.net_names.items() if v==name) for name in ['control','q','r']],'target_bits':[next(n for n,v in c.g1.net_names.items() if v==name) for name in ['x','y','z']]}
     call=subprocess.run([sys.executable,'-m','netx.cli','--workspace',str(app.ledger.root),'call',sid,'propose_shared_material','--args',json.dumps(args),'--timeout','30'],cwd=root,env=env,text=True,capture_output=True,check=True)
     cli=json.loads(call.stdout);assert cli['status']=='candidate' and app.ledger.get(sid)[2]==before
     async def run():
