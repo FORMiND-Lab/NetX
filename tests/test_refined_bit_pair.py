@@ -10,11 +10,18 @@ def pair(wrong=False):
 
 def test_both_real_shannon_halves_prove_after_inconclusive_root(monkeypatch):
     original=ref.bdd_pair;calls=[]
+    fixed_assignments=[];original_cofactor=ref.cofactor
     def root_unknown(*a,**k):
         calls.append(1);return {'status':'unknown','reason':'bounded root'} if len(calls)==1 else original(*a,**k)
-    monkeypatch.setattr(ref,'bdd_pair',root_unknown);r=ref.prove_pair(pair(),max_depth=2)
+    def observe_cofactor(graph,fixed):
+        fixed_assignments.append(fixed)
+        return original_cofactor(graph,fixed)
+    monkeypatch.setattr(ref,'bdd_pair',root_unknown)
+    monkeypatch.setattr(ref,'cofactor',observe_cofactor)
+    r=ref.prove_pair(pair(),max_depth=2,cofactored=True)
     assert r['status']=='proved' and r['complete'] and r['covered_cells']==r['planned_cells']==4
     assert [n['path'] for n in r['nodes']]==['','0','1'] and len(calls)==3
+    assert fixed_assignments==[{0:0},{0:1}]
 
 
 def test_positive_first_half_and_unknown_second_half_never_proves(monkeypatch):

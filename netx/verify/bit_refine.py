@@ -25,17 +25,21 @@ def _pivot(n):
     return bit,counts[positions[bit]]
 
 
-def prove_pair(nl,timeout=120,*,max_depth=2,max_nodes=500000,max_work=50000000,max_cache=250000,probe_seconds=20):
+def prove_pair(nl,timeout=120,*,max_depth=2,max_nodes=500000,max_work=50000000,max_cache=250000,probe_seconds=20,
+               cofactored=False):
+    """Refine an exact pair. Callers may supply a root already constant-folded by cofactoring."""
     if type(timeout) not in (int,float) or not math.isfinite(timeout) or timeout<=0:raise ValueError('finite positive refinedpair budget required')
     if type(max_depth) is not int or not 0<=max_depth<=3:raise ValueError('refinement depth must be0..3')
     if type(probe_seconds) not in (int,float) or not math.isfinite(probe_seconds) or probe_seconds<=0:raise ValueError('finite positive probe budget required')
+    if type(cofactored) is not bool:raise ValueError('cofactored must be Boolean')
     started=time.monotonic();deadline=started+timeout;records=[];covered=bytearray(1<<max_depth);counterexample=None;counterexample_outputs=None;reason=None
     n=_snapshot(nl)
     if len(n.pis)>256 or len(n.gates)>20000:raise ValueError('refinement graph bound')
     def visit(fixed,path):
         nonlocal counterexample,counterexample_outputs,reason
         if time.monotonic()>=deadline:reason='shared Shannon deadline';return 'unknown'
-        v=cofactor(n,fixed);left=min(probe_seconds,deadline-time.monotonic())
+        v=n if cofactored and not fixed else cofactor(n,fixed)
+        left=min(probe_seconds,deadline-time.monotonic())
         if left<=0:reason='cofactor preprocessing deadline';return 'unknown'
         r=bdd_pair(v,left,max_nodes=max_nodes,max_work=max_work,max_cache=max_cache);node={'path':path,'fixed':dict(fixed),'view_digest':view_digest(v),'bdd':r};records.append(node)
         if time.monotonic()>=deadline:reason='late refined node';return 'unknown'

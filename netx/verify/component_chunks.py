@@ -140,7 +140,7 @@ def prove(session,verilog,decomposition,word,controls,start,count,budget_s=120.,
         if left<=0:break
         first = proved_views.get(vd)
         if first is None:
-            r=prove_pair(view,left,max_depth=2)
+            r=prove_pair(view,left,max_depth=2,cofactored=True)
             out['bdd_calls'] += 1
         else:
             r={'status':'proved','complete':True,'method':'identical-proved-cofactor',
