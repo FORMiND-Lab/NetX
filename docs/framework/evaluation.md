@@ -965,6 +965,24 @@ paired Agent trial keeps its recorded unknown status. The same production MCP
 flow exported a witness for `test09`. The partitioned grader proved the cost-3
 artifact in 117.457 seconds against the original source.
 
+## Verified control-sensitive RTL reductions
+
+At `ec3a3e7`, the public recover portfolio can share affine operand
+differences across independently sign-controlled comparisons. It extracts
+candidates from the recovered strict comparison table and retains a smaller
+typed artifact only after direct CEC against the original source. In a cold
+CLI run, `test13` fell from 17 to 15. A separate raw-source grader proved all
+five outputs of the exported RTL.
+
+The weighted arithmetic path also folds common priority-mux addends and
+combines opposite-signed routes. Typed RTL is re-lowered and is selected only
+if its cost decreases and its actual output polynomial equals the certified
+source polynomial. A cold stdio MCP run on `test29` fell from 17 to 14. A
+fresh grader proved its exported RTL against the original source, and a
+separate typed-polynomial comparison linked the same bytes to the previously
+proved artifact. The compact output witness uses typed 0/1 selectors and
+carries the exact artifact SHA-256.
+
 ## Source-verified guided ECO
 
 `solve(strategy="guided")` uses the same application entry point in CLI and

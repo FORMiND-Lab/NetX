@@ -88,7 +88,7 @@ def test_affine_threshold_hypotheses_share_the_wide_output_and_prove_actual_rtl(
 
 
 @pytest.mark.parametrize(('case', 'outputs', 'rtl_cost', 'method'), [
-    ('test13', 5, 17, 'controlled-comparisons'),
+    ('test13', 5, 15, 'factored-signed-comparisons'),
     ('test16', 4, 5, 'wide-comparisons'),
     ('test17', 6, 7, 'wide-comparisons'),
 ])
