@@ -23,6 +23,12 @@ the current analysis state intact. On a hierarchy result, the trace also
 carries the bound `partition_plan`. Export saves that plan and decomposition
 hints alongside the RTL for separate rechecking. Export the selected artifact with its SHA-256.
 
+When direct recovery ends without a proof, the portfolio can try a proposed
+hierarchy while preserving its weighted arithmetic budget. This order applies
+to sources below 8 MiB with at least 2,400 seconds available outside that
+reserve. A completed whole-artifact proof accepts the hierarchy. An
+inconclusive hierarchy leaves the reserved weighted route available.
+
 For functional ECO, `solve` with `{"strategy":"guided","budget_s":120}`
 runs bounded patch tactics against the original G1/R2. It returns the lowest
 source cost among the patches that passed both graph and independent raw-source

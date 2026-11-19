@@ -1040,6 +1040,15 @@ the independently certified artifacts. The total cost stayed at 492.
 The [component proof report](compositional-proofs.md#exact-control-only-transfer-classes)
 records the controlled comparison and its exact coverage.
 
+The hierarchy-first policy at `578ba55` reran all six cases where direct
+recovery had failed in the `4719ebd` run. All six kept the independently
+certified RTL and the same score. On the same single-vCPU Debian environment
+and contest deadline, their total workflow time was 850.894 seconds, down
+from 905.120 seconds. `test26` proved at cost 46 in 436.243 seconds, compared
+with 508.855 seconds in the previous run. Four cases with no hierarchy
+proposal still proved by weighted arithmetic. The large-source weighted
+route also proved `test22`.
+
 The same solver revision proved all 14 ICCAD2021 A patches at total cost
 153, versus 431 for FunctionalECO. See the
 [per-case results](public-contest-results.json) for exact artifact and input
@@ -1193,3 +1202,11 @@ with 4,012,872 tokens. Across the first four matched cases, both arms passed
 every independent recheck. Pure used 7,091.554 seconds and 20,286,648 tokens
 at total cost 59. Guided used 4,648.365 seconds and 19,395,664 tokens at
 total cost 57.
+
+Both `test14` patches cost 51 and passed independent equivalence against
+the same original G1/R2 files. Pure took 1,681.187 seconds and 3,318,677
+tokens. Guided took 1,264.206 seconds and 2,756,829 tokens. Across the first
+five matched cases, the pure arm used 8,772.741 seconds and 23,605,325 tokens
+at total cost 110. The guided arm used 5,912.571 seconds and 22,152,493 tokens
+at total cost 108. All ten patches passed. Nine pairs remained in the
+planned 14-case cohort at this checkpoint.
