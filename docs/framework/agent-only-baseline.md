@@ -123,6 +123,33 @@ bytes, and the reference never contributes a score.
 Compare its results under the same grader mode and keep prior raw and hybrid
 runs as separate profiles.
 
+### Frozen reverse test26 follow-up
+
+Both arms used NetX source snapshot `4de5770`, GPT-6 Astra with high reasoning,
+fresh anonymous cases, the same input and generic tools, and a 28,800-second
+workflow deadline. The NetX arm also received the arithmetic MCP operations.
+The external grader had the same separate 7,200-second partition budget for
+both arms. It validated the exact final files submitted at workflow exit.
+
+| Arm | External grade | Final RTL cost | Workflow (s) | External grading (s) | Input + output tokens | Uncached input + output tokens |
+| --- | --- | ---: | ---: | ---: | ---: | ---: |
+| Generic lab | Unknown | 102 | 3,489.729 | 3,266.323 | 16,624,334 | 181,198 |
+| Generic lab + NetX | Proved | 46 | 4,214.844 | 3,071.940 | 10,164,831 | 152,671 |
+
+The generic lab proof completed 60 local batches. Its 512-context `weights`
+batch reached the 1,800-second call limit, and the scheduled whole-RTL fallback
+was inconclusive. After both model turns, a separate ABC miter proved the two
+exact final RTL files equivalent across every public output in 6.23 seconds.
+The NetX endpoint already had a sealed all-output proof against the original
+with no input assumptions. This establishes functional equivalence of the
+generic lab artifact by transitivity. The frozen grade remains unknown.
+
+The first captured copies of the exact final bytes completed by 187.775
+seconds for the generic lab and 4,191.255 seconds for the NetX arm. These
+timestamps measure post-tool capture completion. The provider usage is
+complete in both rows. This is one public development case on a shared macOS
+host with cloud inference.
+
 ### Frozen ECO test10 and test12 follow-up
 
 The two paired cases used NetX `6d9a6de`, GPT-6 Astra with high reasoning, a
