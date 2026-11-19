@@ -348,6 +348,24 @@ costs sum to 323 for NetX and 289 for RTLREX. This run predates the
 cost reductions on `test07`, `test15` and `test21` and the separate
 shifted-proof allowance.
 
+The subsequent one-vCPU Debian run at `e50a84a` completed the full cohort
+in 1,172.77 workflow seconds. Independent checks proved all 26 emitted
+artifacts, whose total typed cost equals RTLREX's 292 on the same inputs.
+The four unknown trials were `test22`, `test24`, `test26` and `test27`.
+
+The weighted path now traverses additions iteratively and collects dead
+graph nodes as the store grows. The fixed portfolio reserves up to 360
+seconds for the weighted attempt on sources at least 8 MiB, within the
+same contest case deadline. Its macOS run on `test22` emitted cost-25 RTL
+in 207.07 seconds, matching RTLREX. A stdio MCP weighted invocation and
+an independent original-source check confirmed these exact bytes.
+The initial 3 GiB Debian replay exhausted memory while re-elaborating
+the already lowered original graph through Verilog. At `cc4bb63`, the
+same single-vCPU, 3 GiB setup completed `test22` in 204.12 seconds and
+emitted byte-identical cost-25 RTL. The bridge now aligns original port
+names and bit order before importing the two equivalent AIGER graphs
+directly for all-output CEC.
+
 ## GPT and contest-time profiles
 
 The user selected a reasoning-capable GPT model, left MCP selection to this

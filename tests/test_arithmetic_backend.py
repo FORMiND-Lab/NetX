@@ -40,10 +40,12 @@ or(k,p,q,r);buf(y[0],s);buf(y[1],k);endmodule"""
 
 
 def test_ordered_aiger_bridge_matches_named_inputs_and_every_output_bit(tmp_path):
+    source = """module original(a,b,c,y);input a,b,c;output [1:0] y;
+xor(y[0],a,b);and(y[1],a,c);endmodule"""
     path = tmp_path / "raw.v"
-    path.write_text(SOURCE)
+    path.write_text(source)
     canonical = Session(str(path)).base
-    raw = lower_text(SOURCE, tmp_path / "independent.aig", 15., top="original")
+    raw = lower_text(source, tmp_path / "independent.aig", 15., top="original")
     raw.in_words.reverse()
     proof = original_bridge(canonical, raw, tmp_path, 15., direct_aig=True)
     assert proof["encoding"] == "ordered AIGER"
