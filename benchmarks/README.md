@@ -42,3 +42,8 @@ searches for up to four rectified sites, two original imports and no binary
 roots, with a source cost cap of two. The application stages and checks each
 candidate before the runner ranks it. Compare with `--eco-strategy portfolio`
 on the same inputs and toolchain.
+
+`--eco-strategy sparse-portfolio` also tries factored raw-PI sharing between
+frontier copy and shared material. It can choose constants and the phase of
+up to two original input bits at multiple sites. The stage has up to 45
+seconds and uses the same staging, full-output proof and actual cost audit.

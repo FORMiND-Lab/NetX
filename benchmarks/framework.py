@@ -26,15 +26,23 @@ ECO_STRATEGIES = {
     'frontier': ('frontier',),
     'portfolio': ('frontier','bitwise'),
     'material-portfolio': ('frontier','shared-material','bitwise'),
+    'sparse-portfolio': ('frontier','shared-pi','shared-material','bitwise'),
 }
 MATERIAL_OPTIONS = {
     'source_cap':512,'target_cap':512,'source_slots':2,'gate_slots':0,
     'max_cost':2,'max_repairs':4,'max_iterations':300,'conflicts':200000,
 }
+PI_SHARING_OPTIONS = {
+    'source_cap':128,'target_cap':512,'max_cost':2,'max_iterations':256,'conflicts':200000,
+}
+ECO_PROPOSALS = {
+    'shared-pi': ('propose_pi_sharing', PI_SHARING_OPTIONS, 45., 'pi_sharing_stage'),
+    'shared-material': ('propose_shared_material', MATERIAL_OPTIONS, 100., 'material_stage'),
+}
 
 
-def _material_trial(app, session, deadline):
-    """Search a bounded sparse family, then verify each staged candidate."""
+def _proposal_trial(app, session, deadline, operation, options):
+    """Search one bounded family, then verify each staged candidate."""
     attempts = []
 
     def call(operation, arguments, timeout):
@@ -48,7 +56,7 @@ def _material_trial(app, session, deadline):
     timeout = min(75., (deadline-time.monotonic())*.75)
     if timeout<.05:
         return None, attempts
-    result = call('propose_shared_material',{**MATERIAL_OPTIONS,'budget_s':min(60.,timeout*.8)},timeout)
+    result = call(operation,{**options,'budget_s':min(60.,timeout*.8)},timeout)
     if result['status']!='candidate':
         return result, attempts
     for candidate in result['result']['candidates']:
@@ -105,10 +113,11 @@ def run_case(root,suite,path,flow,timeout,proof_timeout=10.0,eco_strategy="bitwi
                 # Commit each result separately. A slower second tactic cannot
                 # erase the first tactic's verified artifact on timeout.
                 limit=min(120.,remaining/3) if strategy=='frontier' and len(strategies)>1 else remaining
-                if strategy=='shared-material':
-                    stage_limit=min(100.,remaining/3)
-                    trial,attempts=_material_trial(app,opened['session_id'],now+stage_limit)
-                    row['material_stage']={'budget_seconds':stage_limit,'options':MATERIAL_OPTIONS,'attempts':attempts}
+                if strategy in ECO_PROPOSALS:
+                    operation,options,maximum,stage_key=ECO_PROPOSALS[strategy]
+                    stage_limit=min(maximum,remaining/3)
+                    trial,attempts=_proposal_trial(app,opened['session_id'],now+stage_limit,operation,options)
+                    row[stage_key]={'budget_seconds':stage_limit,'options':options,'attempts':attempts}
                     if trial is None:
                         continue
                 else:
