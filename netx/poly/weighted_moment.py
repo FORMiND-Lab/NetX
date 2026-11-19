@@ -381,7 +381,9 @@ class WeightedPolynomial:
             self.nodes_after_collection = len(m.nodes)
 
     def to_poly(self, cap):
-        return self.manager.decode(self.root, cap)
+        m = self.manager
+        m.stage_start = m.work
+        return m.decode(self.root, cap)
 
     def statistics(self):
         m = self.manager
