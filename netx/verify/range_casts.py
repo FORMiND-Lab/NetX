@@ -1,4 +1,4 @@
-"""Conservative integer ranges for removing casts that cannot change a value.
+"""Conservative integer ranges and exact normalization of finite bit views.
 
 Only input domains and exact integer arithmetic are used. These rewrites are
 proof preprocessing, never evidence that a netlist matches an expression.
@@ -10,7 +10,7 @@ from netx.expr import ast
 
 def strip_proven_casts(expr, widths, signed=(), *, max_nodes=2048,
                        max_depth=128, max_bits=4096):
-    """Return (equivalent integer AST, number of removed casts).
+    """Return (equivalent integer AST, number of redundant casts removed).
 
 Native one-bit inputs follow signed_env's unsigned 0/1 convention; explicit
 signed one-bit casts retain their distinct -1/0 semantics. Unhandled nodes
@@ -30,6 +30,14 @@ consumer width: a cast is removed only when it is an integer identity.
             if not 0<w<=max_bits:return e,None
             return e,(-(1<<(w-1)),(1<<(w-1))-1) if e.name in signed and w>1 else (0,(1<<w)-1)
         if isinstance(e,ast.Const):return e,bounded((e.val,e.val))
+        if isinstance(e,ast.BitAnd):
+            a,mask=(e.b,e.a) if isinstance(e.a,ast.Const) else (e.a,e.b)
+            if isinstance(mask,ast.Const) and 0<mask.val.bit_length()<=max_bits:
+                bits=mask.val.bit_length()
+                if mask.val==(1<<bits)-1:
+                    # A contiguous low mask is the unsigned truncation of
+                    # the same integer, including for negative operands.
+                    return visit(ast.Mod2k(a,bits,False),depth+1)
         if isinstance(e,(ast.Add,ast.Sub,ast.Mul)):
             a,x=visit(e.a,depth+1);b,y=visit(e.b,depth+1);node=type(e)(a,b)
             if x is None or y is None:return node,None

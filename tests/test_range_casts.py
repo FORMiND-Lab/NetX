@@ -45,6 +45,24 @@ def test_nested_wrap_and_unknown_input_ranges_remain_explicit():
     assert strip_proven_casts(ast.Mod2k(A,8,False),{})==(ast.Mod2k(A,8,False),0)
 
 
+def test_constant_low_masks_admit_only_the_preserved_arithmetic_bits():
+    widths={'a':4,'b':4}
+    signed={'a','b'}
+    arithmetic=ast.Add(ast.Mul(A,B),ast.Const(-7))
+    mask=ast.Const(31)
+    for expr in (ast.BitAnd(arithmetic,mask),ast.BitAnd(mask,arithmetic)):
+        normalized,_=strip_proven_casts(expr,widths,signed)
+        assert normalized==ast.Mod2k(arithmetic,5,False)
+        assert sca.supports(expr,5,widths,signed)
+        assert not sca.supports(expr,6,widths,signed)
+        for a,b in itertools.product(range(16),repeat=2):
+            env=signed_env({'a':a,'b':b},widths,signed)
+            assert ast.evaluate(expr,env)==ast.evaluate(normalized,env)
+    sparse=ast.BitAnd(arithmetic,ast.Const(23))
+    assert strip_proven_casts(sparse,widths,signed)==(sparse,0)
+    assert not sca.supports(sparse,5,widths,signed)
+
+
 def test_caps_discard_partial_rewrites_and_large_powers_fail_closed():
     expr=ast.Add(ast.Mod2k(A,8,False),ast.Mod2k(B,8,False))
     assert strip_proven_casts(expr,{'a':3,'b':3},max_nodes=3)==(expr,0)

@@ -105,6 +105,8 @@ def test_bound_original_can_exceed_candidate_text_cap(tmp_path):
 
 
 def test_hierarchical_word_addition_preserves_carry_and_actual_cost(tmp_path):
+    from netx.api.exprparse import parse_expr
+
     p=tmp_path/'adder.v';p.write_text('''module original(a,b,y);input [1:0] a,b;output [2:0] y;
 wire c0,s1,c1,t;xor(y[0],a[0],b[0]);and(c0,a[0],b[0]);xor(s1,a[1],b[1]);xor(y[1],s1,c0);and(c1,a[1],b[1]);and(t,s1,c0);or(y[2],c1,t);endmodule''')
     text='''module carry(input [1:0] a,b,output [2:0] y);assign y=a+b;endmodule
@@ -113,3 +115,11 @@ module top(input [1:0] a,b,output [2:0] y);carry u(a,b,y);endmodule'''
     assert q['rtl_cost_audit']['candidate_cost']==1 and q['rtl_cost_audit']['original_gate_count']==7
     assert q['quality_accepted'] is True
     assert check_artifact(Session(str(p)),text.replace('assign y=a+b','assign y=(a+b)&3'))['status']=='refuted'
+    original=Session(str(p)).base
+    witness={'y':parse_expr('(a+b)&7',{'a':2,'b':2})}
+    proof=verify_hybrid_public(original,text,witness,strict_source=True)
+    assert proof['status']=='proved'
+    assert proof['outputs'][0]['checks'][1]['method']=='typed-rtl-polynomial'
+    wrong=verify_hybrid_public(original,text.replace('assign y=a+b','assign y=(a+b)&3'),
+                              witness,strict_source=True)
+    assert wrong['status']=='refuted'
