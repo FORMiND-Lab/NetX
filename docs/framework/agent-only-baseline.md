@@ -153,6 +153,14 @@ timestamps measure post-tool capture completion. The provider usage is
 complete in both rows. This is one public development case on a shared macOS
 host with cloud inference.
 
+With evaluator `28c8e3c`, a fresh replay of the same generic lab bytes and
+partition plan proved both public output words directly against the original
+netlist in 2,620.47 seconds. All 24,320 declared contexts across the twelve
+components were covered exactly once. The largest batch proved all 512
+`weights` contexts in 1,666.74 seconds. The replay used only the original
+input and generic lab submission. Its certificate is separate from the
+earlier experiment's frozen grade and recorded model usage.
+
 ### Frozen ECO test10 and test12 follow-up
 
 The two paired cases used NetX `6d9a6de`, GPT-6 Astra with high reasoning, a
@@ -199,6 +207,12 @@ The fixed runner proved both ICCAD suites' `test01` cases. MCP proved the
 reverse artifact and the ECO repair, and the CLI recorded a new reverse proof
 in the same session opened through MCP. These checks used symbolic tools
 and independent proof under the guest's single virtual CPU.
+
+On the same guest, the fixed ECO portfolio ran serially on all 14 official
+G1/R1/R2 cases from a fresh start. It generated and proved all 14 patches in
+646.61 seconds with a total cost of 833. This measures the fixed frontier and
+bitwise strategies. The model workflows used the wider set of symbolic
+operations and their own program analysis.
 
 
 ### Snapshot time semantics

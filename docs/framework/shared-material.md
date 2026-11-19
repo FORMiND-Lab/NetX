@@ -42,6 +42,15 @@ drivers. The learner and verifier enforce the same bound. It leaves the patch
 cost formula and all-output proof obligations unchanged. Its default of 512
 permits every site in the largest supported pool.
 
+In a public ICCAD2021 test02 development check, both searches used only the
+original inputs, two old-driver slots, no binary roots and a 60-second search
+budget. Allowing every site returned unknown. Setting `max_repairs=4` emitted
+a cost-2 patch that passed application and raw G1/R2 equivalence. The bound
+was chosen after inspecting the topology of an earlier result. The search
+received no reference functions or site names. The result reproduced on
+both macOS and a one-vCPU Debian ARM64 guest. On Debian the four-site arm
+finished proposal and proof in 25.85 seconds.
+
 Without explicit lists, sources are bounded original PIs followed by public
 outputs and reverse-topological gates; targets are public outputs, PIs and
 reverse-topological gates. Defaults are120 seconds, source_cap256,
