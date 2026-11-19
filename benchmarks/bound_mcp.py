@@ -8,7 +8,7 @@ from netx.application.service import Investigation
 from netx.application.presentation import present_evidence
 from netx.application.registry import describe_operations
 
-POLICIES=('atomic','mixed','arithmetic')
+POLICIES=('atomic','mixed','arithmetic','guided-eco')
 
 OVERLAY_OPS={'group','locate','alias_candidates','replace','retract','inspect_ir','export_ir','verify_ir',
              'prove_component_chunk','propose_shifted_hierarchy'}
@@ -19,6 +19,16 @@ def available(app,sid,policy):
     result=app.operations(sid)
     blocked={'recover','solve','rectify_all'}
     if policy!='arithmetic':blocked.add('recover_arithmetic')
+    if policy=='guided-eco' and 'solve' in result:
+        solve=result['solve']
+        schema=solve['schema']
+        strategy=schema['properties'].get('strategy', {})
+        if 'guided' in strategy.get('enum', ()):
+            blocked.remove('solve')
+            schema['required']=['strategy']
+            schema['properties']['strategy']={'enum':['guided']}
+            schema['properties']['budget_s'].update(minimum=.001, maximum=1800.)
+            solve['description']='Run bounded guided functional ECO and return the lowest-cost verified patch found. Export the selected evidence explicitly.'
     for operation in blocked | (OVERLAY_OPS if policy=='atomic' else set()):
         result.pop(operation,None)
     if policy=='atomic' and 'check_artifact' in result:

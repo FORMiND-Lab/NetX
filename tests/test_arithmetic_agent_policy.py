@@ -68,6 +68,27 @@ def test_new_policy_adds_only_explicit_arithmetic_and_keeps_target_binding(tmp_p
     )
 
 
+def test_guided_eco_policy_changes_only_the_functional_eco_catalog(tmp_path):
+    from jsonschema import Draft202012Validator
+
+    _, app, reverse_session = investigation(tmp_path)
+    assert available(app, reverse_session, "guided-eco") == available(app, reverse_session, "mixed")
+    case = Path(__file__).parents[1] / "benchmarks/iccad21/test01"
+    eco_session = app.open({"path": str(case/"g1.v"), "task": "eco2021",
+                            "old_spec": str(case/"r1.v"), "golden": str(case/"r2.v")})["session_id"]
+    mixed = available(app, eco_session, "mixed")
+    guided = available(app, eco_session, "guided-eco")
+    solve = guided.pop("solve")
+    assert guided == mixed
+    validator = Draft202012Validator(solve["schema"])
+    assert validator.is_valid({"strategy": "guided", "budget_s": 160})
+    assert not validator.is_valid({"strategy": "frontier"})
+    assert not validator.is_valid({})
+    assert not validator.is_valid({"strategy": "guided", "budget_s": 1801})
+    assert 'solve(strategy="guided"' in instructions("eco2021", 3600, "guided-eco")
+    assert 'solve(strategy="guided"' not in instructions("eco2021", 3600, "mixed")
+
+
 def test_real_bound_stdio_producer_explicit_export_and_independent_last_file_grade(tmp_path):
     from mcp import ClientSession, StdioServerParameters
     from mcp.client.stdio import stdio_client

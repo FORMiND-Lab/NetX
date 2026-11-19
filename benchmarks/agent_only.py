@@ -204,6 +204,12 @@ def instructions(suite,budget,netx_policy=None,grader='raw'):
                  'This writes the recorded candidate.v or patch.v and compatible untrusted hints into work/; it does not choose a result or grade it. '
                  'You may instead write or edit the final file using lab tools. '
                  'Only the final file is graded, with the same evaluator used for the lab-only arm; earlier proved files are not substituted.')
+    if netx_policy=='guided-eco' and suite=='eco2021':
+        prompt+=(' This tool policy adds the bounded ECO operation solve(strategy="guided", budget_s=160). '
+                 'Give the invoke call an outer timeout of at least 165 seconds if the case deadline permits. '
+                 'The result records the cheapest proved patch returned by the search, with an evidence ID and '
+                 'artifact_application.artifact_sha256 for explicit export. Use subsequent tools when they can '
+                 'improve the exported patch or when the guided operation is inconclusive.')
     if netx_policy=='arithmetic' and suite=='reverse':
         prompt+=(' This explicitly declared arithmetic policy additionally exposes recover_arithmetic, '
                  'a bounded whole-interface arithmetic producer/checker using fresh source facts. '
