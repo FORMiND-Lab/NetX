@@ -13,6 +13,7 @@ def _direct_recovery(session, engine, timeout):
         return None
     from netx.expr.share import shared_cost
     from netx.regress.threshold import affine_threshold_hypotheses
+    from netx.regress.comparison import wide_comparison_hypotheses
     from netx.verify.artifact import verify_closed_source_pair
     from netx.verify.source_patch import _primitive_keywords
 
@@ -47,10 +48,15 @@ def _direct_recovery(session, engine, timeout):
         checked = prove(threshold, 'NetX affine thresholds', 'affine-thresholds', 5., fixed_width_literals=True)
         if checked is not None:
             return checked
-    if engine.modular_hypotheses is None:
-        return None
-    _, shared = engine.modular_hypotheses
-    return prove(shared, 'NetX modular quadratic', 'modular-quadratic', 30.)
+    if engine.modular_hypotheses is not None:
+        _, shared = engine.modular_hypotheses
+        checked = prove(shared, 'NetX modular quadratic', 'modular-quadratic', 30.)
+        if checked is not None:
+            return checked
+    wide = wide_comparison_hypotheses(view)
+    if wide is not None:
+        return prove(wide, 'NetX wide comparisons', 'wide-comparisons', 5., fixed_width_literals=True)
+    return None
 
 
 def recover(session, flow='netx', abc_timeout=10.0, egraph=False):

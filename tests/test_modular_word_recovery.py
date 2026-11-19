@@ -1,5 +1,8 @@
 import itertools
 import random
+from pathlib import Path
+
+import pytest
 
 from netx.expr.ast import Add, Const, Mul, Var, evaluate
 from netx.expr.share import share_boolean_products, shared_cost
@@ -82,3 +85,20 @@ def test_affine_threshold_hypotheses_share_the_wide_output_and_prove_actual_rtl(
     nonmonotone = source.replace("delta < -4'sd2", "delta[0]")
     graph = lower_text(nonmonotone, tmp_path / 'nonmonotone.aig', 10.)
     assert affine_threshold_hypotheses(graph) is None
+
+
+@pytest.mark.parametrize(('case', 'outputs', 'rtl_cost'), [('test16', 4, 5), ('test17', 6, 7)])
+def test_wide_comparison_recovery_uses_named_original_source_proof(case, outputs, rtl_cost):
+    from netx.api.session import Session
+    from netx.providers.recovery import recover
+    from netx.sat.engine import SatSolver
+
+    if case == 'test16' and not SatSolver.supports_conflict_budget():
+        pytest.skip('rare comparator discovery requires bounded SAT witnesses')
+    source = Path(__file__).resolve().parents[1] / 'benchmarks/iccad22/testcase' / case / 'top_primitive.v'
+    result = recover(Session(str(source)))
+    assert result['recovery_method'] == 'wide-comparisons'
+    assert result['artifact_status'] == 'proved'
+    assert result['proved_outputs'] == result['outputs_total'] == outputs
+    assert result['artifact_proof']['method'] == 'direct closed-source whole-output CEC'
+    assert result['rtl_cost_audit']['candidate_cost'] == rtl_cost
