@@ -84,7 +84,12 @@ def operations(task):
                 'cut_cap':{'type':'integer','minimum':2,'maximum':64},
                 'conflicts':{'type':'integer','minimum':1,'maximum':1000000}},'additionalProperties':False}}
         specs['recover']={'description':'Bounded fixed recovery baseline; unproved candidates stay unproved. Agents can instead compose atomic operations.',
-                          'schema':{'type':'object','properties':{'flow':{'enum':['netx','wolfex']},'abc_timeout':{'type':'number','minimum':0.001,'maximum':MAX_PROOF_TIMEOUT},'egraph':{'type':'boolean'}},'additionalProperties':False}}
+                          'schema':{'type':'object','properties':{
+                              'flow':{'enum':['netx','wolfex']},
+                              'abc_timeout':{'type':'number','minimum':0.001,'maximum':MAX_PROOF_TIMEOUT},
+                              'shifted_proof_timeout':{'type':'number','minimum':0.001,'maximum':MAX_PROOF_TIMEOUT,
+                                  'description':'Optional backend limit for the NetX right-shifted polynomial witness only. Defaults to abc_timeout.'},
+                              'egraph':{'type':'boolean'}},'additionalProperties':False}}
         return specs
     if task == 'eco2017':
         from netx.eco import joint_cli as api

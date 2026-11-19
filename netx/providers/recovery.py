@@ -8,7 +8,7 @@ from netx.flow.wolfex import _substitute_po_vars
 from netx.verify.cec import check_expr
 
 
-def _direct_recovery(session, engine, timeout, deadline_monotonic):
+def _direct_recovery(session, engine, timeout, deadline_monotonic, shifted_proof_timeout):
     source = Path(session.path)
     if source.suffix != '.v' or session.focus_spec or session.states:
         return None
@@ -94,7 +94,8 @@ def _direct_recovery(session, engine, timeout, deadline_monotonic):
     output = view.out_words[0]
     candidate = expr_to_verilog('top', view.in_words, {output.name: (shifted, output.width, False)})
     checked = check_artifact(session, candidate, witnesses={output.name: to_string(shifted)},
-                             abc_timeout=timeout, arithmetic_timeout=0., deadline_monotonic=deadline_monotonic)
+                             abc_timeout=shifted_proof_timeout, arithmetic_timeout=0.,
+                             deadline_monotonic=deadline_monotonic)
     if checked['status'] != 'proved':
         return None
     return dict(proved({output.name: shifted}, 'NetX shifted polynomial', 'shifted-polynomial',
@@ -103,7 +104,7 @@ def _direct_recovery(session, engine, timeout, deadline_monotonic):
 
 
 def _compact_mux_artifact(session, text, outputs, signed, timeout, deadline):
-    from netx.expr.share import share_mux_addends
+    from netx.expr.share import factor_mux_products, share_mux_addends
     from netx.verify.artifact import verify_export
 
     if deadline is not None:
@@ -112,6 +113,10 @@ def _compact_mux_artifact(session, text, outputs, signed, timeout, deadline):
         return None
     forms = {name: expr for name, (expr, _, _) in outputs.items()}
     compact = share_mux_addends(forms)
+    widths = {word.name: word.width for word in session.nl.in_words}
+    products = {name: factor_mux_products(expr, widths, signed) for name, expr in compact.items()}
+    emission = 'verified shared mux addends' if products == compact else 'verified mux product factors'
+    compact = products
     if compact == forms:
         return None
     specs = {name: (expr, *outputs[name][1:]) for name, expr in compact.items()}
@@ -125,16 +130,18 @@ def _compact_mux_artifact(session, text, outputs, signed, timeout, deadline):
         return None
     proof = verify_export(session.nl, candidate, outputs, signed, legal=session.legal, timeout=timeout)
     if proof['status'] == 'proved':
-        return candidate, dict(proof, emission='verified shared mux addends')
+        return candidate, dict(proof, emission=emission)
     return None
 
 
-def recover(session, flow='netx', abc_timeout=10.0, egraph=False, *, deadline_monotonic=None):
+def recover(session, flow='netx', abc_timeout=10.0, egraph=False, *,
+            shifted_proof_timeout=None, deadline_monotonic=None):
     if flow == 'netx':
         from netx.flow.netxflow import NetxFlow
         engine = NetxFlow(session.nl, seed=session.seed, abc_timeout=abc_timeout, use_egraph=egraph)
         if not egraph:
-            direct = _direct_recovery(session, engine, abc_timeout, deadline_monotonic)
+            direct = _direct_recovery(session, engine, abc_timeout, deadline_monotonic,
+                                      abc_timeout if shifted_proof_timeout is None else shifted_proof_timeout)
             if direct is not None:
                 return audit_result(session, direct)
     else:

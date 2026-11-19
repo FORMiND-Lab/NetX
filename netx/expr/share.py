@@ -13,6 +13,7 @@ from __future__ import annotations
 
 from collections import Counter
 from dataclasses import replace
+from itertools import product
 
 from .ast import (Add, BitAnd, BitNot, BitOr, BitXor, Cmp, Concat, Const, Eq, Expr, Ite, Mod2k, Mul, Ne, Neg,
                   Pow, Shl, Shr, Slice, Sub, Var, to_string)
@@ -323,3 +324,55 @@ def share_mux_addends(exprs: dict[str, Expr]) -> dict[str, Expr]:
             known.append((expr, addends(expr)))
         shared[name] = expr
     return shared
+
+
+def factor_mux_products(expr: Expr, widths: dict[str, int], signed: set[str]) -> Expr:
+    """Factor a two-bit selection of products into independently selected operands."""
+    if (not isinstance(expr, Ite) or not isinstance(expr.c, Eq)
+            or not isinstance(expr.c.a, Var) or widths.get(expr.c.a.name) != 2):
+        return expr
+    control = expr.c.a
+    zero = Const(0)
+    leaves = []
+    for raw in range(4):
+        value = raw - 4 if control.name in signed and raw >= 2 else raw
+        leaf = expr
+        while isinstance(leaf, Ite):
+            c = leaf.c
+            if not isinstance(c, Eq) or c.a != control or not isinstance(c.b, Const):
+                return expr
+            leaf = leaf.t if c.b.val == value else leaf.f
+        if not isinstance(leaf, Mul) and leaf != zero:
+            return expr
+        leaves.append(leaf)
+
+    factors = sorted({factor for leaf in leaves if isinstance(leaf, Mul)
+                      for factor in (leaf.a, leaf.b)}, key=to_string)
+    zero_factors = [(zero, zero)] + [pair for factor in factors
+                                     for pair in ((zero, factor), (factor, zero))]
+    choices = [((leaf.a, leaf.b), (leaf.b, leaf.a)) if isinstance(leaf, Mul)
+               else zero_factors for leaf in leaves]
+    selectors = [Slice(control, bit, bit) for bit in range(2)]
+
+    def mux(bit, yes, no):
+        return yes if yes == no else Ite(selectors[bit], yes, no)
+
+    def select(bit, terms):
+        inner = 1 - bit
+        return mux(bit, mux(inner, terms[3], terms[1 << bit]),
+                   mux(inner, terms[1 << inner], terms[0]))
+
+    best = expr
+    best_cost = shared_cost({"output": expr})
+    seen = set()
+    for orientations in product(*choices):
+        left, right = zip(*orientations)
+        for bit in range(2):
+            candidate = Mul(select(bit, left), select(bit, right))
+            if candidate in seen:
+                continue
+            seen.add(candidate)
+            cost = shared_cost({"output": candidate})
+            if cost < best_cost:
+                best, best_cost = candidate, cost
+    return best

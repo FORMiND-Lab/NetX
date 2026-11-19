@@ -24,6 +24,7 @@ from netx.domain.identity import implementation_id
 REVERSE_FLOWS = ('netx', 'wolfex', 'netx-portfolio')
 WEIGHTED_FALLBACK_SECONDS = 95.
 WEIGHTED_REFINEMENT_MIN_COST = 32
+SHIFTED_PROOF_SECONDS = 300.
 
 
 ECO_STRATEGIES = {
@@ -146,6 +147,10 @@ def run_case(root,suite,path,flow,timeout,proof_timeout=10.0,eco_strategy="bitwi
                 'semantics':'per backend/stage, not aggregate proof wall time; preprocessing may have separate limits; outer operation deadline remains enforced',
             }
             args={'flow':'netx' if portfolio else flow,'abc_timeout':effective,'egraph':False}
+            if portfolio:
+                shifted=min(max(proof_timeout, SHIFTED_PROOF_SECONDS), initial_budget/4)
+                args['shifted_proof_timeout']=shifted
+                row['proof_budget']['shifted_backend_seconds']=shifted
             result=app.call(dict(session_id=opened['session_id'],operation='recover',arguments=args,timeout=initial_budget))
             if result.get('result',{}).get('omitted'):result=app.ledger.evidence(result['evidence_id'])
             if portfolio:
@@ -240,7 +245,8 @@ def main():
     p.add_argument('--timeout',type=float,help='Diagnostic case budget; default 60 seconds')
     p.add_argument('--jobs',type=int,default=1)
     p.add_argument('--eco-strategy',choices=ECO_STRATEGIES,default='portfolio')
-    p.add_argument('--proof-timeout',type=float,default=10.0,help=f'Per-backend/stage limit, independently recorded from the case deadline (max {MAX_PROOF_TIMEOUT:g} seconds)')
+    p.add_argument('--proof-timeout',type=float,default=10.0,
+                   help=f'Default per-backend limit (max {MAX_PROOF_TIMEOUT:g} seconds); netx-portfolio separately budgets shifted proof')
     p.add_argument('--cases',default='')
     p.add_argument('--out',required=True)
     args=p.parse_args()
@@ -270,6 +276,7 @@ def main():
               'proof_timeout_seconds':args.proof_timeout,
               'proof_budget_policy':{'api_maximum_backend_seconds':MAX_PROOF_TIMEOUT,
                                      'allocation':'min(requested, initial operation budget / 4)',
+                                     'portfolio_shifted_allocation':f'min(max(requested, {SHIFTED_PROOF_SECONDS:g}), initial operation budget / 4)',
                                      'semantics':'per backend/stage; preprocessing may have separate limits; not aggregate proof wall time',
                                      'comparison':'matching allowed caps does not match actual backend schedules or consumed time'},
               'eco_strategy':args.eco_strategy,'policy':'fixed symbolic; no paid model invocation','metrics':{

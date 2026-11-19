@@ -1,6 +1,7 @@
 import itertools
+import pytest
 from netx.expr import ast
-from netx.expr.share import factor_scaled_addends, lower_guarded_products, share_mux_addends
+from netx.expr.share import factor_mux_products, factor_scaled_addends, lower_guarded_products, share_mux_addends
 from netx.circuit.netlist import Word
 from netx.circuit.aiger import parse_aiger
 from netx.circuit.sim import sim_words
@@ -87,3 +88,19 @@ def test_mux_addends_expose_cross_output_sums(tmp_path):
         values = {'a': x, 'b': y}
         assert ast.evaluate(compact['y'], values) == ast.evaluate(forms['y'], values)
     check(tmp_path, {name: (expr, 7, False) for name, expr in compact.items()}, 8)
+
+
+@pytest.mark.parametrize('signed', [set(), {'c'}])
+def test_mux_products_share_selected_operands(signed):
+    a,b,c,d = map(ast.Var, ('a','b','c','d'))
+    zero = ast.Const(0)
+    third = -2 if signed else 2
+    original = ast.Ite(ast.Eq(c,zero), zero,
+               ast.Ite(ast.Eq(c,ast.Const(1)), ast.Mul(b,d),
+               ast.Ite(ast.Eq(c,ast.Const(third)), ast.Mul(a,d), ast.Mul(a,b))))
+    candidate = factor_mux_products(original, {'c': 2}, signed)
+    assert isinstance(candidate, ast.Mul)
+    for x,y,z,raw in itertools.product(range(3), range(3), range(3), range(4)):
+        val = raw - 4 if signed and raw >= 2 else raw
+        env = {'a':x,'b':y,'d':z,'c':val}
+        assert ast.evaluate(candidate, env) == ast.evaluate(original, env)

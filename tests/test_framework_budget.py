@@ -245,6 +245,9 @@ def test_reverse_portfolio_reserves_weighted_fallback_and_admits_only_proof(tmp_
     _,row=framework.run_case(tmp_path,'reverse',tmp_path/'test01','netx-portfolio',28800,60.)
     first_call=calls[0]
     assert first_call['arguments']['flow']=='netx' and first_call['timeout']<=28800-95
+    assert first_call['arguments']['abc_timeout']==60.
+    assert first_call['arguments']['shifted_proof_timeout']==300.
+    assert row['proof_budget']['shifted_backend_seconds']==300.
     assert row['selected_strategy']==selected and row['budget_seconds']==28800
     if first=='proved':
         assert len(calls)==1
