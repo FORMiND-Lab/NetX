@@ -1049,20 +1049,61 @@ with 508.855 seconds in the previous run. Four cases with no hierarchy
 proposal still proved by weighted arithmetic. The large-source weighted
 route also proved `test22`.
 
-The same solver revision proved all 14 ICCAD2021 A patches at total cost
-153, versus 431 for FunctionalECO. See the
+The `5cff725` single-vCPU ECO run proved all 14 ICCAD2021 A patches at total
+cost 152, versus 431 for FunctionalECO. See the
 [per-case results](public-contest-results.json) for exact artifact and input
 hashes and the [matched Agent cohort](#complete-matched-agent-cohort-at-b317f01)
 for model workflow times and tokens. The artifact comparisons use the published
 cost formulas and independently checked outputs. Reference solver timings use
 separate environments.
 
-```sh
+~~~sh
 python -m benchmarks.framework --suite reverse --profile contest-time \
   --flows netx-portfolio-api --proof-timeout 60 --out results/public-reverse
 python -m benchmarks.framework --suite eco2021 --profile contest-time \
   --eco-strategy guided --out results/public-eco
-```
+~~~
+
+## Paired standard-cell mapping of recovered PA-30 RTL
+
+The exact pre-certified RTL from `4719ebd` and the published RTLREX artifacts
+both completed mapping and static timing on all 30 cases in the same
+single-vCPU Debian environment. Mean cell area was 5,165.906 µm² for NetX and
+4,968.898 µm² for RTLREX. The mean of per-design maximum path delays was
+1.521593 ns and 1.516914 ns, respectively.
+[Published RTLREX artifacts](https://github.com/wuqian-tang/RTLREX/tree/1f167a5b57e0d6c111f31ea0dfa5d0ebe40729ce/experiments/pa30-arithmetic/rtl)
+
+Both arms regenerated Yosys word cells with `hierarchy -check -top top`,
+`proc`, `flatten -noscopeinfo`, and the NetX constant-power map.
+Both ran `opt_expr` and `opt_clean` before and after the map. The published
+RTLREX procedure then applied generic arithmetic lowering, `synth -noabc -booth` and ABC
+with the pinned Nangate45 liberty, a 2 ns mapping target, the same input
+driver and a 10 fF output load. OpenSTA measured paths with ideal
+interconnect. Each arm had 600 seconds for mapping and 60 seconds for STA.
+The per-case results bind the recovered and mapped RTL digests and tool
+fingerprints. These measurements start from source-certified RTL and rely
+on the synthesis tool for mapped semantics.
+[NetX constant-power map](../../netx/verify/power.py) · [RTLREX mapping procedure](https://github.com/wuqian-tang/RTLREX/tree/1f167a5b57e0d6c111f31ea0dfa5d0ebe40729ce/experiments/pa30-arithmetic) · [Per-case measurements](pa30-mapped-results.json)
+
+The recovery code at `2123a8d` emits exact-width unsigned squares in
+`test06` and `test28`. Both regenerated artifacts proved against the raw
+originals in a separate investigation and in direct checks against their
+previously certified counterparts. They retained source costs 3 and 27.
+A real stdio MCP session regenerated the exact same artifacts through
+`recover_portfolio` in 2.097 and 24.178 seconds on macOS.
+The same mapping flow then remeasured the two new NetX artifacts and
+reproduced the exact RTLREX mapped hashes for those cases.
+
+| Case | NetX area before (µm²) | NetX area after (µm²) | NetX delay before (ns) | NetX delay after (ns) |
+| --- | ---: | ---: | ---: | ---: |
+| test06 | 5,570.572 | 4,132.842 | 2.384289 | 2.127815 |
+| test28 | 8,910.202 | 5,784.170 | 1.800130 | 1.540022 |
+
+Using the two new measurements and the other 28 frozen measurements gives
+mean area 5,013.781 µm² and mean maximum delay 1.504373 ns for NetX.
+That is 0.90% higher area and 0.83% lower delay relative to RTLREX.
+`test13` retains the measured area tradeoff of 461.244 versus 229.558 µm²
+alongside its lower typed source cost of 15 versus 17.
 
 ## Source-verified guided ECO
 
@@ -1088,6 +1129,16 @@ The sparse and guided Debian runs used the same original files, EDA binaries
 and 3,600-second case limit. Guided solve uses an internal cap of 1,800 seconds.
 The runs took place at different times. The earlier native cost of 154 decreased
 by one because test13 moved from 39 to 38.
+
+For `test14`, an additional bounded source-only SAT probe allowed a repair
+site to keep, invert, or force its old value in each control context.
+The 24 emitted alternatives passed whole-source equivalence and scored
+between 52 and 58. The best proved patch still costs 51. A separate SAT
+enumeration found that the incumbent's fixed phase functions over its four
+active raw control inputs require at least six binary nodes with free
+inversions. This bound applies to the given phase functions and input
+basis. Other physical targets or original-signal imports can change the
+search space.
 
 ## FunctionalECO executable comparison on ICCAD2021 A
 
@@ -1210,3 +1261,16 @@ five matched cases, the pure arm used 8,772.741 seconds and 23,605,325 tokens
 at total cost 110. The guided arm used 5,912.571 seconds and 22,152,493 tokens
 at total cost 108. All ten patches passed. Nine pairs remained in the
 planned 14-case cohort at this checkpoint.
+
+At eight matched cases all 16 patches passed raw-source verification.
+Pure used 9,188.249 seconds and 24,012,971 tokens at total cost 117. Guided
+used 6,185.463 seconds and 22,641,237 tokens at total cost 113.
+The `test05` pair accounted for the new cost difference. Pure exported
+cost 3 in 130.287 seconds using 120,494 tokens. Guided exported cost 1
+in 108.839 seconds using 203,821 tokens.
+
+The ninth pair, `test06`, proved at cost 2 for both arms. Pure used 587.456
+seconds and 882,156 tokens. Guided used 135.976 seconds and 345,528 tokens.
+At nine pairs the pure arm totaled 9,775.705 seconds, 24,895,127 tokens
+and cost 119. The guided arm totaled 6,321.438 seconds, 22,986,765 tokens
+and cost 115.
