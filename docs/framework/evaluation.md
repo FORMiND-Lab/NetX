@@ -1094,6 +1094,20 @@ designs and 14 applied patches against their original sources. The
 `test26` replay started with an empty proof ledger and issued 23 fresh
 partition and composition calls. Its recovered RTL had syntax cost 46.
 
+A separate reference audit matched the released hashes and re-scored the
+exact RTLREX and FunctionalECO artifacts. For PA-30, it checked both complete
+named interfaces and every output, using typed polynomial equality, closed
+CEC, or a checked link through the same original design. For `test26` the
+RTLREX link reused a previously verified strict SMT proof and independently
+matched the original source hash to the fresh NetX proof. All 14 FunctionalECO
+patches also passed fresh application and CEC against the raw G1/R2 files.
+
+An independent typed frontend confirmed matching names, directions,
+widths, signedness and ranges on all 30 released PA-30 interfaces.
+Fourteen released top headers use a different port order than the originals.
+The released equivalence result binds ports by name. Positional instantiation
+requires the original order.
+
 ~~~sh
 python -m benchmarks.framework --suite reverse --profile contest-time \
   --flows netx-portfolio-api --proof-timeout 60 --out results/public-reverse
