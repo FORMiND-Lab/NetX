@@ -191,6 +191,12 @@ polynomial equivalence to a proved endpoint. On these same 20 inputs,
 NetX's aggregate source cost was 493 and RTLREX's published cost was 214.
 The proof count and costs describe this frozen fixed policy.
 
+The fast modular portfolio at `ee14701` completed the same native cohort
+in 1,184.43 workflow seconds. Independent rereads validated all 20 proved
+outputs, including the new cost-49 `test19` artifact. The source costs of
+the exact submitted RTL sum to 369, with published RTLREX cost 214 on the
+same 20 inputs. Windows for per-backend proof attempts were unchanged.
+
 A macOS `test04` CLI replay of the weighted fallback finished in 55.96
 seconds. The initial word flow was inconclusive. The weighted provider
 emitted a cost-6 artifact from the original netlist, and a separate
@@ -253,6 +259,16 @@ operation. Both used closed-source CEC to check all 21 outputs. A separate
 exhaustive check elaborated both files and confirmed all 4,096 raw-input
 assignments. The CLI took 0.69 seconds and the MCP workflow took 1.09 seconds
 on macOS. The published RTLREX artifact also has source cost 19.
+
+Wide comparison recovery considers signed and unsigned views of each
+operand independently. A bounded SAT query per sign region supplies
+rare equality examples, and boundary probes locate ordered predicates.
+Moving constants across comparisons exposes shared offsets and can share
+an already recovered datapath. At `e877124`, the original `test16` and
+`test17` took 1.26 and 1.45 seconds through the fixed macOS CLI and emitted
+costs 5 and 7. Both costs match RTLREX. The exact files independently
+passed an all-output CNF miter against their original sources. The stdio
+MCP smoke runs produced those same RTL bytes.
 
 ```sh
 python -m benchmarks.framework --suite reverse --flows netx-portfolio \
