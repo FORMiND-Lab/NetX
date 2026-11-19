@@ -1101,6 +1101,20 @@ with 887.580 seconds in the earlier single-vCPU run. With the same source and
 EDA executable hashes, `test04` went from 15.767 to 2.052 seconds and `test05`
 went from 61.646 to 2.020 seconds. These two cases each proved a cost-1 patch.
 
+Word rewiring can refine an almost-correct priority remapping by reusing
+already imported primary inputs. The bounded SAT search keeps the input
+permutation and sampled output phases fixed. It offers copies and complements
+of those raw inputs and immediate gate fanins, including unary branches that
+need to keep reading an old driver. Every completion is applied to the
+original graph, and counterexamples constrain the next completion. Graph and
+independent raw-source equivalence are still required for patch admission.
+
+The verified Agent `test13` result motivated this search. The production
+search receives only G1/R1/R2. At `5cff725`, the guided application and stdio
+MCP produced the same cost-37 patch, with a different hash from the earlier
+Agent submission. The MCP proposal, staging and combine took 6.520 seconds,
+followed by independent raw-source verification of the exported bytes.
+
 ## Complete matched Agent cohort at b317f01
 
 For ICCAD2022 A, the pure Agent and Agent with NetX each passed 28 of 30, with
