@@ -1,4 +1,5 @@
 import hashlib
+import json
 from pathlib import Path
 import time
 
@@ -6,6 +7,34 @@ from netx.providers.rtl_cost import audit_result
 from netx.expr.ast import cost, to_string, expr_to_verilog, variables
 from netx.flow.wolfex import _substitute_po_vars
 from netx.verify.cec import check_expr
+
+
+def _portable_witnesses(session, expressions, signed, artifact_sha):
+    """Offer PI-only expressions for a fresh check of the exported bytes."""
+    from netx.api.exprparse import parse_expr
+    from netx.expr import ast
+
+    if not artifact_sha or session.focus_spec or session.states:
+        return None
+    widths = {word.name:word.width for word in session.base.in_words}
+    signed_inputs = {name:ast.Mod2k(ast.Var(name),width,True)
+                     for name,width in widths.items() if name in signed and width>1}
+    hints = {}
+    for name, expr in expressions.items():
+        if len(hints)==256:
+            break
+        try:
+            if ast.variables(expr)-widths.keys():
+                continue
+            spelling = ast.to_string(ast.substitute(expr,signed_inputs))
+            if 0<len(spelling)<=65536 and not (ast.variables(parse_expr(spelling,widths))-widths.keys()):
+                hints[name] = spelling
+        except (ValueError, TypeError, RecursionError):
+            continue
+    result = {'artifact_sha256':artifact_sha, 'outputs':hints}
+    if hints and len(json.dumps(result,ensure_ascii=False).encode())<=1_000_000:
+        return result
+    return None
 
 
 def propose_shifted_hierarchy(session, *, deadline_monotonic):
@@ -45,13 +74,17 @@ def _direct_recovery(session, engine, timeout, deadline_monotonic, shifted_proof
     def proved(forms, label, method, source_sha, candidate, proof):
         rows = [dict(po=name, status='proved', method=label, cost=cost(expr),
                      expr=to_string(expr), proof=proof['method']) for name, expr in forms.items()]
-        return {
+        result = {
             'status': 'proved', 'outputs': rows, 'proved_outputs': len(rows), 'outputs_total': len(rows),
             'artifact_status': 'proved', 'artifact_proof': proof, 'candidate_verilog': candidate,
             'original_source_sha256': source_sha, 'recovery_method': method,
             'candidate_cost': shared_cost(forms), 'cost_metric': 'NetX expression shared cost (not official RTL cost)',
             'stats': dict(engine.stats),
         }
+        hints = _portable_witnesses(session, forms, set(), proof.get('artifact_sha256'))
+        if hints is not None:
+            result['verification_hints'] = hints
+        return result
 
     def prove(forms, label, method, budget, *, fixed_width_literals=False):
         outputs = {name: (expr, widths[name], False) for name, expr in forms.items()}
@@ -251,6 +284,11 @@ def recover(session, flow='netx', abc_timeout=10.0, egraph=False, *,
             out['artifact_proof'] = artifact
             out['equivalence_argument'] = 'Every original and emitted output is proved equal to the same expanded expression, with identical input interpretation and legal domain.'
             out['status'] = artifact['status']
+            if artifact['status']=='proved':
+                hints = _portable_witnesses(session, {name:data[0] for name,data in outputs.items()},
+                                            signed, artifact.get('artifact_sha256'))
+                if hints is not None:
+                    out['verification_hints'] = hints
     return audit_result(session,out)
 
 

@@ -420,6 +420,20 @@ def test_reverse_portfolio_app_publishes_a_source_bound_artifact_and_preserves_s
     assert sha256((out/'candidate.v').read_bytes()).hexdigest() == artifact_hash
 
 
+def test_portable_recovery_witness_uses_explicit_signed_input_width():
+    from types import SimpleNamespace
+    from netx.api.exprparse import parse_expr
+    from netx.expr import ast
+    from netx.providers.recovery import _portable_witnesses
+
+    session = SimpleNamespace(focus_spec={}, states=[],
+        base=SimpleNamespace(in_words=[SimpleNamespace(name='a',width=3)]))
+    widths = {'a':3}
+    witness = _portable_witnesses(session, {'y':ast.Var('a'), 'cut':ast.Var('internal')}, {'a'}, 'hash')
+    assert witness == {'artifact_sha256':'hash','outputs':{'y':'smod2k(a, 3)'}}
+    assert parse_expr(witness['outputs']['y'], widths) == ast.Mod2k(ast.Var('a'),3,True)
+
+
 def test_portfolio_export_installs_a_bound_partition_plan(tmp_path, monkeypatch):
     from hashlib import sha256
     from netx.application import artifacts
