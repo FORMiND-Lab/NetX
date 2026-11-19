@@ -6,11 +6,16 @@ with bounded symbolic workers, immutable evidence and explicit proof scopes.
 
 This branch adapts [REA's architecture](https://github.com/morluto/rea/tree/40b9c03f996270e944ff07cafb63be15ce903708)
 to circuits. It builds on NetX's `ir` branch and integrates its `eco` branch.
-It is a working research framework, **not a demonstrated SOTA result**.
 See [architecture and REA correspondence](docs/framework/architecture.md),
 [agent workflow](docs/framework/agent-workflow.md), and
 [evaluation protocol](docs/framework/evaluation.md), and
 [executed validation/results](docs/framework/validation.md).
+
+The single-vCPU Debian runs proved all 30 ICCAD2022 A recovery outputs and
+all 14 ICCAD2021 A patches. Across the same public cases, typed RTL cost was
+497 against RTLREX's 498, and patch cost was 153 against FunctionalECO's 431.
+The [complete evaluation](docs/framework/evaluation.md#complete-fixed-single-vcpu-iccad2022-recovery)
+records executable revisions, proof methods, budgets and the matched Agent baseline.
 
 ## Install
 
@@ -93,8 +98,12 @@ multiple clock domains and four-state X/Z semantics are not certified here.
 .venv/bin/netx --workspace .netx open /case/g1.v --task eco2021 \
   --old-spec /case/r1.v --golden /case/r2.v
 .venv/bin/netx --workspace .netx call SESSION_ID solve \
-  --args '{"budget_s":20}' --timeout 60
+  --args '{"strategy":"guided","budget_s":160}' --timeout 165
 ```
+
+Guided ECO reports the lowest-cost independently proved patch it finds.
+Use the returned evidence ID and patch SHA-256 with `netx export-artifact`
+to save the selected patch.
 
 The ECO2021 provider also exposes `rectify`, `rectify_all`, `combine`, `status`
 and `overview`. ECO2017 resource-aware support search is available through
@@ -129,10 +138,10 @@ not a billing cap. No paid model run is required for CLI/MCP or symbolic baselin
 The runner retains all cases, including errors and timeouts, and writes input,
 implementation, toolchain and dependency identities, budgets, evidence and
 per-case results. Expression cost, independent source-RTL cost audit and patch
-AIG size are labeled separately. This short-budget run is an engineering
-baseline; official scoring and controlled Agent ablations are still required
-for a SOTA claim. Benchmark input provenance is documented under
-[benchmarks](benchmarks/README.md).
+AIG size are labeled separately. The short-budget command above is for local
+diagnostics. The [evaluation](docs/framework/evaluation.md) records the full
+contest-time runs and controlled Agent comparisons. Benchmark input provenance
+is documented under [benchmarks](benchmarks/README.md).
 
 The [Agent-without-NetX baseline](docs/framework/agent-only-baseline.md) gives
 the same model anonymous raw inputs and generic sandboxed file/program tools.
