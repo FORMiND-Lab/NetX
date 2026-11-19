@@ -20,31 +20,34 @@ import re
 
 class PolynomialRTL(affine._RTL):
     def __init__(self, module, widths, cap=200000):
-        # Preserve the affine interpreter's strict arithmetic validation. Shift
-        # controls have different widths/signedness rules and are checked here.
-        shifts = {
+        # Preserve the affine interpreter's strict validation for its cells.
+        # Validate each additional cell's physical widths and directions here.
+        additional = {
             n: c
             for n, c in module.get("cells", {}).items()
-            if c["type"] in ("$shl", "$shr", "$sshr", "$and")
+            if c["type"] in ("$shl", "$shr", "$sshr", "$and", "$mux")
         }
-        ordinary = {n: c for n, c in module.get("cells", {}).items() if n not in shifts}
+        ordinary = {n: c for n, c in module.get("cells", {}).items() if n not in additional}
         super().__init__(dict(module, cells=ordinary), widths)
         self.cells = dict(ordinary)
-        for name, cell in shifts.items():
-            expected = {"A", "B", "Y"}
-            if set(cell["connections"]) != expected or set(cell["port_directions"]) != expected:
-                raise affine.Unsupported("unexpected shift interface")
-            for port in expected:
-                width = self.parameter(cell, port + "_WIDTH")
+        for name, cell in additional.items():
+            if cell["type"] == "$mux":
+                width = self.parameter(cell, "WIDTH")
+                expected = {"A": width, "B": width, "S": 1, "Y": width}
+            else:
+                expected = {port: self.parameter(cell, port + "_WIDTH") for port in ("A", "B", "Y")}
+                if any(self.parameter(cell, p + "_SIGNED") not in (0, 1) for p in ("A", "B")):
+                    raise affine.Unsupported("invalid shift/mask signedness")
+            if cell["connections"].keys() != expected.keys() or cell["port_directions"].keys() != expected.keys():
+                raise affine.Unsupported("unexpected arithmetic cell interface")
+            for port, width in expected.items():
                 direction = "output" if port == "Y" else "input"
                 if (
                     width < 1
                     or len(cell["connections"][port]) != width
                     or cell["port_directions"][port] != direction
                 ):
-                    raise affine.Unsupported("invalid shift width/direction")
-            if any(self.parameter(cell, p + "_SIGNED") not in (0, 1) for p in ("A", "B")):
-                raise affine.Unsupported("invalid shift signedness")
+                    raise affine.Unsupported("invalid arithmetic cell width/direction")
             for index, bit in enumerate(cell["connections"]["Y"]):
                 if type(bit) is not int or bit in self.inputs or bit in self.drivers:
                     raise affine.Unsupported("multiple/constant/PI output driver")
@@ -106,6 +109,19 @@ class PolynomialRTL(affine._RTL):
             a = self.wire(con["A"], precision, bool(self.parameter(cell, "A_SIGNED")))
             factor = self.shift_factor(con["B"], precision)
             out = multiply(a, factor, mod, self.cap)
+            self.visiting.remove(key)
+            self.cache[key] = out
+            return out
+        if kind == "$mux":
+            # Yosys already extends A and B to the common physical width.
+            # Lift only an exact Boolean bit, not a polynomial reduced modulo 2.
+            select = self.primary_bit(con["S"], 0)
+            low = self.wire(con["A"], precision)
+            high = self.wire(con["B"], precision)
+            delta = affine._add(high, affine._scale(low, -1, mod), mod)
+            out = affine._add(low, multiply(select, delta, mod, self.cap), mod)
+            if len(out) > self.cap:
+                raise affine.Unsupported("term cap")
             self.visiting.remove(key)
             self.cache[key] = out
             return out

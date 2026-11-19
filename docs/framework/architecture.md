@@ -131,6 +131,13 @@ signed narrow value. Finalization may add explicit input casts to already typed
 expressions, so recognizing these identities is necessary to preserve proof
 coverage across repeated export/verification steps.
 
+The sparse actual-RTL polynomial interpreter checks the physical widths of
+Yosys `$mux` cells and uses `A + S*(B-A)` modulo the output width for a raw
+primary-input or constant selector bit. This handles nested conditional
+arithmetic even when the branches contain products. Computed selectors remain
+outside this path unless they reduce to a constant. A polynomial reduced
+modulo two cannot generally be lifted to an integer selector.
+
 The SCA bridge recognizes input low-bit masks and constant right shifts as
 exact bit-vector views. A shifted signed input uses the remaining unsigned
 slice minus its sign-bit weight, so negative values retain arithmetic-shift

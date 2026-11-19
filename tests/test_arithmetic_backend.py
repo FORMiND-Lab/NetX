@@ -241,6 +241,32 @@ def test_nonlinear_normalizer_rejects_truncated_widening_and_wrong_specification
     assert correct != wrong
 
 
+@pytest.mark.parametrize("signed", [False, True])
+def test_actual_primary_input_mux_between_nonlinear_words(tmp_path, signed):
+    declaration = "signed " if signed else ""
+    text = (
+        f"module top(input {declaration}[2:0] a, input {declaration}[1:0] b, "
+        "input s, t, output [6:0] y);"
+        "assign y = s ? (t ? a*b : a-b) : a+b; endmodule"
+    )
+    widths = {"a": 3, "b": 2, "s": 1, "t": 1}
+    rtl = affine_rtl._lower_module(text, "top", 10)
+    poly = PolynomialRTL(rtl, widths).wire(rtl["ports"]["y"]["bits"], 7)
+    expected = lower_text(text, tmp_path / "actual.aig", 10)
+    vectors = [{"a": a, "b": b, "s": s, "t": t}
+               for a in range(8) for b in range(4) for s in range(2) for t in range(2)]
+    observations = sim_words(expected, {name: [row[name] for row in vectors] for name in widths})["y"]
+    for inputs, observed in zip(vectors, observations):
+        got = sum(coef for key, coef in poly.items()
+                  if all(inputs[name] & (1 << bit) for name, bit in key or ()))
+        assert got % 128 == observed
+
+    computed = text.replace("assign y = s ?", "wire c = s + t; assign y = c ?")
+    rtl = affine_rtl._lower_module(computed, "top", 10)
+    with pytest.raises(affine_rtl.Unsupported, match="computed/floating input"):
+        PolynomialRTL(rtl, widths).wire(rtl["ports"]["y"]["bits"], 7)
+
+
 def test_provider_ignores_restored_assertions_and_checks_requested_specs_and_actual_bytes(tmp_path):
     p = tmp_path / "source.v"
     p.write_text(SOURCE)
