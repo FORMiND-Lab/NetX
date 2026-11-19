@@ -1144,3 +1144,9 @@ seconds and 4,539,915 tokens. The largest observed difference was `test10`.
 Pure used 3,471.279 seconds and 12,146,632 tokens. Guided used 585.848
 seconds and 2,159,344 tokens. Both exported proved cost-7 patches. These
 are interim measurements from three of the 14 planned pairs.
+
+The guided `test13` arm has also passed independent raw-source verification at
+cost 37. The initial guided solve in that trial cost 38. After additional MCP
+analysis, the Agent constructed a different patch and used `propose_patch`
+and `combine` to prove and export it. The workflow took 3,381.359 seconds and
+14,855,749 tokens. The paired pure-arm trial is still in progress.
