@@ -84,3 +84,24 @@ def test_large_automatic_support_is_unsupported_before_sampling():
         def _full_envs(self,*a,**k):raise AssertionError('must not sample outside support bound')
     r=probe_shifted_quadratic(Session(),'y')
     assert r['status']=='unsupported' and r['support_words']==33
+
+
+def test_full_input_probe_finds_a_real_shift_and_skips_unshifted_affine_words(tmp_path):
+    from netx.expr.ast import Shr
+    from netx.regress.shifted import full_input_shifted_hypothesis
+    from netx.verify.rtl_text import lower_text
+
+    source = """
+        module top(input [15:0] a, b, output [24:0] y);
+          wire [24:0] sum = a + b;
+          assign y = sum >> 3;
+        endmodule
+    """
+    graph = lower_text(source, tmp_path / 'shifted.aig', 10.)
+    shifted = full_input_shifted_hypothesis(graph)
+    assert isinstance(shifted, Shr) and shifted.k == 3
+    for a, b in itertools.product((0, 1, 7, 8, 255, 65535), repeat=2):
+        assert evaluate(shifted, {'a': a, 'b': b}) == (a + b) >> 3
+
+    unshifted = lower_text(source.replace('sum >> 3', 'sum'), tmp_path / 'plain.aig', 10.)
+    assert full_input_shifted_hypothesis(unshifted) is None

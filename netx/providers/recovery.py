@@ -7,7 +7,7 @@ from netx.flow.wolfex import _substitute_po_vars
 from netx.verify.cec import check_expr
 
 
-def _direct_recovery(session, engine, timeout):
+def _direct_recovery(session, engine, timeout, deadline_monotonic):
     source = Path(session.path)
     if source.suffix != '.v' or session.focus_spec or session.states:
         return None
@@ -19,6 +19,17 @@ def _direct_recovery(session, engine, timeout):
 
     view = session.nl
     widths = {word.name: word.width for word in view.out_words}
+
+    def proved(forms, label, method, source_sha, candidate, proof):
+        rows = [dict(po=name, status='proved', method=label, cost=cost(expr),
+                     expr=to_string(expr), proof=proof['method']) for name, expr in forms.items()]
+        return {
+            'status': 'proved', 'outputs': rows, 'proved_outputs': len(rows), 'outputs_total': len(rows),
+            'artifact_status': 'proved', 'artifact_proof': proof, 'candidate_verilog': candidate,
+            'original_source_sha256': source_sha, 'recovery_method': method,
+            'candidate_cost': shared_cost(forms), 'cost_metric': 'NetX expression shared cost (not official RTL cost)',
+            'stats': dict(engine.stats),
+        }
 
     def prove(forms, label, method, budget, *, fixed_width_literals=False):
         outputs = {name: (expr, widths[name], False) for name, expr in forms.items()}
@@ -32,16 +43,8 @@ def _direct_recovery(session, engine, timeout):
             return None
         source_sha = hashlib.sha256(raw).hexdigest()
         proof.update(original_source_sha256=source_sha, primitive_keyword_normalizations=normalizations)
-        rows = [dict(po=name, status='proved', method=label, cost=cost(expr),
-                     expr=to_string(expr), proof=proof['method']) for name, expr in forms.items()]
-        return {
-            'status': 'proved', 'outputs': rows, 'proved_outputs': len(rows), 'outputs_total': len(rows),
-            'artifact_status': 'proved', 'artifact_proof': proof, 'candidate_verilog': candidate,
-            'original_source_sha256': source_sha, 'recovery_method': method,
-            'candidate_cost': shared_cost(forms), 'cost_metric': 'NetX expression shared cost (not official RTL cost)',
-            'stats': dict(engine.stats),
-            'equivalence_argument': 'All named outputs of the actual artifact proved directly against the original source for all inputs.',
-        }
+        return dict(proved(forms, label, method, source_sha, candidate, proof),
+                    equivalence_argument='All named outputs of the actual artifact proved directly against the original source for all inputs.')
 
     threshold = affine_threshold_hypotheses(view)
     if threshold is not None:
@@ -55,16 +58,34 @@ def _direct_recovery(session, engine, timeout):
             return checked
     wide = wide_comparison_hypotheses(view)
     if wide is not None:
-        return prove(wide, 'NetX wide comparisons', 'wide-comparisons', 5., fixed_width_literals=True)
-    return None
+        checked = prove(wide, 'NetX wide comparisons', 'wide-comparisons', 5., fixed_width_literals=True)
+        if checked is not None:
+            return checked
+
+    from netx.regress.shifted import full_input_shifted_hypothesis
+
+    shifted = full_input_shifted_hypothesis(view)
+    if shifted is None:
+        return None
+    from netx.providers.rtl_artifact import check_artifact
+
+    output = view.out_words[0]
+    candidate = expr_to_verilog('top', view.in_words, {output.name: (shifted, output.width, False)})
+    checked = check_artifact(session, candidate, witnesses={output.name: to_string(shifted)},
+                             abc_timeout=timeout, arithmetic_timeout=0., deadline_monotonic=deadline_monotonic)
+    if checked['status'] != 'proved':
+        return None
+    return dict(proved({output.name: shifted}, 'NetX shifted polynomial', 'shifted-polynomial',
+                       checked['original_source_sha256'], candidate, checked['artifact_proof']),
+                equivalence_argument='The original and actual emitted output each prove against the same shifted-polynomial witness.')
 
 
-def recover(session, flow='netx', abc_timeout=10.0, egraph=False):
+def recover(session, flow='netx', abc_timeout=10.0, egraph=False, *, deadline_monotonic=None):
     if flow == 'netx':
         from netx.flow.netxflow import NetxFlow
         engine = NetxFlow(session.nl, seed=session.seed, abc_timeout=abc_timeout, use_egraph=egraph)
         if not egraph:
-            direct = _direct_recovery(session, engine, abc_timeout)
+            direct = _direct_recovery(session, engine, abc_timeout, deadline_monotonic)
             if direct is not None:
                 return audit_result(session, direct)
     else:

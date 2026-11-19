@@ -86,3 +86,38 @@ def fit(oracle,widths,output_width,names,validation,*,signed=(),max_shift=16,coe
     candidates=candidates[:8]
     return {'status':'candidate' if candidates else 'unknown','candidates':candidates,'probes':probes,'shifts_considered':shifts,'matching_hypotheses':matches,'returned_candidate_limit':8,
             'coefficient_bound':coefficient_bound,'scope':'sampled shifted quadratic hypotheses, not equivalence or optimality proofs'}
+
+
+def full_input_shifted_hypothesis(netlist):
+    """Find a genuine positive shift of a small full-input polynomial."""
+    from random import Random
+
+    from netx.api.exprparse import parse_expr
+    from netx.circuit.sim import sim_words
+
+    widths = {word.name: word.width for word in netlist.in_words}
+    if not 2 <= len(widths) <= 4 or any(not 16 <= width <= 64 for width in widths.values()):
+        return None
+    if len(netlist.out_words) != 1 or len(netlist.gates) > 16000:
+        return None
+    output = netlist.out_words[0]
+    if not 24 <= output.width <= 128:
+        return None
+    names = list(widths)
+    rng = Random(71)
+    validation = [{name: rng.getrandbits(width) for name, width in widths.items()} for _ in range(128)]
+    validation.extend({name: rng.getrandbits(8) for name in names} for _ in range(128))
+
+    def oracle(rows):
+        return sim_words(netlist, {name: [row.get(name, 0) for row in rows] for name in names})[output.name]
+
+    for count in range(len(names) + 1):
+        for signed in itertools.combinations(names, count):
+            result = fit(oracle, widths, output.width, names, validation, signed=signed,
+                         max_shift=16, coefficient_bound=128)
+            if result['candidates']:
+                candidate = result['candidates'][0]
+                if candidate['shift'] == 0:
+                    return None
+                return parse_expr(candidate['expr'], widths)
+    return None

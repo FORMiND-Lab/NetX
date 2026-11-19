@@ -94,7 +94,7 @@ def main():
                 result=recover_arithmetic(s,deadline_monotonic=request['worker_deadline_monotonic'],**args)
             elif op=='recover':
                 from netx.providers.recovery import recover
-                result=recover(s,**args)
+                result=recover(s,deadline_monotonic=request['worker_deadline_monotonic'],**args)
             else: result=invoke(s,op,args,check_proofs=request.get('check_proofs',[]))
             state=snapshot(s)
         else:
