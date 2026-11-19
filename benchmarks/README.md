@@ -45,5 +45,7 @@ on the same inputs and toolchain.
 
 `--eco-strategy sparse-portfolio` also tries factored raw-PI sharing between
 frontier copy and shared material. It can choose constants and the phase of
-up to two original input bits at multiple sites. The stage has up to 45
-seconds and uses the same staging, full-output proof and actual cost audit.
+up to two original input bits at multiple sites, with up to 45 seconds. The
+following 75-second stage tries pairs of rectified input bits with up to
+three-leaf Boolean functions. Both use the same staging, full-output proof
+and actual cost audit.
