@@ -1028,6 +1028,10 @@ and tied on the other 27. The fresh `test13` and `test29` proofs and the 28
 reused independent proofs each matched both the original and emitted file
 SHA-256 from this run.
 
+The `4506a95` single-vCPU rerun proved all 30 cases in 1,720.651 summed
+workflow seconds. All 30 original files and generated RTL artifacts matched
+the earlier independently certified hashes, preserving the cost of 492.
+
 The same solver revision proved all 14 ICCAD2021 A patches at total cost
 153, versus 431 for FunctionalECO. See the
 [per-case results](public-contest-results.json) for exact artifact and input
@@ -1115,6 +1119,19 @@ MCP produced the same cost-37 patch, with a different hash from the earlier
 Agent submission. The MCP proposal, staging and combine took 6.520 seconds,
 followed by independent raw-source verification of the exported bytes.
 
+The single-vCPU Debian run at `5cff725` proved all 14 patches in 828.081
+summed workflow seconds. Its total cost was 152, with `test13` reduced from
+38 to 37 and the other per-case costs preserved. Fresh independent checks
+verified the actual exported bytes against original G1/R2. The public
+FunctionalECO comparison remains 431 on those inputs. The current per-case
+manifest records the reverse and ECO solver revisions separately.
+
+Under the case-number alignment described above, these NetX costs are lower
+in 11 cases and tie in three against the lower of the thesis results with
+`runeco` and the published per-case contest best. The table-based comparison
+uses the stated competition corpus and numeric order. Artifact-based ranking
+against those finalists requires their original submissions and input hashes.
+
 ## Complete matched Agent cohort at b317f01
 
 For ICCAD2022 A, the pure Agent and Agent with NetX each passed 28 of 30, with
@@ -1163,4 +1180,8 @@ The guided `test13` arm has also passed independent raw-source verification at
 cost 37. The initial guided solve in that trial cost 38. After additional MCP
 analysis, the Agent constructed a different patch and used `propose_patch`
 and `combine` to prove and export it. The workflow took 3,381.359 seconds and
-14,855,749 tokens. The paired pure-arm trial is still in progress.
+14,855,749 tokens. The matched pure arm proved at cost 39 in 1,655.163 seconds
+with 4,012,872 tokens. Across the first four matched cases, both arms passed
+every independent recheck. Pure used 7,091.554 seconds and 20,286,648 tokens
+at total cost 59. Guided used 4,648.365 seconds and 19,395,664 tokens at
+total cost 57.
