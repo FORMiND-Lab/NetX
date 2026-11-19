@@ -46,8 +46,7 @@ ECO_PROPOSALS = {
 # Probe the smallest supported import library before searching broader
 # word/data proposals, then retain the usual cost-two search if needed.
 _GUIDED = ('unit-cost-pi', 'paired-pi', 'word-rewire', 'control-phase', 'shared-pi', 'frontier',
-           'shared-material', 'shared-imports', 'binary-material', 'unary-boundaries', 'bitwise')
-_MATERIAL_REFINEMENT = {'shared-imports', 'binary-material', 'unary-boundaries'}
+           'shared-material', 'binary-material', 'unary-boundaries', 'shared-imports', 'bitwise')
 _RETURN_RESERVE = .30
 
 
@@ -103,10 +102,16 @@ def guided(run, source_hashes, *, budget_s, deadline_monotonic):
 
     def propose(tactic, slot, *, retry=False):
         operation, options, _, _ = ECO_PROPOSALS[tactic]
+        if operation == 'propose_shared_material' and best is not None:
+            if best_cost <= 1:
+                return False
+            options = dict(options, max_cost=min(options['max_cost'], best_cost - 1))
         stage_deadline = time.monotonic() + slot
         # Bound discovery separately so verification gets its own wall-clock slice.
         proposal = observe(tactic, operation, dict(options, budget_s=slot * .52), slot * .66)
         discovery = attempts[-1]
+        if operation == 'propose_shared_material':
+            discovery['search_cost_cap'] = options['max_cost']
         if retry:
             discovery['retry'] = True
         if proposal.get('status') != 'candidate':
@@ -141,9 +146,7 @@ def guided(run, source_hashes, *, budget_s, deadline_monotonic):
             response = observe(tactic, 'solve', {'strategy': tactic, 'budget_s': limit / 3}, limit)
             accept(tactic, response)
             continue
-        _, options, maximum, _ = ECO_PROPOSALS[tactic]
-        if tactic in _MATERIAL_REFINEMENT and best_cost <= options['max_cost']:
-            continue
+        _, _, maximum, _ = ECO_PROPOSALS[tactic]
         slot = min(share, maximum)
         if slot >= 1.:
             timed_out = propose(tactic, slot)

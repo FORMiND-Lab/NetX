@@ -71,6 +71,19 @@ def test_explicit_hypothesis_type_limits_precede_graph_access(kwargs):
     with pytest.raises(ValueError):propose(None,**kwargs)
 
 
+def test_cost_bound_removes_unreachable_slots_and_keeps_program_shape(tmp_path):
+    old = 'module top(a,b,y);input a,b;output y;xor(y,a,b);endmodule'
+    revised = old.replace('xor(y,a,b)', 'not(y,a)')
+    target = case(tmp_path, old, revised)
+    result = propose(target, source_slots=4, gate_slots=3, max_cost=1, budget_s=10.)
+    assert result['limits']['active_source_slots'] == 1
+    assert result['limits']['active_gate_slots'] == 0
+    candidate = result['candidates'][0]
+    assert candidate['program']['imports'][1:] == [None] * 3
+    assert candidate['program']['gates'] == [None] * 3
+    assert candidate['cost'] == 1 and prove(target, candidate['patch_v'], 5.)['status'] == 'proved'
+
+
 def test_unary_boundaries_recover_three_changes_in_public_eco(tmp_path):
     directory = Path(__file__).resolve().parents[1]/'benchmarks/iccad21/test10'
     app = Investigation(tmp_path/'unary')

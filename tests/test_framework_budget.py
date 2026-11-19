@@ -165,6 +165,42 @@ def test_guided_eco_returns_after_the_first_source_verified_unit_cost_patch():
     assert result['tactic_attempts'][-1]['artifact_sha256'] == checksum
 
 
+def test_guided_eco_caps_material_search_using_the_latest_verified_incumbent():
+    from hashlib import sha256
+    import time
+    from netx.application.eco_portfolio import guided
+
+    hashes = {'g1.v': 'old', 'r2.v': 'new'}
+    patch = 'module top_eco(a,y);input a;output y;buf g(y,a);endmodule'
+    checksum = sha256(patch.encode()).hexdigest()
+    seen = []
+
+    def proved(cost):
+        return {'result': {'status': 'proved', 'cec': 'equiv', 'patch_v': patch,
+                            'patch_cost_audit': {'cost': cost},
+                            'artifact_application': {'status': 'proved', 'artifact_sha256': checksum,
+                                'raw_source': {'status': 'proved', 'artifact_sha256': checksum,
+                                               'source_sha256': hashes}}}}
+
+    def run(operation, arguments, limit, candidate):
+        if operation == 'solve':
+            return proved(4)
+        if operation == 'propose_shared_material':
+            cap = arguments['max_cost']
+            seen.append((arguments['gate_slots'], arguments.get('unary_boundaries', False), cap))
+            if arguments['gate_slots'] == 1:
+                return {'result': {'status': 'candidate', 'candidates': [{'patch_v': patch}]}}
+        if operation == 'combine':
+            return proved(3)
+        return {'result': {'status': 'unknown'}}
+
+    result = guided(run, hashes, budget_s=160., deadline_monotonic=time.monotonic() + 160.)
+    assert seen == [(0, False, 2), (1, False, 3), (3, True, 2), (0, False, 2)]
+    assert result['selected_tactic'] == 'binary-material'
+    assert result['patch_cost_audit']['cost'] == 3
+    assert [a['search_cost_cap'] for a in result['tactic_attempts'] if 'search_cost_cap' in a] == [2, 3, 2, 2]
+
+
 @pytest.mark.parametrize('checked', ['proved','unknown'])
 @pytest.mark.parametrize('strategy,proposal,stage,operations', [
     ('material-portfolio','propose_shared_material','material_stage',

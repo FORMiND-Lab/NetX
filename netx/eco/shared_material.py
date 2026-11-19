@@ -33,7 +33,13 @@ def propose(case,*,budget_s=120.,target_cap=512,source_cap=256,source_slots=4,ga
             raise ValueError(name+' must be unique original IDs within its pool cap')
     if target_bits==[]:raise ValueError('target_bits must be nonempty when explicit')
     started=time.monotonic();deadline=started+budget_s;learn=verify=None;history=[];witnesses=[];candidates={};sources=[];targets=[];seeds={};lower=0;unresolved=[]
-    limits={'target_cap':target_cap,'max_repairs':max_repairs,'source_cap':source_cap,'source_slots':source_slots,'gate_slots':gate_slots,'max_cost':max_cost,'max_iterations':max_iterations,'conflicts':conflicts,'verifier_conflicts':min(2000000,conflicts*4),'seed_checks':seed_checks,'raw_only':raw_only,'cnf_clauses':2000000,'source_cycle_clause_count':len(simple_cycles(source_slots))}
+    # The feature cost charges each import and binary root once. A binary
+    # root also needs two distinct imports, so unavailable slots can be
+    # dropped from both SAT encodings without changing the capped library.
+    active_sources = min(source_slots, max_cost)
+    active_gates = min(gate_slots, max(0, max_cost - 2)) if active_sources >= 2 else 0
+    limits={'target_cap':target_cap,'max_repairs':max_repairs,'source_cap':source_cap,'source_slots':source_slots,'gate_slots':gate_slots,'max_cost':max_cost,'max_iterations':max_iterations,'conflicts':conflicts,'verifier_conflicts':min(2000000,conflicts*4),'seed_checks':seed_checks,'raw_only':raw_only,'cnf_clauses':2000000,'source_cycle_clause_count':len(simple_cycles(active_sources)),
+            'active_source_slots':active_sources,'active_gate_slots':active_gates}
     def check():
         if time.monotonic()>=deadline:raise TimeoutError('shared-material deadline')
         for solver in (learn,verify):
@@ -75,10 +81,10 @@ def propose(case,*,budget_s=120.,target_cap=512,source_cap=256,source_slots=4,ga
             check()
             if len(c.clauses)>limits['cnf_clauses']:raise ValueError('shared-material CNF clause bound')
         base=Cnf()
-        lp=selectors(base,a,sources,targets,source_slots,gate_slots,max_cost,lambda:sink(base),max_repairs=max_repairs)
+        lp=selectors(base,a,sources,targets,active_sources,active_gates,max_cost,lambda:sink(base),max_repairs=max_repairs)
         learn=SatSolver(base)
         enc=Tseitin();names,ap,bp=_shared_pi(enc,a,b)
-        vp=selectors(enc.cnf,a,sources,targets,source_slots,gate_slots,max_cost,lambda:sink(enc.cnf),max_repairs=max_repairs)
+        vp=selectors(enc.cnf,a,sources,targets,active_sources,active_gates,max_cost,lambda:sink(enc.cnf),max_repairs=max_repairs)
         actual=encode(enc.cnf,vp,ap,a,sources,targets,lambda:sink(enc.cnf));gold=enc.encode(b,bp);byname={w.name:w for w in b.out_words};diff=[]
         for w in a.out_words:
             for x,y in zip(w.bits,byname[w.name].bits):
@@ -118,7 +124,12 @@ def propose(case,*,budget_s=120.,target_cap=512,source_cap=256,source_slots=4,ga
                     if bound==max_cost:return finish('finite sampled library exhausted' if ok is False else 'bounded learner unknown')
                     nxt=min(max_cost,bound*2)
                 bound=max(1,nxt);continue
-            mask=[learn.value(v) for v in lp['choices']];program=decode(lp,learn,sources);programmed_cost=sum(bool(learn.value(v)) for v in lp['features']);row.update(program=program,programmed_cost=programmed_cost)
+            mask=[learn.value(v) for v in lp['choices']]
+            program=decode(lp,learn,sources)
+            program['imports'].extend([None] * (source_slots - active_sources))
+            program['gates'].extend([None] * (gate_slots - active_gates))
+            programmed_cost=sum(bool(learn.value(v)) for v in lp['features'])
+            row.update(program=program,programmed_cost=programmed_cost)
             if program['repairs']:text,composed,cost,repairs,nodes=materialize(a,program)
             else:text,composed,cost,repairs,nodes=None,a,0,[],{}
             if cost!=programmed_cost or cost>bound:raise ValueError('shared-material programmed/material cost mismatch')
