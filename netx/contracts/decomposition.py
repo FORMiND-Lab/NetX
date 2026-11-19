@@ -2,6 +2,8 @@
 from jsonschema import Draft202012Validator,ValidationError
 from netx.domain.identity import canonical
 
+MAX_COMPONENT_CONTEXTS = 1 << 14
+
 NAME={'type':'string','minLength':1,'maxLength':256}
 NAMES={'type':'array','items':NAME,'maxItems':512,'uniqueItems':True}
 GROUP={'type':'object','properties':{'name':NAME,'group':dict(NAMES,minItems=1,maxItems=4096)},

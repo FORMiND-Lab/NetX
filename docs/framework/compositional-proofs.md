@@ -159,7 +159,8 @@ enumeration/CEC. It does not use the expression proposal as a function.
 
 The BDD kernel uses one fixed PI order, reduced unique nodes and exact Boolean
 apply operations. Equality requires identical canonical roots for EVERY bit of
-both complete output words. Variable order uses structural support only as a
+both complete output words. Complemented references share a node with its
+negation. Variable order uses structural support only as a
 cost heuristic. Alternating output-bit cones and collecting unreachable nodes
 between complete gate operations reduce storage; all live roots are remapped,
 and caches are cleared before IDs can be reused. A separating input must replay
@@ -170,7 +171,8 @@ Partition selection greedily chooses whole input words of at most nine bits,
 in increasing width and original word order, with at most fourteen selected
 bits. Every raw assignment is visited, including signed words' full bit domains;
 all unselected inputs remain independent. Each leaf compares actual Boolean
-circuits after exact cofactoring. Positive admission requires the full planned
+circuits after exact cofactoring. An identical cofactor graph can reference an
+earlier timely proof from the same partition attempt. Positive admission requires the full planned
 denominator, complete visited bitmap and timely proof of every leaf. A replayed
 free-cut mismatch is only a failed local relation. It cannot by itself refute
 the full artifact.
@@ -223,10 +225,12 @@ component. For example, pass `word="lane_sum"`, `controls=["in16"]`, `start=0`,
 `count=32`, plus the complete candidate `verilog` and `decomposition`. Controls
 are distinct independent original/free-cut input words, each at most nine bits
 and at most fourteen bits together. Raw integer indices cover the full bit
-domain, including signed inputs. A chunk contains at most256 consecutive
-indices. Every other input bit remains universal; both complete output words
+domain, including signed inputs. A chunk may cover up to 16,384 consecutive
+indices within that domain. Every other input bit remains universal and both complete output words
 must match. BDD/refinement limits are unchanged. Each leaf has at most120
-seconds, and the chunk shares a bounded call deadline of at most1800 seconds.
+seconds, and the chunk shares a bounded call deadline of at most 1,800 seconds.
+The leaf trace has a 24 MiB limit. When that limit is reached, the interval
+remains unknown and can be retried in smaller chunks.
 
 Each call reconstructs the source, component hierarchy, actual module body,
 physical target and input bindings. Its immutable result binds the original
@@ -246,6 +250,12 @@ exactly once. Holes stay unknown; duplicate/overlapping ranges, changed source,
 artifact, definitions, bindings, module or graph cannot supply a proof. Missing
 ranges do not trigger a hidden solve. Components without selected chunks retain
 their normal bounded checking policy.
+
+Repeated residual graphs within one chunk reference a preceding directly
+proved leaf by index. Reuse checks the exact graph digest and that the referenced
+proof occurred earlier in the same chunk. The audit retains a record for every
+raw assignment. Compact responses retain interval bounds, local completion and
+counts of solver calls and reused leaves.
 
 The final call still rechecks the full canonical/raw original bridge and
 universal wiring of EVERY component input and EVERY public output. Local body

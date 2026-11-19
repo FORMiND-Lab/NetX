@@ -18,6 +18,8 @@ from netx.poly.adders import _snapshot, view_digest
 from .bdd_pair import prove_pair as prove_bdd
 from .cofactor import circuit
 
+_MAX_PROVED_VIEW_CACHE = 1024
+
 
 def prove_pair(nl, timeout=30., *, max_control_bits=14, max_word_bits=9,
                leaf_seconds=20., max_nodes=500000, max_work=50000000,
@@ -42,6 +44,7 @@ def prove_pair(nl, timeout=30., *, max_control_bits=14, max_word_bits=9,
     r['refinement_depth']=refinement_depth
     chain = '0' * 64
     visited = bytearray()
+    proved_views = {}
     try:
         n = _snapshot(nl)
         if len(n.out_words) != 2 or n.out_words[0].width != n.out_words[1].width:
@@ -61,7 +64,8 @@ def prove_pair(nl, timeout=30., *, max_control_bits=14, max_word_bits=9,
         r.update(view_digest=view_digest(n), planned=planned, control_bits=bits,
                  controls=[{'name': w.name, 'width': w.width} for w in controls],
                  leaf_seconds=leaf_seconds, max_nodes=max_nodes, max_work=max_work,
-                 max_cache=max_cache, peak_nodes=0, total_work=0)
+                 max_cache=max_cache, peak_nodes=0, total_work=0,
+                 bdd_calls=0, identical_cofactors_reused=0)
         width = n.out_words[0].width
         for index, values in enumerate(product(*(range(1 << w.width) for w in controls))):
             leaf_start = time.monotonic()
@@ -74,16 +78,23 @@ def prove_pair(nl, timeout=30., *, max_control_bits=14, max_word_bits=9,
                               Word('rhs', word.bits[width:], False)]
             view.pos = list(word.bits)
             view = _snapshot(view)
+            cofactor_digest = view_digest(view)
             remaining = leaf_deadline - time.monotonic()
             if remaining <= 0:
                 raise TimeoutError('cofactor preprocessing exceeded leaf deadline')
-            if refinement_depth:
+            first = proved_views.get(cofactor_digest)
+            if first is not None:
+                result = {'status': 'proved', 'method': 'identical-proved-cofactor',
+                          'first_proved_index': first, 'view_digest': cofactor_digest,
+                          'input_bits': len(view.pis), 'compared_output_bits': width}
+            elif refinement_depth:
                 from .bit_refine import prove_pair as refine_bdd
                 result = refine_bdd(view, remaining, max_depth=refinement_depth,
                                    max_nodes=max_nodes, max_work=max_work, max_cache=max_cache)
             else:
                 result = prove_bdd(view, remaining, max_nodes=max_nodes,
                                    max_work=max_work, max_cache=max_cache)
+            r['bdd_calls'] += first is None
             r['completed'] += 1
             r['last_context'] = fixed
             r['last_leaf'] = result
@@ -94,7 +105,7 @@ def prove_pair(nl, timeout=30., *, max_control_bits=14, max_word_bits=9,
             visited[index] = 1
             timely = time.monotonic() < leaf_deadline
             accepted = result['status'] == 'proved' and timely
-            record = {'index': index, 'fixed': fixed, 'view_digest': view_digest(view),
+            record = {'index': index, 'fixed': fixed, 'view_digest': cofactor_digest,
                       'leaf': result, 'accepted': accepted}
             chain = hashlib.sha256((chain + json.dumps(record, sort_keys=True,
                                        separators=(',', ':'))).encode()).hexdigest()
@@ -113,6 +124,10 @@ def prove_pair(nl, timeout=30., *, max_control_bits=14, max_word_bits=9,
                     else:
                         r['reason'] = 'local counterexample did not replay timely on complete supplied graph'
                 break
+            if first is not None:
+                r['identical_cofactors_reused'] += 1
+            elif len(proved_views) < _MAX_PROVED_VIEW_CACHE:
+                proved_views[cofactor_digest] = index
             r['proved'] += 1
         if (r['completed'] == r['proved'] == planned and all(visited)
                 and time.monotonic() < deadline):

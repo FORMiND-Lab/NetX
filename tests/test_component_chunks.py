@@ -122,6 +122,38 @@ def test_controls_and_all_remaining_inputs_are_universal(tmp_path):
     assert yes['leaves'][0]['proof']['input_bits']==1
 
 
+def test_identical_cofactors_reference_earlier_actual_proofs_only(tmp_path,monkeypatch):
+    from netx.verify import component_chunks as chunks
+    from test_actual_bit_partition import gated_pair
+    _,session,_=target(tmp_path)
+    pair=gated_pair()
+    row={'word':'p','module':'m','instance_path':['inst'],'source_target_bits':[42],
+         'source_input_binding':{'control':[3,4]},'view_digest':'pair','actual_aig_sha256':'actual'}
+    monkeypatch.setattr(chunks,'prepare',lambda *args:(pair,row))
+    result=prove(session,RTL,PROPOSAL,'p',['control'],0,4,10.)
+    assert result['status']=='proved' and result['bdd_calls']==2 and result['identical_cofactors_reused']==2
+    assert result['leaves'][2]['proof']['first_proved_index']==0
+    saved=[{'evidence_id':'a'*64,'result':result}]
+    assert reuse(pair,result['identity'],saved,lambda:10.)['proved']==4
+    result['leaves'][2]['proof']['first_proved_index']=1
+    result['leaves_digest']=digest(result['leaves'])
+    with pytest.raises(ValueError,match='matching earlier proof'):
+        reuse(pair,result['identity'],saved,lambda:10.)
+    monkeypatch.setattr(chunks,'_MAX_LEAF_TRACE_BYTES',1)
+    bounded=prove(session,RTL,PROPOSAL,'p',['control'],0,4,10.)
+    assert bounded['status']=='unknown' and not bounded['complete'] and 'trace size limit' in bounded['reason']
+
+
+def test_large_component_results_keep_local_completion_visible():
+    summary = Investigation.compact({'operation':'prove_component_chunk','result':{
+        'status':'proved','complete':True,'start':0,'count':16384,'planned':16384,
+        'bdd_calls':511,'identical_cofactors_reused':15873,'leaves':['a'*129000]}})
+    result = summary['result']
+    assert result['omitted'] and 'leaves' in result['keys'] and 'leaves' not in result
+    assert result['status']=='proved' and result['complete'] and result['count']==16384
+    assert result['bdd_calls']==511 and result['identical_cofactors_reused']==15873
+
+
 def test_missing_bridge_still_blocks_complete_chunk_inventory(tmp_path,monkeypatch):
     from netx.verify import actual_hierarchy as hierarchy
     from netx.providers.rtl_artifact import check_artifact

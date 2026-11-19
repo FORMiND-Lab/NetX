@@ -20,6 +20,7 @@ def test_every_raw_control_and_all_remaining_inputs_are_required():
     assert r['controls']==[{'name':'control','width':2}] and r['last_context']=={'control':3}
     assert r['last_leaf']['input_bits']==3
     assert r['last_leaf']['compared_output_bits']==1
+    assert r['bdd_calls']==2 and r['identical_cofactors_reused']==2
 
 
 def test_last_control_rare_data_mismatch_is_replayed_on_uncofactored_pair():
@@ -37,7 +38,7 @@ def test_unknown_leaf_keeps_full_denominator_and_stops(monkeypatch):
         return {'status':'unknown','reason':'bounded leaf'} if len(count)==2 else original(*args,**kw)
     monkeypatch.setattr(part,'prove_bdd',leaf)
     r=part.prove_pair(gated_pair(),max_control_bits=2)
-    assert r['status']=='unknown' and r['planned']==4 and r['completed']==2 and r['proved']==1
+    assert r['status']=='unknown' and r['planned']==4 and r['completed']==4 and r['proved']==3
     assert not r['complete'] and len(count)==2
 
 

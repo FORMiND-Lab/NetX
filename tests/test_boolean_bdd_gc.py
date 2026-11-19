@@ -7,7 +7,9 @@ from test_boolean_bdd_pair import xor_pair
 
 def evaluate(store,root,bits):
     while root>=2:
-        var,lo,hi=store.nodes[root];root=hi if bits[var] else lo
+        var=store.level(root)
+        lo,hi=store.children(root)
+        root=hi if bits[var] else lo
     return root
 
 
@@ -15,13 +17,16 @@ def test_repeated_compaction_discards_cached_ids_and_preserves_all_roots():
     s=bdd.Store(5,time.monotonic()+10,1000,1000000,20)
     roots={i:s.mk(i,0,1) for i in range(5)}
     roots[5]=s.apply('xor',roots[0],roots[1])
+    roots[6]=s.apply('xor',roots[0],roots[1]^1)
+    assert roots[6]==roots[5]^1
+    assert s.mk(0,1,0)==roots[0]^1
     expected={k:[evaluate(s,v,bits) for bits in itertools.product(range(2),repeat=5)] for k,v in roots.items()}
     for i in range(30):
         # Unretained intermediate nodes/cache entries must not keep old IDs.
         x=s.apply('xor',roots[5],roots[2]);s.apply('or',x,roots[3])
         roots=s.collect(roots)
         assert not s.cache
-        assert len(s.unique)==len(s.nodes)-2
+        assert len(s.unique)==s.node_count
         for k,v in roots.items():
             assert [evaluate(s,v,bits) for bits in itertools.product(range(2),repeat=5)]==expected[k]
         assert s.apply('xor',roots[0],roots[1])==roots[5]

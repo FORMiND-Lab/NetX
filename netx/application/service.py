@@ -216,6 +216,9 @@ class Investigation:
             omitted={'omitted':True,'bytes':len(text),'keys':list(record['result']),
                      'hint':'read evidence/result fields with evidence API'}
             if index is not None:omitted.update(index)
+            if record.get('operation')=='prove_component_chunk':
+                fields=('status','complete','start','count','planned','bdd_calls','identical_cofactors_reused','reason')
+                omitted.update({k:record['result'][k] for k in fields if k in record['result']})
             record=dict(record,result=omitted)
         return record
 

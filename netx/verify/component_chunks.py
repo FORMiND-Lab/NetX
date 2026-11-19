@@ -10,8 +10,8 @@ from pathlib import Path
 from netx.api.session import Session
 from netx.circuit.aiger import parse_aiger
 from netx.circuit.netlist import Word
-from netx.contracts.decomposition import validate
-from netx.domain.identity import digest
+from netx.contracts.decomposition import MAX_COMPONENT_CONTEXTS, validate
+from netx.domain.identity import canonical, digest
 from netx.poly.adders import _snapshot, view_digest
 from netx.verify.component_graphs import join_actual_module
 from netx.verify.cofactor import circuit
@@ -20,6 +20,8 @@ from netx.verify.rtl_text import lower_text, validate_text
 from netx.verify.bit_refine import prove_pair
 
 CLAIM = 'actual-component-raw-partition-v1'
+_MAX_LEAF_TRACE_BYTES = 24 * 1024 * 1024
+_MAX_PROVED_VIEW_CACHE = 1024
 
 
 def identity(source_sha, artifact_sha, proposal, row):
@@ -97,8 +99,8 @@ def prepare(session,text,proposal,word,remaining):
 def prove(session,verilog,decomposition,word,controls,start,count,budget_s=120.,*,deadline_monotonic=None):
     if type(budget_s) not in (int,float) or not math.isfinite(budget_s) or not .001<=budget_s<=1800:
         raise ValueError('finite component chunk budget required')
-    if type(start) is not int or start<0 or type(count) is not int or not 1<=count<=256:
-        raise ValueError('nonnegative start and chunk count1..256 required')
+    if type(start) is not int or start<0 or type(count) is not int or not 1<=count<=MAX_COMPONENT_CONTEXTS:
+        raise ValueError(f'nonnegative start and chunk count 1..{MAX_COMPONENT_CONTEXTS} required')
     began=time.monotonic();deadline=min(began+budget_s,deadline_monotonic) if deadline_monotonic is not None else began+budget_s
     def remaining():
         left=deadline-time.monotonic()
@@ -112,18 +114,38 @@ def prove(session,verilog,decomposition,word,controls,start,count,budget_s=120.,
     ident=identity(source_sha,hashlib.sha256(verilog.encode()).hexdigest(),decomposition,row)
     out={'status':'unknown','complete':False,'claim_kind':CLAIM,'identity':ident,'scope_key':digest(ident),
          'controls':cs,'planned':planned,'start':start,'count':count,'leaves':[],
+         'bdd_calls':0,'identical_cofactors_reused':0,
          'proof_admission':False,'overlay_admission':False,'artifact_status':'not_checked',
          'scope':'Only selected raw control range of this exact actual component pair; every other independent bit is universal. Full artifact/source bridge/wiring not checked.'}
+    proved_views = {}
+    trace_bytes = 0
     for index in range(start,start+count):
         leaf_start=time.monotonic();leaf_deadline=min(deadline,leaf_start+120.)
-        view=pair_at(pair,cs,index);left=leaf_deadline-time.monotonic()
+        view=pair_at(pair,cs,index)
+        vd=view_digest(view)
+        left=leaf_deadline-time.monotonic()
         if left<=0:break
-        r=prove_pair(view,left,max_depth=2)
-        accepted=r['status']=='proved' and r['complete'] and time.monotonic()<leaf_deadline
-        out['leaves'].append({'index':index,'fixed':assignment(cs,index),'view_digest':view_digest(view),
-                              'accepted':accepted,'proof':r,'seconds':time.monotonic()-leaf_start})
+        first = proved_views.get(vd)
+        if first is None:
+            r=prove_pair(view,left,max_depth=2)
+            out['bdd_calls'] += 1
+        else:
+            r={'status':'proved','complete':True,'method':'identical-proved-cofactor',
+               'first_proved_index':first,'source_view_digest':vd,
+               'input_bits':len(view.pis),'compared_output_bits':view.out_words[0].width}
+            out['identical_cofactors_reused'] += 1
+        accepted=r['status']=='proved' and r['complete']
+        leaf={'index':index,'fixed':assignment(cs,index),'view_digest':vd,
+              'accepted':accepted,'proof':r,'seconds':time.monotonic()-leaf_start}
+        trace_bytes += len(canonical(leaf).encode()) + 1
+        if trace_bytes>_MAX_LEAF_TRACE_BYTES:
+            out['reason']='component chunk trace size limit; choose a smaller interval'
+            break
+        out['leaves'].append(leaf)
         if time.monotonic()>=leaf_deadline:out['leaves'][-1]['accepted']=False
         if not out['leaves'][-1]['accepted']:break
+        if first is None and len(proved_views)<_MAX_PROVED_VIEW_CACHE:
+            proved_views[vd] = index
     remaining()
     if hashlib.sha256(source.read_bytes()).hexdigest()!=source_sha:raise ValueError('original source changed during component chunk')
     if len(out['leaves'])==count and all(r['accepted'] for r in out['leaves']):out.update(status='proved',complete=True)
@@ -145,17 +167,24 @@ def reuse(pair,ident,chunks,remaining):
         if cs is None:cs=controls;covered=bytearray(planned)
         if cs!=controls:raise ValueError('component chunks use different control schemas')
         start,count=r['start'],r['count']
-        if type(start) is not int or type(count) is not int or not 0<=start<planned or not 1<=count<=256 or start+count>planned:
+        if type(start) is not int or type(count) is not int or not 0<=start<planned or not 1<=count<=MAX_COMPONENT_CONTEXTS or start+count>planned:
             raise ValueError('invalid saved chunk range')
         if len(r['leaves'])!=count or digest(r['leaves'])!=r['leaves_digest']:raise ValueError('saved chunk leaf integrity failure')
+        earlier_proofs = {}
         for index,leaf in zip(range(start,start+count),r['leaves']):
-            remaining();v=pair_at(pair,cs,index);proof=leaf['proof']
+            remaining();v=pair_at(pair,cs,index);proof=leaf['proof'];vd=view_digest(v)
             if (covered[index] or leaf['index']!=index or leaf['fixed']!=assignment(cs,index)
                     or not leaf['accepted'] or leaf['seconds']>=120.
-                    or leaf['view_digest']!=view_digest(v) or proof['source_view_digest']!=view_digest(v)
+                    or leaf['view_digest']!=vd or proof['source_view_digest']!=vd
                     or proof['status']!='proved' or not proof['complete']
                     or proof['input_bits']!=len(v.pis) or proof['compared_output_bits']!=v.out_words[0].width):
                 raise ValueError('overlapping, late or mismatched saved chunk leaf')
+            if proof.get('method')=='identical-proved-cofactor':
+                first = proof.get('first_proved_index')
+                if type(first) is not int or earlier_proofs.get(first)!=vd:
+                    raise ValueError('reused cofactor has no matching earlier proof in this chunk')
+            else:
+                earlier_proofs[index] = vd
             covered[index]=1
         used.append(saved['evidence_id'])
     remaining()
