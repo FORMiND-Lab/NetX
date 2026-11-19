@@ -216,6 +216,22 @@ def propose_word_rewire(st,budget_s:float=60.,max_profiles:int=128,
                    patterns_count=patterns,max_refinements=max_refinements,conflicts=conflicts)
 
 
+def propose_control_phase(st, budget_s: float = 30., max_targets: int = 12,
+                          max_iterations: int = 64, max_candidates: int = 4,
+                          conflicts: int = 30_000) -> dict:
+    """Propose output and shared internal phase changes over a narrow PI word.
+
+    Enumerate the word's entire control domain and probe other raw inputs.
+    Learn sparse internal phase sites with SAT and replay the applied candidate
+    on every probe. max_targets bounds learned sites before fixed output phases.
+    Candidate only. Explicitly stage patch_v and use combine for whole-output
+    graph and raw-source proof before admitting an artifact.
+    """
+    from .control_phase import propose
+    return propose(_case(st), budget_s=budget_s, max_targets=max_targets,
+                   max_iterations=max_iterations, max_candidates=max_candidates, conflicts=conflicts)
+
+
 def overview(st) -> dict:
     case = _case(st)
     bits = _bits(st, case)
@@ -567,7 +583,7 @@ def joint_synthesize(st, support: list[str], budget_s: float = 120.0) -> dict:
             'support':list(support),'next':'combine for actual exported patch validation'}
 
 
-_OPS = {"propose_shared_material":propose_shared_material,"propose_pi_sharing":propose_pi_sharing,"propose_pi_functions":propose_pi_functions,"propose_care_joint":propose_care_joint,"propose_word_rewire":propose_word_rewire,"propose_cut_joint":propose_cut_joint,"propose_npn_joint":propose_npn_joint,"propose_npn":propose_npn,"search_patch":search_patch,"constant_repair":constant_repair,"compare_inputs":compare_inputs,"propose_patch":propose_patch,"read_circuit":read_circuit,"select_targets":select_targets,"joint_candidates":joint_candidates,"joint_validate":joint_validate,
+_OPS = {"propose_shared_material":propose_shared_material,"propose_pi_sharing":propose_pi_sharing,"propose_pi_functions":propose_pi_functions,"propose_care_joint":propose_care_joint,"propose_word_rewire":propose_word_rewire,"propose_control_phase":propose_control_phase,"propose_cut_joint":propose_cut_joint,"propose_npn_joint":propose_npn_joint,"propose_npn":propose_npn,"search_patch":search_patch,"constant_repair":constant_repair,"compare_inputs":compare_inputs,"propose_patch":propose_patch,"read_circuit":read_circuit,"select_targets":select_targets,"joint_candidates":joint_candidates,"joint_validate":joint_validate,
         "joint_support":joint_support,"joint_synthesize":joint_synthesize,"rank_targets":rank_targets,"targets":targets,"rectify_target":rectify_target,"overview": overview, "rectify": rectify, "rectify_all": rectify_all,
         "combine": combine, "solve": solve, "status": status}
 

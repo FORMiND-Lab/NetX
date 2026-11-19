@@ -63,11 +63,13 @@ def test_eco_portfolio_preserves_proved_artifact_after_second_timeout(tmp_path,m
     ('material-portfolio','propose_shared_material','material_stage',
      ['solve','propose_shared_material','propose_patch','combine','solve']),
     ('sparse-portfolio','propose_pi_sharing','pi_sharing_stage',
-     ['solve','propose_pi_sharing','propose_patch','combine','propose_pi_functions','propose_word_rewire','propose_shared_material','solve']),
+     ['solve','propose_pi_sharing','propose_patch','combine','propose_pi_functions','propose_word_rewire','propose_control_phase','propose_shared_material','solve']),
     ('sparse-portfolio','propose_pi_functions','paired_pi_stage',
-     ['solve','propose_pi_sharing','propose_pi_functions','propose_patch','combine','propose_word_rewire','propose_shared_material','solve']),
+     ['solve','propose_pi_sharing','propose_pi_functions','propose_patch','combine','propose_word_rewire','propose_control_phase','propose_shared_material','solve']),
     ('sparse-portfolio','propose_word_rewire','word_rewire_stage',
-     ['solve','propose_pi_sharing','propose_pi_functions','propose_word_rewire','propose_patch','combine','propose_shared_material','solve']),
+     ['solve','propose_pi_sharing','propose_pi_functions','propose_word_rewire','propose_patch','combine','propose_control_phase','propose_shared_material','solve']),
+    ('sparse-portfolio','propose_control_phase','control_phase_stage',
+     ['solve','propose_pi_sharing','propose_pi_functions','propose_word_rewire','propose_control_phase','propose_patch','combine','propose_shared_material','solve']),
 ])
 def test_eco_portfolio_ranks_only_verified_proposals(tmp_path,monkeypatch,checked,strategy,proposal,stage,operations):
     patch='module top_eco(a,y);input a;output y;buf g(y,a);endmodule'
@@ -80,7 +82,7 @@ def test_eco_portfolio_ranks_only_verified_proposals(tmp_path,monkeypatch,checke
             op=spec['operation']
             if op==proposal:
                 return {'status':'candidate','evidence_id':'search','result':{'candidates':[{'patch_v':patch}]}}
-            if op in ('propose_shared_material','propose_pi_sharing','propose_pi_functions','propose_word_rewire'):
+            if op in ('propose_shared_material','propose_pi_sharing','propose_pi_functions','propose_word_rewire','propose_control_phase'):
                 return {'status':'unknown','evidence_id':op,'result':{}}
             if op=='propose_patch':
                 return {'status':'candidate','evidence_id':'staged','result':{}}
@@ -103,9 +105,12 @@ def test_eco_portfolio_ranks_only_verified_proposals(tmp_path,monkeypatch,checke
     elif proposal=='propose_pi_functions':
         assert calls[2]['arguments']['max_leaves']==3 and calls[2]['timeout']<=56.25
         assert row['pi_sharing_stage']['attempts'][0]['status']=='unknown'
-    else:
+    elif proposal=='propose_word_rewire':
         assert calls[3]['arguments']['max_profiles']==512 and calls[3]['timeout']<=45.
         assert row['paired_pi_stage']['attempts'][0]['status']=='unknown'
+    else:
+        assert calls[4]['timeout']<=33.75
+        assert row['word_rewire_stage']['attempts'][0]['status']=='unknown'
     assert [x['evidence_id'] for x in row[stage]['attempts']]==['search','staged','checked']
     assert row['status']=='proved'
     assert row['evidence_id']==('checked' if checked=='proved' else 'frontier')

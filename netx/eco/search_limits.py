@@ -89,6 +89,13 @@ PROPOSAL_LIMITS = {
         'conflicts': _CONFLICTS,
         'budget_s': _MIN_BUDGET,
     },
+    'propose_control_phase': {
+        'max_targets': (1, 32),
+        'max_iterations': (1, 512),
+        'max_candidates': (1, 16),
+        'conflicts': _CONFLICTS,
+        'budget_s': _MIN_BUDGET,
+    },
 }
 
 
