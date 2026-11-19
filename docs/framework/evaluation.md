@@ -390,10 +390,27 @@ strategies return unknown. Every local range, component input connection
 and public output must prove before the portfolio selects the artifact.
 
 The CLI and stdio MCP proposed identical cost-46 RTL for `test26`. The
-proposal has 14 components and 44 component input connections. The
-universal wiring check passed, and a real MCP call proved the first 32
-assignments of one component. These are scoped checks; the complete
-artifact proof runs separately.
+artifact has 14 components and 44 component input connections. The
+complete replay proved every component, the original-source bridge and
+both public outputs. It resumed the same authenticated investigation and
+reused seven validated chunks, so its wall time does not measure a fresh
+fixed run.
+
+The priority-affine recovery path enumerates the single-bit controls of
+each output and estimates word coefficients in each cofactor. It can
+discover an internal sum from the bit graph and use it as an independent
+word during fitting, including signed and unsigned views. Mixed finite
+differences identify independent control groups. The emitter recovers
+priority mux chains and shares arithmetic across outputs. The application
+admits the actual RTL after whole-output equivalence against the original
+source, using the existing `recover` operation through CLI and MCP.
+
+For `test27`, both transports recovered byte-identical cost-48 RTL from
+the original netlist. The macOS application operation took 6.30 seconds
+through CLI and 6.14 seconds through stdio MCP. A separate raw-source CEC
+proved both 13-bit outputs in 2.30 seconds. The independent published-formula
+cost audit measured 48 for NetX and 49 for the published RTLREX artifact.
+These timings are from a focused macOS replay.
 
 ## GPT and contest-time profiles
 

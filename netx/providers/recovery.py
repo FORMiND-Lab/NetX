@@ -60,6 +60,10 @@ def _direct_recovery(session, engine, timeout, deadline_monotonic, shifted_proof
         raw = source.read_bytes()
         text, normalizations = _primitive_keywords(raw.decode())
         interface = sorted((word.name, word.width, word.is_input) for word in view.in_words + view.out_words)
+        if deadline_monotonic is not None:
+            budget = min(budget, deadline_monotonic - time.monotonic())
+        if min(timeout, budget) <= 0:
+            return None
         proof = verify_closed_source_pair(text, session.base.name, candidate, interface, min(timeout, budget))
         if proof['status'] != 'proved' or raw != source.read_bytes():
             return None
@@ -104,6 +108,17 @@ def _direct_recovery(session, engine, timeout, deadline_monotonic, shifted_proof
     controlled = controlled_comparison_hypotheses(view)
     if controlled is not None:
         checked = prove(controlled, 'NetX controlled comparisons', 'controlled-comparisons', 15.,
+                        fixed_width_literals=True)
+        if checked is not None:
+            return checked
+
+    from netx.regress.priority_affine import propose as propose_priority_affine
+
+    priority_deadline = time.monotonic() + 8.
+    if deadline_monotonic is not None:
+        priority_deadline = min(priority_deadline, deadline_monotonic)
+    for forms in propose_priority_affine(view, priority_deadline):
+        checked = prove(forms, 'NetX priority affine arithmetic', 'priority-affine', 10.,
                         fixed_width_literals=True)
         if checked is not None:
             return checked
