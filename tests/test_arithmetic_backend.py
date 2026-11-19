@@ -267,6 +267,29 @@ def test_actual_primary_input_mux_between_nonlinear_words(tmp_path, signed):
         PolynomialRTL(rtl, widths).wire(rtl["ports"]["y"]["bits"], 7)
 
 
+@pytest.mark.parametrize("signed", [False, True])
+def test_product_widening_requires_a_complete_nonwrapping_product(signed):
+    declaration = "signed " if signed else ""
+    text = (
+        f"module top(input {declaration}[2:0] a, input {declaration}[1:0] b, output [8:0] y);"
+        f"wire {declaration}[4:0] product = a*b; assign y = product; endmodule"
+    )
+    widths = {"a": 3, "b": 2}
+
+    def normalize(verilog):
+        module = affine_rtl._lower_module(verilog, "top", 10)
+        return PolynomialRTL(module, widths).wire(module["ports"]["y"]["bits"], 9)
+
+    expected = specification(ast.Mul(ast.Var("a"), ast.Var("b")), widths, 9,
+                             {"a", "b"} if signed else set())
+    assert normalize(text) == expected
+    with pytest.raises(affine_rtl.Unsupported, match="may wrap before widening"):
+        normalize(text.replace("[4:0] product", "[2:0] product"))
+    if signed:
+        with pytest.raises(affine_rtl.Unsupported, match="may wrap before widening"):
+            normalize(text.replace("y = product", "y = $unsigned(product)"))
+
+
 def test_provider_ignores_restored_assertions_and_checks_requested_specs_and_actual_bytes(tmp_path):
     p = tmp_path / "source.v"
     p.write_text(SOURCE)

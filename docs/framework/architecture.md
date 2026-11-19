@@ -138,6 +138,12 @@ arithmetic even when the branches contain products. Computed selectors remain
 outside this path unless they reduce to a constant. A polynomial reduced
 modulo two cannot generally be lifted to an integer selector.
 
+The same interpreter can widen a complete product of raw input or constant
+bits when its exact operand intervals imply that the physical result cannot
+wrap. The observed high bits must be a sign extension or zero extension of
+that product. The interval check accounts for repeated sign bits. Narrow
+products that may wrap and arbitrary intermediate slices remain unsupported.
+
 The SCA bridge recognizes input low-bit masks and constant right shifts as
 exact bit-vector views. A shifted signed input uses the remaining unsigned
 slice minus its sign-bit weight, so negative values retain arithmetic-shift

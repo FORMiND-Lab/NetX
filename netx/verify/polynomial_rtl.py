@@ -56,6 +56,54 @@ class PolynomialRTL(affine._RTL):
         self.inputs = {n: frozenset({key}) for n, key in self.inputs.items()}
         self.cap = cap
 
+    def _raw_interval(self, bits, signed):
+        bias = 0
+        weights = {}
+        for index, bit in enumerate(bits):
+            weight = 1 << index
+            if signed and index == len(bits) - 1:
+                weight = -weight
+            if bit == "1":
+                bias += weight
+            elif bit != "0":
+                if bit not in self.inputs:
+                    raise affine.Unsupported("product widening requires raw PI/constant operands")
+                weights[bit] = weights.get(bit, 0) + weight
+        return (bias + sum(min(0, weight) for weight in weights.values()),
+                bias + sum(max(0, weight) for weight in weights.values()))
+
+    def wire(self, bits, precision, signed=False):
+        driver = self.drivers.get(bits[0]) if bits else None
+        if driver is None or driver[1] != 0:
+            return super().wire(bits, precision, signed)
+        cell = self.cells[driver[0]]
+        connections = cell["connections"]
+        output = connections["Y"]
+        width = len(output)
+        if cell["type"] != "$mul" or width >= precision:
+            return super().wire(bits, precision, signed)
+
+        normalized = list(bits[:precision])
+        normalized.extend([bits[-1] if signed else "0"] * (precision - len(normalized)))
+        tail = normalized[width:]
+        sign_extension = all(bit == output[-1] for bit in tail)
+        if normalized[:width] != output or not (sign_extension or all(bit == "0" for bit in tail)):
+            return super().wire(bits, precision, signed)
+
+        # Widen only a complete product whose integer value fits its physical
+        # output and observed extension. Repeated raw sign bits share a weight.
+        signed_product = bool(self.parameter(cell, "A_SIGNED") and self.parameter(cell, "B_SIGNED"))
+        a_interval = self._raw_interval(connections["A"], signed_product)
+        b_interval = self._raw_interval(connections["B"], signed_product)
+        bounds = [a * b for a in a_interval for b in b_interval]
+        magnitude = 1 << (width - int(sign_extension))
+        lower = -magnitude if sign_extension else 0
+        if min(bounds) < lower or max(bounds) >= magnitude:
+            raise affine.Unsupported("product may wrap before widening")
+        a = super().wire(connections["A"], precision, signed_product)
+        b = super().wire(connections["B"], precision, signed_product)
+        return multiply(a, b, 1 << precision, self.cap)
+
     def cell(self, name, precision):
         key = (name, precision)
         if key in self.cache:
