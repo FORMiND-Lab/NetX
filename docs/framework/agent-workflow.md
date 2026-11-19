@@ -12,6 +12,17 @@
 
 Reverse inputs must not include evaluator reference RTL or source-identifying benchmark answers. ECO legitimately includes its old and new specifications. These task contracts must not be conflated.
 
+Use `recover_portfolio` to apply the fixed arithmetic and hierarchical
+recovery strategies to the original reverse target. Give it one outer
+`timeout` for the workflow and optionally `abc_timeout` for each ordinary
+proof backend. Large hierarchies need longer outer budgets for component
+proof and composition. The result carries one selected artifact and a
+proof tied to its exact bytes, plus tactic outcomes and receipt hashes.
+An isolated investigation starts from the original snapshot and leaves
+the current analysis state intact. On a hierarchy result, the trace also
+carries the bound `partition_plan` and the export supplies decomposition
+hints for separate rechecking. Export the selected artifact with its SHA-256.
+
 For functional ECO, `solve` with `{"strategy":"guided","budget_s":120}`
 runs bounded patch tactics against the original G1/R2. It returns the lowest
 source cost among the patches that passed both graph and independent raw-source

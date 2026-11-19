@@ -17,7 +17,7 @@ OVERLAY_OPS={'group','locate','alias_candidates','replace','retract','inspect_ir
 def available(app,sid,policy):
     if policy not in POLICIES:raise ValueError('unknown tool policy')
     result=app.operations(sid)
-    blocked={'recover','solve','rectify_all'}
+    blocked={'recover','recover_portfolio','solve','rectify_all'}
     if policy!='arithmetic':blocked.add('recover_arithmetic')
     if policy=='guided-eco' and 'solve' in result:
         solve=result['solve']

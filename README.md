@@ -82,6 +82,14 @@ checks that emitted design against all original output bits. Outputs are packed
 into `netx_all` (the emitter may encode its identifier); this is an analysis
 artifact, not a drop-in module preserving original output port names.
 
+`recover_portfolio` runs the fixed arithmetic and hierarchical recovery
+portfolio through the shared CLI and MCP API. It starts from the original
+snapshot and publishes one selected artifact with its proof.
+
+```sh
+.venv/bin/netx --workspace .netx call SESSION_ID recover_portfolio --timeout 28800
+```
+
 `recover` provides fixed `netx` and `wolfex` comparison policies. It independently
 rechecks output expressions and, before declaring success, the emitted full RTL.
 The WolFEx policy is a local reproduction, not author-provided reference software.

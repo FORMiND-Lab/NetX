@@ -383,12 +383,41 @@ def test_shifted_hierarchy_fallback_requires_actual_artifact_identity(monkeypatc
         return {'status':'proved','evidence_id':'complete','result':{
             'candidate_verilog':source,'artifact_proof':proof}}, [], None
 
-    monkeypatch.setattr(framework, 'prove_partitioned_artifact', prove)
-    result, stage = framework._shifted_hierarchy_trial(App(), 'session', time.monotonic()+28800.)
+    from netx.application import reverse_portfolio
+    monkeypatch.setattr(reverse_portfolio, 'prove_partitioned_artifact', prove)
+    result, stage = reverse_portfolio.shifted_hierarchy_trial(App(), 'session', time.monotonic()+28800.)
     assert calls[0]['operation'] == 'propose_shifted_hierarchy'
     assert stage['partition_count'] == 1
     assert stage['status'] == ('proved' if matching else 'unknown')
     assert (result is not None) == matching
+
+
+def test_reverse_portfolio_app_publishes_a_source_bound_artifact_and_preserves_state(tmp_path):
+    from hashlib import sha256
+    from netx.application.service import Investigation
+
+    source = tmp_path/'identity.v'
+    source.write_text('module top(a,y);input [1:0] a;output [1:0] y;assign y=a;endmodule')
+    app = Investigation(tmp_path/'workspace')
+    sid = app.open({'path':str(source)})['session_id']
+    revision, _, snapshot = app.ledger.get(sid)
+    claimed = app.call({'session_id':sid, 'operation':'recover_portfolio', 'timeout':15,
+                        'arguments':{'abc_timeout':3.}, 'expected_revision':revision})
+    result = app.ledger.evidence(claimed['evidence_id'])['result']
+    assert claimed['status'] == result['artifact_status'] == result['artifact_proof']['status'] == 'proved'
+    assert result['original_source_sha256'] == sha256(source.read_bytes()).hexdigest()
+    artifact_hash = sha256(result['candidate_verilog'].encode()).hexdigest()
+    assert result['artifact_proof']['artifact_sha256'] == artifact_hash
+    assert result['portfolio']['selected_strategy'] == 'netx'
+    stage, = result['portfolio']['strategy_trials']
+    assert stage['status'] == 'proved' and len(stage['receipt_sha256']) == 64
+    assert 'evidence_id' not in stage
+    assert app.ledger.get(sid)[0] == revision+1 and app.ledger.get(sid)[2] == snapshot
+    assert len(app.ledger.sessions()) == 1
+    out = tmp_path/'submission'
+    out.mkdir()
+    app.export_artifact(sid, claimed['evidence_id'], artifact_hash, out)
+    assert sha256((out/'candidate.v').read_bytes()).hexdigest() == artifact_hash
 
 
 @pytest.mark.parametrize('method,incumbent,cost,expected_calls,expected', [

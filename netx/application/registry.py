@@ -86,6 +86,14 @@ def operations(task):
                 'max_queries':{'type':'integer','minimum':0,'maximum':65536},
                 'cut_cap':{'type':'integer','minimum':2,'maximum':64},
                 'conflicts':{'type':'integer','minimum':1,'maximum':1000000}},'additionalProperties':False}}
+        specs['recover_portfolio']={
+            'description':'Run bounded original-source RTL recovery with exact artifact admission. Uses arithmetic '
+                          'and, when the remaining budget permits, hierarchy proofs. Returns one artifact and a tactic '
+                          'trace with private receipt hashes. Existing word overlays and focus are left untouched. '
+                          'abc_timeout defaults to 60 seconds per backend. Supply an outer timeout for the whole workflow.',
+            'schema':{'type':'object','properties':{
+                'abc_timeout':{'type':'number','minimum':0.001,'maximum':MAX_PROOF_TIMEOUT}},
+                'additionalProperties':False}}
         specs['recover']={'description':'Bounded fixed recovery baseline; unproved candidates stay unproved. Agents can instead compose atomic operations.',
                           'schema':{'type':'object','properties':{
                               'flow':{'enum':['netx','wolfex']},

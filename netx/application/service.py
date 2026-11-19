@@ -25,7 +25,7 @@ def status_of(operation,result):
     if status in ('presumed','undecided','unknown','unsolved'):return 'unknown'
     if status=='candidate':return 'candidate'
     if result.get('cec')=='equiv':return 'proved'
-    if operation in ('check','commit','replace','recover','verify_ir','finalize','check_artifact','check_rewrite','recover_arithmetic') and status in ('equiv','verified','proved'):return 'proved'
+    if operation in ('check','commit','replace','recover','verify_ir','finalize','check_artifact','check_rewrite','recover_arithmetic','recover_portfolio') and status in ('equiv','verified','proved'):return 'proved'
     if operation in ('validate','joint_validate'):
         return 'proved' if result.get('valid') is True else 'refuted' if result.get('valid') is False else 'unknown'
     if result.get('error'):return 'error'
@@ -136,7 +136,23 @@ class Investigation:
                                      'evidence_id':proof['evidence_id'],
                                      'method':proof['result'].get('method')})
         with tempfile.TemporaryDirectory(prefix='call-',dir=self.ledger.root) as directory:
-            answer=run({'target':target,'state':state,'operation':call.operation,'arguments':call.arguments,'check_proofs':check_proofs,'selected_artifact':selected_artifact,'component_proofs':component_proofs},directory,call.timeout)
+            if call.operation=='recover_portfolio':
+                from .reverse_portfolio import result_for_session
+
+                isolated = Investigation(directory)
+                session_id = uuid.uuid4().hex
+                isolated.ledger.create(session_id, target)
+                original = base64.b64decode(target['files'][target['primary']])
+                result = result_for_session(isolated, session_id, target, hashlib.sha256(original).hexdigest(),
+                    deadline=started+call.timeout-.05, proof_timeout=call.arguments.get('abc_timeout',60.),
+                    source_size=len(original))
+                answer = {'result':result}
+            else:
+                answer=run({'target':target,'state':state,'operation':call.operation,'arguments':call.arguments,'check_proofs':check_proofs,'selected_artifact':selected_artifact,'component_proofs':component_proofs},directory,call.timeout)
+        if call.operation=='recover_portfolio' and time.monotonic()-started>=call.timeout:
+            finished = answer['result']
+            answer = {'timeout':True, 'reason':'portfolio result assembly exceeded the deadline',
+                      'result':{'status':'unknown', 'portfolio':finished.get('portfolio', {})}}
         if (call.operation in ('prove_component_chunk','check_rewrite') or component_proofs) and time.monotonic()-started>=call.timeout:
             # Include response decoding and temporary-directory cleanup in this
             # new proof path's admission deadline, not just solver runtime.
@@ -159,7 +175,7 @@ class Investigation:
                   'seconds':round(time.monotonic()-started,4),'budget_seconds':call.timeout,
                   'limitations':['candidate/observed/unknown are not equivalence proofs; support validity is not whole-patch equivalence']}
         new_state=answer.get('state',state) if status!='error' else state
-        if target['task']=='reverse' and new_state:
+        if target['task']=='reverse' and new_state and call.operation!='recover_portfolio':
             links={k:v for k,v in new_state.get('proof_links',{}).items() if k in new_state.get('entries',{})}
             if call.operation=='replace' and status=='proved':
                 links[result['word']]={'session_id':call.session_id,'revision':rev+1}

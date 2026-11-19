@@ -38,7 +38,7 @@ def test_new_policy_adds_only_explicit_arithmetic_and_keeps_target_binding(tmp_p
     assert set(added) - set(mixed) == {"recover_arithmetic"}
     assert {n: s for n, s in added.items() if n != "recover_arithmetic"} == mixed
     for operations in (atomic, mixed, added):
-        assert not {"recover", "solve", "rectify_all"} & operations.keys()
+        assert not {"recover", "recover_portfolio", "solve", "rectify_all"} & operations.keys()
     assert "recover_arithmetic" not in atomic and "recover_arithmetic" not in mixed
     assert "decomposition" not in atomic["check_artifact"]["schema"]["properties"]
     assert "decomposition" in added["check_artifact"]["schema"]["properties"]

@@ -18,18 +18,14 @@ import os
 from benchmarks.contest_rules import PROFILES,eco_patch_cost
 from netx.application.eco_portfolio import (ECO_PROPOSALS, MATERIAL_OPTIONS, EXTENDED_MATERIAL_OPTIONS,
     UNARY_BOUNDARY_OPTIONS, PI_SHARING_OPTIONS, PI_FUNCTION_OPTIONS, WORD_REWIRE_OPTIONS)
-from netx.application.partitioning import COMPOSITION_RESERVE_SECONDS, partition_jobs, prove_partitioned_artifact
+from netx.application.reverse_portfolio import (LARGE_WEIGHTED_FALLBACK_SECONDS, LARGE_WEIGHTED_SOURCE_BYTES,
+    SHIFTED_PROOF_SECONDS, WEIGHTED_FALLBACK_SECONDS, run_portfolio)
 from netx.application.service import Investigation
 from netx.api.session import MAX_PROOF_TIMEOUT
 from netx.domain.identity import implementation_id
 
 
-REVERSE_FLOWS = ('netx', 'wolfex', 'netx-portfolio')
-WEIGHTED_FALLBACK_SECONDS = 95.
-LARGE_WEIGHTED_FALLBACK_SECONDS = 360.
-LARGE_WEIGHTED_SOURCE_BYTES = 8 * 1024 * 1024
-WEIGHTED_REFINEMENT_MIN_COST = 32
-SHIFTED_PROOF_SECONDS = 300.
+REVERSE_FLOWS = ('netx', 'wolfex', 'netx-portfolio', 'netx-portfolio-api')
 
 
 ECO_STRATEGIES = {
@@ -87,41 +83,6 @@ def _proposal_trial(app, session, deadline, operation, options):
     return result, attempts
 
 
-def _shifted_hierarchy_trial(app, sid, deadline):
-    remaining = deadline - time.monotonic()
-    if remaining <= COMPOSITION_RESERVE_SECONDS:
-        return None, None
-    proposal = app.call(dict(session_id=sid, operation='propose_shifted_hierarchy',
-                             arguments={}, timeout=min(12., remaining/4)))
-    if proposal.get('result',{}).get('omitted'):
-        proposal = app.ledger.evidence(proposal['evidence_id'])
-    stage = {'strategy':'shifted-hierarchy','status':proposal['status'],
-             'proposal_evidence_id':proposal['evidence_id']}
-    if proposal['status'] != 'candidate':
-        return None, stage
-    try:
-        result = proposal['result']
-        artifact = result['candidate_verilog']
-        artifact_sha = hashlib.sha256(artifact.encode()).hexdigest()
-        decomposition = result['decomposition']
-        jobs = partition_jobs(result['partition_plan'], artifact_sha, decomposition)
-        verified, attempts, reason = prove_partitioned_artifact(
-            app, sid, {'verilog':artifact,'decomposition':decomposition}, jobs, deadline)
-    except (KeyError, TypeError, ValueError) as exc:
-        return None, dict(stage,status='unknown',reason=str(exc))
-    stage.update(status=verified['status'] if verified else 'unknown', reason=reason, attempts=attempts,
-                 artifact_sha256=artifact_sha, partition_count=len(jobs))
-    if verified and verified.get('result',{}).get('omitted'):
-        verified = app.ledger.evidence(verified['evidence_id'])
-    if verified and verified['status'] == 'proved':
-        proof = verified['result'].get('artifact_proof',{})
-        if (proof.get('status') == 'proved' and proof.get('artifact_sha256') == artifact_sha
-                and artifact == verified['result'].get('candidate_verilog')):
-            return verified, dict(stage,evidence_id=verified['evidence_id'])
-        stage.update(status='unknown',reason='verified artifact identity did not match proposal')
-    return None, stage
-
-
 def run_case(root,suite,path,flow,timeout,proof_timeout=10.0,eco_strategy="bitwise"):
     started=time.monotonic()
     spec={'path':str(path/'top_primitive.v')} if suite=='reverse' else {
@@ -138,62 +99,33 @@ def run_case(root,suite,path,flow,timeout,proof_timeout=10.0,eco_strategy="bitwi
         if remaining<=0:
             row.update(status='unknown',reason='opening exhausted budget');return name,row
         if suite=='reverse':
-            portfolio=flow=='netx-portfolio'
-            weighted_cap=WEIGHTED_FALLBACK_SECONDS
-            source=path/'top_primitive.v'
-            if portfolio and source.is_file() and source.stat().st_size>=LARGE_WEIGHTED_SOURCE_BYTES:
-                weighted_cap=LARGE_WEIGHTED_FALLBACK_SECONDS
-            reserved=min(weighted_cap, remaining/4) if portfolio else 0.
-            initial_budget=remaining-reserved
-            effective=min(proof_timeout,initial_budget/4)
-            row['proof_budget']={
-                'requested_backend_seconds':proof_timeout,
-                'effective_backend_seconds':effective,
-                'api_maximum_backend_seconds':MAX_PROOF_TIMEOUT,
-                'operation_deadline_seconds':initial_budget,
-                'allocation':('min(requested, initial operation budget / 4)' if portfolio
-                              else 'min(requested, remaining case time / 4)'),
-                'semantics':'per backend/stage, not aggregate proof wall time; preprocessing may have separate limits; outer operation deadline remains enforced',
-            }
-            args={'flow':'netx' if portfolio else flow,'abc_timeout':effective,'egraph':False}
-            if portfolio:
-                shifted=min(max(proof_timeout, SHIFTED_PROOF_SECONDS), initial_budget/4)
-                args['shifted_proof_timeout']=shifted
-                row['proof_budget']['shifted_backend_seconds']=shifted
-                row['proof_budget']['weighted_operation_reservation_seconds']=reserved
-            result=app.call(dict(session_id=opened['session_id'],operation='recover',arguments=args,timeout=initial_budget))
-            if result.get('result',{}).get('omitted'):result=app.ledger.evidence(result['evidence_id'])
-            if portfolio:
-                selected='netx'
-                trials=[{'strategy':selected,'status':result['status'],'evidence_id':result['evidence_id']}]
-                left=min(reserved,started+timeout-time.monotonic())
-                incumbent=result['result']
-                modular=incumbent.get('recovery_method')=='modular-quadratic'
-                old_cost=incumbent.get('rtl_cost_audit',{}).get('candidate_cost')
-                refine=type(old_cost) is int and old_cost>=WEIGHTED_REFINEMENT_MIN_COST
-                if (result['status']!='proved' or modular or refine) and left>=.01:
-                    weighted_budget=min(weighted_cap-5., .95*left)
-                    candidate=app.call(dict(session_id=opened['session_id'],operation='recover_arithmetic',
-                        arguments={'polynomial_backend':'weighted','budget_s':weighted_budget},timeout=left))
-                    if candidate.get('result',{}).get('omitted'):
-                        candidate=app.ledger.evidence(candidate['evidence_id'])
-                    payload=candidate['result']
-                    trials.append({'strategy':'weighted','status':candidate['status'],
-                                   'evidence_id':candidate['evidence_id'],'operation_budget_seconds':left,
-                                   'arithmetic_budget_seconds':weighted_budget,
-                                   'reason':candidate.get('reason') or payload.get('reason')})
-                    if candidate['status']==payload.get('artifact_status')=='proved' and payload.get('candidate_verilog'):
-                        new_cost=payload.get('rtl_cost_audit',{}).get('candidate_cost')
-                        cheaper=type(old_cost) is int and type(new_cost) is int and new_cost<old_cost
-                        if result['status']!='proved' or cheaper:
-                            selected,result='weighted',candidate
-                if result['status']!='proved' and source.is_file():
-                    verified, hierarchy = _shifted_hierarchy_trial(app, opened['session_id'], started+timeout)
-                    if hierarchy is not None:
-                        trials.append(hierarchy)
-                    if verified is not None:
-                        selected,result='shifted-hierarchy',verified
-                row.update(strategy_trials=trials,selected_strategy=selected)
+            if flow=='netx-portfolio':
+                source=path/'top_primitive.v'
+                source_size=source.stat().st_size if source.is_file() else None
+                result, trace=run_portfolio(app, opened['session_id'], deadline=started+timeout,
+                    remaining=remaining, proof_timeout=proof_timeout, source_size=source_size)
+                row.update(trace)
+                row['proof_budget'].update(api_maximum_backend_seconds=MAX_PROOF_TIMEOUT,
+                    allocation='min(requested, initial operation budget / 4)',
+                    semantics='per backend/stage, not aggregate proof wall time; preprocessing may have separate limits; outer operation deadline remains enforced')
+            elif flow=='netx-portfolio-api':
+                result=app.call(dict(session_id=opened['session_id'], operation='recover_portfolio',
+                                     arguments={'abc_timeout':proof_timeout}, timeout=remaining))
+                if result.get('result',{}).get('omitted'):result=app.ledger.evidence(result['evidence_id'])
+                row.update(result['result'].get('portfolio',{}))
+            else:
+                effective=min(proof_timeout,remaining/4)
+                row['proof_budget']={
+                    'requested_backend_seconds':proof_timeout,
+                    'effective_backend_seconds':effective,
+                    'api_maximum_backend_seconds':MAX_PROOF_TIMEOUT,
+                    'operation_deadline_seconds':remaining,
+                    'allocation':'min(requested, remaining case time / 4)',
+                    'semantics':'per backend/stage, not aggregate proof wall time; preprocessing may have separate limits; outer operation deadline remains enforced',
+                }
+                args={'flow':flow,'abc_timeout':effective,'egraph':False}
+                result=app.call(dict(session_id=opened['session_id'],operation='recover',arguments=args,timeout=remaining))
+                if result.get('result',{}).get('omitted'):result=app.ledger.evidence(result['evidence_id'])
         else:
             strategies=ECO_STRATEGIES[eco_strategy]
             trials=[]
