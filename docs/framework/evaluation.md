@@ -930,6 +930,24 @@ at `b14f4b3`, in 1,525.472 summed workflow seconds with the contest budget.
 The two timings use different platforms and scheduling. The earlier native
 cost of 154 decreased by one because test13 moved from 39 to 38.
 
+## FunctionalECO executable comparison on ICCAD2021 A
+
+The current `main` of the public [FunctionalECO repository](https://github.com/JerryFlyTiger/FunctionalECO/tree/0210fde0bf277e7a9aba882704d5f5be9a89803a)
+was pinned at `0210fde`. The reference engine ran its default serial
+portfolio with a 3,600-second case cap. Its G1/R2 inputs matched the original
+NetX corpus byte for byte except for case-insensitive spelling of a Verilog
+primitive in one file. The reference engine consumes G1/R2 and NetX receives
+the contest G1/R1/R2 triple.
+
+Fresh all-output checks against the original G1/R2 proved all 42 artifacts
+from three 14-case runs. The reference engine's patch cost totaled 431.
+Both the NetX native sparse portfolio at `b14f4b3` and the macOS guided
+diagnostic totaled 153. NetX cost was lower on ten cases and equal on four.
+The score using the best observed cost across these arms as each case's
+numerator is 14.00 for each NetX arm and 8.39 for FunctionalECO.
+The runs used separately measured environments, so the comparison covers
+verified patch quality.
+
 ## Complete matched Agent cohort at b317f01
 
 For ICCAD2022 A, the pure Agent and Agent with NetX each passed 28 of 30, with
@@ -947,3 +965,8 @@ The NetX arm's token receipt for test09 was incomplete. Both benchmarks used
 the contest wall-clock budgets, a single-vCPU Linux tool environment and the
 same model per pair. Workflow duration includes cloud inference. These Agent
 results use the frozen atomic-operation policy at `b317f01`.
+
+A separate `guided-eco` policy adds only `solve(strategy="guided")` to the
+functional ECO tool catalog. It uses the same target-bound MCP service and
+independent final-file grader. Its Agent results should be tracked against a
+new matched pure arm under the same model, toolchain and contest budgets.
