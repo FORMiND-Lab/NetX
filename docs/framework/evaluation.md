@@ -909,6 +909,22 @@ imports, three binary roots and cost8; broader ECO and SOTA claims require
 separate evidence.
 
 
+## Complete fixed single-vCPU ICCAD2022 recovery
+
+At `012165d`, the fixed portfolio recovered all 30 original casefiles in
+1,770.417 summed workflow seconds on a single-vCPU Debian guest, with the
+28,800-second limit per case. All recovered Verilog passed the 70% reduction
+threshold. Its typed source cost totaled 497 against 498 for the published
+RTLREX artifact set at `1f167a5`. The change was test27, at cost 48 against 49.
+The other 29 tied. Test26 produced cost 46 in 769.066 seconds, compared with
+2,836.530 seconds for the exact same RTL at `c3664cb`. Workflow times cover
+original input open, synthesis of the candidate and in-flow verification.
+All 30 final files passed the separate exact-artifact audit using original-source
+CEC, certificate readback or exact typed-polynomial comparison to a proved
+reference. The check binds the original source and submitted RTL by SHA-256.
+
+[Published RTLREX comparison artifacts](https://github.com/wuqian-tang/RTLREX/tree/1f167a5b57e0d6c111f31ea0dfa5d0ebe40729ce/experiments/pa30-arithmetic)
+
 ## Source-verified guided ECO
 
 `solve(strategy="guided")` uses the same application entry point in CLI and
@@ -927,8 +943,12 @@ Measured per-case times summed to 493.488 seconds. The slowest case took
 returned a cost-39 frontier patch. With the retry it returned cost 2. The older
 single-vCPU Debian sparse portfolio also proved 14 patches of total cost 153
 at `b14f4b3`, in 1,525.472 summed workflow seconds with the contest budget.
-The two timings use different platforms and scheduling. The earlier native
-cost of 154 decreased by one because test13 moved from 39 to 38.
+At `a7afd49`, guided ECO also proved all 14 cases on a single-vCPU Debian
+guest in 894.072 summed workflow seconds. The total cost remained 153.
+The sparse and guided Debian runs used the same original files, EDA binaries
+and 3,600-second case limit. Guided solve uses an internal cap of 1,800 seconds.
+The runs took place at different times. The earlier native cost of 154 decreased
+by one because test13 moved from 39 to 38.
 
 ## FunctionalECO executable comparison on ICCAD2021 A
 
@@ -941,8 +961,8 @@ the contest G1/R1/R2 triple.
 
 Fresh all-output checks against the original G1/R2 proved all 42 artifacts
 from three 14-case runs. The reference engine's patch cost totaled 431.
-Both the NetX native sparse portfolio at `b14f4b3` and the macOS guided
-diagnostic totaled 153. NetX cost was lower on ten cases and equal on four.
+The NetX single-vCPU guided portfolio at `a7afd49` and the macOS guided
+diagnostic each totaled 153. NetX cost was lower on ten cases and equal on four.
 The score using the best observed cost across these arms as each case's
 numerator is 14.00 for each NetX arm and 8.39 for FunctionalECO.
 The runs used separately measured environments, so the comparison covers
