@@ -995,7 +995,9 @@ original netlist in a single-vCPU Debian guest, with the same 120-second
 backend limit. The pure and NetX files proved in 17.754 and 18.072 seconds
 respectively. The source-side Arisca proof used each original witness. The
 emitted side was proved by exact polynomial comparison of the actual typed
-RTL against that witness. These regrades preserve the historical trial grades.
+RTL against that witness. The previous checker returned unknown after 396.787
+seconds on the exact same pure submission in the same guest and backend
+profile. These regrades preserve the historical trial grades.
 
 ## Verified control-sensitive RTL reductions
 
@@ -1090,6 +1092,15 @@ and patch hashes were checked against the artifact and proof receipts.
 The total remained 153. Against the same FunctionalECO artifacts, ten cases
 were lower and four tied.
 
+The guided portfolio now probes the cost-1 primary-input library for up to
+eight seconds before the broader stages. A patch still needs both complete
+equivalence checks before the portfolio returns it. In the `e9f3e08` Debian
+run, all 14 final patches passed independent raw-source checks at the same
+per-case costs as `ec3a3e7`. Summed workflow time was 837.831 seconds, compared
+with 887.580 seconds in the earlier single-vCPU run. With the same source and
+EDA executable hashes, `test04` went from 15.767 to 2.052 seconds and `test05`
+went from 61.646 to 2.020 seconds. These two cases each proved a cost-1 patch.
+
 ## Complete matched Agent cohort at b317f01
 
 For ICCAD2022 A, the pure Agent and Agent with NetX each passed 28 of 30, with
@@ -1098,6 +1109,19 @@ For ICCAD2022 A, the pure Agent and Agent with NetX each passed 28 of 30, with
 9,687.505 and 10,553.087 seconds. Input plus output token counts, including
 cached input, were 30,849,683 and 40,687,994. Both arms were unresolved on
 test09. The pure arm alone passed test12 and the NetX arm alone passed test22.
+
+An independent post-run audit resolved those four original submissions by
+checking their exact RTL and source hashes. Both `test09` artifacts passed
+original-source checks, with costs 3 for pure and 11 for NetX. The NetX
+`test12` and pure `test22` artifacts passed through equality of their actual
+typed RTL polynomials with independently source-proved references. The
+`test22` artifact uses a 67-bit signed intermediate sum and a 69-bit public
+output. The verifier proves the sum fits its physical width before using the
+exact sign extension. The partitioned grader also proved this exact `test22`
+artifact directly from the original netlist in 68.465 seconds. Readback
+verified all 30 final artifacts per arm, with costs 1,345 and 501. The frozen
+28/30 acceptance and model workflow measurements apply to the original
+graded trials.
 
 For ICCAD2021 A, both arms passed all 14 with patch cost 154 in each arm.
 Independent raw-source rechecks verified all 28 submitted patches. Whole
