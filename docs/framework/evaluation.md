@@ -315,6 +315,21 @@ The fixed CLI and stdio MCP took 15.29 and 15.88 seconds on macOS and
 emitted identical RTL. A separate original-source check proved all three
 outputs of those same bytes.
 
+The mux optimizer also factors two-bit selections of products into one
+product of selected operands. On `test07`, the typed cost falls from 9
+to 6 and matches RTLREX. The CLI and stdio MCP emitted identical RTL in
+58.65 and 62.00 seconds on macOS. A separate check of those exact bytes
+against the original source established equivalence for all four controls.
+
+The fixed portfolio now schedules eligible shifted-polynomial checks with
+a separately recorded backend allowance of up to 300 seconds when the
+default cap is lower and the remaining contest time permits. At `e50a84a`,
+the one-vCPU Debian focused run proved cost-3 `test09` in 154.58 seconds
+with the general backend cap still at 60 seconds. The macOS CLI and MCP
+emitted byte-identical RTL in 114.61 and 131.55 seconds. A separate native
+diagnostic measured 167.54 seconds for the original graph's shifted proof
+and 4.83 seconds for the emitted graph in the same 300-second setting.
+
 ```sh
 python -m benchmarks.framework --suite reverse --flows netx-portfolio \
   --profile contest-time --jobs 1 --proof-timeout 60 --out results/reverse-portfolio
@@ -325,6 +340,13 @@ seconds. Independent checks, including typed polynomial equality to certified
 RTLREX references for two difficult cases, proved all 20 generated artifacts.
 On those same 20 inputs, the source-cost sum was 248 for NetX and 214 for
 RTLREX. Ten trials remained unknown.
+
+The one-vCPU Debian `9068b35` run completed 30 fixed trials in 1,238.77
+workflow seconds. Independent original-source and exact-byte-linked checks
+proved all 25 generated artifacts. On those same inputs, typed source
+costs sum to 323 for NetX and 289 for RTLREX. This run predates the
+cost reductions on `test07`, `test15` and `test21` and the separate
+shifted-proof allowance.
 
 ## GPT and contest-time profiles
 
