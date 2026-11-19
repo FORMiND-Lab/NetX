@@ -149,7 +149,7 @@ def compose_public(session):
     span=lambda width:f'[{width-1}:0] ' if width>1 else ''
     text=compose(session,public_outputs=True).replace('module top(', 'module netx_composed(',1)
     ports=base.in_words+base.out_words
-    lines=[text,'module top('+', '.join(public(w.name) for w in ports)+');']
+    lines=[text,'module top('+', '.join(public(name) for name in base.formal_port_names())+');']
     lines += [f'input {span(w.width)}{public(w.name)};' for w in base.in_words]
     lines += [f'output {span(w.width)}{public(w.name)};' for w in base.out_words]
     links=[f'.{ast.verilog_name(w.name)}({public(w.name)})' for w in ports]

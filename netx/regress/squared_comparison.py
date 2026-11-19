@@ -128,7 +128,7 @@ def propose(graph: Netlist) -> tuple[dict[str, ast.Expr], str, dict] | None:
 def _emit(graph, candidates, parts, sides):
     modules, entries, bindings = [], [], {}
     widths = {word.name: word.width for word in graph.in_words}
-    ports = [word.name for word in graph.in_words + graph.out_words]
+    ports = graph.formal_port_names()
     used = set(ports) | set(graph.net_names.values())
     lines = ['module top(' + ', '.join(ports) + ');']
     lines.extend(f'input [{word.width - 1}:0] {word.name};' for word in graph.in_words)

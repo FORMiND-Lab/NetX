@@ -35,11 +35,12 @@ def parse_verilog_netlist(text: str, *, allow_undriven: bool = False) -> Netlist
         raise ValueError("no module found")
     nl = Netlist(name=m.group(1))
     header=m.group(2);body=m.group(3)
-    terms=_split_terms(header)
-    ansi=bool(terms and re.match(r'^(input|output)\b',terms[0]))
+    header_terms=_split_terms(header)
+    ansi=bool(header_terms and re.match(r'^(input|output)\b',header_terms[0]))
+    port_formals=[]
     if ansi:
         declarations=[];direction=None;span=''
-        for term in terms:
+        for term in header_terms:
             match=re.match(r'^(input|output)\b\s*(.*)$',term,re.S)
             if match:direction,term=match.groups();span=''
             term=re.sub(r'^wire\b\s*','',term)
@@ -47,9 +48,12 @@ def parse_verilog_netlist(text: str, *, allow_undriven: bool = False) -> Netlist
             if width:span,term=width.groups()
             if not term or direction is None:raise ValueError('invalid ANSI port declaration')
             declarations.append(direction+' '+span+' '+term+';')
+            port_formals.append(term)
         body=' '.join(declarations)+body
-    elif any(re.match(r'^(input|output)\b',term) for term in terms):
+    elif any(re.match(r'^(input|output)\b',term) for term in header_terms):
         raise ValueError('mixed ANSI and non-ANSI port declarations')
+    else:
+        port_formals=header_terms
 
     net_of: dict[str, int] = {}
 
@@ -91,6 +95,14 @@ def parse_verilog_netlist(text: str, *, allow_undriven: bool = False) -> Netlist
             if kind=='input':inputs.append(name)
             elif kind=='output':outputs.append(name)
     if len(set(inputs+outputs))!=len(inputs+outputs):raise ValueError('duplicate or overlapping port declarations')
+    # Keep declaration order for analysis and retain header order separately
+    # for positional instantiation of a recovered module.
+    try:
+        formals=tuple(identifier(name) for name in port_formals)
+    except ValueError:
+        formals=()
+    if len(formals)==len(inputs)+len(outputs) and set(formals)==set(inputs+outputs):
+        nl.port_order=formals
 
     def connection(ref, lhs=False):
         ref=ref.strip()

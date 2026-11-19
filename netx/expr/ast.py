@@ -15,6 +15,8 @@ from dataclasses import dataclass
 import hashlib
 import re
 
+from netx.circuit.netlist import ordered_port_names
+
 
 class Expr:
     def __add__(self, o): return Add(self, _c(o))
@@ -347,7 +349,8 @@ def verilog_name(name: str) -> str:
 def expr_to_verilog(module: str, in_words, out_exprs: dict[str, tuple[Expr, int, bool]],
                     signed_inputs: set[str] | None = None, *,
                     fixed_width_negative_literals: bool = False,
-                    narrow_unsigned_squares: bool = False) -> str:
+                    narrow_unsigned_squares: bool = False,
+                    port_order: tuple[str, ...] = ()) -> str:
     """Emit a word-level Verilog module.
 
     out_exprs: PO name -> (expr, width, signed?). in_words: list of Word.
@@ -430,8 +433,8 @@ def expr_to_verilog(module: str, in_words, out_exprs: dict[str, tuple[Expr, int,
     signed_inputs = signed_inputs or set()
     unsigned_widths = {w.name: w.width for w in in_words if w.name not in signed_inputs}
     lines = [f"module {module}("]
-    ports = [verilog_name(w.name) for w in in_words] + [verilog_name(n) for n in out_exprs]
-    lines.append("  " + ", ".join(ports) + ");")
+    ports = ordered_port_names([w.name for w in in_words] + list(out_exprs), port_order)
+    lines.append("  " + ", ".join(verilog_name(n) for n in ports) + ");")
     for w in in_words:
         rng = f"[{w.width - 1}:0] " if w.width > 1 else ""
         v = verilog_name(w.name)

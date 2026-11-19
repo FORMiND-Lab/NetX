@@ -91,7 +91,8 @@ def _direct_recovery(session, engine, timeout, deadline_monotonic, shifted_proof
     def emit(forms, fixed_width_literals):
         outputs = {name: (expr, widths[name], False) for name, expr in forms.items()}
         return expr_to_verilog('top', view.in_words, outputs,
-                               fixed_width_negative_literals=fixed_width_literals)
+                               fixed_width_negative_literals=fixed_width_literals,
+                               port_order=session.base.port_order)
 
     def prove(forms, label, method, budget, *, fixed_width_literals=False, incumbent=None):
         candidate = emit(forms, fixed_width_literals)
@@ -197,7 +198,8 @@ def _direct_recovery(session, engine, timeout, deadline_monotonic, shifted_proof
         return None
 
     output = view.out_words[0]
-    candidate = expr_to_verilog('top', view.in_words, {output.name: (shifted, output.width, False)})
+    candidate = expr_to_verilog('top', view.in_words, {output.name: (shifted, output.width, False)},
+                               port_order=session.base.port_order)
     checked = check_artifact(session, candidate, witnesses={output.name: to_string(shifted)},
                              abc_timeout=shifted_proof_timeout, arithmetic_timeout=0.,
                              deadline_monotonic=deadline_monotonic)
@@ -225,7 +227,8 @@ def _compact_mux_artifact(session, text, outputs, signed, timeout, deadline):
     if compact == forms:
         return None
     specs = {name: (expr, *outputs[name][1:]) for name, expr in compact.items()}
-    candidate = expr_to_verilog('top', session.nl.in_words, specs, signed)
+    candidate = expr_to_verilog('top', session.nl.in_words, specs, signed,
+                               port_order=session.base.port_order)
     try:
         from exp.rtl_cost import source_cost
 
@@ -286,7 +289,8 @@ def recover(session, flow='netx', abc_timeout=10.0, egraph=False, *,
     if rows and all(row['method']=='NetX modular quadratic' for row in rows):
         out['recovery_method']='modular-quadratic'
     if len(outputs)==len(session.nl.out_words):
-        text = expr_to_verilog('top', session.nl.in_words, outputs, signed)
+        text = expr_to_verilog('top', session.nl.in_words, outputs, signed,
+                               port_order=session.base.port_order)
         out['candidate_verilog'] = text
         out['artifact_status'] = 'unverified'
         if all_proved:
@@ -297,7 +301,8 @@ def recover(session, flow='netx', abc_timeout=10.0, egraph=False, *,
                                                 min(5., abc_timeout), deadline_monotonic)
                 if compact is None:
                     narrowed = expr_to_verilog('top', session.nl.in_words, outputs, signed,
-                                               narrow_unsigned_squares=True)
+                                               narrow_unsigned_squares=True,
+                                               port_order=session.base.port_order)
                     if narrowed != text:
                         budget = min(5., abc_timeout)
                         if deadline_monotonic is not None:
@@ -369,7 +374,7 @@ def finalize(session, abc_timeout=30.0, mode="auto"):
          'legal_domain':session.legal}
     if any(r['status']=='refuted' for r in rows):out['status']='refuted'
     if not all(r['status']=='proved' for r in rows):return out
-    text=ast.expr_to_verilog('top',original.in_words,outputs,set())
+    text=ast.expr_to_verilog('top',original.in_words,outputs,set(),port_order=original.port_order)
     artifact=verify_export(original,text,outputs,set(),legal=session.legal,timeout=abc_timeout)
     out.update(status=artifact['status'],artifact_status=artifact['status'],artifact_proof=artifact,candidate_verilog=text,
                equivalence_argument='Original and actual emitted outputs are independently proved equal to identical expressions with explicit per-output signed casts.')

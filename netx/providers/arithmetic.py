@@ -182,7 +182,7 @@ def _emit(base, expressions):
         bindings.append((w.name, name))
     ports = base.in_words + base.out_words
     body = ast.expr_to_verilog("arithmetic_generated", inputs, outputs, set())
-    lines = [body, "module top(" + ", ".join(_public(w.name) for w in ports) + ");"]
+    lines = [body, "module top(" + ", ".join(_public(name) for name in base.formal_port_names()) + ");"]
     lines += [
         ("input " if w.is_input else "output ") + _span(w.width) + _public(w.name) + ";"
         for w in ports

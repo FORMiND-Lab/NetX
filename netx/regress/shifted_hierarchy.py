@@ -226,7 +226,7 @@ class _Hierarchy:
 
     def emit(self, outputs):
         words = self.graph.in_words + self.graph.out_words
-        top = [f'module top({", ".join(w.name for w in words)});']
+        top = [f'module top({", ".join(self.graph.formal_port_names())});']
         for w in words:
             direction = 'input' if w.is_input else 'output'
             span = f'[{w.width-1}:0] ' if w.width>1 else ''

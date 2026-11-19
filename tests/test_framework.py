@@ -1,4 +1,5 @@
 import asyncio
+from hashlib import sha256
 import json
 import os
 from pathlib import Path
@@ -38,6 +39,33 @@ def target(tmp_path):
 
 def invoke(app,sid,op,**args):
     return app.call(dict(session_id=sid,operation=op,arguments=args,timeout=30.0))
+
+
+@pytest.mark.parametrize(('operation', 'mode'), [
+    ('recover_portfolio', None), ('recover_arithmetic', None),
+    ('finalize', 'expressions'), ('finalize', 'mixed'),
+])
+def test_recovered_rtl_keeps_original_port_positions(tmp_path, operation, mode):
+    slang = pytest.importorskip('pyslang')
+    original = tmp_path / 'ordered.v'
+    original.write_text(ADDER.replace('top(a,b,y)', 'top(y,b,a)'))
+    app = Investigation(tmp_path / 'db')
+    sid = app.open({'path': str(original)})['session_id']
+    if mode == 'expressions':
+        proof = invoke(app, sid, 'check', po='y', expr='a + b')
+        assert proof['status'] == 'proved'
+        assert invoke(app, sid, 'commit', po='y', expr='a + b')['status'] == 'proved'
+    elif mode == 'mixed':
+        assert invoke(app, sid, 'replace', name='low', bits=['y[0]', 'y[1]'], expr='a + b')['status'] == 'proved'
+    receipt = invoke(app, sid, operation, **({'mode': mode} if mode else {}))
+    assert receipt['status'] == 'proved', receipt
+    result = app.ledger.evidence(receipt['evidence_id'])['result']
+    emitted = result['candidate_verilog']
+    assert result['artifact_proof']['artifact_sha256'] == sha256(emitted.encode()).hexdigest()
+    compilation = slang.ast.Compilation()
+    compilation.addSyntaxTree(slang.syntax.SyntaxTree.fromText(emitted))
+    root, = compilation.getRoot().topInstances
+    assert [port.name for port in root.body.portList] == ['y', 'b', 'a']
 
 
 def test_signed_proof_cache(tmp_path):

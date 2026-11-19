@@ -12,6 +12,12 @@ from dataclasses import dataclass, field
 GATE_TYPES = {"not", "buf", "and", "nand", "or", "nor", "xor", "xnor"}
 
 
+def ordered_port_names(names, original: tuple[str, ...]) -> tuple[str, ...]:
+    """Use the source header order when the emitted interface has the same names."""
+    current = tuple(names)
+    return original if len(original) == len(current) and set(original) == set(current) else current
+
+
 @dataclass
 class Gate:
     kind: str          # one of GATE_TYPES
@@ -44,6 +50,11 @@ class Netlist:
     out_words: list[Word] = field(default_factory=list)
     const0: int | None = None
     const1: int | None = None
+    port_order: tuple[str, ...] = ()
+
+    def formal_port_names(self) -> tuple[str, ...]:
+        """Names in the original formal order when this view retains every port."""
+        return ordered_port_names((w.name for w in self.in_words + self.out_words), self.port_order)
 
     # ---- construction helpers -------------------------------------------
     def new_net(self, name: str | None = None) -> int:
