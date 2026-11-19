@@ -101,10 +101,9 @@ tester-directed component proof established equivalence for a separate
 test26 artifact and has separate provenance.
 
 This comparison re-scores frozen artifacts and checks RTLREX receipt
-identities. A new matched run would need fresh proof replay for the RTLREX
-artifacts and consistent rules for generation, resource use, and independent
-review of word-level representation. The published proof receipts omit
-some artifacts needed to replay the original proof routes.
+identities. A matched generation experiment still needs consistent rules for
+resource use and independent review of word-level representation. The
+published receipts omit some artifacts from the original proof routes.
 
 An offline rewrite of the archived NetX test21 artifact reduces its source
 cost from 33 to 31. Equality-saturation folds arithmetic interpolation with
@@ -130,6 +129,12 @@ published artifacts sum to 498. NetX has lower cost on three cases and ties on
 27. The collection measures known-artifact quality across multiple snapshots
 and verification routes. Frozen Agent coverage and runtime retain the original
 candidate-selection rules.
+
+We also checked equivalence of all 30 exact final RTL pairs. ABC verified 24
+pairs, sparse typed word-polynomial equality verified five, and an SMT miter
+verified test26. Each verified NetX endpoint already had a complete proof
+against its original, so these pair checks link all 30 RTLREX outputs to the
+corresponding original netlists independently of the published proof receipts.
 
 ## GPT and contest-time profiles
 
