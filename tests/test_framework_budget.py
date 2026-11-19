@@ -91,8 +91,49 @@ def test_guided_eco_keeps_a_source_bound_patch_after_later_failures():
     assert result['patch_v'] == patch and result['patch_cost_audit']['cost'] == 3
     assert result['first_verified_seconds'] is not None
     assert result['tactic_attempts'][1]['artifact_sha256'] == checksum
+    frontier, = [a for a in result['tactic_attempts'] if a['tactic'] == 'frontier']
+    assert frontier['status'] == 'unknown'
     assert any(a['reason'] == 'deadline exceeded' for a in result['tactic_attempts'])
     assert [args['strategy'] for operation, args in calls if operation == 'solve'] == ['frontier']
+
+
+def test_guided_eco_retries_timed_out_material_search_after_frontier():
+    from hashlib import sha256
+    import time
+    from netx.application.eco_portfolio import MATERIAL_OPTIONS, guided
+
+    hashes = {'g1.v': 'old', 'r2.v': 'new'}
+    patch = 'module top_eco(a,y);input a;output y;buf g(y,a);endmodule'
+    checksum = sha256(patch.encode()).hexdigest()
+    material_limits = []
+
+    def proved(cost):
+        return {'result': {'status': 'proved', 'cec': 'equiv', 'patch_v': patch,
+                            'patch_cost_audit': {'cost': cost},
+                            'artifact_application': {'status': 'proved', 'artifact_sha256': checksum,
+                                'raw_source': {'status': 'proved', 'artifact_sha256': checksum,
+                                               'source_sha256': hashes}}}}
+
+    def run(operation, arguments, limit, candidate):
+        if operation == 'solve':
+            assert arguments['strategy'] == 'frontier'
+            return proved(39)
+        if operation == 'propose_shared_material' and arguments['max_cost'] == MATERIAL_OPTIONS['max_cost']:
+            material_limits.append(limit)
+            if len(material_limits) == 1:
+                return {'timeout': True, 'reason': 'deadline exceeded'}
+            return {'result': {'status': 'candidate', 'candidates': [{'patch_v': patch}]}}
+        if operation == 'combine':
+            assert candidate == patch
+            return proved(2)
+        return {'result': {'status': 'unknown'}}
+
+    result = guided(run, hashes, budget_s=160., deadline_monotonic=time.monotonic() + 160.)
+    initial, repeat = material_limits
+    assert repeat >= 2 * initial
+    assert result['selected_tactic'] == 'shared-material'
+    assert result['patch_cost_audit']['cost'] == 2
+    assert any(a.get('retry') for a in result['tactic_attempts'])
 
 
 @pytest.mark.parametrize('checked', ['proved','unknown'])

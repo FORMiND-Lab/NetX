@@ -83,12 +83,14 @@ def guided(run, source_hashes, *, budget_s, deadline_monotonic):
         cost = result.get('patch_cost_audit', {}).get('cost')
         proof = result.get('artifact_application', {})
         raw = proof.get('raw_source', {})
-        if (result.get('cec') != 'equiv' or type(cost) is not int or not isinstance(patch, str)
-                or proof.get('status') != 'proved' or raw.get('status') != 'proved'
-                or raw.get('source_sha256') != source_hashes or time.monotonic() >= deadline):
+        if result.get('cec') != 'equiv':
             return False
-        checksum = sha256(patch.encode()).hexdigest()
-        if proof.get('artifact_sha256') != checksum or raw.get('artifact_sha256') != checksum:
+        checksum = sha256(patch.encode()).hexdigest() if isinstance(patch, str) else None
+        if (type(cost) is not int or checksum is None or proof.get('status') != 'proved'
+                or raw.get('status') != 'proved' or raw.get('source_sha256') != source_hashes
+                or proof.get('artifact_sha256') != checksum or raw.get('artifact_sha256') != checksum
+                or time.monotonic() >= deadline):
+            attempts[-1].update(status='unknown', reason='proof bytes, source scope or timing failed admission')
             return False
         if first_verified is None:
             first_verified = time.monotonic() - started
@@ -98,33 +100,20 @@ def guided(run, source_hashes, *, budget_s, deadline_monotonic):
         attempts[-1].update(status='proved', cost=cost, artifact_sha256=checksum)
         return True
 
-    for i, tactic in enumerate(_GUIDED):
-        now = time.monotonic()
-        available = deadline - now
-        if available < .3 or best_cost <= 1:
-            break
-        if tactic in ('frontier', 'bitwise'):
-            if tactic == 'bitwise' and best is not None:
-                continue
-            limit = min(available / (len(_GUIDED) - i), 120.)
-            if limit < .3:
-                continue
-            response = observe(tactic, 'solve', {'strategy': tactic, 'budget_s': limit / 3}, limit)
-            accept(tactic, response)
-            continue
-        operation, options, maximum, _ = ECO_PROPOSALS[tactic]
-        if tactic in _MATERIAL_REFINEMENT and best_cost <= options['max_cost']:
-            continue
-        # Each discovery call has a separate owned wall-clock slice. Leave
-        # the remainder of the slot for graph and independent source proof.
-        slot = min(available / (len(_GUIDED) - i), maximum)
-        if slot < 1.:
-            continue
-        stage_deadline = now + slot
+    def propose(tactic, slot, *, retry=False):
+        operation, options, _, _ = ECO_PROPOSALS[tactic]
+        stage_deadline = time.monotonic() + slot
+        # Bound discovery separately so verification gets its own wall-clock slice.
         proposal = observe(tactic, operation, dict(options, budget_s=slot * .52), slot * .66)
+        discovery = attempts[-1]
+        if retry:
+            discovery['retry'] = True
         if proposal.get('status') != 'candidate':
-            continue
-        for candidate in sorted(proposal.get('candidates', []), key=lambda c: c.get('cost', float('inf')))[:3]:
+            return 'deadline' in (discovery['reason'] or '')
+        candidates = sorted(proposal.get('candidates', []),
+                            key=lambda c: (c.get('parsed_graph_check', {}).get('status') != 'proved',
+                                           c.get('cost', float('inf'))))
+        for candidate in candidates[:3]:
             text = candidate.get('patch_v')
             if not isinstance(text, str):
                 continue
@@ -134,6 +123,39 @@ def guided(run, source_hashes, *, budget_s, deadline_monotonic):
             response = observe(tactic, 'combine', {'abc_timeout': min(15., remaining * .5)}, remaining, text)
             if accept(tactic, response):
                 break
+        return False
+
+    material_timed_out = False
+    for i, tactic in enumerate(_GUIDED):
+        available = deadline - time.monotonic()
+        if available < .3 or best_cost <= 1:
+            break
+        share = available / (len(_GUIDED) - i)
+        if tactic in ('frontier', 'bitwise'):
+            if tactic == 'bitwise' and best is not None:
+                continue
+            limit = min(share, 120.)
+            if limit < .3:
+                continue
+            response = observe(tactic, 'solve', {'strategy': tactic, 'budget_s': limit / 3}, limit)
+            accept(tactic, response)
+            continue
+        _, options, maximum, _ = ECO_PROPOSALS[tactic]
+        if tactic in _MATERIAL_REFINEMENT and best_cost <= options['max_cost']:
+            continue
+        slot = min(share, maximum)
+        if slot >= 1.:
+            timed_out = propose(tactic, slot)
+            if tactic == 'shared-material':
+                material_timed_out = timed_out
+                material_slot = slot
+
+    # Spend unused time on the incomplete sparse search if a broad copy
+    # remains the best answer. A larger repeat uses the same bounded library.
+    if material_timed_out and (best is None or best['selected_tactic'] in ('frontier', 'bitwise')):
+        retry_slot = min(deadline - time.monotonic(), ECO_PROPOSALS['shared-material'][2])
+        if retry_slot >= 2 * material_slot:
+            propose('shared-material', retry_slot, retry=True)
 
     result = best or {'status': 'unknown', 'reason': 'bounded ECO tactics produced no fully verified patch'}
     return dict(result, strategy='guided', first_verified_seconds=first_verified, tactic_attempts=attempts)

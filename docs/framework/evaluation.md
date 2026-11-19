@@ -907,3 +907,43 @@ representability witness is verification-only and must never count as a new
 discovery or be supplied to a cold Agent. The current kernel is bounded by four
 imports, three binary roots and cost8; broader ECO and SOTA claims require
 separate evidence.
+
+
+## Source-verified guided ECO
+
+`solve(strategy="guided")` uses the same application entry point in CLI and
+stdio MCP. It searches bounded paired-input, word rewiring, control phase,
+frontier and shared-material tactics. It admits a patch only if the graph and
+raw-source checks both prove all outputs and their receipts bind the exact
+original G1/R2 and patch bytes. The result contains the selected tactic and
+time to the first verified patch. A later timeout leaves any earlier proved
+patch eligible. If a broad frontier patch is still best after a shared-material
+timeout, unused budget can fund a longer attempt in that same finite library.
+
+On macOS with three independent diagnostic workers and a 160-second per-case
+cap, the 14 original ECO2021 cases all proved, with total source cost 153.
+Measured per-case times summed to 493.488 seconds. The slowest case took
+86.562 seconds. In the initial diagnostic without the larger retry, test02
+returned a cost-39 frontier patch. With the retry it returned cost 2. The older
+single-vCPU Debian sparse portfolio also proved 14 patches of total cost 153
+at `b14f4b3`, in 1,525.472 summed workflow seconds with the contest budget.
+The two timings use different platforms and scheduling. The earlier native
+cost of 154 decreased by one because test13 moved from 39 to 38.
+
+## Complete matched Agent cohort at b317f01
+
+For ICCAD2022 A, the pure Agent and Agent with NetX each passed 28 of 30, with
+27 jointly accepted. On the joint cases, audited RTL source costs summed to
+1,294 and 442 respectively. Whole workflow totals across all 30 were
+9,687.505 and 10,553.087 seconds. Input plus output token counts, including
+cached input, were 30,849,683 and 40,687,994. Both arms were unresolved on
+test09. The pure arm alone passed test12 and the NetX arm alone passed test22.
+
+For ICCAD2021 A, both arms passed all 14 with patch cost 154 in each arm.
+Independent raw-source rechecks verified all 28 submitted patches. Whole
+workflow totals were 12,130.569 and 18,204.270 seconds. The 13 cases with
+complete token records in both arms used 25,530,489 and 52,194,194 tokens.
+The NetX arm's token receipt for test09 was incomplete. Both benchmarks used
+the contest wall-clock budgets, a single-vCPU Linux tool environment and the
+same model per pair. Workflow duration includes cloud inference. These Agent
+results use the frozen atomic-operation policy at `b317f01`.
