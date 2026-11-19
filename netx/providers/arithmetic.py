@@ -1,6 +1,7 @@
 """Read-only source arithmetic recovery/checking behind the shared application."""
 
 from __future__ import annotations
+from functools import lru_cache
 import hashlib
 import copy
 import math
@@ -16,6 +17,7 @@ from netx.expr.simplify import simplify
 from netx.domain.identity import digest
 from netx.poly.adders import ArithmeticLimit, recover_polynomials
 from netx.poly.extract import ExtractFail, WordVars, poly_extract
+from netx.poly.poly import Poly
 from netx.providers.rtl_cost import audit_result
 from netx.verify import affine_rtl, polynomial_rtl
 from netx.verify.decomposition import original_bridge
@@ -31,38 +33,116 @@ def _span(width):
     return f"[{width-1}:0] " if width > 1 else ""
 
 
-def _verified_gated_emission(base, expressions, source_polys, original_text, root, max_terms, timeout):
+def _cofactor_expression(poly, base, max_terms, selectors, remaining):
+    from netx.expr.share import shared_cost
+
+    if len(poly) > 4096 or not 1 <= len(poly.variables() & selectors.keys()) <= 6:
+        return None
+    widths = {word.name: word.width for word in base.in_words}
+    visited = 0
+    retained_terms = 0
+
+    def key(value):
+        return tuple(sorted((tuple(sorted(monomial)), c) for monomial, c in value.t.items()))
+
+    @lru_cache(maxsize=None)
+    def best(terms):
+        nonlocal visited, retained_terms
+        remaining()
+        visited += 1
+        retained_terms += len(terms)
+        if visited > 2048 or retained_terms > 200000:
+            raise ArithmeticLimit("cofactor synthesis work limit")
+        value = Poly({frozenset(bits): c for bits, c in terms}, poly.mod_bits)
+        support = value.variables() & selectors.keys()
+        if not support:
+            expr, signed = _extract(value, base, max_terms)
+            return ast.substitute(expr, {v: ast.Mod2k(ast.Var(v), widths[v], True)
+                                         for v in signed if widths[v] > 1})
+
+        best_cost = math.inf
+        for bit in sorted(support):
+            remaining()
+            select = selectors[bit]
+            low, high = value.assign({bit: 0}), value.assign({bit: 1})
+            common = Poly({m: c for m, c in low.t.items() if high.t.get(m) == c}, poly.mod_bits)
+            neg_high = high.scale(-1)
+            opposite = Poly({m: c for m, c in low.t.items() if neg_high.t.get(m) == c
+                             and high.t.get(m) != c}, poly.mod_bits)
+            choices = [ast.Ite(select, best(key(high)), best(key(low)))]
+            # Factor coefficients preserved across the split or flipped by it.
+            if len(common):
+                residual = ast.Ite(select, best(key(high - common)), best(key(low - common)))
+                choices.append(ast.Add(best(key(common)), residual))
+            if len(opposite):
+                phase = best(key(opposite))
+                signed = ast.Ite(select, ast.Neg(phase), phase)
+                for fixed in (Poly({}, poly.mod_bits), common):
+                    lo = best(key(low - opposite - fixed))
+                    hi = best(key(high + opposite - fixed))
+                    route = lo if lo == hi else ast.Ite(select, hi, lo)
+                    choices.append(simplify(ast.Add(best(key(fixed)), ast.Add(route, signed))))
+            for candidate in choices:
+                cost = shared_cost({"output": candidate})
+                if cost < best_cost:
+                    result, best_cost = candidate, cost
+        return result
+
+    try:
+        return best(key(poly))
+    finally:
+        best.cache_clear()
+
+
+def _verified_compact_emission(base, expressions, polys, source_polys, original_text, root,
+                               max_terms, timeout):
     from netx.expr.share import lower_guarded_products, shared_cost
 
-    bit_inputs = {word.name for word in base.in_words if word.width == 1}
-    if not bit_inputs or timeout <= 0:
+    selectors = {word.bits[0]: ast.Var(word.name) for word in base.in_words if word.width == 1}
+    if not selectors or timeout <= 0:
         return None
     deadline = time.monotonic() + timeout
+    original = {name: expr for name, (expr, _) in expressions.items()}
+    bit_inputs = {gate.name for gate in selectors.values()}
+    selected = None
 
     def remaining():
         left = deadline - time.monotonic()
         if left <= 0:
-            raise ArithmeticLimit('gated emission budget')
+            raise ArithmeticLimit("compact emission budget")
         return left
+
+    def candidate_forms():
+        gated = {name: lower_guarded_products(expr, bit_inputs) for name, expr in original.items()}
+        if shared_cost(gated) < shared_cost(original):
+            yield {name: (expr, expressions[name][1]) for name, expr in gated.items()}, "Boolean-gated products"
+        compact = dict(expressions)
+        for name, expr in original.items():
+            if shared_cost({name: expr}) >= 32:
+                candidate = _cofactor_expression(polys[name], base, max_terms, selectors, remaining)
+                if candidate is not None and shared_cost({name: candidate}) < shared_cost({name: expr}):
+                    compact[name] = (candidate, set())
+        if compact != expressions:
+            yield compact, "Boolean cofactor decomposition"
 
     try:
         from exp.rtl_cost import source_cost
 
-        original = {name: expr for name, (expr, _) in expressions.items()}
-        rewritten = {name: lower_guarded_products(expr, bit_inputs) for name, expr in original.items()}
-        if rewritten == original or shared_cost(rewritten) >= shared_cost(original):
-            return None
-        text = _emit(base, {name: (expr, expressions[name][1]) for name, expr in rewritten.items()})
-        if source_cost(text, top="top")["cost"] >= source_cost(original_text, top="top")["cost"]:
-            return None
-        lower_text(text, root / "gated-candidate.aig", remaining())
-        actual, cells = polynomial_rtl.actual_outputs(text, base.in_words, base.out_words, remaining(), max_terms)
-        if time.monotonic() < deadline and actual == source_polys:
-            return text, cells
-    except (ArithmeticLimit, affine_rtl.Unsupported, KeyError, ValueError, TypeError,
+        original_cost = source_cost(original_text, top="top")["cost"]
+        for forms, method in candidate_forms():
+            text = _emit(base, forms)
+            cost = source_cost(text, top="top")["cost"]
+            if cost >= original_cost:
+                continue
+            lower_text(text, root / "compact-candidate.aig", remaining())
+            actual, cells = polynomial_rtl.actual_outputs(text, base.in_words, base.out_words,
+                                                           remaining(), max_terms)
+            if time.monotonic() < deadline and actual == source_polys:
+                selected, original_cost = (text, cells, method), cost
+    except (ArithmeticLimit, ExtractFail, affine_rtl.Unsupported, KeyError, ValueError, TypeError,
             RuntimeError, ImportError, OSError, subprocess.SubprocessError):
-        return None
-    return None
+        pass
+    return selected
 
 
 def _emit(base, expressions):
@@ -359,15 +439,16 @@ def recover_arithmetic(
             if bridge["status"] != "proved":
                 raise ValueError("independent original-source bridge did not prove")
             if verilog is None and outputs is None:
-                gated = _verified_gated_emission(
-                    base, expressions, source_polys, text, root, max_terms, min(5., remaining() / 2)
+                compact = _verified_compact_emission(
+                    base, expressions, polys, source_polys, text, root, max_terms,
+                    min(5., remaining() / 2)
                 )
-                if gated is not None:
-                    text, proof["actual_rtl_cells"] = gated
+                if compact is not None:
+                    text, proof["actual_rtl_cells"], method = compact
                     result["candidate_verilog"] = text
                     artifact_sha = hashlib.sha256(text.encode()).hexdigest()
                     proof["artifact_sha256"] = artifact_sha
-                    proof["emission"] = "verified Boolean-gated products"
+                    proof["emission"] = "verified " + method
             if hashlib.sha256(path.read_bytes()).hexdigest() != source_sha:
                 raise ValueError("original source changed during arithmetic proof")
             remaining()

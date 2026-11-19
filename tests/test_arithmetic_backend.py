@@ -534,3 +534,24 @@ def test_native_constant_power_has_exact_polynomial_and_preserves_source_operato
     )
     assert q["status"] == "proved", q.get("reason")
     assert q["rtl_cost_audit"]["candidate_cost_by_operator"] == {"**": 1}
+
+
+def test_boolean_cofactor_synthesis_extracts_shared_opposite_phase():
+    from netx.expr.share import shared_cost
+    from netx.providers.arithmetic import _cofactor_expression, _extract
+
+    base = Netlist()
+    base.in_words = [Word("select", [1], True), Word("a", [2, 3, 4], True),
+                     Word("b", [5, 6, 7], True), Word("c", [8, 9, 10], True)]
+    width = 6
+    select, a, b, c = [Poly.word(word.bits, mod_bits=width) for word in base.in_words]
+    one = Poly.const(1, width)
+    phase = (a + b).scale(3)
+    poly = (one - select.scale(2)) * phase + select * c
+    candidate = _cofactor_expression(poly, base, 200000, {1: ast.Var("select")}, lambda: 1.)
+    original, _ = _extract(poly, base, 200000)
+    assert candidate is not None
+    assert shared_cost({"y": candidate}) < shared_cost({"y": original})
+    for s, x, y, z in itertools.product(range(2), range(8), range(8), range(8)):
+        expected = (1 - 2 * s) * 3 * (x + y) + s * z
+        assert ast.evaluate(candidate, {"select": s, "a": x, "b": y, "c": z}) % 64 == expected % 64
