@@ -97,12 +97,20 @@ def component_proofs(ledger,session_id,target,arguments,revision):
     names={e['name'] for e in arguments['decomposition']['entries'] if 'component' in e}
     for key in arguments.get('component_proofs',[]):
         record=ledger.evidence(key);result=record.get('result',{});ident=result.get('identity',{})
+        request=record.get('arguments',{})
+        count, requested=result.get('count'),request.get('count')
+        matching_range=(type(count) is int and type(requested) is int and 0<count<=requested
+                        and result.get('start')==request.get('start')
+                        and (count==requested and 'requested_count' not in result
+                             or count<requested and request.get('allow_prefix') is True
+                             and result.get('requested_count')==requested))
         if (record.get('session_id')!=session_id or record.get('revision',revision+1)>revision
                 or record.get('target_digest')!=target['target_digest'] or record.get('operation')!='prove_component_chunk'
                 or record.get('status')!='observed' or record.get('scope',{}).get('task')!='reverse'
                 or not 0<=record.get('seconds',float('inf'))<record.get('budget_seconds',0)
                 or record.get('provider')!={'id':'netx-reverse','implementation':target['implementation'],'tools':target['tools']}
                 or result.get('status')!='proved' or result.get('complete') is not True
+                or not matching_range
                 or result.get('claim_kind')!=CLAIM or ident.get('claim_kind')!=CLAIM
                 or ident.get('artifact_sha256')!=artifact_sha or ident.get('proposal_digest')!=proposal_digest
                 or ident.get('word') not in names or result.get('scope_key')!=digest(ident)

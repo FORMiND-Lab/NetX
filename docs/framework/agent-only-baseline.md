@@ -111,8 +111,11 @@ For large reverse artifacts, `--grader partitioned` lets either arm submit
 `work/partition_plan.json` alongside an artifact-bound decomposition in
 `work/witnesses.json`. The plan names raw controls and requests bounded
 ranges. The evaluator constructs the actual component pairs and runs its own
-proofs in a fresh session. The final check covers the original source bridge
-and all component inputs and public outputs. The Agent runs under its contest
+proofs in a fresh session. If a batch can prove only a contiguous prefix
+within its call limits, the evaluator resumes at the first uncovered context.
+The final check authenticates each saved interval and requires every context
+exactly once, the original source bridge, and all component inputs and public
+outputs. The Agent runs under its contest
 workflow deadline, and this external grader has a separate 7,200-second cap.
 Either arm can also submit an intermediate `work/reference.v`, with optional
 `work/reference_witnesses.json` and `work/reference_partition_plan.json` bound

@@ -58,7 +58,7 @@ def test_overlapping_distinct_chunk_records_cannot_complete_coverage(tmp_path):
     assert 'overlapping' in app.ledger.evidence(r['evidence_id'])['result']['artifact_proof']['reason']
 
 
-@pytest.mark.parametrize('mutation',['artifact','proposal','session','provider','tamper','operation','status'])
+@pytest.mark.parametrize('mutation',['artifact','proposal','session','provider','tamper','operation','status','range'])
 def test_host_rejects_wrong_or_unauthenticated_chunk_scope(tmp_path,mutation):
     app,sid,p=opened(tmp_path);a=chunk(app,sid,count=2);key=a['evidence_id'];args={}
     if mutation=='artifact':args['verilog']=RTL+'\n'
@@ -73,6 +73,7 @@ def test_host_rejects_wrong_or_unauthenticated_chunk_scope(tmp_path,mutation):
         record=app.ledger.evidence(key);doc={k:v for k,v in record.items() if k not in ('evidence_id','session_id','revision','snapshot_digest')}
         if mutation=='provider':doc['provider']=dict(doc['provider'],implementation='changed')
         elif mutation=='operation':doc['operation']='check_artifact'
+        elif mutation=='range':doc['arguments']=dict(doc['arguments'],count=3)
         else:doc['status']='proved'
         rev,_,state=app.ledger.get(sid);key=app.ledger.commit(sid,rev,state,doc)['evidence_id']
     with pytest.raises(ValueError):check(app,sid,[key],**args)
@@ -110,6 +111,62 @@ def test_unknown_and_late_backend_results_cannot_be_reused(tmp_path,monkeypatch)
     def late(*a,**k):clock[0]=11.;return {'status':'proved','complete':True}
     monkeypatch.setattr(m,'prove_pair',late)
     with pytest.raises(TimeoutError):prove(s,RTL,PROPOSAL,'p',['a'],0,1,10.)
+
+
+def test_prefix_keeps_only_timely_proved_leaves_and_requires_the_suffix(tmp_path,monkeypatch):
+    from netx.verify import component_chunks as chunks
+
+    _,session,_=target(tmp_path)
+    pair,row=prepare(session,RTL,PROPOSAL,'p',lambda:10.)
+    identity_row=identity(hashlib.sha256(Path(session.path).read_bytes()).hexdigest(),
+                          hashlib.sha256(RTL.encode()).hexdigest(),PROPOSAL,row)
+    prefix_clock=[0.]
+    original_prove=chunks.prove_pair
+    calls=[]
+
+    def prove_near_deadline(*args,**kwargs):
+        result=original_prove(*args,**kwargs)
+        calls.append(result)
+        prefix_clock[0]=1. if len(calls)==1 else 9.5
+        return result
+
+    monkeypatch.setattr(chunks.time,'monotonic',lambda:prefix_clock[0])
+    monkeypatch.setattr(chunks,'prove_pair',prove_near_deadline)
+    prefix=prove(session,RTL,PROPOSAL,'p',['a'],0,2,10.,allow_prefix=True)
+    assert [leaf['index'] for leaf in prefix['leaves']]==[0]
+    assert prefix['status']=='proved' and prefix['complete']
+    assert (prefix['start'],prefix['count'],prefix['requested_count'])==(0,1,2)
+    receipts=[{'evidence_id':'a'*64,'result':prefix}]
+    assert reuse(pair,identity_row,receipts,lambda:10.)['status']=='unknown'
+    monkeypatch.setattr(chunks,'prove_pair',original_prove)
+    suffix=prove(session,RTL,PROPOSAL,'p',['a'],1,1,10.)
+    receipts.append({'evidence_id':'b'*64,'result':suffix})
+    assert reuse(pair,identity_row,receipts,lambda:10.)['status']=='proved'
+
+
+def test_external_grader_resumes_at_the_verified_prefix_boundary(monkeypatch):
+    from benchmarks import programming_grade as grader
+
+    requests=[]
+    class App:
+        def call(self,request):
+            requests.append(request)
+            count=len(requests)
+            if request['operation']=='check_artifact':
+                return {'status':'proved','evidence_id':'c','seconds':0.1}
+            args=request['arguments']
+            return {'status':'observed','evidence_id':chr(96+count),'seconds':0.2,
+                    'result':{'status':'proved','complete':True,'planned':4,'start':args['start'],
+                              'count':1 if count==1 else args['count'],'requested_count':4}}
+
+    monkeypatch.setattr(grader.time,'monotonic',lambda:0.)
+    job={'word':'p','controls':['a'],'start':0,'count':4,'contexts':4}
+    reply,attempts,_=grader._partition_check(App(),'sid',{'verilog':RTL,'decomposition':PROPOSAL},[job],900.)
+    assert reply['status']=='proved'
+    assert [(attempt['start'],attempt['count'],attempt['proved_count']) for attempt in attempts[:-1]]==[
+        (0,4,1),(1,3,3)]
+    assert all(call['timeout']==300 for call in requests[:-1])
+    assert requests[-1]['arguments']['component_proofs']==['a','b']
 
 
 def test_controls_and_all_remaining_inputs_are_universal(tmp_path):

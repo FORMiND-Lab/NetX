@@ -100,12 +100,19 @@ def prepare(session,text,proposal,word,remaining):
     raise ValueError('selected word is not a component')
 
 
-def prove(session,verilog,decomposition,word,controls,start,count,budget_s=120.,*,deadline_monotonic=None):
+def prove(session,verilog,decomposition,word,controls,start,count,budget_s=120.,*,allow_prefix=False,deadline_monotonic=None):
     if type(budget_s) not in (int,float) or not math.isfinite(budget_s) or not .001<=budget_s<=1800:
         raise ValueError('finite component chunk budget required')
     if type(start) is not int or start<0 or type(count) is not int or not 1<=count<=MAX_COMPONENT_CONTEXTS:
         raise ValueError(f'nonnegative start and chunk count 1..{MAX_COMPONENT_CONTEXTS} required')
+    if type(allow_prefix) is not bool:
+        raise ValueError('allow_prefix must be Boolean')
     began=time.monotonic();deadline=min(began+budget_s,deadline_monotonic) if deadline_monotonic is not None else began+budget_s
+    # Reserve time for hashing, serializing and returning a bounded trace.
+    # The hard deadline still applies to the entire response.
+    solve_deadline = deadline
+    if allow_prefix:
+        solve_deadline -= min(10., (deadline-began)/10)
     def remaining():
         left=deadline-time.monotonic()
         if left<=0:raise TimeoutError('complete component chunk deadline')
@@ -124,7 +131,9 @@ def prove(session,verilog,decomposition,word,controls,start,count,budget_s=120.,
     proved_views = {}
     trace_bytes = 0
     for index in range(start,start+count):
-        leaf_start=time.monotonic();leaf_deadline=min(deadline,leaf_start+120.)
+        leaf_start=time.monotonic()
+        if leaf_start>=solve_deadline:break
+        leaf_deadline=min(solve_deadline,leaf_start+120.)
         view=pair_at(pair,cs,index)
         vd=view_digest(view)
         left=leaf_deadline-time.monotonic()
@@ -152,7 +161,14 @@ def prove(session,verilog,decomposition,word,controls,start,count,budget_s=120.,
             proved_views[vd] = index
     remaining()
     if hashlib.sha256(source.read_bytes()).hexdigest()!=source_sha:raise ValueError('original source changed during component chunk')
-    if len(out['leaves'])==count and all(r['accepted'] for r in out['leaves']):out.update(status='proved',complete=True)
+    leaves = out['leaves']
+    if allow_prefix and len(leaves)>1 and not leaves[-1]['accepted']:
+        leaves.pop()
+    if len(leaves)==count and all(r['accepted'] for r in leaves):
+        out.update(status='proved',complete=True)
+    elif allow_prefix and leaves and all(r['accepted'] for r in leaves):
+        out.update(status='proved',complete=True,count=len(leaves),requested_count=count,
+                   reason=out.get('reason','complete proof of a shorter prefix'))
     out['leaves_digest']=digest(out['leaves']);out['seconds']=time.monotonic()-began
     if time.monotonic()>=deadline:out.update(status='unknown',complete=False,reason='late complete chunk metadata')
     return out

@@ -58,6 +58,7 @@ def operations(task):
                 'controls':{'type':'array','minItems':1,'maxItems':14,'uniqueItems':True,'items':{'type':'string','minLength':1,'maxLength':4096}},
                 'start':{'type':'integer','minimum':0,'maximum':MAX_COMPONENT_CONTEXTS-1},
                 'count':{'type':'integer','minimum':1,'maximum':MAX_COMPONENT_CONTEXTS},
+                'allow_prefix':{'type':'boolean','description':'Allow a shorter exact proved interval starting at start. Read result.count for actual coverage. result.requested_count records the original larger count.'},
                 'budget_s':{'type':'number','minimum':0.001,'maximum':1800}},
                 'required':['verilog','decomposition','word','controls','start','count'],'additionalProperties':False}}
         specs['check_artifact']['description']+=' component_proofs accepts only same-session host-authenticated local chunk evidence IDs. Actual graphs and scopes are reconstructed, all raw controls must be covered exactly once, and the complete raw-source bridge plus universal wiring are rechecked. Missing coverage remains unknown with no hidden solve for that component.'

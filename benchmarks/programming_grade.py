@@ -10,6 +10,7 @@ from netx.contracts.decomposition import MAX_COMPONENT_CONTEXTS
 
 PARTITION_GRADE_SECONDS = 7200.
 COMPOSITION_RESERVE_SECONDS = 600.
+MAX_PARTITION_PROOF_CALLS = 128
 
 
 def _read_bytes(anonymous, path, maximum):
@@ -56,21 +57,32 @@ def _partition_jobs(anonymous, digest, decomposition, path='work/partition_plan.
 def _partition_check(app, sid, arguments, jobs, deadline):
     attempts, evidence_ids = [], []
     for job in jobs:
-        cap = min(1800., deadline-time.monotonic()-COMPOSITION_RESERVE_SECONDS)
-        if cap<1:
-            return None, attempts, 'partition budget exhausted before composition reserve'
-        scope = {key:value for key,value in job.items() if key!='contexts'}
-        options = dict(scope, verilog=arguments['verilog'], decomposition=arguments['decomposition'],
-                       budget_s=cap-.25)
-        receipt = app.call({'session_id':sid,'operation':'prove_component_chunk',
-                            'arguments':options,'timeout':cap})
-        result = receipt['result']
-        attempts.append({**scope,'evidence_id':receipt['evidence_id'],'seconds':receipt['seconds'],
-                         'status':result.get('status',receipt['status']),'reason':receipt.get('reason')})
-        if not (receipt['status']=='observed' and result.get('status')=='proved'
-                and result.get('complete') is True and result.get('planned')==job['contexts']):
-            return None, attempts, 'inconclusive or incomplete independent chunk'
-        evidence_ids.append(receipt['evidence_id'])
+        start, count = job['start'], job['count']
+        while count:
+            if len(attempts)==MAX_PARTITION_PROOF_CALLS:
+                return None, attempts, 'partition proof call limit exhausted'
+            cap = min(1800., deadline-time.monotonic()-COMPOSITION_RESERVE_SECONDS)
+            if cap<1:
+                return None, attempts, 'partition budget exhausted before composition reserve'
+            scope = {'word':job['word'],'controls':job['controls'],'start':start,'count':count}
+            options = dict(scope, verilog=arguments['verilog'], decomposition=arguments['decomposition'],
+                           budget_s=cap-.25, allow_prefix=True)
+            receipt = app.call({'session_id':sid,'operation':'prove_component_chunk',
+                                'arguments':options,'timeout':cap})
+            result = receipt['result']
+            attempt = {**scope,'evidence_id':receipt['evidence_id'],'seconds':receipt['seconds'],
+                       'status':result.get('status',receipt['status']),'reason':receipt.get('reason')}
+            attempts.append(attempt)
+            proved = result.get('count')
+            if not (receipt['status']=='observed' and result.get('status')=='proved'
+                    and result.get('complete') is True and result.get('planned')==job['contexts']
+                    and result.get('start')==start and type(proved) is int and 0<proved<=count
+                    and (proved==count or result.get('requested_count')==count)):
+                return None, attempts, 'inconclusive or incomplete independent chunk'
+            attempt['proved_count'] = proved
+            evidence_ids.append(receipt['evidence_id'])
+            start += proved
+            count -= proved
     cap = min(1800., deadline-time.monotonic())
     if cap<1:
         return None, attempts, 'partition budget exhausted before composition'
