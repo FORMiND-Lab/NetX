@@ -264,3 +264,19 @@ prove. Worker or host restart does not lose immutable chunks, while the old
 session/implementation/toolchain boundaries remain mandatory. The atomic
 evaluation policy exposes neither this operation nor its reuse argument.
 Existing frozen evaluation sources are not updated by this capability.
+
+### Complete known-artifact recheck on ICCAD 2022-A test26
+
+NetX `33889fd` rechecked the same cost-46 artifact previously proved with
+192 component chunks. The new run covered all 16,896 raw assignments in
+five chunks. It invoked the BDD proof on 511 distinct residual graphs for the
+first component and reused those proofs for 15,873 assignments. The second
+component had 512 distinct residual graphs.
+
+The whole-artifact check proved all 13 component relations, validated the
+original source bridge and checked every component input and public output
+connection. Total
+time on the shared Darwin development host was 2,679.6 seconds, compared
+with 7,269.0 seconds for the earlier proof of the same bytes. This experiment
+used an archived NetX artifact and its existing component map. It measures
+proof replay for a known artifact, separately from fresh recovery.
