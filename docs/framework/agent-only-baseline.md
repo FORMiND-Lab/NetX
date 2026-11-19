@@ -214,6 +214,40 @@ G1/R1/R2 cases from a fresh start. It generated and proved all 14 patches in
 bitwise strategies. The model workflows used the wider set of symbolic
 operations and their own program analysis.
 
+At `b317f01`, we paired the frontier/bitwise portfolio with the fixed
+shared-material portfolio on all 14 ICCAD2021 cases. Both arms used fresh
+G1/R1/R2 inputs, the same offline one-vCPU Debian toolchain and a 3,600-second
+case limit. We alternated arm order per case. All 28 generated patches passed
+an all-output raw-source G1/R2 check. The source cost sum was 833 for the
+control and 792 with shared material. `test02` improved from 42 to 2 and
+`test05` from 2 to 1. The other 12 costs tied. Total measured workflow time
+was 651.28 and 844.00 seconds, respectively. The audit independently parsed
+each patch's cost and checked its digest against the retained proof and the
+original input digests. This pair used zero model calls.
+
+### Paired Agent pilot with Linux tools and grading
+
+At `b317f01`, the authenticated model client ran on the host and forwarded
+MCP stdio over a local virtio console. The case harness, generic lab, bound
+NetX server and independent final evaluator ran in a one-vCPU Debian ARM64
+guest without a network interface. All four trials passed 14 isolation probes.
+Both arms used `gpt-6-astra` with `high` reasoning, the same case digests,
+client and EDA executable hashes, and the published per-case wall-clock cap.
+The ECO pair ran the plain arm first. The reverse pair ran the NetX arm first.
+
+| Task / case | Arm | Independent grade | Cost | Workflow seconds | Total tokens |
+| --- | --- | --- | ---: | ---: | ---: |
+| ECO 2021 / `test02` | Generic lab | Proved | 2 | 604.56 | 655,559 |
+| ECO 2021 / `test02` | Lab plus NetX mixed | Proved | 2 | 277.48 | 954,069 |
+| Reverse 2022 / `test01` | Generic lab | Proved | 2 | 56.79 | 77,236 |
+| Reverse 2022 / `test01` | Lab plus NetX arithmetic | Proved | 2 | 80.86 | 136,489 |
+
+Token totals count provider input plus output and include cached input once.
+Workflow wall time includes model, client, transport and tools. Final grading
+is timed separately. A single guest vCPU limits concurrent local execution.
+The host model client uses cloud inference. These are one-repeat matched pilots
+on the two listed cases.
+
 
 ### Snapshot time semantics
 
