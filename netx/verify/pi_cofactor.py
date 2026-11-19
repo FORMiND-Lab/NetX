@@ -1,7 +1,7 @@
 """Exact PI-bit cofactors; no internal cut or functional word assumption."""
-from netx.circuit.netlist import Netlist,Word
+from netx.circuit.netlist import Word
 from netx.poly.adders import _snapshot
-from netx.verify.cofactor import circuit
+from netx.verify.cofactor import _fold_circuit
 
 
 def cofactor(nl,fixed):
@@ -11,21 +11,12 @@ def cofactor(nl,fixed):
         raise ValueError('assign only existing independent PI bits to0/1')
     if len(n.out_words)!=2 or n.out_words[0].width!=n.out_words[1].width:
         raise ValueError('two complete equal-width actual words required')
-    # Repacking only names and groups the SAME independent physical bits.
-    used=set(n.net_names.values())|{w.name for w in n.in_words+n.out_words}
-    words=[];assignments={}
-    for bit,value in fixed.items():
-        name='netx_fixed_pi_'+str(bit)
-        while name in used:name+='x'
-        used.add(name);words.append(Word(name,[bit],True));assignments[name]=value
+    residual_words = []
     for word in n.in_words:
-        bits=[b for b in word.bits if b not in fixed]
-        if bits:words.append(Word(word.name,bits,True))
-    packed=Netlist(name=n.name,n_nets=n.n_nets,net_names=dict(n.net_names),gates=list(n.gates),
-        pis=[b for w in words for b in w.bits],pos=list(n.pos),in_words=words,
-        out_words=[Word(w.name,list(w.bits),False) for w in n.out_words],const0=n.const0,const1=n.const1)
-    packed=_snapshot(packed)
-    view,target=circuit(packed,Word('all_actual_pair_bits',list(n.pos),False),assignments)
+        bits = [bit for bit in word.bits if bit not in fixed]
+        if bits:
+            residual_words.append(Word(word.name, bits, True))
+    view, target = _fold_circuit(n, Word('all_actual_pair_bits', list(n.pos), False), fixed, residual_words)
     width=n.out_words[0].width
     view.out_words=[Word(n.out_words[0].name,target.bits[:width],False),Word(n.out_words[1].name,target.bits[width:],False)]
     view.pos=list(target.bits);view=_snapshot(view)

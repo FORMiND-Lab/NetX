@@ -41,13 +41,23 @@ def circuit(nl, po, fixed):
     widths={w.name:w.width for w in nl.in_words}
     if set(fixed)-widths.keys() or any(type(v) is not int or not 0<=v<(1<<widths[n]) for n,v in fixed.items()):
         raise ValueError('invalid complete-word cofactor assignment')
-    view=Netlist(name=nl.name,n_nets=nl.n_nets,net_names=dict(nl.net_names),const0=nl.const0,const1=nl.const1)
-    zero,one=view.get_const(0),view.get_const(1)
-    constants={zero:0,one:1};alias={}
+    bit_values = {}
+    remaining_words = []
     for word in nl.in_words:
         if word.name in fixed:
-            alias.update({bit:one if (fixed[word.name]>>i)&1 else zero for i,bit in enumerate(word.bits)})
-        else:view.in_words.append(Word(word.name,list(word.bits),True))
+            bit_values.update({bit: (fixed[word.name] >> i) & 1 for i, bit in enumerate(word.bits)})
+        else:
+            remaining_words.append(word)
+    return _fold_circuit(nl, po, bit_values, remaining_words)
+
+
+def _fold_circuit(nl, po, bit_values, remaining_words):
+    """Fold validated assignments and preserve the caller's remaining PI layout."""
+    view=Netlist(name=nl.name,n_nets=nl.n_nets,net_names=dict(nl.net_names),const0=nl.const0,const1=nl.const1)
+    zero,one=view.get_const(0),view.get_const(1)
+    constants={zero:0,one:1}
+    alias = {bit: one if value else zero for bit, value in bit_values.items()}
+    view.in_words = [Word(word.name, list(word.bits), True) for word in remaining_words]
     view.pis=[bit for word in view.in_words for bit in word.bits]
     ref=lambda bit:alias.get(bit,bit)
     for gate in nl.topo_gates():
