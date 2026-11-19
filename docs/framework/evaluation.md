@@ -1032,6 +1032,14 @@ The `4506a95` single-vCPU rerun proved all 30 cases in 1,720.651 summed
 workflow seconds. All 30 original files and generated RTL artifacts matched
 the earlier independently certified hashes, preserving the cost of 492.
 
+At `4719ebd`, the same single-vCPU runner and EDA binaries proved all 30
+cases in 1,442.538 summed workflow seconds under the same case budgets.
+The 30 original netlist hashes and all 30 generated RTL hashes matched
+the independently certified artifacts. The total cost stayed at 492.
+`test26` accounted for 203.946 seconds of the observed reduction.
+The [component proof report](compositional-proofs.md#exact-control-only-transfer-classes)
+records the controlled comparison and its exact coverage.
+
 The same solver revision proved all 14 ICCAD2021 A patches at total cost
 153, versus 431 for FunctionalECO. See the
 [per-case results](public-contest-results.json) for exact artifact and input
