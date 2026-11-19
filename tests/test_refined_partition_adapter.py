@@ -13,7 +13,8 @@ def test_complete_outer_raw_partition_requires_complete_inner_shannon_domains(mo
     r=part.prove_pair(gated_pair(),max_control_bits=2,refinement_depth=2)
     assert r['status']=='proved' and r['planned']==r['completed']==r['proved']==4,r
     assert r['last_leaf']['covered_cells']==r['last_leaf']['planned_cells']==4
-    assert calls==[3,2,2]*4 and r['total_work']>0 and r['peak_nodes']>0
+    assert r['bdd_calls']==2 and r['identical_cofactors_reused']==2
+    assert calls==[3,2,2]*2 and r['total_work']>0 and r['peak_nodes']>0
 
 
 def test_last_outer_control_counterexample_survives_refined_replay():
