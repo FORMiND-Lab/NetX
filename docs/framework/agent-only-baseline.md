@@ -408,6 +408,15 @@ The model workflow then continued to its deadline without a completed
 turn or complete provider usage. The artifact readback and the original
 workflow timeout are both retained.
 
+The offline command reads one or more trusted archived trial directories and
+emits JSON. It uses a matching version-2 monotonic snapshot where available.
+With older archives it can use a complete readback tied to the local tool log
+and the evaluated final artifact digest.
+
+```sh
+python -m benchmarks.agent_artifact_timing /path/to/archived/trial
+```
+
 
 ### Fixed full-corpus evaluation and completed ECO audit
 
