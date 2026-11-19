@@ -121,6 +121,16 @@ and extract a shared sum across outputs. The raw checker proves all 43 outputs
 of the revised RTL against the exact original netlist. This replay uses the
 archived candidate and leaves the frozen Agent cost table intact.
 
+The offline per-case collection combines 27 frozen Agent finals with the
+test19 and test21 rewrites and the separately rechecked test26 artifact.
+All 30 NetX artifacts have a whole-output proof, pass the 70% gate-count
+reduction threshold, and contain no Verilog primitive gate instances. Their
+typed source costs sum to 492 across the same 30 inputs for which RTLREX's
+published artifacts sum to 498. NetX has lower cost on three cases and ties on
+27. The collection measures known-artifact quality across multiple snapshots
+and verification routes. Frozen Agent coverage and runtime retain the original
+candidate-selection rules.
+
 ## GPT and contest-time profiles
 
 The user selected a reasoning-capable GPT model, left MCP selection to this
