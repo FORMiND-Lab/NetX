@@ -26,7 +26,7 @@ ECO_STRATEGIES = {
     'frontier': ('frontier',),
     'portfolio': ('frontier','bitwise'),
     'material-portfolio': ('frontier','shared-material','bitwise'),
-    'sparse-portfolio': ('frontier','shared-pi','paired-pi','shared-material','bitwise'),
+    'sparse-portfolio': ('frontier','shared-pi','paired-pi','word-rewire','shared-material','bitwise'),
 }
 MATERIAL_OPTIONS = {
     'source_cap':512,'target_cap':512,'source_slots':2,'gate_slots':0,
@@ -39,9 +39,14 @@ PI_FUNCTION_OPTIONS = {
     'pi_cap':64,'pair_cap':512,'source_cap':256,'selector_cap':16,
     'patterns':256,'max_leaves':3,'max_refinements':4,
 }
+WORD_REWIRE_OPTIONS = {
+    'max_profiles':512,'support_cap':256,'beam':12,'max_candidates':8,
+    'patterns':1024,'max_refinements':4,'conflicts':100000,
+}
 ECO_PROPOSALS = {
     'shared-pi': ('propose_pi_sharing', PI_SHARING_OPTIONS, 45., 'pi_sharing_stage'),
     'paired-pi': ('propose_pi_functions', PI_FUNCTION_OPTIONS, 75., 'paired_pi_stage'),
+    'word-rewire': ('propose_word_rewire', WORD_REWIRE_OPTIONS, 60., 'word_rewire_stage'),
     'shared-material': ('propose_shared_material', MATERIAL_OPTIONS, 100., 'material_stage'),
 }
 
