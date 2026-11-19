@@ -6,6 +6,7 @@ import json
 from pathlib import Path
 import subprocess
 import tempfile
+import time
 from netx.api.session import Session
 from netx.circuit.netlist import Word
 from netx.expr.ast import verilog_name
@@ -83,7 +84,23 @@ class Components:
         return json.loads((root/'abstracted.json').read_text())['modules'][self.root]
 
 
-def original_bridge(canonical,raw,root,timeout):
+def _bridge_aiger(netlist, root, stem, remaining):
+    from netx.verify.sca import write_aag
+
+    outputs = [bit for word in netlist.out_words for bit in word.bits]
+    source = root / (stem + '.aag')
+    write_aag(netlist, netlist.in_words, Word('bridge_outputs', outputs, False), 0, source)
+    with source.open('a') as stream:
+        for i in range(sum(word.width for word in netlist.in_words)):
+            stream.write(f'i{i} bound_input_{i:06d}\n')
+        for i in range(len(outputs)):
+            stream.write(f'o{i} bound_output_{i:06d}\n')
+    # Import the ordered AIG directly. No Verilog elaboration or technology
+    # mapping is needed to change the AIGER container from ASCII to binary.
+    _yosys(f'read_aiger {stem}.aag; write_aiger -symbols {stem}.aig', root, remaining())
+
+
+def original_bridge(canonical,raw,root,timeout,*,direct_aig=False):
     """Full-output CEC bridges the named canonical bit graph to raw Yosys input.
 
     Internal cut names remain canonical graph identities. Neither an internal
@@ -97,12 +114,24 @@ def original_bridge(canonical,raw,root,timeout):
     if interface(canonical)!=interface(raw):raise ValueError('canonical/raw public interface disagreement')
     raw=copy.copy(raw);inputs={w.name:w for w in raw.in_words};outputs={w.name:w for w in raw.out_words}
     raw.in_words=[inputs[w.name] for w in canonical.in_words];raw.out_words=[outputs[w.name] for w in canonical.out_words]
+    deadline=time.monotonic()+timeout
+
+    def remaining():
+        left=deadline-time.monotonic()
+        if left<=0:
+            raise TimeoutError('original-source bridge deadline')
+        return left
+
     for name,nl in [('canonical',canonical),('raw',raw)]:
-        (root/(name+'.v')).write_text(netlist_to_verilog(nl,nl.out_words,'top'))
-        _to_aig(str(root/(name+'.v')),str(root/(name+'.aig')),'top',timeout)
-    status,detail=_abc_cec(str(root/'canonical.aig'),str(root/'raw.aig'),timeout)
+        if direct_aig:
+            _bridge_aiger(nl,root,name,remaining)
+        else:
+            (root/(name+'.v')).write_text(netlist_to_verilog(nl,nl.out_words,'top'))
+            _to_aig(str(root/(name+'.v')),str(root/(name+'.aig')),'top',timeout)
+    status,detail=_abc_cec(str(root/'canonical.aig'),str(root/'raw.aig'),remaining() if direct_aig else timeout)
     return {'status':{'equiv':'proved','cex':'refuted'}.get(status,'unknown'),
             'method':'independent-source-vs-canonical-bit-graph-cec','detail':detail[-2000:],
+            'encoding':'ordered AIGER' if direct_aig else 'Verilog remapping',
             'canonical_aig_sha256':hashlib.sha256((root/'canonical.aig').read_bytes()).hexdigest(),
             'raw_aig_sha256':hashlib.sha256((root/'raw.aig').read_bytes()).hexdigest()}
 

@@ -30,12 +30,26 @@ from netx.poly.poly import Poly
 from netx.providers.arithmetic import recover_arithmetic
 from netx.sat.engine import Cnf, Tseitin, SatSolver
 from netx.verify import affine_rtl
+from netx.verify.decomposition import original_bridge
 from netx.verify.polynomial_rtl import PolynomialRTL, specification
 from netx.verify.rtl_text import lower_text
 
 SOURCE = """module original(a,b,c,y);input a,b,c;output [1:0] y;
 wire x,p,q,r,s,k;xor(x,a,b);xor(s,x,c);and(p,a,b);and(q,a,c);and(r,b,c);
 or(k,p,q,r);buf(y[0],s);buf(y[1],k);endmodule"""
+
+
+def test_ordered_aiger_bridge_matches_named_inputs_and_every_output_bit(tmp_path):
+    path = tmp_path / "raw.v"
+    path.write_text(SOURCE)
+    canonical = Session(str(path)).base
+    raw = lower_text(SOURCE, tmp_path / "independent.aig", 15., top="original")
+    raw.in_words.reverse()
+    proof = original_bridge(canonical, raw, tmp_path, 15., direct_aig=True)
+    assert proof["encoding"] == "ordered AIGER"
+    assert proof["status"] == "proved"
+    raw.out_words[0].bits.reverse()
+    assert original_bridge(canonical, raw, tmp_path, 15., direct_aig=True)["status"] == "refuted"
 
 
 def scalar(nl, forced, roots):

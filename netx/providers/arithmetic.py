@@ -375,7 +375,7 @@ def recover_arithmetic(
             # Finish the heavyweight source frontend before allocating the
             # polynomial stores. The original-source relation is independent
             # of the candidate and is still checked by the same named CEC.
-            bridge = original_bridge(bridge_base, original, root, remaining())
+            bridge = original_bridge(bridge_base, original, root, remaining(), direct_aig=True)
             proof["original_bridge"] = bridge
             if bridge["status"] != "proved":
                 raise ValueError("independent original-source bridge did not prove")
