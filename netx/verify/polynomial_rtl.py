@@ -55,6 +55,9 @@ class PolynomialRTL(affine._RTL):
             self.cells[name] = cell
         self.inputs = {n: frozenset({key}) for n, key in self.inputs.items()}
         self.cap = cap
+        self.intervals = {}
+        self.interval_stack = set()
+        self.widened = {}
 
     def _raw_interval(self, bits, signed):
         bias = 0
@@ -67,10 +70,56 @@ class PolynomialRTL(affine._RTL):
                 bias += weight
             elif bit != "0":
                 if bit not in self.inputs:
-                    raise affine.Unsupported("product widening requires raw PI/constant operands")
+                    raise affine.Unsupported("cannot bound a slice of computed arithmetic")
                 weights[bit] = weights.get(bit, 0) + weight
         return (bias + sum(min(0, weight) for weight in weights.values()),
                 bias + sum(max(0, weight) for weight in weights.values()))
+
+    @staticmethod
+    def _fits(interval, width, signed):
+        magnitude = 1 << (width - int(signed))
+        return (-magnitude if signed else 0) <= interval[0] and interval[1] < magnitude
+
+    def _operand_interval(self, bits, signed):
+        driver = self.drivers.get(bits[0]) if bits else None
+        if driver is not None and driver[1] == 0:
+            name = driver[0]
+            cell = self.cells[name]
+            output = cell["connections"]["Y"]
+            width = len(output)
+            tail = bits[width:]
+            if cell["type"] in ("$add", "$sub", "$mul") and list(bits[:width]) == output:
+                sign_extension = signed and all(bit == output[-1] for bit in tail)
+                zero_extension = all(bit == "0" for bit in tail)
+                if sign_extension or zero_extension:
+                    interval = self._binary_interval(name)
+                    if self._fits(interval, width, sign_extension):
+                        return interval
+        return self._raw_interval(bits, signed)
+
+    def _binary_interval(self, name):
+        if name in self.intervals:
+            return self.intervals[name]
+        if name in self.interval_stack:
+            raise affine.Unsupported("cycle in arithmetic interval")
+        self.interval_stack.add(name)
+        try:
+            cell = self.cells[name]
+            con = cell["connections"]
+            signed = bool(self.parameter(cell, "A_SIGNED") and self.parameter(cell, "B_SIGNED"))
+            lo_a, hi_a = self._operand_interval(con["A"], signed)
+            lo_b, hi_b = self._operand_interval(con["B"], signed)
+            if cell["type"] == "$add":
+                result = lo_a + lo_b, hi_a + hi_b
+            elif cell["type"] == "$sub":
+                result = lo_a - hi_b, hi_a - lo_b
+            else:
+                bounds = [a * b for a in (lo_a, hi_a) for b in (lo_b, hi_b)]
+                result = min(bounds), max(bounds)
+            self.intervals[name] = result
+            return result
+        finally:
+            self.interval_stack.remove(name)
 
     def wire(self, bits, precision, signed=False):
         driver = self.drivers.get(bits[0]) if bits else None
@@ -80,7 +129,8 @@ class PolynomialRTL(affine._RTL):
         connections = cell["connections"]
         output = connections["Y"]
         width = len(output)
-        if cell["type"] != "$mul" or width >= precision:
+        kind = cell["type"]
+        if kind not in ("$add", "$sub", "$mul") or width >= precision:
             return super().wire(bits, precision, signed)
 
         normalized = list(bits[:precision])
@@ -90,19 +140,27 @@ class PolynomialRTL(affine._RTL):
         if normalized[:width] != output or not (sign_extension or all(bit == "0" for bit in tail)):
             return super().wire(bits, precision, signed)
 
-        # Widen only a complete product whose integer value fits its physical
-        # output and observed extension. Repeated raw sign bits share a weight.
-        signed_product = bool(self.parameter(cell, "A_SIGNED") and self.parameter(cell, "B_SIGNED"))
-        a_interval = self._raw_interval(connections["A"], signed_product)
-        b_interval = self._raw_interval(connections["B"], signed_product)
-        bounds = [a * b for a in a_interval for b in b_interval]
-        magnitude = 1 << (width - int(sign_extension))
-        lower = -magnitude if sign_extension else 0
-        if min(bounds) < lower or max(bounds) >= magnitude:
-            raise affine.Unsupported("product may wrap before widening")
-        a = super().wire(connections["A"], precision, signed_product)
-        b = super().wire(connections["B"], precision, signed_product)
-        return multiply(a, b, 1 << precision, self.cap)
+        # The source word's entire mathematical interval must fit before
+        # its observed sign or zero extension can preserve the polynomial.
+        if not self._fits(self._binary_interval(driver[0]), width, sign_extension):
+            raise affine.Unsupported("arithmetic may wrap before widening")
+        key = (driver[0], precision)
+        if key in self.widened:
+            return self.widened[key]
+        signed_cell = bool(self.parameter(cell, "A_SIGNED") and self.parameter(cell, "B_SIGNED"))
+        a = self.wire(connections["A"], precision, signed_cell)
+        b = self.wire(connections["B"], precision, signed_cell)
+        mod = 1 << precision
+        if kind == "$mul":
+            result = multiply(a, b, mod, self.cap)
+        else:
+            if kind == "$sub":
+                b = affine._scale(b, -1, mod)
+            result = affine._add(a, b, mod)
+        if len(result) > self.cap:
+            raise affine.Unsupported("term cap")
+        self.widened[key] = result
+        return result
 
     def cell(self, name, precision):
         key = (name, precision)

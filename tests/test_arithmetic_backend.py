@@ -306,6 +306,34 @@ def test_product_widening_requires_a_complete_nonwrapping_product(signed):
             normalize(text.replace("y = product", "y = $unsigned(product)"))
 
 
+def test_widened_signed_sum_of_products_preserves_the_physical_word_range(tmp_path):
+    text = (
+        "module top(input signed [2:0] a,b, output [8:0] y);"
+        "wire signed [5:0] product = a*b;"
+        "wire signed [6:0] total = product+product-a; assign y = total; endmodule"
+    )
+    widths = {"a": 3, "b": 3}
+
+    def normalize(verilog):
+        module = affine_rtl._lower_module(verilog, "top", 10)
+        return PolynomialRTL(module, widths).wire(module["ports"]["y"]["bits"], 9)
+
+    polynomial = normalize(text)
+    lowered = lower_text(text, tmp_path / "signed-sum.aig", 10)
+    vectors = [(a, b) for a in range(8) for b in range(8)]
+    observations = sim_words(lowered, {"a": [a for a, _ in vectors], "b": [b for _, b in vectors]})["y"]
+    for (a, b), observed in zip(vectors, observations, strict=True):
+        raw = {"a": a, "b": b}
+        value = sum(coef for key, coef in polynomial.items()
+                    if all(raw[name] & (1 << bit) for name, bit in key or ()))
+        assert value % 512 == observed
+
+    with pytest.raises(affine_rtl.Unsupported):
+        normalize(text.replace("[6:0] total", "[5:0] total"))
+    with pytest.raises(affine_rtl.Unsupported, match="may wrap before widening"):
+        normalize(text.replace("y = total", "y = $unsigned(total)"))
+
+
 def test_provider_ignores_restored_assertions_and_checks_requested_specs_and_actual_bytes(tmp_path):
     p = tmp_path / "source.v"
     p.write_text(SOURCE)
