@@ -965,6 +965,15 @@ paired Agent trial keeps its recorded unknown status. The same production MCP
 flow exported a witness for `test09`. The partitioned grader proved the cost-3
 artifact in 117.457 seconds against the original source.
 
+A separate macOS regrade at `38cc361` used the original cost-3 RTL bytes and
+recorded witness from the `bf8a2c4` pure Agent's `test09` submission. The
+checker proved both the original netlist and the submitted RTL against the
+same shifted arithmetic expression in 120.674 seconds with a 180-second
+backend limit. The frozen Linux trial used a 120-second backend limit and
+returned unknown. An experimental range normalization of zero-padded input
+slices produced equivalent proof results. With a 180-second cap, the two
+original-side probes took 132.277 and 132.590 seconds on macOS.
+
 ## Verified control-sensitive RTL reductions
 
 At `ec3a3e7`, the public recover portfolio can share affine operand
@@ -982,6 +991,32 @@ fresh grader proved its exported RTL against the original source, and a
 separate typed-polynomial comparison linked the same bytes to the previously
 proved artifact. The compact output witness uses typed 0/1 selectors and
 carries the exact artifact SHA-256.
+
+## Source-verified public contest results
+
+The `ec3a3e7` single-vCPU Debian run of `recover_portfolio` recovered all 30
+ICCAD2022 A inputs in 1,801.811 summed workflow seconds with 28,800 seconds
+per case. All outputs passed the independent complete-equivalence and 70%
+gate-count reduction checks. Total typed RTL cost was 492 versus 498 for the
+published RTLREX artifacts. NetX was lower on `test13`, `test27` and `test29`
+and tied on the other 27. The fresh `test13` and `test29` proofs and the 28
+reused independent proofs each matched both the original and emitted file
+SHA-256 from this run.
+
+The same solver revision proved all 14 ICCAD2021 A patches at total cost
+153, versus 431 for FunctionalECO. See the
+[per-case results](public-contest-results.json) for exact artifact and input
+hashes and the [matched Agent cohort](#complete-matched-agent-cohort-at-b317f01)
+for model workflow times and tokens. The artifact comparisons use the published
+cost formulas and independently checked outputs. Reference solver timings use
+separate environments.
+
+```sh
+python -m benchmarks.framework --suite reverse --profile contest-time \
+  --flows netx-portfolio-api --proof-timeout 60 --out results/public-reverse
+python -m benchmarks.framework --suite eco2021 --profile contest-time \
+  --eco-strategy guided --out results/public-eco
+```
 
 ## Source-verified guided ECO
 
@@ -1025,6 +1060,12 @@ The score using the best observed cost across these arms as each case's
 numerator is 14.00 for each NetX arm and 8.39 for FunctionalECO.
 The runs used separately measured environments, so the comparison covers
 verified patch quality.
+
+The `ec3a3e7` single-vCPU Debian rerun independently proved all 14 exported
+patches against the original G1/R2 in 887.580 summed workflow seconds. Source
+and patch hashes were checked against the artifact and proof receipts.
+The total remained 153. Against the same FunctionalECO artifacts, ten cases
+were lower and four tied.
 
 ## Complete matched Agent cohort at b317f01
 

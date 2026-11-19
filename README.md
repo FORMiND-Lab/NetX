@@ -11,11 +11,12 @@ See [architecture and REA correspondence](docs/framework/architecture.md),
 [evaluation protocol](docs/framework/evaluation.md), and
 [executed validation/results](docs/framework/validation.md).
 
-The single-vCPU Debian runs proved all 30 ICCAD2022 A recovery outputs and
-all 14 ICCAD2021 A patches. Across the same public cases, typed RTL cost was
-497 against RTLREX's 498, and patch cost was 153 against FunctionalECO's 431.
-The [complete evaluation](docs/framework/evaluation.md#complete-fixed-single-vcpu-iccad2022-recovery)
-records executable revisions, proof methods, budgets and the matched Agent baseline.
+On single-vCPU Debian, `ec3a3e7` proved all 30 ICCAD2022 A recovery outputs and
+all 14 ICCAD2021 A patches. On the same public inputs, typed RTL cost was
+492 versus RTLREX's 498 and patch cost was 153 versus FunctionalECO's 431.
+The [per-case results](docs/framework/public-contest-results.json) record costs,
+times and artifact hashes. The [evaluation](docs/framework/evaluation.md#source-verified-public-contest-results)
+records proof methods, deadlines and the matched Agent baseline.
 
 ## Install
 
