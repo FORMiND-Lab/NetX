@@ -19,7 +19,9 @@ The [per-case results](docs/framework/public-contest-results.json) record costs,
 times and hashes for the published [recovered RTL](docs/framework/artifacts/iccad2022-a)
 and [functional ECO patches](docs/framework/artifacts/iccad2021-a).
 The [evaluation](docs/framework/evaluation.md#source-verified-public-contest-results)
-records proof methods, deadlines and the matched Agent baseline.
+records proof methods, deadlines and the matched Agent baseline. Run
+`python -m benchmarks.public_artifacts` from the checkout to re-score and
+prove the released files.
 
 ## Install
 

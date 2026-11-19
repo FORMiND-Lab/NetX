@@ -1069,6 +1069,31 @@ model workflow times and tokens. The artifact comparisons use the published
 cost formulas and independently checked outputs. Reference solver timings use
 separate environments.
 
+Run the release audit from the repository checkout after installing the
+scoring and solver dependencies. It checks the published input and artifact
+hashes, applies the typed source or scalar patch scorer, and replays the
+equivalence proof for the actual file. For PA-30 it also checks the 70%
+gate-count reduction rule. The optional expression and decomposition files
+alongside the recovered RTL are untrusted verifier inputs bound to that
+artifact's SHA-256. A partition plan schedules fresh component proofs and
+whole-design composition. These files stay on the evaluator side.
+
+~~~sh
+python -m benchmarks.public_artifacts --out public-artifacts-audit.json
+python -m benchmarks.public_artifacts --score-only
+python -m benchmarks.public_artifacts --suite reverse --case test26
+~~~
+
+Use Yosys, ABC and the arisca executable from the recovery setup for full
+proof replay. Audit durations are separate from contest solver runtimes.
+Any missing, refuted or inconclusive proof causes the full audit to exit
+with a nonzero status.
+
+The release replay re-scored all 44 exact files and proved the 30 recovered
+designs and 14 applied patches against their original sources. The
+`test26` replay started with an empty proof ledger and issued 23 fresh
+partition and composition calls. Its recovered RTL had syntax cost 46.
+
 ~~~sh
 python -m benchmarks.framework --suite reverse --profile contest-time \
   --flows netx-portfolio-api --proof-timeout 60 --out results/public-reverse
@@ -1334,5 +1359,11 @@ at cost 4 in each arm. Pure used 464.099 seconds and 949,010 tokens.
 Guided used 601.065 seconds and 1,595,576 tokens. Across the 12 verified
 pairs, pure totaled 11,162.200 workflow seconds, 26,814,927 tokens and
 patch cost 129. Guided totaled 7,241.000 seconds, 25,432,648 tokens and
-patch cost 125. The remaining cases in the cohort are `test11` and
-`test12`.
+patch cost 125.
+
+The `test11` pair also passed independent raw-source verification at the
+same cost of 11. Pure took 1,218.003 seconds and 2,903,626 tokens, while
+guided took 359.211 seconds and 811,215 tokens. Across the 13 verified
+pairs, pure totaled 12,380.203 seconds, 29,718,553 tokens and cost 140.
+Guided totaled 7,600.210 seconds, 26,243,863 tokens and cost 136.
+`test12` is the final planned pair.
