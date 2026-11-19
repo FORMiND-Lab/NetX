@@ -132,6 +132,28 @@ def test_simplify_and_egraph_passthrough():
     assert g["after"] <= g["before"]
 
 
+def test_egraph_rewrites_delta_selection_only_for_boolean_guards():
+    pytest.importorskip("egglog")
+    from netx.api.exprparse import parse_expr
+    from netx.expr.ast import Ite, evaluate
+    from netx.expr.eggopt import egg_minimize
+
+    widths = {"base": 3, "alternate": 3, "select": 1}
+    original = parse_expr("base + select * (alternate - base)", widths)
+    optimized = egg_minimize({"y": original}, {"select"}, widths)["y"]
+    assert isinstance(optimized, Ite)
+    for selector in range(2):
+        for base in range(8):
+            for alternate in range(8):
+                values = {"base": base, "alternate": alternate, "select": selector}
+                assert evaluate(optimized, values) == evaluate(original, values)
+
+    widths["select"] = 2
+    wide = egg_minimize({"y": original}, set(), widths)["y"]
+    values = {"base": 1, "alternate": 3, "select": 2}
+    assert evaluate(wide, values) == evaluate(original, values) == 5
+
+
 @needs_bench
 def test_simulate_vectors():
     s = Session(TEST01, seed=1)

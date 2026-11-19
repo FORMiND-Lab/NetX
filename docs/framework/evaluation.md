@@ -106,6 +106,14 @@ artifacts and consistent rules for generation, resource use, and independent
 review of word-level representation. The published proof receipts omit
 some artifacts needed to replay the original proof routes.
 
+An offline rewrite of the archived NetX test21 artifact reduces its source
+cost from 33 to 31. Equality-saturation folds arithmetic interpolation with
+a Boolean selector into a conditional. ABC proves equivalence between the
+rewritten RTL and the exact previously certified RTL, which links the new
+artifact to the original netlist. The direct original-to-rewritten check is
+inconclusive within its 120-second ABC budget. The rewrite is a separate proof
+diagnostic after the frozen Agent evaluation.
+
 ## GPT and contest-time profiles
 
 The user selected a reasoning-capable GPT model, left MCP selection to this

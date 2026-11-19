@@ -76,6 +76,8 @@ RULES = """
 (rule ((= e (EMul b x)) (Boolish b)) ((union e (EIte b x (ENum 0)))))
 (rule ((= e (EIte b x (ENum 0))) (Boolish b)) ((union e (EMul b x))))
 (rule ((= e (EAdd (EMul b x) y)) (Boolish b)) ((union e (EIte b (EAdd x y) y))))
+(rule ((= e (EAdd base (EMul guard (ESub selected base)))) (Boolish guard))
+      ((union e (EIte guard selected base))))
 (rule ((= e (EMul b b)) (Boolish b)) ((union e b)))
 (rule ((= e (ESub (ENum 1) b)) (Boolish b)) ((union e (EEq b (ENum 0)))))
 (rule ((= e (EIte (EEq b (ENum 0)) x y)) (Boolish b))
