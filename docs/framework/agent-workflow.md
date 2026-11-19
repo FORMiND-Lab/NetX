@@ -1,7 +1,7 @@
 # Agent investigation workflow
 
 1. Open an explicit `reverse`, `eco2017` or `eco2021` target. Keep the returned session ID and revision.
-2. Discover `operations(session_id)` and use those exact JSON schemas. All clients share these operations and receive the same evidence.
+2. Call `operations(session_id, summary=true)` to see the available actions, then request an exact schema with `operations(session_id, operation="…")`. Calling with the session ID alone returns the full catalog. The CLI supports the same options with `netx operations SESSION --summary` and `netx operations SESSION --operation NAME`.
 3. Inspect before deriving. For reverse engineering, use overview / state / cone / focus. Keep words intact when possible; bit decomposition is an available operation, not a default strategy.
 4. Treat simulation, signature matches, interpolation and regression as candidate generation. Record alternatives rather than overwriting proved definitions.
 5. Check a candidate. Use counterexamples to revise it or its cut boundary. Unknown is not false, and sample agreement is not proof.

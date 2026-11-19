@@ -1,6 +1,7 @@
 """Exact-cost shared multi-level cut-template proposals with all-output CEGIS."""
 from __future__ import annotations
-import hashlib,math,time
+import hashlib,time
+from .search_limits import validate_limits
 from .cut_dag import Library,truth_template,settings,encode,emit
 from .npn_rewire import propose as structural,enumerate_cuts
 from .cut_cycles import cycle_clause,original_paths,pair_cycles,conditional_orders
@@ -13,10 +14,8 @@ from ..sat.equiv import _shared_pi,sample_differences
 def propose(case,*,budget_s=120.,cut_cap=12,beam=8,depth=16,max_pairs=5000,
             donor_cap=8,max_targets=128,max_cost=64,max_iterations=256,
             max_candidates=4,conflicts=50000,fair_roots=True,new_refs=False,path_clauses=True,_discover=None):
-    for name,value,lo,hi in [('cut_cap',cut_cap,2,32),('beam',beam,1,16),('depth',depth,1,32),('max_pairs',max_pairs,1,20000),('donor_cap',donor_cap,0,32),('max_targets',max_targets,1,256),('max_cost',max_cost,1,128),('max_iterations',max_iterations,1,512),('max_candidates',max_candidates,1,8),('conflicts',conflicts,1,1000000)]:
-        if type(value) is not int or not lo<=value<=hi:raise ValueError(name+' outside bounded range')
+    validate_limits('propose_cut_joint', locals())
     if any(type(v) is not bool for v in (fair_roots,new_refs,path_clauses)):raise ValueError('library switches must be Boolean')
-    if type(budget_s) not in (int,float) or not math.isfinite(budget_s) or not .01<=budget_s<=1800:raise ValueError('finite positive cut-library budget required')
     start=time.monotonic();deadline=start+budget_s;lib=Library();pool={};priorities={};options=[];targets=[];omitted=0;discovery={};history=[];witnesses=[];candidates={};cost_bound=1;lower=0;unresolved=[];queries=invalid=0;learn=verify=None;preconstraints={};correlations={};pairs=set();derived_count=0;cycle_counts={}
     limits={'library_options':8192,'library_targets':512,'options_per_target':128,'old_options_per_target':64,'new_options_per_target':64,'new_refs':new_refs,'path_clauses':path_clauses,'dag_nodes':32768,'max_targets':max_targets,'max_cost':max_cost,'max_iterations':max_iterations,'max_candidates':max_candidates,'conflicts_per_learner_query':conflicts,'conflicts_per_verifier_query':min(2000000,conflicts*4),'cnf_clauses':2000000,'cycle_queries_per_cost_bound':32}
     def check():

@@ -12,7 +12,7 @@ import uuid
 from netx.contracts.models import OpenTarget,Call
 from netx.domain.identity import digest,implementation_id
 from .ledger import Ledger,Conflict
-from .registry import operations,validate
+from .registry import describe_operations, operations, validate
 from .process import run
 from .toolchain import fingerprints
 from .presentation import field_text, result_field
@@ -97,9 +97,9 @@ class Investigation:
         self.ledger.create(session_id,target)
         return self.call({'session_id':session_id,'operation':'overview','timeout':float(timeout)})
 
-    def operations(self,session_id):
+    def operations(self, session_id, operation=None, summary=False):
         _,target,_=self.ledger.get(session_id)
-        return operations(target['task'])
+        return describe_operations(operations(target['task']), operation, summary)
 
     def call(self,request):
         call=Call.model_validate(request)

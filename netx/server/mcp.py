@@ -21,9 +21,9 @@ def create_server(workspace=None,response_view='compact',artifact_directory=None
         return app.ledger.sessions()
 
     @server.tool()
-    def operations(session_id:str)->dict:
-        """Discover exact operation JSON schemas for this target's provider."""
-        return app.operations(session_id)
+    def operations(session_id:str,operation:str|None=None,summary:bool=False)->dict:
+        """Discover this target's operations. Use summary=true for names and short descriptions, or operation for one exact JSON schema."""
+        return app.operations(session_id,operation,summary)
 
     @server.tool()
     def invoke(session_id:str,operation:str,arguments:dict,timeout:float=60.0,expected_revision:int|None=None)->dict:

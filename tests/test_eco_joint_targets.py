@@ -1,5 +1,53 @@
+import pytest
 from netx.application.service import Investigation
 from netx.circuit.verilog import parse_verilog_netlist
+
+
+def test_proposal_schemas_reject_kernel_bounds_before_invocation():
+    from jsonschema import ValidationError
+    from netx.application.registry import operations, validate
+    fields = operations('eco2021')['propose_cut_joint']['schema']['properties']
+    assert fields['cut_cap'] == {'type':'integer','minimum':2,'maximum':32,'default':12}
+    cases = [
+        ('propose_cut_joint', {'cut_cap':33}, {'cut_cap':32, 'max_iterations':512}),
+        ('propose_cut_joint', {'max_iterations':513}, {'max_iterations':512}),
+        ('propose_care_joint', {'patterns':1025}, {'patterns':1024}),
+        ('propose_npn', {'beam':17}, {'beam':16, 'donor_cap':32}),
+        ('propose_npn_joint', {'donor_cap':33}, {'donor_cap':32}),
+    ]
+    for operation, invalid, valid in cases:
+        validate('eco2021', operation, valid)
+        with pytest.raises(ValidationError):
+            validate('eco2021', operation, invalid)
+
+
+def test_rectify_exposes_selector_positions_and_reports_bad_ids(monkeypatch):
+    from types import SimpleNamespace
+    from jsonschema import ValidationError
+    from netx.application.registry import validate
+    from netx.eco import cli21
+    circuit = SimpleNamespace(pis=[0], gates=[], net_names={4:'y[9]'})
+    case = SimpleNamespace(name='case', g1=circuit, candidate_targets=lambda _: [4])
+    state = cli21._St('.')
+    state.bits = [('y', 9, 4, 11)]
+    monkeypatch.setattr(cli21, '_case', lambda _: case)
+    monkeypatch.setattr(cli21, '_forbid', lambda *_: set())
+    calls = []
+    def solve(_, g1_bit, r2_bit, *_args, **_kwargs):
+        calls.append((g1_bit, r2_bit))
+    monkeypatch.setattr(cli21, 'solve_bit', solve)
+    target, = cli21.overview(state)['differing_targets']
+    assert target['bit'] == 9 and target['rectify_index'] == 0
+    cli21.rectify(state, bit=target['rectify_index'])
+    cli21.rectify(state, bit=-1)
+    cli21.rectify(state, bit=9, g1_bit=target['g1_bit'])
+    assert calls == [(4, 11)] * 3
+    with pytest.raises(ValueError, match='rectify_index'):
+        cli21.rectify(state, bit=target['bit'])
+    with pytest.raises(ValueError, match='G1 net ID'):
+        cli21.rectify(state, g1_bit=17)
+    with pytest.raises(ValidationError):
+        validate('eco2021', 'rectify', {})
 
 
 def test_selected_internal_targets_share_support_and_actual_patch_is_checked(tmp_path):

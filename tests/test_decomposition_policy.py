@@ -1,4 +1,5 @@
 import asyncio
+import json
 import time
 import pytest
 from netx.application.registry import operations
@@ -19,6 +20,20 @@ def test_atomic_schema_hides_cut_proofs_without_mutating_production_or_mixed():
     assert 'decomposition' not in a['check_artifact']['schema']['properties']
     assert 'decomposition' in m['check_artifact']['schema']['properties']
     assert 'decomposition' in operations('reverse')['check_artifact']['schema']['properties']
+
+
+def test_focused_discovery_respects_bound_policy():
+    async def run():
+        server=create_server(App(),'s',time.time()+60,'atomic','full')
+        catalog,=await server.call_tool('operation_schemas',{'summary':True})
+        focused,=await server.call_tool('operation_schemas',{'operation':'check_artifact'})
+        catalog,focused=json.loads(catalog.text),json.loads(focused.text)
+        assert 'recover' not in catalog and 'prove_component_chunk' not in catalog
+        assert set(catalog['check_artifact'])=={'description'}
+        assert 'decomposition' not in focused['check_artifact']['schema']['properties']
+        with pytest.raises(Exception,match='unavailable for this target'):
+            await server.call_tool('operation_schemas',{'operation':'recover'})
+    asyncio.run(run())
 
 
 def test_single_and_batch_policy_reject_hidden_argument_before_any_execution():

@@ -4,11 +4,12 @@ Old PI references remain independent raw inputs. Gate donors must be stable
 under both cuts. Every candidate is physically applied and all POs resimulated;
 parsed qualification is separate from complete raw-source artifact admission.
 """
-import hashlib,math,time
+import hashlib,time
 from bisect import bisect_right
 from functools import lru_cache
 from itertools import combinations
 import numpy as np
+from .search_limits import validate_limits
 from .care_seeds import differences
 from .partial_truth import infer
 from .cut_dag import Library,emit
@@ -68,9 +69,7 @@ class _DiscoveryBudget(Exception):pass
 def propose(case,*,budget_s=120.,pi_cap=64,pair_cap=512,source_cap=256,
             selector_cap=16,function_cap=128,completion_cap=16,max_candidates=8,
             patterns_count=256,max_refinements=4,conflicts=50000,max_leaves=3):
-    for name,value,lo,hi in [('max_leaves',max_leaves,1,3),('pi_cap',pi_cap,2,128),('pair_cap',pair_cap,1,4096),('source_cap',source_cap,8,512),('selector_cap',selector_cap,1,32),('function_cap',function_cap,8,512),('completion_cap',completion_cap,1,256),('max_candidates',max_candidates,1,16),('patterns_count',patterns_count,128,4096),('max_refinements',max_refinements,0,16),('conflicts',conflicts,1,1000000)]:
-        if type(value) is not int or not lo<=value<=hi:raise ValueError(name+' outside bounded range')
-    if type(budget_s) not in (int,float) or not math.isfinite(budget_s) or not .01<=budget_s<=1800:raise ValueError('finite positive PI-function budget required')
+    validate_limits('propose_pi_functions', locals())
     start=time.monotonic();deadline=start+budget_s;candidates={};observations=[];checks=[];witnesses=[];rounds=[];reason=None;seeds=None;sample=None;phase_limits=[]
     def check():
         if time.monotonic()>=deadline:raise TimeoutError('paired PI-function deadline')

@@ -5,7 +5,8 @@ retains every old driver with repaired fanins and verifies every public output.
 No function or patch enters the proof ledger through this module.
 """
 from __future__ import annotations
-import hashlib,math,time
+import hashlib,time
+from .search_limits import validate_limits
 from .npn_rewire import propose as structural
 from .joint_resubstitution import _settings,_encode,_patch,_cycle_clause
 from .constant_repair import _values
@@ -33,9 +34,7 @@ def _copy_option(target,root,phase,anchors,revised):
 
 def propose(case,*,budget_s=60.,cut_cap=12,beam=8,depth=16,max_pairs=5000,
             donor_cap=8,max_targets=128,max_cost=64,max_iterations=256):
-    for name,value,lo,hi in [('max_targets',max_targets,1,256),('max_cost',max_cost,1,128),('max_iterations',max_iterations,1,512)]:
-        if type(value) is not int or not lo<=value<=hi:raise ValueError(name+' outside bounded range')
-    if type(budget_s) not in (int,float) or not math.isfinite(budget_s) or not .01<=budget_s<=1800:raise ValueError('finite positive joint NPN budget required')
+    validate_limits('propose_npn_joint', locals())
     start=time.monotonic();deadline=start+budget_s;a,b=case.g1,case.r2;library={};omitted=0;library_limit=8192;target_limit=512;target_set=set()
     known=set(a.pis)|set(a.driver_map())
     def offer(option):

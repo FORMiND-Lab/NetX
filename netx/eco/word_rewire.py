@@ -7,8 +7,9 @@ never equivalence admission; complete graph/raw-source proof remains external.
 """
 from __future__ import annotations
 from itertools import combinations
-import hashlib,math,random,time
+import hashlib,random,time
 import numpy as np
+from .search_limits import validate_limits
 from .cut_dag import Library,emit
 from .joint_resubstitution import _FAMILY
 from .npn_rewire import _probe_all
@@ -103,9 +104,7 @@ def profiles(words,maximum=128):
 
 def propose(case,*,budget_s=60.,max_profiles=128,support_cap=128,beam=8,
             max_candidates=8,patterns_count=1024,max_refinements=2,conflicts=50000):
-    for name,value,lo,hi in [('max_profiles',max_profiles,1,512),('support_cap',support_cap,8,256),('beam',beam,1,16),('max_candidates',max_candidates,1,16),('patterns_count',patterns_count,128,4096),('max_refinements',max_refinements,0,4),('conflicts',conflicts,1,1000000)]:
-        if type(value) is not int or not lo<=value<=hi:raise ValueError(name+' outside bounded range')
-    if type(budget_s) not in (int,float) or not math.isfinite(budget_s) or not .01<=budget_s<=1800:raise ValueError('finite positive word-rewire budget required')
+    validate_limits('propose_word_rewire', locals())
     start=time.monotonic();deadline=start+budget_s;lib=Library();candidates={};rows=[];sample_info=None;truncated=False;reason=None;support=[];profile_count=0;sample_rejections=graph_rejections=0;priority_info=None;graph_checks=[];counterexamples=[];sampling_rounds=[];all_artifacts=set()
     def check():
         if time.monotonic()>=deadline:raise TimeoutError('word-rewire deadline')

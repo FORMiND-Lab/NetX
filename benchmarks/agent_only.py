@@ -152,7 +152,7 @@ def instructions(suite,budget,netx_policy=None,grader='raw'):
         prompt=prompt.replace('with the lab MCP tools only.','with the lab and target-bound netx MCP tools.').replace(
             'No prebuilt NetX recovery, IR, patching or verification APIs are available.',
             'The netx MCP server adds schema-discovered symbolic analysis and proof operations for this same snapshot; the lab still cannot import NetX source.')
-        prompt+=(' Discover netx operation_schemas. You may combine your own programs with the NetX tools. '
+        prompt+=(' Discover netx operation_schemas(summary=true), then request exact schemas using operation=NAME. You may combine your own programs with the NetX tools. '
                  'For reverse RTL use check_artifact(verilog=TEXT,witnesses=OPTIONAL_PI_EXPRESSIONS) to check all original outputs; candidate or unknown is not proof. '
                  'For ECO use propose_patch and combine. After a whole-source proof, improve_patch(evidence_id=SELECTED_ID,artifact_sha256=EXACT_SHA,budget_s=SECONDS) seeks a strictly cheaper independently proved patch and retains the selected incumbent on an inconclusive attempt; it does not stage the returned result. A proof alone does not submit a file. '
                  'To save a selected NetX result without copying its RTL through your text, call netx.export_artifact with that exact evidence_id and artifact_sha256 '

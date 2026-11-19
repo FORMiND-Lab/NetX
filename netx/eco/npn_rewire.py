@@ -8,7 +8,8 @@ graph AND raw-source validation. This is not a full published-flow reproduction.
 from dataclasses import dataclass
 from functools import lru_cache
 from itertools import permutations
-import copy,hashlib,heapq,math,time
+import copy,hashlib,heapq,time
+from .search_limits import validate_limits
 from netx.circuit.netlist import Word
 from netx.poly.adders import _snapshot
 from netx.sat.structural_match import verified_matches
@@ -161,9 +162,7 @@ def _emit(a,b,anchors,plan):
 
 
 def propose(case,*,budget_s=30.,cut_cap=12,beam=4,depth=12,max_candidates=8,max_pairs=5000,donor_cap=8,_collect=None,_fair_roots=False):
-    for name,value,lo,hi in [('cut_cap',cut_cap,2,32),('beam',beam,1,16),('depth',depth,1,32),('max_candidates',max_candidates,1,16),('max_pairs',max_pairs,1,20000),('donor_cap',donor_cap,0,32)]:
-        if type(value) is not int or not lo<=value<=hi:raise ValueError(name+' outside bounded range')
-    if type(budget_s) not in (int,float) or not math.isfinite(budget_s) or not .001<=budget_s<=1800:raise ValueError('finite positive NPN budget required')
+    validate_limits('propose_npn', locals())
     if type(_fair_roots) is not bool:raise ValueError('fair-root switch must be Boolean')
     started=time.monotonic();deadline=started+budget_s;candidate=[];reason=None;stats={};pair_count=0;alignment_count=0;donors=0;memo={};active_pair_limit=max_pairs;root_slices=[]
     def check():

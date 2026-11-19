@@ -7,8 +7,8 @@ independent actual graph and raw-source checking admits the emitted artifact.
 """
 from __future__ import annotations
 import hashlib
-import math
 import time
+from .search_limits import validate_limits
 from .source_sharing import _encode, _shared_patch
 from .constant_repair import _atmost, _values
 from .cut_dag import totalizer
@@ -51,12 +51,8 @@ def selectors(c, sources, targets, max_cost, complements, check):
 def propose(case, *, budget_s=120., target_cap=512, source_cap=128,
             max_cost=2, max_iterations=256, conflicts=50000,
             seed_checks=32, complements=True):
-    for name, value, lo, hi in [('target_cap',target_cap,1,512),('source_cap',source_cap,1,256),
-            ('max_cost',max_cost,1,2),('max_iterations',max_iterations,1,512),
-            ('conflicts',conflicts,1,1000000),('seed_checks',seed_checks,0,32)]:
-        if type(value) is not int or not lo <= value <= hi:raise ValueError(name+' outside bounded range')
+    validate_limits('propose_pi_sharing', locals())
     if type(complements) is not bool:raise ValueError('complements must be Boolean')
-    if type(budget_s) not in (int,float) or not math.isfinite(budget_s) or not .01<=budget_s<=1800:raise ValueError('finite positive PI-sharing budget required')
     start=time.monotonic(); deadline=start+budget_s; learn=verify=None
     history=[]; witnesses=[]; candidates=[]; source_pool=[]; target_pool=[]; seeds={}; lower=0; unresolved=[]
     limits={'target_cap':target_cap,'source_cap':source_cap,'max_cost':max_cost,

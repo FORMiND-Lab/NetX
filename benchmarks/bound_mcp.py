@@ -6,6 +6,7 @@ from jsonschema import Draft202012Validator
 from mcp.server.fastmcp import FastMCP
 from netx.application.service import Investigation
 from netx.application.presentation import present_evidence
+from netx.application.registry import describe_operations
 
 POLICIES=('atomic','mixed','arithmetic')
 
@@ -35,9 +36,9 @@ def create_server(app,sid,deadline,policy,response_view='compact',batch_calls=Fa
         if left<=0:raise ValueError('case wall-clock deadline reached')
         return left
     @server.tool()
-    def operation_schemas()->dict:
-        """Exact schemas allowed for this target and experiment policy."""
-        remaining();return available(app,sid,policy)
+    def operation_schemas(operation:str|None=None,summary:bool=False)->dict:
+        """Discover allowed operations. Use summary=true for names and short descriptions, or operation for one exact JSON schema."""
+        remaining();return describe_operations(available(app,sid,policy),operation,summary)
     @server.tool()
     def invoke(operation:str,arguments:dict,timeout:float=30.0)->dict:
         """Execute one schema-validated operation and persist its evidence."""

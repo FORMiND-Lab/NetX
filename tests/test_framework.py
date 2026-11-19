@@ -147,6 +147,15 @@ def test_mcp_stdio_contract(target,tmp_path):
                 record=r.structuredContent or json.loads(r.content[0].text)
                 if 'result' in record and 'session_id' not in record:record=record['result']
                 sid=record['session_id']
+                catalog=await client.call_tool('operations',{'session_id':sid,'summary':True})
+                focused=await client.call_tool('operations',{'session_id':sid,'operation':'check'})
+                complete=await client.call_tool('operations',{'session_id':sid})
+                assert not (catalog.isError or focused.isError or complete.isError)
+                catalog,focused,complete=(reply.structuredContent or json.loads(reply.content[0].text)
+                                          for reply in (catalog,focused,complete))
+                assert catalog.keys()==complete.keys()
+                assert set(catalog['check'])=={'description'}
+                assert focused=={'check':complete['check']}
                 checked=await client.call_tool('invoke',{'session_id':sid,'operation':'check','arguments':{'po':'y','expr':'a+b'}})
                 assert not checked.isError
                 data=checked.structuredContent or json.loads(checked.content[0].text)

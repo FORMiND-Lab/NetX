@@ -4,6 +4,7 @@ from jsonschema import Draft202012Validator
 from netx.api.ops import op_schemas
 from netx.api.session import MAX_PROOF_TIMEOUT
 from netx.contracts.decomposition import SCHEMA as DECOMPOSITION_SCHEMA
+from netx.eco.search_limits import PROPOSAL_LIMITS
 
 
 def function_schema(fn, skip=1):
@@ -17,8 +18,6 @@ def function_schema(fn, skip=1):
         if name=='pair_mode':field={'enum':['all','partial']}
         if field.get('type')=='array': field['items']={'type':'integer' if name in ('g1_bits','source_bits','target_bits') else 'string'}
         if name in ('source_bits','target_bits'):field.update(items={'type':'integer','minimum':0},uniqueItems=True,maxItems=512,minItems=0 if name=='source_bits' else 1)
-        if name=='source_slots':field.update(minimum=1,maximum=4)
-        if name=='gate_slots':field.update(minimum=0,maximum=3)
         if name=='stimuli':field.update(items={'type':'object','additionalProperties':{'type':'integer','minimum':0}},minItems=1,maxItems=256)
         if field.get('type')=='number': field.update(minimum=0.001,maximum=1800)
         props[name] = field
@@ -86,6 +85,15 @@ def operations(task):
         return specs
     from netx.eco import cli21 as api
     specs = {name:{'description':inspect.getdoc(fn) or name,'schema':function_schema(fn)} for name,fn in api._OPS.items()}
+    for name, limits in PROPOSAL_LIMITS.items():
+        params = inspect.signature(api._OPS[name]).parameters
+        fields = specs[name]['schema']['properties']
+        for field, (minimum, maximum) in limits.items():
+            fields[field].update(minimum=minimum, maximum=maximum, default=params[field].default)
+    rectify = specs['rectify']['schema']
+    rectify['anyOf'] = [{'required': ['bit']}, {'required': ['g1_bit']}]
+    rectify['properties']['bit']['description'] = 'The rectify_index from overview. Negative positions count from the end.'
+    rectify['properties']['g1_bit'].update(minimum=0, description='The original G1 net ID from overview. Takes precedence over bit.')
     specs['improve_patch']={'description':'Explicitly improve one selected proved original-G1/R2 patch. Supply its immutable evidence_id and exact artifact SHA. Reuses that authenticated whole-artifact proof; derives a strict cheaper bound from actual source cost. Optional component_resynthesis (default false), with optional component_targets of1..8 incumbent output names, uses typed old/new driver references and full-output care conditions to re-synthesize up to8 existing roots while retaining arbitrary total targets, with exact whole-patch shared cost. Optional source_sharing (default false) specializes strict cost1/2 improvement: globally shared old-driver copies/complements/constants may move or add up to sharing_pool_cap original points together, independent of the8-target limit; it tries incumbent imports, two fanin levels, then a bounded global source pool. This has its own disclosed target/source caps and no global optimality claim. Incumbent-cone resubstitution also retains arbitrary total targets, followed by bounded selected-point/automatic Boolean-library searches with up to8 joint targets; every lower-cost candidate needs fresh graph and raw-source all-output proof. Unknown/timeout/refuted attempts retain baseline bytes/proof, no state staging and no global optimum claim. Export the explicitly selected result to submit it.',
         'schema':{'type':'object','properties':{
             'evidence_id':{'type':'string','pattern':'^[0-9a-f]{64}$'},
@@ -103,6 +111,17 @@ def operations(task):
             'budget_s':{'type':'number','minimum':0.001,'maximum':1800},
             'abc_timeout':{'type':'number','minimum':0.001,'maximum':1800}},
             'required':['evidence_id','artifact_sha256'],'additionalProperties':False}}
+    return specs
+
+
+def describe_operations(specs, operation=None, summary=False):
+    if operation is not None:
+        if operation not in specs:
+            raise ValueError(f'operation {operation!r} is unavailable for this target')
+        specs = {operation: specs[operation]}
+    if summary:
+        return {name: {'description': spec['description'].splitlines()[0].split('. ', 1)[0]}
+                for name, spec in specs.items()}
     return specs
 
 

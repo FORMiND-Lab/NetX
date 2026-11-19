@@ -222,7 +222,8 @@ def overview(st) -> dict:
             "g1_gates": len(case.g1.gates),
             "differing_bits": [f"{nm}[{i}]" for (nm, i, _g, _r) in bits],
             "differing_targets": [{"word":nm,"bit":i,"g1_bit":g,"name":case.g1.net_names[g],
-                                    "is_input":g in case.g1.pis} for nm,i,g,_r in bits],
+                                    "is_input":g in case.g1.pis,"rectify_index":index}
+                                   for index,(nm,i,g,_r) in enumerate(bits)],
             "n_candidate_internal_targets": len(cone),
             "note": "rectify each differing bit (function of existing G1 wires); "
                     "patch size = the whole top_eco optimized jointly"}
@@ -233,12 +234,18 @@ def _forbid(st, case):
 
 
 def rectify(st, bit: int = None, g1_bit: int = None, budget_s: float = 60.0) -> dict:
+    """Rectify one differing output by overview rectify_index or original G1 net ID."""
     case = _case(st)
     bits = _bits(st, case)
     if g1_bit is None:
+        if type(bit) is not int or not -len(bits) <= bit < len(bits):
+            raise ValueError(f'bit must select one of {len(bits)} differing outputs; use overview.differing_targets[].rectify_index')
         nm, i, g1_bit, r2_bit = bits[bit]
     else:
-        nm, i, _g, r2_bit = next(b for b in bits if b[2] == g1_bit)
+        target = next((b for b in bits if b[2] == g1_bit), None)
+        if target is None:
+            raise ValueError(f'G1 net ID {g1_bit} does not identify a differing output; use overview.differing_targets[].g1_bit')
+        nm, i, _g, r2_bit = target
     r = solve_bit(case, g1_bit, r2_bit, budget_s, forbid_nets=_forbid(st, case))
     if r is None:
         return {"bit": f"{nm}[{i}]", "ok": False, "reason": "no valid patch"}

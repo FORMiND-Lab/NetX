@@ -1,6 +1,7 @@
 """Original-input-only discovery of globally shared old-source Boolean roots."""
 from __future__ import annotations
-import hashlib,math,time
+import hashlib,time
+from .search_limits import validate_limits
 from .shared_program import selectors,encode,decode,materialize,simple_cycles
 from .constant_repair import _values
 from .care_seeds import differences
@@ -19,10 +20,8 @@ def pools(a,target_cap,source_cap,raw_only):
 def propose(case,*,budget_s=120.,target_cap=512,source_cap=256,source_slots=4,gate_slots=3,
             max_cost=8,max_iterations=256,conflicts=50000,seed_checks=32,raw_only=False,
             source_bits=None,target_bits=None):
-    for name,value,lo,hi in [('target_cap',target_cap,1,512),('source_cap',source_cap,1,512),('source_slots',source_slots,1,4),('gate_slots',gate_slots,0,3),('max_cost',max_cost,1,8),('max_iterations',max_iterations,1,512),('conflicts',conflicts,1,1000000),('seed_checks',seed_checks,0,32)]:
-        if type(value) is not int or not lo<=value<=hi:raise ValueError(name+' outside bounded range')
+    validate_limits('propose_shared_material', locals())
     if type(raw_only) is not bool:raise ValueError('raw_only must be Boolean')
-    if type(budget_s) not in (int,float) or not math.isfinite(budget_s) or not .01<=budget_s<=1800:raise ValueError('finite positive shared-material budget required')
     for name,values,cap in [('source_bits',source_bits,source_cap),('target_bits',target_bits,target_cap)]:
         if values is not None and (not isinstance(values,list) or len(values)>cap or any(type(n) is not int or n<0 for n in values) or len(set(values))!=len(values)):
             raise ValueError(name+' must be unique original IDs within its pool cap')

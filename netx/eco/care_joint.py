@@ -3,8 +3,9 @@
 Finite care matches propose library members, never certify signal semantics.
 No incumbent, case name, or original/modified source-name correspondence is used.
 """
-import math,time
+import time
 import numpy as np
+from .search_limits import validate_limits
 from .word_rewire import patterns
 from .npn_rewire import _probe_all
 from .cut_joint import propose as joint
@@ -121,11 +122,8 @@ def discover(a,b,lib,offer,check,*,target_cap=512,support_cap=512,patterns_count
 
 def propose(case,*,budget_s=120.,target_cap=512,support_cap=512,patterns_count=256,
             max_targets=16,max_cost=16,max_iterations=256,max_candidates=4,conflicts=50000,seed_checks=32,pair_mode='partial',unary_fallback=True):
-    for name,value,lo,hi in [('target_cap',target_cap,1,1024),('support_cap',support_cap,1,1024),('patterns_count',patterns_count,128,1024)]:
-        if type(value) is not int or not lo<=value<=hi:raise ValueError(name+' outside bounded range')
-    if type(budget_s) not in (int,float) or not math.isfinite(budget_s) or not .01<=budget_s<=1800:raise ValueError('finite positive care budget required')
+    validate_limits('propose_care_joint', locals())
     if type(unary_fallback) is not bool:raise ValueError('unary_fallback must be Boolean')
-    if type(seed_checks) is not int or not 0<=seed_checks<=32:raise ValueError('seed_checks outside bounded range')
     if pair_mode not in ('all','partial'):raise ValueError('pair_mode must be all or partial')
     pair_deadline=time.monotonic()+budget_s*.35
     discovery={}
