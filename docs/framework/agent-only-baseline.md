@@ -161,6 +161,12 @@ components were covered exactly once. The largest batch proved all 512
 input and generic lab submission. Its certificate is separate from the
 earlier experiment's frozen grade and recorded model usage.
 
+A separate replay with evaluator `1eac76f` again proved the exact cost-102
+submission. All 24,320 contexts and both original outputs passed independently.
+Its full regrade took 2,720.97 seconds on the shared macOS host. The two
+whole-artifact replays establish proof repeatability at their recorded
+settings. They were unsynchronized runs under different host load.
+
 ### Frozen ECO test10 and test12 follow-up
 
 The two paired cases used NetX `6d9a6de`, GPT-6 Astra with high reasoning, a
@@ -407,6 +413,14 @@ For the frozen native ECO `test09` NetX arm, a full lab read logged at
 The model workflow then continued to its deadline without a completed
 turn or complete provider usage. The artifact readback and the original
 workflow timeout are both retained.
+
+The matched native `test09` generic-lab arm independently proved another
+cost-4 patch. Its workflow finished in 477.69 seconds with 671,598
+input-plus-output tokens including cached input. Through this case the
+frozen campaign had nine sealed pairs. Both arms proved every selected
+patch. All nine generic workflows finished inside the deadline, as did
+eight NetX workflows. The NetX cumulative token total for these nine
+trials is unavailable because the timed-out turn omitted usage.
 
 The offline command reads one or more trusted archived trial directories and
 emits JSON. It uses a matching version-2 monotonic snapshot where available.
