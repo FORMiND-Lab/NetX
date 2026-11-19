@@ -73,6 +73,23 @@ def _direct_recovery(session, engine, timeout, deadline_monotonic, shifted_proof
         checked = prove(threshold, 'NetX affine thresholds', 'affine-thresholds', 5., fixed_width_literals=True)
         if checked is not None:
             return checked
+    from netx.regress.weighted_accumulator import propose as propose_weighted_accumulator
+
+    accumulator_deadline = time.monotonic() + 4.
+    if deadline_monotonic is not None:
+        accumulator_deadline = min(accumulator_deadline, deadline_monotonic)
+    accumulator = propose_weighted_accumulator(view, accumulator_deadline)
+    if accumulator is not None:
+        forms, artifact, decomposition = accumulator
+        checked = check_artifact(session, artifact, decomposition=decomposition,
+                                 abc_timeout=min(timeout, 60.), arithmetic_timeout=0.,
+                                 deadline_monotonic=deadline_monotonic)
+        proof = checked.get('artifact_proof', {})
+        if checked['status'] == 'proved' and proof.get('method') == 'external-decomposition-compositional-certificate':
+            return dict(proved(forms, 'NetX weighted accumulator', 'weighted-accumulator',
+                               checked['original_source_sha256'], artifact, proof),
+                        equivalence_argument='The original word cuts, actual weighted component bodies, and all output and input connections prove.')
+
     if engine.modular_hypotheses is not None:
         _, shared = engine.modular_hypotheses
         checked = prove(shared, 'NetX modular quadratic', 'modular-quadratic', 30.)

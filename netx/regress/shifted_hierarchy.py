@@ -234,6 +234,8 @@ class _Hierarchy:
         def render(expr, width):
             if isinstance(expr, ast.Var):
                 return expr.name
+            if isinstance(expr, ast.Slice) and isinstance(expr.a, ast.Var):
+                return f'{expr.a.name}[{expr.hi}:{expr.lo}]'
             if isinstance(expr, ast.Const):
                 return f"{width}'d{expr.val}"
             if isinstance(expr, ast.Add):

@@ -366,6 +366,19 @@ emitted byte-identical cost-25 RTL. The bridge now aligns original port
 names and bit order before importing the two equivalent AIGER graphs
 directly for all-output CEC.
 
+The full ordered-AIGER run at `cc4bb63` completed 30 trials in 1,190.53
+workflow seconds. Independent checks proved 27 artifacts and their total
+typed RTL cost equals RTLREX's 317 on those 27 inputs.
+
+The weighted accumulator path infers input coefficients and signed views
+from the original source, binds paired sums to physical cuts and shares
+opposite coefficients across a subtraction. For `test24`, the macOS
+fixed CLI proved cost-86 RTL in 108.91 seconds including the weighted
+refinement attempt. Stdio MCP produced the same bytes in 18.31 seconds.
+An independent replay of those bytes proved the original source bridge,
+28 original and actual component relations, 88 component input
+connections and both public outputs. The typed cost matches RTLREX.
+
 `propose_shifted_hierarchy` derives shifted multiply-add components from
 the original bit graph. It matches component word signatures, then
 probes the remaining graph with the discovered words as independent inputs
