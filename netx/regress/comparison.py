@@ -1,11 +1,11 @@
-"""Propose wide two-word predicates using boundaries and rare SAT witnesses."""
-from itertools import chain, product
+"""Propose word predicates from comparisons, boundaries and rare SAT witnesses."""
+from itertools import chain, permutations, product
 from random import Random
 from time import monotonic
 
 from netx.circuit.netlist import Netlist
 from netx.circuit.sim import sim_words, to_signed
-from netx.expr.ast import Add, Cmp, Const, Eq, Expr, Mod2k, Ne, Sub, Var, evaluate, substitute
+from netx.expr.ast import Add, Cmp, Const, Eq, Expr, Ite, Mod2k, Ne, Sub, Var, evaluate, substitute
 from netx.expr.share import shared_cost
 from netx.expr.simplify import simplify
 from netx.regress.interp import modular_quadratic
@@ -15,12 +15,13 @@ from netx.sat.engine import SatSolver, Tseitin
 
 
 def _split_offset(expression):
-    if isinstance(expression, Add):
-        for constant, base in ((expression.a, expression.b), (expression.b, expression.a)):
-            if isinstance(constant, Const):
-                return base, constant.val
-    if isinstance(expression, Sub) and isinstance(expression.b, Const):
-        return expression.a, -expression.b.val
+    if isinstance(expression, Const):
+        return Const(0), expression.val
+    if isinstance(expression, (Add, Sub)):
+        left, lo = _split_offset(expression.a)
+        right, ro = _split_offset(expression.b)
+        bias = lo + ro if isinstance(expression, Add) else lo - ro
+        return simplify(type(expression)(left, right)), bias
     return expression, 0
 
 
@@ -183,3 +184,90 @@ def wide_comparison_hypotheses(graph: Netlist) -> dict[str, Expr] | None:
         selections = sorted(proposals, key=shared_cost)[:16]
     best = selections[0]
     return {word.name: best[word.name] for word in outputs}
+
+
+def _cofactor_predicate(graph, word, data, widths, batch, probes, deadline):
+    values = batch(probes)
+    if all(value == values[0] for value in values):
+        return Const(values[0])
+
+    def cast(name, signed):
+        value = Var(name)
+        return Mod2k(value, widths[name], True) if signed else value
+
+    for a, b in permutations(data, 2):
+        for left, right in product((False, True), repeat=2):
+            lhs, rhs = cast(a, left), cast(b, right)
+            for predicate in (Eq(lhs, rhs), Ne(lhs, rhs), Cmp('<', lhs, rhs), Cmp('>=', lhs, rhs)):
+                if all(evaluate(predicate, row) == value for row, value in zip(probes, values)):
+                    return predicate
+
+    for flags in product((False, True), repeat=len(data)):
+        if monotonic() >= deadline:
+            return None
+        signed = {name for name, flag in zip(data, flags) if flag}
+        fitted = lcf_comparator(graph, word, data, widths, None, Random(10), signed,
+                                n_ctx=12, batch_fn=batch)
+        if fitted is None:
+            continue
+        if fitted.op == '>=' and _split_offset(fitted.b)[1] == 1:
+            fitted = Cmp('>', fitted.a, _offset(fitted.b, -1))
+        explicit = simplify(substitute(fitted, {name: cast(name, True) for name in signed}))
+        if all(evaluate(explicit, row) == value for row, value in zip(probes, values)):
+            return explicit
+    return None
+
+
+def controlled_comparison_hypotheses(graph: Netlist) -> dict[str, Expr] | None:
+    """Recover a small set of comparator cofactors over original input words."""
+    inputs, outputs = graph.in_words, graph.out_words
+    if not (3 <= len(inputs) <= 32 and 1 <= len(outputs) <= 8 and len(graph.gates) <= 4096):
+        return None
+    if any(word.width != 1 for word in outputs) or not any(word.width == 1 for word in inputs):
+        return None
+    widths = {word.name: word.width for word in inputs}
+    if max(widths.values()) > 64:
+        return None
+
+    scopes = {}
+    for word in outputs:
+        cone = graph.support_pis(word.bits)
+        names = [item.name for item in inputs if cone.intersection(item.bits)]
+        controls = [name for name in names if widths[name] == 1]
+        data = [name for name in names if widths[name] > 1]
+        if len(controls) > 2 or not 2 <= len(data) <= 3:
+            return None
+        scopes[word.name] = (controls, data)
+    if not any(controls for controls, _ in scopes.values()):
+        return None
+
+    deadline = monotonic() + 4.
+    forms = {}
+    rng = Random(755)
+    for word in outputs:
+        controls, data = scopes[word.name]
+        probes = [{name: rng.getrandbits(widths[name]) for name in data} for _ in range(256)]
+        # Equality and adjacency matter even when random wide inputs never tie.
+        for a, b in permutations(data, 2):
+            modulus = 1 << widths[b]
+            probes.extend(dict(row, **{b: (row[a] + delta) % modulus})
+                          for row in probes[:24] for delta in (-1, 0, 1))
+        leaves = []
+        for assignment in product(range(2), repeat=len(controls)):
+            if monotonic() >= deadline:
+                return None
+            fixed = dict(zip(controls, assignment))
+
+            def batch(rows):
+                values = {name: [row.get(name, fixed.get(name, 0)) for row in rows] for name in widths}
+                return sim_words(graph, values)[word.name]
+
+            predicate = _cofactor_predicate(graph, word, data, widths, batch, probes, deadline)
+            if predicate is None:
+                return None
+            leaves.append(predicate)
+        for name in reversed(controls):
+            leaves = [low if low == high else Ite(Var(name), high, low)
+                      for low, high in zip(leaves[::2], leaves[1::2])]
+        forms[word.name] = leaves[0]
+    return forms

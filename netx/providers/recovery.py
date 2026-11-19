@@ -13,7 +13,7 @@ def _direct_recovery(session, engine, timeout, deadline_monotonic):
         return None
     from netx.expr.share import shared_cost
     from netx.regress.threshold import affine_threshold_hypotheses
-    from netx.regress.comparison import wide_comparison_hypotheses
+    from netx.regress.comparison import controlled_comparison_hypotheses, wide_comparison_hypotheses
     from netx.verify.artifact import verify_closed_source_pair
     from netx.verify.source_patch import _primitive_keywords
 
@@ -59,6 +59,13 @@ def _direct_recovery(session, engine, timeout, deadline_monotonic):
     wide = wide_comparison_hypotheses(view)
     if wide is not None:
         checked = prove(wide, 'NetX wide comparisons', 'wide-comparisons', 5., fixed_width_literals=True)
+        if checked is not None:
+            return checked
+
+    controlled = controlled_comparison_hypotheses(view)
+    if controlled is not None:
+        checked = prove(controlled, 'NetX controlled comparisons', 'controlled-comparisons', 15.,
+                        fixed_width_literals=True)
         if checked is not None:
             return checked
 

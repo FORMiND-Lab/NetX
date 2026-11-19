@@ -87,8 +87,12 @@ def test_affine_threshold_hypotheses_share_the_wide_output_and_prove_actual_rtl(
     assert affine_threshold_hypotheses(graph) is None
 
 
-@pytest.mark.parametrize(('case', 'outputs', 'rtl_cost'), [('test16', 4, 5), ('test17', 6, 7)])
-def test_wide_comparison_recovery_uses_named_original_source_proof(case, outputs, rtl_cost):
+@pytest.mark.parametrize(('case', 'outputs', 'rtl_cost', 'method'), [
+    ('test13', 5, 17, 'controlled-comparisons'),
+    ('test16', 4, 5, 'wide-comparisons'),
+    ('test17', 6, 7, 'wide-comparisons'),
+])
+def test_comparison_recovery_uses_named_original_source_proof(case, outputs, rtl_cost, method):
     from netx.api.session import Session
     from netx.providers.recovery import recover
     from netx.sat.engine import SatSolver
@@ -96,8 +100,8 @@ def test_wide_comparison_recovery_uses_named_original_source_proof(case, outputs
     if case == 'test16' and not SatSolver.supports_conflict_budget():
         pytest.skip('rare comparator discovery requires bounded SAT witnesses')
     source = Path(__file__).resolve().parents[1] / 'benchmarks/iccad22/testcase' / case / 'top_primitive.v'
-    result = recover(Session(str(source)))
-    assert result['recovery_method'] == 'wide-comparisons'
+    result = recover(Session(str(source)), abc_timeout=15.)
+    assert result['recovery_method'] == method
     assert result['artifact_status'] == 'proved'
     assert result['proved_outputs'] == result['outputs_total'] == outputs
     assert result['artifact_proof']['method'] == 'direct closed-source whole-output CEC'
