@@ -341,6 +341,13 @@ cost-11 paired-input patch as the final candidate. The guest's tracked
 implementation files matched `7ff6357`. Eleven inert AppleDouble metadata
 files contributed to the reported guest implementation fingerprint.
 
+A clean source-locked Debian replay at the same revision then covered all
+14 original cases. The runner verified its fingerprint against all 148
+tracked Python implementation modules before opening any case. All selected
+patches passed the independent raw checks, with total cost 154 in 1,546.12
+workflow seconds. The run recorded zero kernel OOM kills, and the
+`test03` bitwise fallback again completed and proved at cost 18,081.
+
 ### Paired Agent pilot with Linux tools and grading
 
 At `b317f01`, the authenticated model client ran on the host and forwarded
