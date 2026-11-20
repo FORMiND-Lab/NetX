@@ -2064,3 +2064,18 @@ The release run completed PA-30 test26 in 563.921 seconds at cost 46.
 The per-case contest scores against RTLREX and FunctionalECO are identical
 to the earlier release because all outputs matched byte for byte.
 [Runtime identities, exact input and output hashes and per-case receipts](installed-9f7f70c-results.json)
+
+### Exact three-leaf cut enumeration
+
+When a union already contains three leaves, the other cut must be a subset
+of it. The adder enumerator checks those subsets directly and joins the
+remaining short cuts. It retains the existing ordering and cut cap and
+evaluates the same independent cut truth tables before proving relations.
+
+In a paired Linux x86-64 replay on one CPU, enumeration time fell from
+6.317 to 3.321 seconds on test22 and from 1.310 to 0.651 seconds on test24.
+The arms produced the same ordered cuts and truth tables across 379,141
+and 75,466 records respectively. The selected local adder relations also
+matched exactly. These measurements cover cut enumeration.
+[Paired timings and exact cut receipt](artifacts/weighted-adder-cuts/paired.json) ·
+[Replay driver](artifacts/weighted-adder-cuts/paired_adder_cuts.py)

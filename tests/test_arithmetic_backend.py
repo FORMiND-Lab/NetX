@@ -22,6 +22,7 @@ from netx.poly.adders import (
     ArithmeticLimit,
     _enumerate_cuts,
     _local_relations,
+    _merge_cuts,
     _rewrite,
     _certify_carry,
     recover_polynomials,
@@ -37,6 +38,16 @@ from netx.verify.rtl_text import lower_text
 SOURCE = """module original(a,b,c,y);input a,b,c;output [1:0] y;
 wire x,p,q,r,s,k;xor(x,a,b);xor(s,x,c);and(p,a,b);and(q,a,c);and(r,b,c);
 or(k,p,q,r);buf(y[0],s);buf(y[1],k);endmodule"""
+
+
+def test_three_leaf_cut_merge_matches_all_compatible_unions():
+    cuts = [cut for size in range(4) for cut in itertools.combinations(range(6), size)]
+    rng = random.Random(237)
+    for _ in range(256):
+        left, right = (set(rng.sample(cuts, rng.randrange(len(cuts) + 1))) for _ in range(2))
+        expected = {tuple(sorted(set(a) | set(b))) for a in left for b in right
+                    if len(set(a) | set(b)) <= 3}
+        assert _merge_cuts(left, right) == expected
 
 
 def test_ordered_aiger_bridge_matches_named_inputs_and_every_output_bit(tmp_path):

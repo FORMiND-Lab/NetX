@@ -1,0 +1,53 @@
+{
+  "cpu_affinity": [
+    60
+  ],
+  "candidate_sha256": "d9bb0af3545ba3d1c7b6fa3c24749dc8e836e0d5da8c4903fcd14a69119c4fe1",
+  "baseline_sha256": "65355ca6b598241a9e592feaa0eff2146b085cd96656f7a42eba1af8834608b6",
+  "measurements": [
+    {
+      "case": "test22",
+      "source_sha256": "97d52a6c5e77704d339ef34d0797440bb84e8ed5679e80d93dc26ef0ffeb6268",
+      "arms": {
+        "baseline": {
+          "enumeration_seconds": 6.317240017931908,
+          "cut_records": 379141,
+          "cut_keys": 267046,
+          "ordered_tables_sha256": "6397081eb9a1b30009eaae82ef7a29081292789580913032c60e721cac3d6a4d",
+          "relations": 8211,
+          "ordered_relation_digest": "3d383b28c055e6bababcc3ac5f544a45d1e885aee8432a299ca59c225caf4c23"
+        },
+        "candidate": {
+          "enumeration_seconds": 3.321005426114425,
+          "cut_records": 379141,
+          "cut_keys": 267046,
+          "ordered_tables_sha256": "6397081eb9a1b30009eaae82ef7a29081292789580913032c60e721cac3d6a4d",
+          "relations": 8211,
+          "ordered_relation_digest": "3d383b28c055e6bababcc3ac5f544a45d1e885aee8432a299ca59c225caf4c23"
+        }
+      }
+    },
+    {
+      "case": "test24",
+      "source_sha256": "fc4dfc4f4d8710c1e6d3ce02d9dbc58f1c8b717deedf0be22c7850b20fa63545",
+      "arms": {
+        "candidate": {
+          "enumeration_seconds": 0.6508841570466757,
+          "cut_records": 75466,
+          "cut_keys": 40017,
+          "ordered_tables_sha256": "5f54667eb58a4f249b10af488ed9bbdf0e2f7f0b6124de32c36bc1025e5a56e2",
+          "relations": 2322,
+          "ordered_relation_digest": "9c10bbc52982f5608137917b69aa4fd85b582e80a21cec40e2ed02148251a296"
+        },
+        "baseline": {
+          "enumeration_seconds": 1.3102089250460267,
+          "cut_records": 75466,
+          "cut_keys": 40017,
+          "ordered_tables_sha256": "5f54667eb58a4f249b10af488ed9bbdf0e2f7f0b6124de32c36bc1025e5a56e2",
+          "relations": 2322,
+          "ordered_relation_digest": "9c10bbc52982f5608137917b69aa4fd85b582e80a21cec40e2ed02148251a296"
+        }
+      }
+    }
+  ]
+}

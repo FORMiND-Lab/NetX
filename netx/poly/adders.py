@@ -128,10 +128,9 @@ def _combine(kind, a, b):
 
 def _cut_table(nl, root, leaves):
     driver = nl.driver_map()
-    mask = (1 << (1 << len(leaves))) - 1
-    values = {
-        n: sum(((x >> i) & 1) << x for x in range(1 << len(leaves))) for i, n in enumerate(leaves)
-    }
+    mask = 0xff
+    a, b, c = leaves
+    values = {a: 0xaa, b: 0xcc, c: 0xf0}
     if nl.const0 is not None:
         values[nl.const0] = 0
     if nl.const1 is not None:
@@ -161,6 +160,33 @@ def _cut_table(nl, root, leaves):
     return values[root]
 
 
+def _contains_subset(triple, cuts):
+    a, b, c = triple
+    return (triple in cuts or () in cuts or (a,) in cuts or (b,) in cuts or (c,) in cuts
+            or (a, b) in cuts or (a, c) in cuts or (b, c) in cuts)
+
+
+def _merge_cuts(left, right):
+    """Return exactly the compatible unions of sorted cuts with at most three leaves."""
+    merged = {cut for cut in left if len(cut) == 3 and _contains_subset(cut, right)}
+    short_right = []
+    for cut in right:
+        if len(cut) < 3:
+            short_right.append(cut)
+        elif cut not in merged and _contains_subset(cut, left):
+            merged.add(cut)
+    # A union containing a full cut was handled by membership above. Only
+    # smaller cuts can create a result that was absent from both operands.
+    for cut in left:
+        if len(cut) == 3:
+            continue
+        for other in short_right:
+            leaves = {*cut, *other}
+            if len(leaves) <= 3:
+                merged.add(tuple(sorted(leaves)))
+    return merged
+
+
 def _enumerate_cuts(nl, budget, cap=24):
     start = time.monotonic()
     cuts = {n: {(n,)} for n in nl.pis}
@@ -175,12 +201,7 @@ def _enumerate_cuts(nl, budget, cap=24):
         budget.check()
         out = set(cuts[g.ins[0]])
         for n in g.ins[1:]:
-            merged = set()
-            for ca in out:
-                for cb in cuts[n]:
-                    cut = tuple(sorted(set(ca) | set(cb)))
-                    if len(cut) <= 3:
-                        merged.add(cut)
+            merged = _merge_cuts(out, cuts[n])
             out = set(sorted(merged, key=lambda c: (len(c), c))[:cap])
         for c in out:
             if len(c) == 3:
