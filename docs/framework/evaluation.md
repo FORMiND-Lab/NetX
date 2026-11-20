@@ -1384,6 +1384,14 @@ released RTLREX artifacts. NetX had lower cost on four cases and tied on
 passed the contest reduction threshold.
 [PA-30 installed-command readback](installed-pa30-low-slice-results.json)
 
+Section 4 awards 100 times the minimum qualifying cost divided by the
+entry's cost on each case. With NetX and RTLREX as the two entries,
+the verified 30-case replay yields **3000** for NetX and **2951.880752**
+for RTLREX. The auditor preserves the exact rational scores. NetX matched
+or improved the RTLREX cost on every case, so any common positive
+per-case minimum preserves their ordering.
+[ICCAD 2022 Problem A, §4](https://drive.google.com/file/d/1ekiGoxdkFOyd_NDKRZKdj99foT7Q7aUt/view)
+
 The same `830c451` wheel passed all 14 ICCAD2021 A cases in 797.037
 cumulative command seconds. Every emitted patch passed a fresh independent
 equivalence check against original G1/R2. Four patch hashes changed from

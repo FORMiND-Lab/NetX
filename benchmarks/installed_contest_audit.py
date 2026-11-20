@@ -160,10 +160,12 @@ def _compare_reference(suite, proved, baseline):
         'higher_cost_cases': [case for case, netx, reference in measured if netx > reference],
         'ties': sum(netx == reference for _, netx, reference in measured),
     }
-    if suite == 'eco2021':
+    points = 100 if suite == 'reverse' else 1
+    result['points_per_case'] = points
+    if all(a > 0 and b > 0 for _, a, b in measured):
         result['pair_normalized_score'] = {
-            'netx': str(sum(Fraction(min(a, b), a) for _, a, b in measured)),
-            'reference': str(sum(Fraction(min(a, b), b) for _, a, b in measured)),
+            'netx': str(sum(Fraction(points * min(a, b), a) for _, a, b in measured)),
+            'reference': str(sum(Fraction(points * min(a, b), b) for _, a, b in measured)),
         }
     return result
 
