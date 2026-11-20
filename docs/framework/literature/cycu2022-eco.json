@@ -14,7 +14,8 @@
   "referenced_beta_results": {
     "organizer_news": "https://www.iccad-contest.org/2021/News.html",
     "url": "https://www.iccad-contest.org/2021/2021CAD_Beta%20Test%20results_Problem%20A%20update0901.pdf",
-    "http_status": 404
+    "http_status": 404,
+    "archived_organizer_table": "iccad2021-a-beta.json"
   },
   "artifact_backed_comparison": false
 }

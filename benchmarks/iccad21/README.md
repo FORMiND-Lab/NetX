@@ -10,4 +10,6 @@ Patch output is `top_eco` (see problem PDF §2.1/§4.4): rectify some wires of G
 
 NetX flow: `netx/eco/iccad21.py` (adapter onto the ECO kernel — a rectification
 target = an existing wire whose driver is removed, reusing the undriven-target
-pipeline), driver `scripts/eco21_run.py`. Cost axis = optimized patch AIG nodes.
+pipeline), driver `scripts/eco21_run.py`. The contest grades wires, primitive
+fanin contributions, and distinct literal constants in the emitted patch.
+[Organizer specification, section 5](https://drive.google.com/file/d/1TnLgtNXpMiZfAbxwWvJv3TIiP-d6PZho/view?usp=sharing)

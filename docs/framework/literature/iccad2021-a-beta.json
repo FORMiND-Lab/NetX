@@ -1,0 +1,42 @@
+{
+  "schema": "netx.eco.iccad2021-beta.v1",
+  "organizer_announcement_date": "2021-09-01",
+  "organizer_news_archive": "https://web.archive.org/web/20211027232656id_/http://iccad-contest.org/2021/News.html",
+  "score_table_archive": "https://web.archive.org/web/20211027223223id_/http://iccad-contest.org/2021/2021CAD_Beta%20Test%20results_Problem%20A%20update0901.pdf",
+  "score_table_sha256": "c47ea4f799bb431663db623fbd62946e8214bc2a2a45137202536a773c46fbb3",
+  "score_table_page": 1,
+  "problem_specification": {
+    "url": "https://drive.google.com/file/d/1TnLgtNXpMiZfAbxwWvJv3TIiP-d6PZho/view?usp=sharing",
+    "sha256": "0ae043e5d1084f6884fba086b1a0fb0c6aabaf3b6fe0d6ee583ac4fdf63faf1f",
+    "cost_and_score_section": 5
+  },
+  "rank_one_patch_sizes": [5, 32, 163, 1, 12, 72, 73, 235, 10, 20],
+  "problem_pages": [
+    {
+      "date": "2021-08-05",
+      "archive": "https://web.archive.org/web/20210805084819id_/http://iccad-contest.org/2021/Problems.html",
+      "sha256": "ff5b944de0dcd342b2df33133f7283a6f1f36505a102a1f6b41eded5526e2d08",
+      "problem_a_public_cases": 5
+    },
+    {
+      "date": "2021-10-27",
+      "archive": "https://web.archive.org/web/20211027234113id_/http://iccad-contest.org/2021/Problems.html",
+      "sha256": "fc06f594cf74a6dabd52bb61576020fc9fdf286270177c390d8fd50c4583dd5c",
+      "problem_a_public_cases": 8
+    }
+  ],
+  "case_crosswalk_basis": "The two archived problem pages list the same case numbers, ZIP names and July 14 last-update label for cases 1 through 5. The organizer's archive entry bytes used by NetX are confirmed against its proof manifest. The historical evaluator input bytes are unavailable.",
+  "cases": [
+    {"beta_test": 1, "case": "test01", "zip_sha256": "c5d6ec4ab99dce17195ae240bd037077fdacf2874601f4c32384b490a8bb9a5b"},
+    {"beta_test": 2, "case": "test02", "zip_sha256": "f4080a737331bb864d683c07af958d8d21694ceaa75b5e009c032eb336ec9dd3"},
+    {"beta_test": 3, "case": "test03", "zip_sha256": "13bebcdd0dbb042000c6769ddbed17ba4535eb75c201d9229501cfc13051e6bd"},
+    {"beta_test": 4, "case": "test04", "zip_sha256": "0e393e36a21b06b7b14174621258245385ab7de63e085e9a4b27a64e31e88767"},
+    {"beta_test": 5, "case": "test05", "zip_sha256": "befe16093d99ba65104b8d0db48ccbd85f68622150521edb62942f944e1fb0d0"}
+  ],
+  "top_x_announcement": {
+    "organizer_announcement_date": "2021-10-18",
+    "archive": "https://web.archive.org/web/20211204075830id_/http://iccad-contest.org/2021/Top%20X%20%E5%85%AC%E5%91%8A.pdf",
+    "sha256": "b6ef66819cc25559964deff7697c1f89a764944c7a50c5810e65ed76e308f022",
+    "problem_a_teams": ["cada0019", "cada0031", "cada0032", "cada0036", "cada0039", "cada0051", "cada0097"]
+  }
+}

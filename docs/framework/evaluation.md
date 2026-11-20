@@ -580,9 +580,10 @@ cost gaps rather than establishing a new ranking for NetX.
 
 The catalog for Li-Ying Chen's 2022 ECO thesis names a comparison with the
 ICCAD 2021 beta results. It lists August 4, 2027 for public full-text release.
-The cited repository and the organizer's beta PDF both returned HTTP 404.
-The table and patch files remain unavailable for replay.
-[Catalog and checked artifact links](literature/cycu2022-eco.json)
+The Internet Archive preserved the organizer's Beta table and its news
+announcement. The thesis table and the cited repository's patch files remain
+unavailable for replay.
+[Thesis catalog and repository checks](literature/cycu2022-eco.json) · [Organizer table and source hashes](literature/iccad2021-a-beta.json)
 
 Constant powers retain native Verilog `**` in the submitted artifact instead
 of expanding into repeated source multiplications. Exponents zero and one
@@ -1347,6 +1348,34 @@ and corpus identity as separate evidence requirements.
 python -m benchmarks.eco_alignment
 ~~~
 
+### Recovered organizer Beta results
+
+The primary Beta PDF published on September 1, 2021 lists per-case patch sizes
+and runtimes for ten cases. The August 5 and October 27 contest-page snapshots
+list the same ZIP names and July 14 update date for cases 1 through 5. The first
+page lists five public cases. The later page gives September 3 as the last
+update for cases 6 through 8 and September 22 for the hidden archive.
+The comparison uses the five documented public case numbers. The archive
+index did not expose historical ZIP snapshots for comparing the Beta
+evaluator input bytes directly. The separate Top X announcement lists seven
+qualifying teams for Problem A and provides no per-case costs.
+[Primary archives, dates and ZIP crosswalk](literature/iccad2021-a-beta.json)
+
+The replay checks that the five current organizer ZIPs contain the exact
+G1/R1/R2 files in the proof manifest. It freshly checks each published NetX
+patch against raw G1/R2 and applies the organizer's patch-cost formula.
+NetX has lower cost on four cases and ties on one, with total cost **18
+versus 213** for the Beta per-case rank-one entries. Pairwise normalization
+gives **5 versus 70937/39120** on the five rows. Scoring assumes that the
+historical evaluator used the public versions documented by the two pages
+and the published cost formula. The table reports anonymous per-case entries.
+The official winners page gives the final placements.
+[Comparison and independent proof hashes](eco-beta-results.json) · [Official winners](https://www.iccad-contest.org/2021/Winners.html)
+
+~~~sh
+python -m benchmarks.eco_beta_scores --out eco-beta-readback.json
+~~~
+
 ## Installed ICCAD command verification
 
 The initial installed-wheel run on single-vCPU Debian verified 14 ECO
@@ -1804,9 +1833,9 @@ independent check against the original G1 and R2.
 | PA-30 vs RTLREX | 30 | 491 | 498 | 3000.000000 | 2951.880752 | 1374.456 s |
 | Functional ECO vs FunctionalECO | 14 | 152 | 431 | 14.000000 | 8.377761 | 768.372 s |
 
-The point denominator is the smaller verified cost in each case for the two
-named entries. The separate published-table comparisons retain the available
-case counts and input-alignment assumptions. Stdio MCP also produced a
+Each entry's points use the smaller verified cost as the numerator and its
+own cost as the denominator. The separate published-table comparisons retain
+the available case counts and input-alignment assumptions. Stdio MCP also produced a
 verified cost-5 reverse result on test07 and a verified cost-51 ECO patch on
 test14 through the same application service.
 
