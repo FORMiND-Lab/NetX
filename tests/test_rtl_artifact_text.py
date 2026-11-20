@@ -148,3 +148,30 @@ def test_rewrite_polynomials_respect_shifted_computed_bits_and_wrapping(tmp_path
     rows={row['po']:row for row in wrong['outputs']}
     assert wrong['status']=='refuted' and rows['y']['method']=='direct-output-miter'
     assert rows['z']['method']=='typed-rtl-polynomial-computed-bits'
+
+
+def test_rewrite_polynomials_canonicalize_signed_slices_before_multiplication(tmp_path):
+    header = """module top(input signed [2:0] a,b, input signed [3:0] c,
+        input signed [1:0] d, input [2:0] weight, output [5:0] y);
+    """
+    tail = """wire [9:0] weighted = tap * weight;
+        assign y = weighted[9:4];
+    endmodule
+    """
+    reference = header + """
+        wire signed [6:0] product = (a - b) * c;
+        wire signed [6:0] narrow = (product >>> 2) + d;
+        wire [6:0] tap = narrow;
+    """ + tail
+    candidate = header + """
+        wire [8:0] product = ({{6{a[2]}},a} - {{6{b[2]}},b}) * {{5{c[3]}},c};
+        wire signed [6:0] wide = product[8:2] + {{5{d[1]}},d};
+        wire [6:0] tap = wide;
+    """ + tail
+    original = lower_text(reference, tmp_path/'reference.aig', 10.)
+    match = verify_hybrid_public(original, candidate, {}, strict_source=True, reference_rtl=reference)
+    assert match['status'] == 'proved'
+    assert match['outputs'][0]['method'] == 'typed-rtl-polynomial-computed-bits'
+    wrapped = candidate.replace('wire signed [6:0] wide', 'wire signed [3:0] wide')
+    wrong = verify_hybrid_public(original, wrapped, {}, strict_source=True, reference_rtl=reference)
+    assert wrong['status'] == 'refuted' and wrong['outputs'][0]['method'] == 'direct-output-miter'

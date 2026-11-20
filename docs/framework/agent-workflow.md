@@ -56,6 +56,10 @@ a computed bit only when both definitions have the same exact modular
 polynomial and bit position. A narrowed arithmetic prefix is extended
 only when its numerical range fits. Outputs that this bounded method
 cannot match continue to the gate-level equivalence checker.
+The same range checks account for explicit signed slices. If a slice
+represents a bounded signed quotient, its high bits can be identified
+with the corresponding sign bit. A calculation that may wrap keeps its
+full signed range.
 
 Use `verify_ir` after an overlay is assembled. This checks the emitted hybrid
 artifact across all original output bits, rather than relying only on the

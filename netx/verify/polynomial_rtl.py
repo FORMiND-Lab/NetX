@@ -107,15 +107,9 @@ class PolynomialRTL(affine._RTL):
             cell = self.cells[name]
             con = cell["connections"]
             signed = bool(self.parameter(cell, "A_SIGNED") and self.parameter(cell, "B_SIGNED"))
-            lo_a, hi_a = self._operand_interval(con["A"], signed)
-            lo_b, hi_b = self._operand_interval(con["B"], signed)
-            if cell["type"] == "$add":
-                result = lo_a + lo_b, hi_a + hi_b
-            elif cell["type"] == "$sub":
-                result = lo_a - hi_b, hi_a - lo_b
-            else:
-                bounds = [a * b for a in (lo_a, hi_a) for b in (lo_b, hi_b)]
-                result = min(bounds), max(bounds)
+            a = self._operand_interval(con["A"], signed)
+            b = self._operand_interval(con["B"], signed)
+            result = _binary_bounds(cell["type"], a, b)
             self.intervals[name] = result
             return result
         finally:
@@ -380,6 +374,15 @@ def _spec_shift_factor(control, widths, precision, signed, cap):
             raise affine.Unsupported("negative dynamic shift count")
         values.append(0 if shift >= precision else 1 << shift)
     return _complete_table(variables, values, precision, cap)
+
+
+def _binary_bounds(kind, a, b):
+    if kind == "$add":
+        return a[0] + b[0], a[1] + b[1]
+    if kind == "$sub":
+        return a[0] - b[1], a[1] - b[0]
+    endpoints = [x * y for x in a for y in b]
+    return min(endpoints), max(endpoints)
 
 
 def multiply(a, b, mod, cap):
