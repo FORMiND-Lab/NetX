@@ -20,6 +20,19 @@ def pools(a,target_cap,source_cap,raw_only):
     return sources[:source_cap],allpoints[:target_cap],len(sources),len(allpoints)
 
 
+def _output_cut_masks(circuit, targets, check):
+    """Find which selectable cuts can affect each unmodified output cone."""
+    masks = {net: 1 << index for index, net in enumerate(targets)}
+    for index, gate in enumerate(circuit.topo_gates()):
+        if index % 128 == 0:
+            check()
+        mask = masks.get(gate.out, 0)
+        for net in gate.ins:
+            mask |= masks.get(net, 0)
+        masks[gate.out] = mask
+    return {net: masks.get(net, 0) for net in circuit.pos}
+
+
 def propose(case,*,budget_s=120.,target_cap=512,source_cap=256,source_slots=4,gate_slots=3,
             max_cost=8,max_iterations=256,conflicts=50000,seed_checks=32,raw_only=False,
             source_bits=None,target_bits=None,start_at_cap=False,max_repairs=512,unary_boundaries=False):
@@ -33,6 +46,7 @@ def propose(case,*,budget_s=120.,target_cap=512,source_cap=256,source_slots=4,ga
             raise ValueError(name+' must be unique original IDs within its pool cap')
     if target_bits==[]:raise ValueError('target_bits must be nonempty when explicit')
     started=time.monotonic();deadline=started+budget_s;learn=verify=None;history=[];witnesses=[];candidates={};sources=[];targets=[];seeds={};lower=0;unresolved=[]
+    required_masks = set()
     # The feature cost charges each import and binary root once. A binary
     # root also needs two distinct imports, so unavailable slots can be
     # dropped from both SAT encodings without changing the capped library.
@@ -47,6 +61,7 @@ def propose(case,*,budget_s=120.,target_cap=512,source_cap=256,source_slots=4,ga
     def finish(reason):
         return {'status':'candidate' if candidates else 'unknown','candidates':sorted(candidates.values(),key=lambda c:(c['cost'],c['artifact_sha256']))[:4],
             'reason':reason,'seconds':time.monotonic()-started,'history':history,'witnesses':witnesses,'difference_seeds':seeds,'sources':sources,'targets':targets,'limits':limits,'sampled_lower_bound':lower,'unresolved_cost_bounds':unresolved,
+            'required_cut_cones':len(required_masks),
             'method':'factored globally shared old-driver imports and two-input material roots with all-output CEGIS','proof_admission':False,
             'scope':'Finite original G1/R2-only <=4-import/3-binary-root library. All outputs constrained. Old drivers receive repaired fanins, raw PI old values stay independent, source dependency cycles through length4 excluded and actual artifacts applied/cycle checked. Programmed no-difference is not graph/raw proof or IR admission. Explicitly stage and prove each exact artifact. No full ECO/global-optimum claim.'}
     try:
@@ -82,6 +97,8 @@ def propose(case,*,budget_s=120.,target_cap=512,source_cap=256,source_slots=4,ga
             if len(c.clauses)>limits['cnf_clauses']:raise ValueError('shared-material CNF clause bound')
         base=Cnf()
         lp=selectors(base,a,sources,targets,active_sources,active_gates,max_cost,lambda:sink(base),max_repairs=max_repairs)
+        cut_masks = _output_cut_masks(a, targets, check)
+        cut_choices = tuple(lp['selected'][net] for net in targets)
         learn=SatSolver(base)
         enc=Tseitin();names,ap,bp=_shared_pi(enc,a,b)
         vp=selectors(enc.cnf,a,sources,targets,active_sources,active_gates,max_cost,lambda:sink(enc.cnf),max_repairs=max_repairs)
@@ -97,8 +114,21 @@ def propose(case,*,budget_s=120.,target_cap=512,source_cap=256,source_slots=4,ga
             for w in a.in_words:
                 for i,n in enumerate(w.bits):v=learn.new_var();learn.set_const(v,bool(inputs[w.name]>>i&1));pi[n]=v
             actual=encode(learn,lp,pi,a,sources,targets,check);expected=_values(b,inputs)
+            original = _values(a, inputs)
             for w in a.out_words:
-                for i,n in enumerate(w.bits):learn.set_const(actual[n],bool(expected[w.name][0]>>i&1))
+                value = expected[w.name][0]
+                changed = original[w.name][0] ^ value
+                for i, n in enumerate(w.bits):
+                    learn.set_const(actual[n], bool(value >> i & 1))
+                    if not (changed >> i & 1):
+                        continue
+                    mask = cut_masks[n]
+                    if mask not in required_masks:
+                        # Without a cut in this cone, all of its original
+                        # drivers and the differing output stay unchanged.
+                        learn.add([selected for bit, selected in enumerate(cut_choices)
+                                   if mask >> bit & 1])
+                        required_masks.add(mask)
             witnesses.append({'inputs':inputs,'origin':origin});check()
         seeds=differences(a,b,conflicts=conflicts,max_checks=seed_checks,check=check) if seed_checks else {'witnesses':[],'queries':[],'disabled':True,'proof_admission':False}
         initial=[('zero',{w.name:0 for w in a.in_words}),('one',{w.name:(1<<w.width)-1 for w in a.in_words})]+[('original-difference',q['inputs']) for q in seeds['witnesses']]

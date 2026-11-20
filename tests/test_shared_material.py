@@ -65,6 +65,23 @@ def test_rectified_sites_and_shared_material_have_independent_bounds(tmp_path):
                for p in exact['candidates'])
 
 
+def test_shared_material_requires_a_cut_in_a_differing_output_cone(tmp_path):
+    from tests.test_shared_program import bit
+
+    original = 'module top(a,b,y,z);input a,b;output y,z;buf(y,a);buf(z,b);endmodule'
+    target = case(tmp_path, original, original.replace('buf(y,a)', 'not(y,a)'))
+    a, z = (bit(target.g1, name) for name in ('a', 'z'))
+    settings = {'max_cost': 1, 'max_repairs': 1, 'seed_checks': 0, 'budget_s': 5.}
+    outside = propose(target, target_bits=[z], **settings)
+    assert outside['required_cut_cones'] == 1
+    assert outside['sampled_lower_bound'] == 1 and not outside['candidates']
+
+    inside = propose(target, target_bits=[a], **settings)
+    assert inside['required_cut_cones'] == 1
+    patch = inside['candidates'][0]['patch_v']
+    assert prove(target, patch, 5.)['status'] == 'proved'
+
+
 @pytest.mark.parametrize('kwargs',[{'source_bits':[True]},{'source_bits':[1,1]},{'source_bits':['a']},{'target_bits':[]},{'target_bits':[-1]},
                                   {'unary_boundaries':'yes'},{'unary_boundaries':True,'source_bits':[1]}])
 def test_explicit_hypothesis_type_limits_precede_graph_access(kwargs):

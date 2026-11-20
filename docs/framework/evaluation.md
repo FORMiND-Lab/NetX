@@ -1488,6 +1488,15 @@ the contest deadline, checks the alternating order and emitted patch bytes,
 and independently replays original-source equivalence after the guest
 finishes. During the run the command reports the validated prefix.
 
+On a one-vCPU Debian arm64 guest with the 3,600-second case limit, both frozen
+arms solved 14 of 14 original ICCAD2021 A cases at total patch cost 152. Costs
+matched on every case. The output-cone pruning revision reduced cumulative
+workflow time from 861.293 to 826.956 seconds (4.0%) in this run. The largest
+case-level slowdown was 11.251 seconds on `test09`. The
+[reviewed receipt](eco-cone-pruning-results.json) records both revisions, the
+environment, the 28 patches, and fresh original-source proof replays for all
+28. The exact pruning revision `7bb3bd7` is retained in branch history.
+
 ~~~sh
 python -m benchmarks.eco_cone_comparison --log guest.log --plan paired-plan.json \
   --out eco-cone-comparison.json
