@@ -1644,10 +1644,11 @@ matching DIMACS queries. The CLI took 701.727 seconds. The verified interval
 on the original G1/R2 is 5 to 51.
 
 The next audit raised the whole-design lower bound on `test12` to 7.
-Linux Kissat excluded all six import partitions through cost six, using the
-same 30 inputs and all 130 original named sites without a cut-count cap.
-The six SAT times summed to 3,110.311 seconds. macOS rebuilt all six exact
-DIMACS queries and rechecked the cost-16 incumbent against raw G1/R2.
+Linux Kissat and CaDiCaL 3 each excluded all six import partitions through
+cost six using the same 30 inputs and all 130 original named sites without a
+cut-count cap. Their six SAT times summed to 3,110.311 and 2,921.972 seconds,
+respectively. macOS rebuilt all six exact DIMACS queries and rechecked the
+cost-16 incumbent against raw G1/R2.
 [Input banks, source hashes and replay results](eco-material-bound-entrypoint-results.json)
 
 ~~~sh
@@ -2847,4 +2848,32 @@ was also inconclusive.
 ~~~sh
 NETX_ARISCA=/path/to/arisca python -m benchmarks.pa30_packed_accumulator \
   --out results/pa30-packed-accumulator
+~~~
+
+An alternative layout orders the same input and coefficient pairs by
+decreasing coefficient popcount divided by input width. The retained
+convolution includes only products on or below its diagonal. Exchanging
+adjacent terms changes the number of active partial products by the
+difference between their crossed width and popcount products. The search
+checks the original order and all minimum-partial-product orders for
+each contiguous term window. Each layout receives the same independent
+digit proof and exact positional interface check before measuring its AIG.
+
+| Packed terms | Source cost | Input-order AIG ANDs | Selected AIG ANDs | Layouts checked |
+| ---: | ---: | ---: | ---: | ---: |
+| 4 | 85 | 38,281 | 35,218 | 19 |
+| 6 | 83 | 45,673 | 40,116 | 27 |
+| 8 | 81 | 57,852 | 51,765 | 47 |
+| 9 | 80 | 66,135 | 56,889 | 50 |
+| 10 | 79 | 78,105 | 62,201 | 25 |
+
+The selected ten-term candidate reduces the active partial products from
+4,533 to 3,525. Linux AIG AND count falls by 20.4% and AND depth falls from
+134 to 128. The five Linux runs each re-proved the exact reference on the
+original netlist. macOS reproduced the five selected RTL hashes and the
+ten-term AND depth. [Packing orders and source-bound receipts](reverse-packed-accumulator-results.json)
+
+~~~sh
+NETX_ARISCA=/path/to/arisca python -m benchmarks.pa30_packed_accumulator \
+  --optimize-order --out results/pa30-packed-ordered
 ~~~

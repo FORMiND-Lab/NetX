@@ -304,5 +304,463 @@
       "candidate_sha256": "259451d63380bfd1b6c2f6215f6f8eac61b6c7244070e901004578b864503fad",
       "aig_ands": 78109
     }
-  ]
+  ],
+  "order_optimization": {
+    "scope": "Each contiguous term window in reference order and all orders that minimize its active partial products.",
+    "driver_sha256": "9f47057262a1d64af5d18111896785ae82c3efb257389c8e0c2795a5d9f65bb2",
+    "arisca_sha256": "93b380ff5cf2ea589a6da3b4ec0290b0c391358477c6f55b27b0409fbee8a15b",
+    "layouts_checked": 168,
+    "selected": [
+      {
+        "lanes": 4,
+        "terms": [
+          [
+            11,
+            203
+          ],
+          [
+            12,
+            250
+          ],
+          [
+            13,
+            292
+          ],
+          [
+            14,
+            328
+          ]
+        ],
+        "status": "proved",
+        "candidate_sha256": "4fa37b6ee41bfee52502d5d4b2a88bd5b5e321b0214242b92aa083c138f3bb4b",
+        "cost": 85,
+        "reduction": {
+          "original_gate_count": 15245,
+          "reduction_denominator": "input-primitive-gate-count",
+          "reduction": 0.9944244014430961,
+          "passes_reduction_threshold": true
+        },
+        "aig_ands": 35218,
+        "digit_proof": {
+          "method": "closed unsigned word product and integer no-carry identity",
+          "radix_bits": 28,
+          "product_bits": 112,
+          "maximum_convolution_digit": 140639183
+        },
+        "packing_order": [
+          [
+            12,
+            250
+          ],
+          [
+            11,
+            203
+          ],
+          [
+            14,
+            328
+          ],
+          [
+            13,
+            292
+          ]
+        ],
+        "active_partial_products": 629,
+        "orders_checked": 19,
+        "report_sha256": "057d013045adbd2ccb3b45769a29e1bccea1768d44e62822c33d833c143ad4f6"
+      },
+      {
+        "lanes": 6,
+        "terms": [
+          [
+            8,
+            65
+          ],
+          [
+            9,
+            109
+          ],
+          [
+            10,
+            156
+          ],
+          [
+            11,
+            203
+          ],
+          [
+            12,
+            250
+          ],
+          [
+            13,
+            292
+          ]
+        ],
+        "status": "proved",
+        "candidate_sha256": "9f8364feaad798c8a4ab9a113bab88d69c8d326e4dd23dc83d1b0f4a9efacfa4",
+        "cost": 83,
+        "reduction": {
+          "original_gate_count": 15245,
+          "reduction_denominator": "input-primitive-gate-count",
+          "reduction": 0.9945555919973762,
+          "passes_reduction_threshold": true
+        },
+        "aig_ands": 40116,
+        "digit_proof": {
+          "method": "closed unsigned word product and integer no-carry identity",
+          "radix_bits": 28,
+          "product_bits": 168,
+          "maximum_convolution_digit": 140901325
+        },
+        "packing_order": [
+          [
+            12,
+            250
+          ],
+          [
+            9,
+            109
+          ],
+          [
+            11,
+            203
+          ],
+          [
+            10,
+            156
+          ],
+          [
+            13,
+            292
+          ],
+          [
+            8,
+            65
+          ]
+        ],
+        "active_partial_products": 1258,
+        "orders_checked": 27,
+        "report_sha256": "a0a6b0f5a56f3b6df57698f0808866f5a11fde8b8c9fbd42192db86ae5cc3f13"
+      },
+      {
+        "lanes": 8,
+        "terms": [
+          [
+            8,
+            65
+          ],
+          [
+            9,
+            109
+          ],
+          [
+            10,
+            156
+          ],
+          [
+            11,
+            203
+          ],
+          [
+            12,
+            250
+          ],
+          [
+            13,
+            292
+          ],
+          [
+            14,
+            328
+          ],
+          [
+            15,
+            355
+          ]
+        ],
+        "status": "proved",
+        "candidate_sha256": "145b0ae6ad39f85c8ae8252425aecd9355fb1c1901c3fe9c548fa5a9ceaacea1",
+        "cost": 81,
+        "reduction": {
+          "original_gate_count": 15245,
+          "reduction_denominator": "input-primitive-gate-count",
+          "reduction": 0.9946867825516563,
+          "passes_reduction_threshold": true
+        },
+        "aig_ands": 51765,
+        "digit_proof": {
+          "method": "closed unsigned word product and integer no-carry identity",
+          "radix_bits": 28,
+          "product_bits": 224,
+          "maximum_convolution_digit": 230422818
+        },
+        "packing_order": [
+          [
+            12,
+            250
+          ],
+          [
+            11,
+            203
+          ],
+          [
+            15,
+            355
+          ],
+          [
+            9,
+            109
+          ],
+          [
+            10,
+            156
+          ],
+          [
+            14,
+            328
+          ],
+          [
+            13,
+            292
+          ],
+          [
+            8,
+            65
+          ]
+        ],
+        "active_partial_products": 2142,
+        "orders_checked": 47,
+        "report_sha256": "af6e6e479d8981008ebfe17aeaed834d0034c6ec5f797c88cae075a20699839d"
+      },
+      {
+        "lanes": 9,
+        "terms": [
+          [
+            8,
+            65
+          ],
+          [
+            9,
+            109
+          ],
+          [
+            10,
+            156
+          ],
+          [
+            11,
+            203
+          ],
+          [
+            12,
+            250
+          ],
+          [
+            13,
+            292
+          ],
+          [
+            14,
+            328
+          ],
+          [
+            15,
+            355
+          ],
+          [
+            16,
+            373
+          ]
+        ],
+        "status": "proved",
+        "candidate_sha256": "d49aca073a9a4d127c3fd2b3516f4e538a8af98d3f856d84ffb3e2eed652bf3a",
+        "cost": 80,
+        "reduction": {
+          "original_gate_count": 15245,
+          "reduction_denominator": "input-primitive-gate-count",
+          "reduction": 0.9947523778287963,
+          "passes_reduction_threshold": true
+        },
+        "aig_ands": 56889,
+        "digit_proof": {
+          "method": "closed unsigned word product and integer no-carry identity",
+          "radix_bits": 29,
+          "product_bits": 261,
+          "maximum_convolution_digit": 279312301
+        },
+        "packing_order": [
+          [
+            12,
+            250
+          ],
+          [
+            16,
+            373
+          ],
+          [
+            11,
+            203
+          ],
+          [
+            15,
+            355
+          ],
+          [
+            9,
+            109
+          ],
+          [
+            10,
+            156
+          ],
+          [
+            13,
+            292
+          ],
+          [
+            14,
+            328
+          ],
+          [
+            8,
+            65
+          ]
+        ],
+        "active_partial_products": 2805,
+        "orders_checked": 50,
+        "report_sha256": "b2f8a1caea2113c0068f8dffffb8f8e1f56f484dfa3651314e54f2376a60ad6a"
+      },
+      {
+        "lanes": 10,
+        "terms": [
+          [
+            8,
+            65
+          ],
+          [
+            9,
+            109
+          ],
+          [
+            10,
+            156
+          ],
+          [
+            11,
+            203
+          ],
+          [
+            12,
+            250
+          ],
+          [
+            13,
+            292
+          ],
+          [
+            14,
+            328
+          ],
+          [
+            15,
+            355
+          ],
+          [
+            16,
+            373
+          ],
+          [
+            "in55",
+            378
+          ]
+        ],
+        "status": "proved",
+        "candidate_sha256": "eb9e8103fffe10e13945ea147e1a0f1b67ddab47dd996a9ee6ecef1a1f33b86e",
+        "cost": 79,
+        "reduction": {
+          "original_gate_count": 15245,
+          "reduction_denominator": "input-primitive-gate-count",
+          "reduction": 0.9948179731059363,
+          "passes_reduction_threshold": true
+        },
+        "aig_ands": 62201,
+        "digit_proof": {
+          "method": "closed unsigned word product and integer no-carry identity",
+          "radix_bits": 29,
+          "product_bits": 290,
+          "maximum_convolution_digit": 328857139
+        },
+        "packing_order": [
+          [
+            "in55",
+            378
+          ],
+          [
+            12,
+            250
+          ],
+          [
+            16,
+            373
+          ],
+          [
+            11,
+            203
+          ],
+          [
+            15,
+            355
+          ],
+          [
+            9,
+            109
+          ],
+          [
+            10,
+            156
+          ],
+          [
+            13,
+            292
+          ],
+          [
+            14,
+            328
+          ],
+          [
+            8,
+            65
+          ]
+        ],
+        "active_partial_products": 3525,
+        "orders_checked": 25,
+        "report_sha256": "f2d9fff69631e9b6bb0f78d7e6d8eea96245f52a29734bf7a81666c8aa657f2e"
+      }
+    ],
+    "linux_and_depth": {
+      "reference": {
+        "artifact_sha256": "fd2abacc5f2635d46a1f25447f763531f690db704e9e79757588ee6afc3ceafc",
+        "AND_depth": 162,
+        "aig_ands": 32803
+      },
+      "input_order": {
+        "artifact_sha256": "259451d63380bfd1b6c2f6215f6f8eac61b6c7244070e901004578b864503fad",
+        "AND_depth": 134,
+        "aig_ands": 78105
+      },
+      "optimized_order": {
+        "artifact_sha256": "eb9e8103fffe10e13945ea147e1a0f1b67ddab47dd996a9ee6ecef1a1f33b86e",
+        "AND_depth": 128,
+        "aig_ands": 62201
+      }
+    },
+    "linux_and_depth_sha256": "8fad7689370de63ea788c37dd150d40adc3e0c2ab0ddce02e8ee174ec498ecbc",
+    "macos_selected_ten_term": {
+      "candidate_sha256": "eb9e8103fffe10e13945ea147e1a0f1b67ddab47dd996a9ee6ecef1a1f33b86e",
+      "aig_ands": 62205,
+      "AND_depth": 128
+    },
+    "macos_identity_readbacks": 5
+  }
 }

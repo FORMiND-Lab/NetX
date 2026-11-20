@@ -3,7 +3,10 @@
 from __future__ import annotations
 
 import argparse
+from collections import Counter
+from fractions import Fraction
 from hashlib import sha256
+from itertools import groupby, permutations, product
 import json
 from pathlib import Path
 from tempfile import TemporaryDirectory
@@ -16,6 +19,7 @@ from netx.verify.source_patch import _primitive_keywords
 
 _TERMS = (*zip(range(8, 17), (65, 109, 156, 203, 250, 292, 328, 355, 373), strict=True),
           ('in55', 378))
+_LANES = (4, 6, 8, 9, 10)
 _ACCUMULATOR = '  wire signed [29:0] value$full = '
 _COMPONENT = 'module wordblock27('
 
@@ -53,19 +57,28 @@ def _declarations(terms):
     return '\n'.join(lines) + '\n'
 
 
-def _rewrite(reference, terms):
+def _packing_order(terms, order):
+    order = tuple(terms if order is None else order)
+    if Counter(order) != Counter(terms):
+        raise ValueError('packing order must preserve every input and coefficient pair')
+    return order
+
+
+def _rewrite(reference, terms, order=None):
+    order = _packing_order(terms, order)
     before, expression = reference.split(_ACCUMULATOR)
     head, tail = expression.split(_direct_terms(terms))
     discarded = '(' * (len(terms) - 1)
     if not head.startswith(discarded):
         raise ValueError('weighted accumulator does not have the expected left-associated terms')
-    return before + _declarations(terms) + _ACCUMULATOR + head[len(discarded):] + ' + packed_sum)' + tail
+    return before + _declarations(order) + _ACCUMULATOR + head[len(discarded):] + ' + packed_sum)' + tail
 
 
-def _prove_digit(candidate, reference, terms):
+def _prove_digit(candidate, reference, terms, order=None):
     """Check the elaborated product, extraction and no-carry bound."""
+    order = _packing_order(terms, order)
     before, expression = candidate.split(_ACCUMULATOR)
-    inserted = _declarations(terms)
+    inserted = _declarations(order)
     base = before.removesuffix(inserted)
     head, tail = expression.split(' + packed_sum)')
     expanded = base + _ACCUMULATOR + '(' * (len(terms) - 1) + head + _direct_terms(terms) + tail
@@ -74,13 +87,13 @@ def _prove_digit(candidate, reference, terms):
 
     body = candidate.split(_COMPONENT)[1].split('endmodule')[0]
     actual = closed_word_module('module top(' + body + 'endmodule\n', 30.)
-    bound, width, total, constant = _encoding(terms)
+    bound, width, total, constant = _encoding(order)
     radix = 1 << width
     if not 17 <= width < 30 or not 0 <= bound < radix:
         raise ValueError('invalid no-carry bound for the unsigned digit')
     names = actual['netnames']
     packed_input = []
-    for selected, _ in terms:
+    for selected, _ in order:
         name, port_width = _word(selected)
         port = actual['ports'][name]
         if (port['direction'] != 'input' or len(port['bits']) != port_width or port.get('signed')
@@ -116,7 +129,35 @@ def _aig_ands(text, path):
     return int(ands)
 
 
-def run(output):
+def _partial_products(order):
+    """Count active single-bit products through the retained convolution digit."""
+    prefix_width = total = 0
+    for word, coefficient in order:
+        prefix_width += _word(word)[1]
+        total += prefix_width * coefficient.bit_count()
+    return total
+
+
+def _candidate_orders(lanes):
+    def density(term):
+        word, coefficient = term
+        return Fraction(coefficient.bit_count(), _word(word)[1])
+
+    for start in range(len(_TERMS) - lanes + 1):
+        terms = _TERMS[start:start + lanes]
+        # Swapping adjacent terms changes their contribution by the two
+        # crossed width/popcount products. Decreasing density minimizes
+        # that count. Equal-density orders can lower to different AIGs.
+        yield terms, terms
+        ranked = sorted(terms, key=density, reverse=True)
+        groups = [tuple(permutations(group)) for _, group in groupby(ranked, density)]
+        for blocks in product(*groups):
+            order = tuple(term for block in blocks for term in block)
+            if order != terms:
+                yield terms, order
+
+
+def run(output, *, optimize_order=False, lane_counts=_LANES):
     report = json.loads((FRAMEWORK / 'original-proof-view-results.json').read_bytes())
     prior = next(row for row in report['reverse']['cases'] if row['case'] == 'test24')
     source_sha = prior['source_sha256']['top_primitive.v']
@@ -128,7 +169,7 @@ def run(output):
     base_result = prove_rtl(source, reference, source_sha, reference_sha,
                             proof_inputs(reference_path.with_suffix('.proof.json'), reference_sha))
     if base_result['status'] != 'proved':
-        raise ValueError('the exact reference did not prove against the original source')
+        raise ValueError(f'the exact reference proof ended as {base_result["status"]}: {base_result["reason"]}')
     ports = port_contract(original)
     source_audit = source_cost(original)
     reference_cost = source_cost(reference)['cost']
@@ -136,20 +177,32 @@ def run(output):
         work = Path(directory)
         reference_ands = _aig_ands(reference, work / 'reference.aig')
         rows = []
-        for lanes in (4, 6, 8, 9, 10):
-            terms = _TERMS[:lanes]
-            candidate = _rewrite(reference, terms)
-            proof = _prove_digit(candidate, reference, terms)
-            cost = source_cost(candidate)['cost']
-            reduction = gate_reduction(cost, source_audit)
-            if port_contract(candidate) != ports or not reduction['passes_reduction_threshold']:
-                raise ValueError('candidate fails the contest interface or reduction check')
-            rows.append({'lanes': lanes, 'terms': terms, 'status': 'proved',
-                         'candidate_sha256': sha256(candidate.encode()).hexdigest(), 'cost': cost,
-                         'reduction': reduction, 'aig_ands': _aig_ands(candidate, work / 'candidate.aig'),
-                         'digit_proof': proof})
+        for lanes in lane_counts:
+            prefix = _TERMS[:lanes]
+            orders = _candidate_orders(lanes) if optimize_order else [(prefix, prefix)]
+            trials = []
+            for terms, order in orders:
+                candidate = _rewrite(reference, terms, order)
+                proof = _prove_digit(candidate, reference, terms, order)
+                cost = source_cost(candidate)['cost']
+                reduction = gate_reduction(cost, source_audit)
+                if port_contract(candidate) != ports or not reduction['passes_reduction_threshold']:
+                    raise ValueError('candidate fails the contest interface or reduction check')
+                result = {'lanes': lanes, 'terms': terms, 'status': 'proved',
+                          'candidate_sha256': sha256(candidate.encode()).hexdigest(), 'cost': cost,
+                          'reduction': reduction, 'aig_ands': _aig_ands(candidate, work / 'candidate.aig'),
+                          'digit_proof': proof}
+                if optimize_order:
+                    result.update(packing_order=order, active_partial_products=_partial_products(order))
+                trials.append((result, candidate))
+            best, text = min(trials, key=lambda trial: (trial[0]['cost'], trial[0]['aig_ands'],
+                                                        trial[0]['candidate_sha256']))
+            if optimize_order:
+                best['orders_checked'] = len(trials)
+            rows.append(best)
             if output is not None:
-                (output / f'test24-packed-{lanes}.v').write_text(candidate)
+                label = 'ordered' if optimize_order else 'packed'
+                (output / f'test24-{label}-{lanes}.v').write_text(text)
     return {'case': 'test24', 'scope': 'offline rewrite of a source-bound recovered artifact',
             'original_source_sha256': source_sha, 'reference_sha256': reference_sha,
             'reference_proof': base_result, 'reference_cost': reference_cost,
@@ -159,10 +212,14 @@ def run(output):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--out', type=Path, help='directory for proved candidate RTL and results')
+    parser.add_argument('--optimize-order', action='store_true',
+                        help='Evaluate packed windows and select the smallest lowered AIG at each source cost.')
+    parser.add_argument('--lanes', type=int, choices=_LANES, nargs='+', default=_LANES)
     args = parser.parse_args()
     if args.out is not None:
         args.out.mkdir(parents=True, exist_ok=True)
-    result = json.dumps(run(args.out), indent=2) + '\n'
+    lanes = tuple(dict.fromkeys(args.lanes))
+    result = json.dumps(run(args.out, optimize_order=args.optimize_order, lane_counts=lanes), indent=2) + '\n'
     if args.out is not None:
         (args.out / 'report.json').write_text(result)
     print(result, end='')
