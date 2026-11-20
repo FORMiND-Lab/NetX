@@ -621,7 +621,12 @@
         "linux_solver": "Kissat404",
         "linux_seconds": 2.3847921839915216,
         "linux_receipt_sha256": "af3f2d32d900f5172508d04db3ac9fd70dd9b4c1c0bbfbea18c0cc830a1a509b",
-        "linux_receipt_path": "broader-cap/test14-c4-i1/result.json"
+        "linux_receipt_path": "broader-cap/test14-c4-i1/result.json",
+        "independent_linux": {
+          "solver": "Cadical300",
+          "seconds": 0.889339508023113,
+          "receipt_sha256": "b5cab1844fb06dc2a599db32670391bdfa923eaea3990f908207ed3eebef3cb1"
+        }
       },
       {
         "imports": [
@@ -636,7 +641,12 @@
         "linux_solver": "Kissat404",
         "linux_seconds": 13.805806643795222,
         "linux_receipt_sha256": "8e3d0f25e0806769e4b74165cd71afb0972718606a8ec15b586faac1fd3fb134",
-        "linux_receipt_path": "broader-cap/test14-c4-i2/result.json"
+        "linux_receipt_path": "broader-cap/test14-c4-i2/result.json",
+        "independent_linux": {
+          "solver": "Cadical300",
+          "seconds": 6.843268924159929,
+          "receipt_sha256": "8f3f9d329c9b3f224f110f9dc79661dd19c12528f0dcb7313577a01e7b18ae1c"
+        }
       },
       {
         "imports": [
@@ -651,7 +661,12 @@
         "linux_solver": "Kissat404",
         "linux_seconds": 160.0566101060249,
         "linux_receipt_sha256": "eb096bb02331ec788e1a1267e7580d4e2b80de4bb372bb9a56aa52e57ccd938d",
-        "linux_receipt_path": "broader-cap/test14-c4-i3/result.json"
+        "linux_receipt_path": "broader-cap/test14-c4-i3/result.json",
+        "independent_linux": {
+          "solver": "Cadical300",
+          "seconds": 147.6751458691433,
+          "receipt_sha256": "76fd790505f1bcae6425ed7018093adb32edb99eaeb6edb99fc5a80aa4726ca1"
+        }
       },
       {
         "imports": [
@@ -666,9 +681,144 @@
         "linux_solver": "Kissat404",
         "linux_seconds": 909.9050313290209,
         "linux_receipt_sha256": "97cc04528d9b7d033c50c8d2c94045d17de20379448b5ceacbcf2febfb8f37c3",
-        "linux_receipt_path": "broader-cap/test14-c4-i4/result.json"
+        "linux_receipt_path": "broader-cap/test14-c4-i4/result.json",
+        "independent_linux": {
+          "solver": "Cadical300",
+          "seconds": 1028.0551081849262,
+          "receipt_sha256": "79d7304672e93a35207ce1757bb3ce019664c11c5311a5cafb40384effac0dd1"
+        }
       }
     ],
-    "macos_dimacs_matches": 4
+    "macos_dimacs_matches": 4,
+    "cli_replay": {
+      "solver": "CaDiCaL 1.9.5",
+      "platform": "Darwin",
+      "seconds": 701.7271,
+      "budget_seconds": 3600.0,
+      "matching_partitions": 4,
+      "receipt_sha256": "3e0addc90e282f638fa68421b0fbcf093ae0cabe32041465bf1480012c983f19",
+      "partition_seconds": [
+        0.44594966700242367,
+        5.252728457999183,
+        119.2307155410017,
+        576.3394773330001
+      ]
+    }
+  },
+  "test12_complete_six_unit": {
+    "maximum_cost": 6,
+    "maximum_cuts": null,
+    "lower_bound": 7,
+    "incumbent_cost": 16,
+    "incumbent_sha256": "13c4f4898361434a0230ee6cd3f5258c30d4c29931bc5d59e10e57e5dd340701",
+    "incumbent_proof": "proved",
+    "source_sha256": {
+      "g1.v": "3da9c1b541bd551b9e5d046135a2cce67f8bdb8b8651f308a02f620bb7058fab",
+      "r2.v": "624897a19420a575e769158f3a996d663a31b8c41cc10445eba12bff53d5e883"
+    },
+    "original_named_sites": 130,
+    "samples_pointer": "/entrypoint_replays/1/samples",
+    "samples_sha256": "5c6331bc9efea0080c19846334d5b17f2c4ceabd0568999c0dbdf507d30b1c47",
+    "macos_dimacs_matches": 6,
+    "linux_sat_seconds_total": 3110.310889522778,
+    "partitions": [
+      {
+        "dimacs_sha256": "5ec466eab9e541c11c1cb1aa1e6c8ad9138772352714266b503e83703115682b",
+        "sample_count": 30,
+        "controlling_path_clauses": 31,
+        "variables": 14768,
+        "clauses": 65898,
+        "imports": [
+          0,
+          1
+        ],
+        "cascade": false,
+        "binary_root_slots": 0,
+        "status": "excluded",
+        "linux_solver": "Kissat404",
+        "linux_seconds": 0.17552130995318294,
+        "linux_receipt_sha256": "943c335b837e076bf81bc7d5295a76df4b9c390775dc6066d38a5d176f357579"
+      },
+      {
+        "dimacs_sha256": "f8f7d36796a965982d0e8e81f0c05f348a93d10e995baca6cbe49f7fc84a7db3",
+        "sample_count": 30,
+        "controlling_path_clauses": 31,
+        "variables": 21267,
+        "clauses": 176330,
+        "imports": [
+          2
+        ],
+        "cascade": false,
+        "binary_root_slots": 4,
+        "status": "excluded",
+        "linux_solver": "Kissat404",
+        "linux_seconds": 1.31951399683021,
+        "linux_receipt_sha256": "f7d0cabe4308c8a4288a43231a7b10c6631b9eaa5547fa8eb63ce566f2333425"
+      },
+      {
+        "dimacs_sha256": "40b07a8b56e4273396c07a6349c96ee963551f15e7649c3dac54253a8c8946ff",
+        "sample_count": 30,
+        "controlling_path_clauses": 31,
+        "variables": 22622,
+        "clauses": 200952,
+        "imports": [
+          3
+        ],
+        "cascade": true,
+        "binary_root_slots": 3,
+        "status": "excluded",
+        "linux_solver": "Kissat404",
+        "linux_seconds": 37.72703969315626,
+        "linux_receipt_sha256": "724cdd67bce2f7b655b453b61d4e568dc0b147950b0b4f402615f98601530c1d"
+      },
+      {
+        "dimacs_sha256": "d7580c02e61b16bef3d00edfbb7dee411d33089a29f766828f719e60a86af9ca",
+        "sample_count": 30,
+        "controlling_path_clauses": 31,
+        "variables": 23607,
+        "clauses": 212549,
+        "imports": [
+          4
+        ],
+        "cascade": true,
+        "binary_root_slots": 2,
+        "status": "excluded",
+        "linux_solver": "Kissat404",
+        "linux_seconds": 132.6043537268415,
+        "linux_receipt_sha256": "6e94d9e7fd0254d7c78b6ff4b0781c404685f9cb1c51a69601d8005404808167"
+      },
+      {
+        "dimacs_sha256": "2c44f3203d1ad93bf3fb68035ad2ff8fa714d3f65a5e21d1d3a7928046881794",
+        "sample_count": 30,
+        "controlling_path_clauses": 31,
+        "variables": 24534,
+        "clauses": 219574,
+        "imports": [
+          5
+        ],
+        "cascade": false,
+        "binary_root_slots": 1,
+        "status": "excluded",
+        "linux_solver": "Kissat404",
+        "linux_seconds": 631.8655914589763,
+        "linux_receipt_sha256": "a3390ef40d1ea892fdd4f906335c22b5fb1b2e067ef5e86fa2431e3de5c4b459"
+      },
+      {
+        "dimacs_sha256": "4f23dcbfcf04c999783f6a06aa555480a46ff6eeae07037f1681ddf5e52779e9",
+        "sample_count": 30,
+        "controlling_path_clauses": 31,
+        "variables": 25386,
+        "clauses": 220017,
+        "imports": [
+          6
+        ],
+        "cascade": false,
+        "binary_root_slots": 0,
+        "status": "excluded",
+        "linux_solver": "Kissat404",
+        "linux_seconds": 2306.6188693370204,
+        "linux_receipt_sha256": "2bfc97aaa5d168d53cf8fcfe98f37d5ee556a988675ad228740973650b3ad3b7"
+      }
+    ]
   }
 }

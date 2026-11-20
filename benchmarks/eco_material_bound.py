@@ -51,7 +51,7 @@ def _save(path, data):
     pending.replace(path)
 
 
-def search(case, cap, imports, max_cuts, solver_name, iterations, out):
+def search(case, cap, imports, max_cuts, solver_name, iterations, out, *, sample_bank=None):
     original, hashes, raw = load_originals(case)
     source, mapping = named_scalar_graph(raw['g1.v'])
     goal, _ = scalar_graph(raw['r2.v'])
@@ -69,8 +69,12 @@ def search(case, cap, imports, max_cuts, solver_name, iterations, out):
             or eco_patch_cost(patch)['cost'] != incumbent['netx_cost'] or incumbent['netx_cost'] <= cap):
         raise ValueError('expected a strictly higher, independently proved incumbent')
     query = MaterialQuery(source, goal, named, cap, imports, max_cuts, port_bits(raw['g1.v'], 'input'))
-    for row in _seed(case, source, goal, prior, hashes):
-        query.add(row)
+    rows = _seed(case, source, goal, prior, hashes) if sample_bank is None else sample_bank
+    if not isinstance(rows, list) or not rows or any(not isinstance(row, dict) for row in rows):
+        raise ValueError('expected a nonempty list of original PI assignments')
+    for row in rows:
+        if not query.add(row) and sample_bank is not None:
+            raise ValueError('explicit input bank contains a duplicate assignment')
     cnf = query.cnf
     report = {'case': case, 'source_sha256': hashes, 'incumbent_cost': incumbent['netx_cost'],
               'incumbent_sha256': patch_sha, 'incumbent_proof': above['status'], 'maximum_cost': cap,
@@ -133,6 +137,7 @@ def main():
     parser.add_argument('--max-cuts', type=int)
     parser.add_argument('--solver', choices=SOLVERS, default='Kissat404')
     parser.add_argument('--iterations', type=int, default=16)
+    parser.add_argument('--sample-bank', type=Path, help='Replay an ordered JSON array of original PI assignments.')
     parser.add_argument('--out', type=Path, required=True)
     args = parser.parse_args()
     if not 1 <= args.imports <= args.cost:
@@ -141,8 +146,17 @@ def main():
         parser.error('iterations must be in 1..64')
     if args.max_cuts is not None and not 1 <= args.max_cuts <= 512:
         parser.error('maximum cuts must be in 1..512')
+    samples = None
+    if args.sample_bank is not None:
+        try:
+            samples = json.loads(args.sample_bank.read_bytes())
+        except (OSError, ValueError) as error:
+            parser.error(f'cannot read sample bank: {error}')
+        if samples is None:
+            parser.error('sample bank must contain original PI assignments')
     args.out.mkdir(parents=True, exist_ok=True)
-    result = search(args.case, args.cost, args.imports, args.max_cuts, args.solver, args.iterations, args.out)
+    result = search(args.case, args.cost, args.imports, args.max_cuts, args.solver, args.iterations, args.out,
+                    sample_bank=samples)
     _save(args.out / 'result.json', result)
     print(json.dumps({k: v for k, v in result.items() if k != 'rounds'}), flush=True)
     return 0 if result['status'] in ('excluded', 'proved_patch') else 1

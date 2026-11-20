@@ -1,0 +1,137 @@
+{
+  "schema": "netx.eco.control-sign-basis-bound.v1",
+  "case": "test14",
+  "source_sha256": {
+    "g1.v": "74e784ba3231e5df9531e2576191864fc30192e22296e7b00ca0569e82093181",
+    "r2.v": "e2c38326c8941b5d5c11f4b9377d27cb687da258a8768d03fb7c2e357831aa65"
+  },
+  "incumbent_sha256": "64235254f4ab335c07ff7fe4ff299f4b4417c634748ab31463acf3dd7dd9ccb1",
+  "truth_tables": [
+    15925005,
+    4294905615,
+    791621423,
+    2004318071,
+    4060148224
+  ],
+  "donors": [
+    "shiftCnt[1]",
+    "shiftCnt[2]",
+    "shiftCnt[3]",
+    "shiftCnt[4]",
+    "a[31]",
+    "n_195",
+    "n_126",
+    "n_73",
+    "n_114",
+    "n_120",
+    "n_112",
+    "n_71",
+    "n_65",
+    "n_58",
+    "n_24"
+  ],
+  "roots": [
+    "z[31]",
+    "n_120",
+    "netx_patch_83",
+    "netx_patch_84",
+    "netx_patch_85"
+  ],
+  "basis": [
+    "shiftCnt[1]",
+    "shiftCnt[2]",
+    "shiftCnt[3]",
+    "shiftCnt[4]",
+    "a[31]"
+  ],
+  "retained_import": "shiftCnt[1]",
+  "scope": "fixed patch cuts and fixed functions at the named control/sign roots",
+  "contexts": 32,
+  "material_lower_bound": 13,
+  "material_upper_bound": 13,
+  "exclusions": [
+    {
+      "scope_material_cap": 12,
+      "binary_slots": 5,
+      "dimacs_sha256": "ee83a7a32d9e29f37772191ab6dcdc6d29ad9c682e6053b8e7aab99defea63ff",
+      "variables": 7168,
+      "clauses": 456153,
+      "solver": "Cadical300",
+      "status": "excluded",
+      "seconds": 0.5191943329991773
+    },
+    {
+      "scope_material_cap": 12,
+      "binary_slots": 6,
+      "dimacs_sha256": "b00fc7a9433a2d480f66c588a5548bdc978dab5519e2413b70df7f273f1c7db6",
+      "variables": 9117,
+      "clauses": 582272,
+      "solver": "Cadical300",
+      "status": "excluded",
+      "seconds": 2.793119083995407
+    },
+    {
+      "scope_material_cap": 12,
+      "binary_slots": 7,
+      "dimacs_sha256": "e62aeb08d77ef0df6ddf0ac0eab02c8bda11f7a115e68803be493d9713f8129f",
+      "variables": 11265,
+      "clauses": 721559,
+      "solver": "Cadical300",
+      "status": "excluded",
+      "seconds": 34.5788681250051
+    },
+    {
+      "scope_material_cap": 12,
+      "binary_slots": 8,
+      "dimacs_sha256": "3e37482320fc2b7b339cbe7fdac19d4411f26ba50796cee11ed2ecf19e71d666",
+      "variables": 13623,
+      "clauses": 874670,
+      "solver": "Cadical300",
+      "status": "excluded",
+      "seconds": 25.68174700000236
+    },
+    {
+      "scope_material_cap": 12,
+      "binary_slots": 9,
+      "dimacs_sha256": "7b2036b40e7a7e51cbf11b66b4e9241fc765f26b187043fa8ed97c742e8af072",
+      "variables": 16201,
+      "clauses": 1042260,
+      "solver": "Cadical300",
+      "status": "excluded",
+      "seconds": 16.70473929199943
+    },
+    {
+      "scope_material_cap": 12,
+      "binary_slots": 10,
+      "dimacs_sha256": "612b76846ae34d768380bb3148f622a1105e08fc72f0afc1e265a7bd5e3f244f",
+      "variables": 19006,
+      "clauses": 1224981,
+      "solver": "Cadical300",
+      "status": "excluded",
+      "seconds": 6.293673958003637
+    },
+    {
+      "scope_material_cap": 12,
+      "binary_slots": 11,
+      "dimacs_sha256": "b86d4934fa51e558a58eeb549fc66efe9c6c6372521f0d583d58e0a1d3f5e940",
+      "variables": 22050,
+      "clauses": 1423490,
+      "solver": "Cadical300",
+      "status": "excluded",
+      "seconds": 0.8591849590011407
+    }
+  ],
+  "witness": {
+    "scope_material_cap": 13,
+    "binary_slots": 8,
+    "dimacs_sha256": "d0d876d18b6803f043790da995c3755c67c423b25907349f17a57810a25bed0d",
+    "variables": 13626,
+    "clauses": 874682,
+    "solver": "Cadical300",
+    "status": "sat",
+    "seconds": 1.8656637500025681,
+    "candidate_cost": 51,
+    "candidate_sha256": "df5cc3dcae553813c69f4df294372668fba53c30d50d9a1ec0e1e9e00f91580d",
+    "raw_status": "proved"
+  }
+}

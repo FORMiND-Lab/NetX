@@ -1639,10 +1639,48 @@ bound of 6 after all five partitions completed.
 
 For `test14`, Linux Kissat excluded all four cost-four import partitions
 with 60 original input assignments, all 494 named sites and unrestricted
-cut count. The case now has a whole-design lower bound of 5. macOS rebuilt
-the four exact DIMACS queries and independently rechecked the published
-cost-51 patch on the original G1/R2.
+cut count. Linux CaDiCaL 3 and the macOS CLI independently solved all four
+matching DIMACS queries. The CLI took 701.727 seconds. The verified interval
+on the original G1/R2 is 5 to 51.
+
+The next audit raised the whole-design lower bound on `test12` to 7.
+Linux Kissat excluded all six import partitions through cost six, using the
+same 30 inputs and all 130 original named sites without a cut-count cap.
+The six SAT times summed to 3,110.311 seconds. macOS rebuilt all six exact
+DIMACS queries and rechecked the cost-16 incumbent against raw G1/R2.
 [Input banks, source hashes and replay results](eco-material-bound-entrypoint-results.json)
+
+~~~sh
+jq '.entrypoint_replays[] | select(.case == "test12") | .samples' \
+  docs/framework/eco-material-bound-entrypoint-results.json > test12-inputs.json
+for imports in 1 2 3 4 5 6; do
+  timeout 3600 python -m benchmarks.eco_material_bound --case test12 \
+    --cost 6 --imports "$imports" --sample-bank test12-inputs.json \
+    --out "results/test12-c6-i$imports"
+done
+~~~
+
+### Fixed control and sign functions on test14
+
+A separate synthesis audit preserved the released repair sites and the
+truth functions at five control and sign roots. It used all 32 assignments
+of four shift-control bits and the input sign bit. The basis has 15
+distinct original donor functions up to polarity, with stable old
+fanins and the retained `shiftCnt[1]` import charged. CaDiCaL excluded
+all material budgets through 12 for these functions. A 13-unit cone
+reproduced a cost-51 whole patch that passed both graph and independent raw
+G1/R2 equivalence. This lower bound concerns the selected functions and
+donor basis. Other repair sites or root functions remain separate search spaces.
+[Fixed-cone SAT queries and proof receipt](eco-control-basis-bound-test14.json)
+
+~~~sh
+for slots in 5 6 7 8 9 10 11; do
+  python -m benchmarks.eco_control_basis_bound --cost 12 --slots "$slots" \
+    --out "results/test14-control-$slots"
+done
+python -m benchmarks.eco_control_basis_bound --cost 13 --slots 8 \
+  --out results/test14-control-witness
+~~~
 
 ### Removing repair points from the released ECO patches
 
