@@ -1623,6 +1623,27 @@ for case in test11 test12; do
 done
 ~~~
 
+### Material-cost proofs through CLI and MCP
+
+`prove_eco_bound` uses the same query builder as the offline audit. It
+binds the exact G1 and R2 snapshots to the evidence record, retains the
+ordered input bank, and reports the SAT dimensions and DIMACS fingerprint
+of each partition. A satisfiable sample query can add an input from the
+whole-output symbolic miter. A lower bound requires UNSAT for every import
+partition. The operation leaves the staged ECO state intact.
+
+On macOS, the CLI replayed all five `test11` partitions in 97.271 seconds
+and stdio MCP replayed all five `test12` partitions in 17.981 seconds. Every
+query matched the published DIMACS fingerprint and established a lower
+bound of 6 after all five partitions completed.
+
+For `test14`, Linux Kissat excluded all four cost-four import partitions
+with 60 original input assignments, all 494 named sites and unrestricted
+cut count. The case now has a whole-design lower bound of 5. macOS rebuilt
+the four exact DIMACS queries and independently rechecked the published
+cost-51 patch on the original G1/R2.
+[Input banks, source hashes and replay results](eco-material-bound-entrypoint-results.json)
+
 ### Removing repair points from the released ECO patches
 
 Across all 14 original ICCAD2021 A cases, no nonempty subset of the released

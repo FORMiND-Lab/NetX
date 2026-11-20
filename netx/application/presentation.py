@@ -36,6 +36,7 @@ OPERATION_TRACE_PATHS = {
     'recover_portfolio': (('outputs',), ('artifact_proof','outputs'), ('artifact_proof','components'),
                           ('portfolio','strategy_trials')),
     'constant_repair': (('history',),),
+    'prove_eco_bound': (('samples',),),
     'propose_shared_material': (('history',), ('witnesses',)),
 }
 

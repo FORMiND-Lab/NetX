@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import argparse
 from collections import defaultdict
-from hashlib import sha256
 from itertools import combinations
 import json
 from pathlib import Path
@@ -17,7 +16,7 @@ from benchmarks.eco_four_cut_bound import prove_compaction
 from benchmarks.eco_pi_donor_bound import PUBLISHED, load_test09_samples
 from benchmarks.eco_signed_cut_bound import golden_values, ordered_lanes, packed_lanes, sample_inputs
 from benchmarks.eco_unit_lower_bound import _restrict_family, _root_program, _validate_sample
-from netx.sat.engine import Cnf
+from netx.sat.engine import Cnf, dimacs_sha256 as fingerprint
 from netx.verify.raw_eco import gate_lanes, port_bits
 
 
@@ -228,13 +227,6 @@ def build(receipt_path, group):
 
     cnf, implied, report, _, _ = build_signed_copy(receipt_path, configure)
     return cnf, implied, report
-
-
-def fingerprint(cnf):
-    digest = sha256(f'p cnf {cnf.nvars} {len(cnf.clauses)}\n'.encode())
-    for clause in cnf.clauses:
-        digest.update((' '.join(map(str, clause)) + ' 0\n').encode())
-    return digest.hexdigest()
 
 
 def strengthen(cnf, implied, solver):

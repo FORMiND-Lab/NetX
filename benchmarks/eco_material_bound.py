@@ -3,133 +3,23 @@
 from __future__ import annotations
 
 import argparse
-from collections import defaultdict
 from hashlib import sha256
 import json
 from pathlib import Path
 from random import Random
 from time import monotonic
 
-from benchmarks.eco_compact_pi_pair_bound import fingerprint
 from benchmarks.eco_counterexample_replay import _patched
 from benchmarks.eco_cut_cap import load_originals
 from benchmarks.eco_exact_five_bound import SOLVERS
-from benchmarks.eco_unit_lower_bound import _validate_sample
 from benchmarks.public_artifacts import FRAMEWORK, read_exact
-from netx.circuit.sim import pack_word_values, simulate, sim_words
 from netx.domain.patch_cost import eco_patch_cost
-from netx.eco.shared_program import decode, encode, materialize, selectors
-from netx.sat.engine import Cnf
+from netx.eco.material_bound import MaterialQuery
+from netx.eco.shared_program import decode, materialize
+from netx.sat.engine import dimacs_sha256
 from netx.sat.equiv import sample_differences
 from netx.verify.raw_eco import named_scalar_graph, port_bits, scalar_graph
 from netx.verify.source_patch import _interface, verify
-
-
-def material_family(cost, imports):
-    if not 4 <= cost <= 6 or not 1 <= imports <= cost:
-        raise ValueError('choose a cost in 4..6 and an import partition between one and that cost')
-    # With one old driver every Boolean gate can be folded into a signed
-    # copy or literal. With two, price any used two-input truth table once.
-    gates = 0 if imports == 1 else cost - imports
-    return gates, imports >= 3 and gates >= 2
-
-
-def _require_output_cones(cnf, source, named, program):
-    consumers = defaultdict(set)
-    old = {bit: cnf.new_var() for bit in (*source.pis, *source.driver_map())}
-    live = {bit: cnf.new_var() for bit in old}
-    imported = {bit: [row[i] for row in program['sources']] for i, bit in enumerate(named)}
-    for gate in source.gates:
-        for pin in gate.ins:
-            consumers[pin].add(gate.out)
-    cuts = program['selected']
-    for bit in live:
-        direct = live[bit]
-        if bit in cuts:
-            direct = cnf.new_var()
-            cnf.gate_and(direct, [live[bit], -cuts[bit]])
-            cnf.add([-cuts[bit], live[bit]])
-            for flag, label in zip(program['local'][bit], program['labels'], strict=True):
-                if label[0] == 'source' and label[2] == 0:
-                    cnf.add([-flag, -imported[bit][label[1]]])
-        cnf.gate_or(old[bit], [direct, *imported.get(bit, ())])
-        if bit in source.pos:
-            cnf.set_const(live[bit], True)
-        else:
-            cnf.gate_or(live[bit], [old[user] for user in sorted(consumers[bit])])
-
-
-class _RepairSamples:
-    def __init__(self, source, goal, named, cap, imports, max_cuts, ports):
-        self.cnf = Cnf()
-        self.source, self.goal, self.named, self.ports = source, goal, named, ports
-        self.gates, self.cascade = material_family(cap, imports)
-        self.program = selectors(self.cnf, source, named, named, imports, self.gates, cap,
-                                 max_repairs=max_cuts or len(named), cascade=self.cascade)
-        if imports > 1:
-            for active in self.program['source_enabled']:
-                self.cnf.set_const(active, True)
-        _require_output_cones(self.cnf, source, named, self.program)
-        self.zero = self.cnf.new_var()
-        self.cnf.set_const(self.zero, False)
-        self.rows = []
-        self.seen = set()
-        self.required = set()
-        self.drivers = source.driver_map()
-        self.point = {bit: 1 << index for index, bit in enumerate(named)}
-        self.cone = dict(self.point)
-        for gate in source.topo_gates():
-            reach = self.point.get(gate.out, 0)
-            for pin in gate.ins:
-                reach |= self.cone.get(pin, 0)
-            self.cone[gate.out] = reach
-
-    def add(self, sample):
-        _validate_sample(sample, self.ports)
-        key = tuple(sorted(sample.items()))
-        if key in self.seen:
-            return False
-        self.seen.add(key)
-        self.rows.append(sample)
-        inputs = {bit: (-self.zero if sample[word.name] >> i & 1 else self.zero)
-                  for word in self.source.in_words for i, bit in enumerate(word.bits)}
-        repaired = encode(self.cnf, self.program, inputs, self.source, self.named, self.named)
-        expected = sim_words(self.goal, {name: [value] for name, value in sample.items()})
-        pending = []
-        for word in self.source.out_words:
-            for i, bit in enumerate(word.bits):
-                value = bool(expected[word.name][0] >> i & 1)
-                self.cnf.set_const(repaired[bit], value)
-                pending.append((bit, value, 0))
-        self._path_clauses(sample, pending)
-        return True
-
-    def _path_clauses(self, sample, pending):
-        """A differing output must change on each of its controlling paths."""
-        inputs = {bit: value for word in self.source.in_words
-                  for bit, value in pack_word_values(word, [sample[word.name]], 1).items()}
-        original = simulate(self.source, inputs, 1)
-        seen = set()
-        while pending:
-            bit, value, bypass = pending.pop()
-            state = (bit, value, bypass)
-            if state in seen or (int(original[bit][0]) & 1) == value:
-                continue
-            seen.add(state)
-            eligible = self.cone.get(bit, 0) | bypass
-            if eligible not in self.required:
-                self.required.add(eligible)
-                self.cnf.add([self.program['selected'][point] for point in self.named
-                              if self.point[point] & eligible])
-            gate = self.drivers.get(bit)
-            if gate is None:
-                continue
-            kind = gate.kind
-            if kind in ('nand', 'nor', 'not'):
-                value = not value
-            if kind in ('buf', 'not') or (kind in ('and', 'nand') and value) or (kind in ('or', 'nor') and not value):
-                bypass |= self.point.get(bit, 0)
-                pending.extend((pin, value, bypass) for pin in gate.ins)
 
 
 def _seed(case, source, goal, archive, hashes):
@@ -178,7 +68,7 @@ def search(case, cap, imports, max_cuts, solver_name, iterations, out):
     if (above['status'] != 'proved' or above['artifact_sha256'] != patch_sha or above['source_sha256'] != hashes
             or eco_patch_cost(patch)['cost'] != incumbent['netx_cost'] or incumbent['netx_cost'] <= cap):
         raise ValueError('expected a strictly higher, independently proved incumbent')
-    query = _RepairSamples(source, goal, named, cap, imports, max_cuts, port_bits(raw['g1.v'], 'input'))
+    query = MaterialQuery(source, goal, named, cap, imports, max_cuts, port_bits(raw['g1.v'], 'input'))
     for row in _seed(case, source, goal, prior, hashes):
         query.add(row)
     cnf = query.cnf
@@ -191,7 +81,7 @@ def search(case, cap, imports, max_cuts, solver_name, iterations, out):
     rounds = []
     for step in range(1, iterations + 1):
         info = {'iteration': step, 'variables': cnf.nvars, 'clauses': len(cnf.clauses),
-                'sample_count': len(query.rows), 'dimacs_sha256': fingerprint(cnf),
+                'sample_count': len(query.rows), 'dimacs_sha256': dimacs_sha256(cnf),
                 'samples_sha256': sha256(_json(query.rows).encode()).hexdigest(),
                 'controlling_path_clauses': len(query.required)}
         _save(out / 'query.json', dict(report, **info))

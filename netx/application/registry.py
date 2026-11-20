@@ -127,6 +127,21 @@ def operations(task):
     rectify['anyOf'] = [{'required': ['bit']}, {'required': ['g1_bit']}]
     rectify['properties']['bit']['description'] = 'The rectify_index from overview. Negative positions count from the end.'
     rectify['properties']['g1_bit'].update(minimum=0, description='The original G1 net ID from overview. Takes precedence over bit.')
+    specs['prove_eco_bound'] = {
+        'description': (
+            'Prove a lower bound on ECO patch material using every original named site in the raw G1/R2 snapshots. '
+            'Omit imports to check all normalized old-driver partitions. Supply imports=1 for the 0/1 group, '
+            'or imports>=2 for that exact count. Only all groups excluded establish a global lower bound. '
+            'Optional samples give an ordered bank of complete unsigned original input-word assignments. '
+            'The solver may extend this bank with symbolic counterexamples. Read-only; no patch is admitted.'
+        ),
+        'schema': {'type': 'object', 'properties': {
+            'max_cost': {'type': 'integer', 'minimum': 1, 'maximum': 6},
+            'imports': {'type': 'integer', 'minimum': 1, 'maximum': 6},
+            'samples': {'type': 'array', 'minItems': 1, 'maxItems': 256, 'uniqueItems': True,
+                        'items': {'type': 'object', 'additionalProperties': {'type': 'integer', 'minimum': 0}}},
+        }, 'required': ['max_cost'], 'additionalProperties': False},
+    }
     specs['improve_patch']={'description':'Explicitly improve one selected proved original-G1/R2 patch. Supply its immutable evidence_id and exact artifact SHA. Reuses that authenticated whole-artifact proof; derives a strict cheaper bound from actual source cost. Optional component_resynthesis (default false), with optional component_targets of1..8 incumbent output names, uses typed old/new driver references and full-output care conditions to re-synthesize up to8 existing roots while retaining arbitrary total targets, with exact whole-patch shared cost. Optional source_sharing (default false) specializes strict cost1/2 improvement: globally shared old-driver copies/complements/constants may move or add up to sharing_pool_cap original points together, independent of the8-target limit; it tries incumbent imports, two fanin levels, then a bounded global source pool. This has its own disclosed target/source caps and no global optimality claim. Incumbent-cone resubstitution also retains arbitrary total targets, followed by bounded selected-point/automatic Boolean-library searches with up to8 joint targets; every lower-cost candidate needs fresh graph and raw-source all-output proof. Unknown/timeout/refuted attempts retain baseline bytes/proof, no state staging and no global optimum claim. Export the explicitly selected result to submit it.',
         'schema':{'type':'object','properties':{
             'evidence_id':{'type':'string','pattern':'^[0-9a-f]{64}$'},
@@ -169,3 +184,9 @@ def validate(task, operation, arguments):
     if operation not in specs:
         raise ValueError(f'unknown operation {operation!r}; inspect operations for {task}')
     Draft202012Validator(specs[operation]['schema']).validate(arguments)
+    if operation == 'prove_eco_bound':
+        max_cost, imports = arguments['max_cost'], arguments.get('imports', 1)
+        if type(max_cost) is not int or type(imports) is not int:
+            raise ValueError('material cost and import count must be integers')
+        if imports > max_cost:
+            raise ValueError('imports cannot exceed max_cost')

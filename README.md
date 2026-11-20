@@ -147,6 +147,19 @@ Guided ECO reports the lowest-cost independently proved patch it finds.
 Use the returned evidence ID and patch SHA-256 with `netx export-artifact`
 to save the selected patch.
 
+```sh
+.venv/bin/netx --workspace .netx call SESSION_ID prove_eco_bound \
+  --args '{"max_cost":5}' --timeout 3600
+```
+
+`prove_eco_bound` also works through MCP `invoke`. It checks the original
+G1 and R2 across all named repair sites in the acyclic, two-state scalar
+patch model. It returns `lower_bound` once every import partition is excluded.
+Use `imports` to request one partition and `samples` to replay a bank of
+complete input-word assignments. The proof receipt binds the original source
+hashes and reports each partition's SAT dimensions and DIMACS hash. Each
+partition uses the first `sample_count` assignments from the recorded bank.
+
 The ECO2021 provider also exposes `rectify`, `rectify_all`, `combine`, `status`
 and `overview`. ECO2017 resource-aware support search is available through
 `--task eco2017 --golden G.v --weights weight.txt` with `F.v` as the input.

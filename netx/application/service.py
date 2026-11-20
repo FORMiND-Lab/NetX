@@ -25,6 +25,8 @@ def status_of(operation,result):
     if status in ('presumed','undecided','unknown','unsolved'):return 'unknown'
     if status=='candidate':return 'candidate'
     if result.get('cec')=='equiv':return 'proved'
+    if operation == 'prove_eco_bound' and status == 'proved':
+        return 'proved'
     if operation in ('check','commit','replace','recover','verify_ir','finalize','check_artifact','check_rewrite','recover_arithmetic','recover_portfolio') and status in ('equiv','verified','proved'):return 'proved'
     if operation in ('validate','joint_validate'):
         return 'proved' if result.get('valid') is True else 'refuted' if result.get('valid') is False else 'unknown'
@@ -162,6 +164,16 @@ class Investigation:
                 reason='late complete rewrite proof response'
                 late.update(artifact_status='unknown',artifact_proof=dict(late.get('artifact_proof',{}),status='unknown'))
             answer={'timeout':True,'reason':reason,'result':late}
+        if call.operation == 'prove_eco_bound':
+            result = answer.get('result', {})
+            if time.monotonic() - started >= call.timeout:
+                answer = {'timeout': True, 'reason': 'late material-cost proof response',
+                          'result': {'status': 'unknown'}}
+            elif 'source_sha256' in result or result.get('status') == 'proved':
+                expected = {name: hashlib.sha256(base64.b64decode(target['files'][name])).hexdigest()
+                            for name in ('g1.v', 'r2.v')}
+                if result.get('source_sha256') != expected:
+                    answer = {'error': True, 'reason': 'material-cost proof used different original sources'}
         result=answer.get('result',{})
         if answer.get('timeout'):status='unknown'
         elif answer.get('error'):status='error'
@@ -251,6 +263,8 @@ class Investigation:
                 fields=('status','complete','start','count','requested_count','planned','bdd_calls',
                         'native_bdd_calls','native_bdd_proofs','identical_cofactors_reused','reason')
                 omitted.update({k:record['result'][k] for k in fields if k in record['result']})
+            if record.get('operation') == 'prove_eco_bound':
+                omitted.update({k: v for k, v in record['result'].items() if k != 'samples'})
             record=dict(record,result=omitted)
         return record
 

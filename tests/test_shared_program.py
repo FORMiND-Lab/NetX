@@ -83,7 +83,7 @@ def test_shared_gate_polarities_and_literal_have_exact_global_cost(table,tmp_pat
 
 
 def test_four_two_leaf_truth_tables_fit_the_six_unit_partition(tmp_path):
-    from benchmarks.eco_material_bound import _RepairSamples
+    from netx.eco.material_bound import MaterialQuery
 
     old = ('module top(a,b,y,z,k,l);input a,b;output y,z,k,l;'
            'buf(y,a);buf(z,b);buf(k,a);buf(l,b);endmodule')
@@ -93,7 +93,7 @@ def test_four_two_leaf_truth_tables_fit_the_six_unit_partition(tmp_path):
     source = pair.g1
     targets = [bit(source, name) for name in ('y', 'z', 'k', 'l')]
     named = [bit(source, name) for name in ('a', 'b')] + targets
-    query = _RepairSamples(source, pair.r2, named, 6, 2, 4, {'a': [0], 'b': [1]})
+    query = MaterialQuery(source, pair.r2, named, 6, 2, 4, {'a': [0], 'b': [1]})
     for a, b in itertools.product(range(2), repeat=2):
         query.add({'a': a, 'b': b})
     program = {'imports': named[:2], 'gates': [(0, 1, t) for t in (1, 2, 6, 7)],

@@ -22,6 +22,8 @@ gives NetX the same capability.
 
 from __future__ import annotations
 
+from hashlib import sha256
+
 from ..circuit.netlist import Gate, Netlist
 
 try:                                             # preferred: incremental CaDiCaL
@@ -86,6 +88,14 @@ class Cnf(_GateBuilder):
 
     def add(self, clause: list[int]) -> None:
         self.clauses.append(clause)
+
+
+def dimacs_sha256(cnf: Cnf) -> str:
+    """Fingerprint the exact DIMACS variables and ordered clauses."""
+    digest = sha256(f'p cnf {cnf.nvars} {len(cnf.clauses)}\n'.encode())
+    for clause in cnf.clauses:
+        digest.update((' '.join(map(str, clause)) + ' 0\n').encode())
+    return digest.hexdigest()
 
 
 class Tseitin:

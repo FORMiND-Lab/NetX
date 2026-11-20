@@ -20,6 +20,9 @@ def main():
         if request.get('internal_job') == 'eco-unit-cost-bound' and target['task']=='eco2021':
             from netx.eco.unit_bound import prove
             result = prove(inputs, args['budget_s'], request['worker_deadline_monotonic'])
+        elif op == 'prove_eco_bound' and target['task'] == 'eco2021':
+            from netx.eco.material_bound import prove
+            result = prove(inputs, request['worker_deadline_monotonic'] - .15, **args)
         elif request.get('internal_job') in ('eco-improvement-search','eco-incumbent-resub','eco-incumbent-component','eco-incumbent-sharing','eco-incumbent-material','eco-incumbent-relocate') and target['task']=='eco2021':
             from netx.eco.iccad21 import Case2021
             if request['internal_job']=='eco-incumbent-resub':

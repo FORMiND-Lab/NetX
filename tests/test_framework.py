@@ -213,6 +213,39 @@ def test_eco2021_atomic_roundtrip(tmp_path):
     assert r['status']=='proved' and 'module top_eco' in r['result']['patch_v'],r
 
 
+def test_material_bound_proof_scope_and_symbolic_refinement(tmp_path):
+    pytest.importorskip('pysat')
+    root = Path(__file__).parents[1] / 'benchmarks/iccad21/test01'
+    app = Investigation(tmp_path / 'db')
+    sid = app.open({'path': str(root/'g1.v'), 'task': 'eco2021',
+                    'golden': str(root/'r2.v'), 'old_spec': str(root/'r1.v')})['session_id']
+    _, target, state = app.ledger.get(sid)
+    initial = [{'a': 0, 'b': 0, 'c': 0}]
+    checked = invoke(app, sid, 'prove_eco_bound', max_cost=2, samples=initial)
+    result = checked['result']
+    assert checked['status'] == 'proved' and result['lower_bound'] == 3, checked
+    assert result['samples'][:1] == initial and len(result['samples']) > 1
+    assert result['source_sha256'] == {name: sha256((root/name).read_bytes()).hexdigest()
+                                        for name in ('g1.v', 'r2.v')}
+    assert [(p['imports'], p['status']) for p in result['partitions']] == [
+        ([0, 1], 'excluded'), ([2], 'excluded')]
+
+    partition = invoke(app, sid, 'prove_eco_bound', max_cost=2, imports=2, samples=result['samples'])
+    assert partition['status'] == 'proved', partition
+    assert partition['result']['scope'] == 'single_import_partition'
+    assert 'lower_bound' not in partition['result']
+    assert partition['result']['partitions'][0]['dimacs_sha256'] == result['partitions'][1]['dimacs_sha256']
+    possible = invoke(app, sid, 'prove_eco_bound', max_cost=3)
+    assert possible['status'] == 'unknown'
+    assert 'lower_bound' not in possible['result'] and 'patch_v' not in possible['result']
+    assert any(p['imports'] == [2] and p['status'] == 'unknown' for p in possible['result']['partitions'])
+    invalid = invoke(app, sid, 'prove_eco_bound', max_cost=2, samples=[{'a': 2, 'b': 0, 'c': 0}])
+    assert invalid['status'] == 'unknown' and 'invalid original PI sample' in invalid['reason']
+    with pytest.raises(ValueError, match='imports cannot exceed'):
+        invoke(app, sid, 'prove_eco_bound', max_cost=2, imports=3)
+    assert app.ledger.get(sid)[1:] == (target, state)
+
+
 def test_mcp_stdio_contract(target,tmp_path):
     from mcp import ClientSession,StdioServerParameters
     from mcp.client.stdio import stdio_client
