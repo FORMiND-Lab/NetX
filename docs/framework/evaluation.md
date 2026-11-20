@@ -1730,6 +1730,35 @@ kept the incumbent costs. It scanned up to 128 sites per removed subset with
 query cap on both hosts. The Linux `test14` run reached its time limit.
 All remaining runs exhausted their configured subsets and sites.
 
+### Single-event resynthesis on test11 and test12
+
+Exhaustive simulation of all 524,288 original input assignments found the
+same five residual output bits in both cases. They differ only at
+`sel_prim = 0` on `test11` and `sel_prim = 262144` on `test12`.
+The `test12` baseline retains the input inversion and the existing
+`prim_out[29]` correction at cost 6.
+
+The replay allows any remaining named cut site to take a constant, a
+signed original driver, or one binary Boolean function of two signed
+original drivers. It keeps candidates whose local value matches the
+baseline for every other input. The query models all public outputs at
+the exceptional input and counts shared imports and gates once. The
+solver blocks structural dependency cycles before considering a model
+for verification.
+
+CaDiCaL and Kissat excluded cost through 10 on `test11` and through 15
+on `test12` within this family. Both upper-bound controls passed a fresh
+all-output proof on the original G1 and R2. This establishes costs 11 and
+16 for the enumerated family. Patches that change local values outside
+the exceptional input or use deeper per-cut functions remain outside this
+bound.
+[Source hashes and solver receipts](eco-single-event-bounds.json)
+
+~~~sh
+python -m benchmarks.eco_event_guard_bound --case test11
+python -m benchmarks.eco_event_guard_bound --case test12
+~~~
+
 ### Cost-three search for test09
 
 Five additional scalar signed-copy repairs of cost three used five, six,

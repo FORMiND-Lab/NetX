@@ -1,0 +1,390 @@
+{
+  "schema": "netx.eco.single-event-bound.v1",
+  "benchmark": "benchmarks/eco_event_guard_bound.py",
+  "benchmark_sha256": "4c11a058c4847221627822df59e534c869e959b30130a979ef404be71467a174",
+  "scope": "One binary material gate per additional cut over signed original retained drivers, or one signed driver or constant. The local signatures match the fixed baseline on every assignment outside the one residual event.",
+  "cross_platform_dimacs_match": true,
+  "cases": [
+    {
+      "case": "test11",
+      "source_sha256": {
+        "g1.v": "d9fb3510c7641292a2983ea6fc7c5b634104cf81bf47384f10c34a87245183b6",
+        "r2.v": "830fa7e21e042a860c8259a95b60ca485d035025045d31482a69e7feb5584924"
+      },
+      "released_patch_sha256": "02fef3123117748e3c4abdccca2f78f21f6f350b751b9cfcf880316d5eaab8c1",
+      "upper_bound": 11,
+      "positive_control_artifact_sha256": "3840507acc42bf4b34b959fafddfe88957582bdb5f6a426dc682553a6a3730aa",
+      "fixed_cost": 0,
+      "fixed_targets": [],
+      "assignments": 524288,
+      "event": 0,
+      "differing_outputs": [
+        "prim_out[16]",
+        "prim_out[17]",
+        "prim_out[20]",
+        "prim_out[22]",
+        "prim_out[23]"
+      ],
+      "named_donors": 130,
+      "eligible_sites": 130,
+      "unary_and_constant_options": 275,
+      "binary_options": 53787,
+      "queried_cost": 10,
+      "initial_dimacs_sha256": "cb74563cf6f398cc2334f001d55b173bf06ba6b8f0fe4e8ced667810a3c53f9e",
+      "dimacs_sha256": "ae3b444e17be139aecae1c43c1953f04991bf64119f7efb41db532818decdc7f",
+      "variables": 326725,
+      "clauses": 1255123,
+      "structural_cycle_blocks": [
+        [
+          [
+            "n_71",
+            "n_69"
+          ]
+        ],
+        [
+          [
+            "n_69",
+            "n_70"
+          ]
+        ],
+        [
+          [
+            "n_53",
+            "n_53"
+          ],
+          [
+            "n_52",
+            "prim_out[23]"
+          ]
+        ],
+        [
+          [
+            "n_49",
+            "prim_out[22]"
+          ]
+        ],
+        [
+          [
+            "n_49",
+            "prim_out[30]"
+          ]
+        ],
+        [
+          [
+            "n_40",
+            "n_40"
+          ],
+          [
+            "n_39",
+            "prim_out[21]"
+          ]
+        ],
+        [
+          [
+            "n_73",
+            "prim_out[16]"
+          ]
+        ],
+        [
+          [
+            "n_71",
+            "n_59"
+          ]
+        ],
+        [
+          [
+            "n_59",
+            "n_59"
+          ],
+          [
+            "n_71",
+            "prim_out[20]"
+          ]
+        ],
+        [
+          [
+            "n_69",
+            "n_74"
+          ]
+        ],
+        [
+          [
+            "n_74",
+            "n_74"
+          ],
+          [
+            "n_69",
+            "prim_out[26]"
+          ]
+        ],
+        [
+          [
+            "n_72",
+            "prim_out[13]"
+          ]
+        ],
+        [
+          [
+            "n_53",
+            "prim_out[23]"
+          ]
+        ],
+        [
+          [
+            "n_67",
+            "prim_out[24]"
+          ]
+        ],
+        [
+          [
+            "n_53",
+            "prim_out[31]"
+          ]
+        ],
+        [
+          [
+            "n_573",
+            "prim_out[25]"
+          ]
+        ],
+        [
+          [
+            "n_573",
+            "prim_out[17]"
+          ]
+        ],
+        [
+          [
+            "n_59",
+            "prim_out[20]"
+          ]
+        ]
+      ],
+      "status": "restricted_optimum",
+      "candidate": null,
+      "platforms": {
+        "linux": {
+          "seconds": 88.81214849301614,
+          "solvers": [
+            {
+              "solver": "Cadical300",
+              "satisfiable": false,
+              "seconds": 55.461951202945784
+            },
+            {
+              "solver": "Kissat404",
+              "satisfiable": false,
+              "seconds": 27.117720280075446
+            }
+          ],
+          "python_sat_version": "1.9.dev24"
+        },
+        "macos": {
+          "seconds": 69.56585216600797,
+          "solvers": [
+            {
+              "solver": "Cadical300",
+              "satisfiable": false,
+              "seconds": 41.67528479199973
+            },
+            {
+              "solver": "Kissat404",
+              "satisfiable": false,
+              "seconds": 22.093527541001095
+            }
+          ],
+          "python_sat_version": "1.9.dev17"
+        }
+      }
+    },
+    {
+      "case": "test12",
+      "source_sha256": {
+        "g1.v": "3da9c1b541bd551b9e5d046135a2cce67f8bdb8b8651f308a02f620bb7058fab",
+        "r2.v": "624897a19420a575e769158f3a996d663a31b8c41cc10445eba12bff53d5e883"
+      },
+      "released_patch_sha256": "13c4f4898361434a0230ee6cd3f5258c30d4c29931bc5d59e10e57e5dd340701",
+      "upper_bound": 16,
+      "positive_control_artifact_sha256": "e36801f5f8468c4c9b85da7ef4633eb87859aef46639db9fbc09e1a7c0b9bc7f",
+      "fixed_cost": 6,
+      "fixed_targets": [
+        "sel_prim[18]",
+        "prim_out[29]"
+      ],
+      "assignments": 524288,
+      "event": 262144,
+      "differing_outputs": [
+        "prim_out[16]",
+        "prim_out[17]",
+        "prim_out[20]",
+        "prim_out[22]",
+        "prim_out[23]"
+      ],
+      "named_donors": 130,
+      "eligible_sites": 128,
+      "unary_and_constant_options": 274,
+      "binary_options": 53630,
+      "queried_cost": 15,
+      "initial_dimacs_sha256": "d2b1aa7b44684c9d9f80f1daf086238b6f278a9eafd3d8bb2afd56b4084ec870",
+      "dimacs_sha256": "8c1896aea3e76b887ffb11afc8101eec0327fb9da065a192d7bad4c25c183c1f",
+      "variables": 323742,
+      "clauses": 1231169,
+      "structural_cycle_blocks": [
+        [
+          [
+            "n_53",
+            "n_53"
+          ],
+          [
+            "n_52",
+            "prim_out[31]"
+          ]
+        ],
+        [
+          [
+            "n_49",
+            "prim_out[22]"
+          ]
+        ],
+        [
+          [
+            "n_49",
+            "prim_out[30]"
+          ]
+        ],
+        [
+          [
+            "n_73",
+            "prim_out[16]"
+          ]
+        ],
+        [
+          [
+            "n_58",
+            "prim_out[29]"
+          ]
+        ],
+        [
+          [
+            "n_53",
+            "prim_out[31]"
+          ]
+        ],
+        [
+          [
+            "n_52",
+            "n_53"
+          ]
+        ],
+        [
+          [
+            "n_573",
+            "prim_out[25]"
+          ]
+        ],
+        [
+          [
+            "n_573",
+            "prim_out[17]"
+          ]
+        ],
+        [
+          [
+            "n_59",
+            "prim_out[20]"
+          ]
+        ],
+        [
+          [
+            "n_786",
+            "n_786"
+          ],
+          [
+            "n_573",
+            "n_573"
+          ],
+          [
+            "n_71",
+            "prim_out[25]"
+          ]
+        ],
+        [
+          [
+            "n_786",
+            "n_786"
+          ],
+          [
+            "n_573",
+            "n_573"
+          ],
+          [
+            "n_71",
+            "prim_out[17]"
+          ]
+        ],
+        [
+          [
+            "n_59",
+            "n_59"
+          ],
+          [
+            "n_71",
+            "prim_out[20]"
+          ]
+        ],
+        [
+          [
+            "n_71",
+            "n_59"
+          ]
+        ],
+        [
+          [
+            "n_786",
+            "n_786"
+          ],
+          [
+            "n_71",
+            "n_573"
+          ]
+        ]
+      ],
+      "status": "restricted_optimum",
+      "candidate": null,
+      "platforms": {
+        "linux": {
+          "seconds": 103.21381178312004,
+          "solvers": [
+            {
+              "solver": "Cadical300",
+              "satisfiable": false,
+              "seconds": 65.25935319904238
+            },
+            {
+              "solver": "Kissat404",
+              "satisfiable": false,
+              "seconds": 31.74566911882721
+            }
+          ],
+          "python_sat_version": "1.9.dev24"
+        },
+        "macos": {
+          "seconds": 79.62875529099256,
+          "solvers": [
+            {
+              "solver": "Cadical300",
+              "satisfiable": false,
+              "seconds": 49.29283558300813
+            },
+            {
+              "solver": "Kissat404",
+              "satisfiable": false,
+              "seconds": 24.593679249999695
+            }
+          ],
+          "python_sat_version": "1.9.dev17"
+        }
+      }
+    }
+  ]
+}
