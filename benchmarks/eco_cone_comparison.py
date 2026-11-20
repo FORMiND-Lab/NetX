@@ -1,7 +1,8 @@
-"""Audit the paired single-vCPU ICCAD2021-A cone-pruning experiment."""
+"""Audit paired single-vCPU ICCAD2021 A ECO experiments."""
 from __future__ import annotations
 
 import argparse
+import gzip
 from hashlib import sha256
 import json
 import math
@@ -15,6 +16,7 @@ from netx.verify.source_patch import verify
 
 
 ARMS = ('control', 'treatment')
+SCHEMAS = {'netx.eco.cones-paired.v1', 'netx.eco.word-rewire-paired.v1'}
 RUNNER = ROOT / 'benchmarks' / 'reproduction' / 'eco_cut_cones_guest.py'
 
 
@@ -41,7 +43,7 @@ def _events(contents):
 
 
 def _schedule(plan, frozen, organizer):
-    if (plan['schema'] != 'netx.eco.cones-paired.v1' or plan['cpu_affinity'] != [0]
+    if (plan['schema'] not in SCHEMAS or plan['cpu_affinity'] != [0]
             or plan['case_seconds'] != PROFILES['eco2021']['seconds']
             or set(plan['implementations']) != set(ARMS)
             or plan['inputs'] != organizer
@@ -55,13 +57,13 @@ def _schedule(plan, frozen, organizer):
     return [(case, arm) for case, arms in plan['order'] for arm in arms]
 
 
-def audit(contents, frozen, *, corpus=ROOT / 'benchmarks' / 'iccad21', score_only=False):
+def audit(contents, frozen, *, runner=RUNNER, corpus=ROOT / 'benchmarks' / 'iccad21', score_only=False):
     observations, terminal, runtime = _events(contents)
     if not observations or observations[0][0] != b'PLAN' or len(runtime) > 1:
         raise ValueError('missing or inconsistent paired experiment preflight')
     plan = observations[0][1]
     schedule = _schedule(plan, frozen, organizer_sources())
-    read_exact(RUNNER, plan['runner_sha256'])
+    read_exact(runner, plan['runner_sha256'])
     for case, files in plan['inputs'].items():
         for name, checksum in files.items():
             read_exact(corpus / case / name, checksum)
@@ -142,12 +144,16 @@ def audit(contents, frozen, *, corpus=ROOT / 'benchmarks' / 'iccad21', score_onl
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('--log', type=Path, required=True)
+    parser.add_argument('--log', type=Path, required=True, help='raw or gzip-compressed guest log')
     parser.add_argument('--plan', type=Path, required=True)
     parser.add_argument('--out', type=Path)
+    parser.add_argument('--runner', type=Path, default=RUNNER, help='frozen guest runner source')
     parser.add_argument('--score-only', action='store_true', help='skip fresh proofs on a complete run')
     args = parser.parse_args()
-    report = audit(args.log.read_bytes(), json.loads(args.plan.read_bytes()), score_only=args.score_only)
+    contents = args.log.read_bytes()
+    if args.log.suffix == '.gz':
+        contents = gzip.decompress(contents)
+    report = audit(contents, json.loads(args.plan.read_bytes()), runner=args.runner, score_only=args.score_only)
     if args.out and report['complete']:
         args.out.write_text(json.dumps(report,indent=2)+'\n')
     print(json.dumps({k:report[k] for k in ('complete','summary','comparisons')},indent=2))
