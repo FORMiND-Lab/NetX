@@ -1,0 +1,45 @@
+{
+  "scope": "Visual review of the three Problem A finalist videos linked by the organizer. The review sampled frames every seven seconds and at scene changes. Audio and unpublished contest submissions are outside this record.",
+  "organizer": "https://www.iccad-contest.org/2021/Winners.html",
+  "contest_overview": "https://tsung-wei-huang.github.io/papers/cad-contest-iccad-21.pdf",
+  "videos": [
+    {
+      "team_id": "cada0019",
+      "placement": 1,
+      "source": "https://drive.google.com/file/d/14pAtMWVxxBgmeNm5k33Vw0q9e9hrbbn4/view?usp=sharing",
+      "source_sha256": "36af33ccb4c620ce91f2abb21d9e49041e5973e614d63edd9b27c8f698ec1af3",
+      "duration_seconds": 36.11,
+      "periodic_frames": 5,
+      "scene_frames": 3,
+      "observation": "The frames introduce the problem and team. No measured result table is visible in the reviewed frames."
+    },
+    {
+      "team_id": "cada0031",
+      "placement": 2,
+      "source": "https://drive.google.com/file/d/17YI60suU2A5YCX-W56RTEsYEF52-e5IQ/view?usp=sharing",
+      "source_sha256": "42bff225670268388853f65578ab4b84e12a343bf770adfcb6203c9b5f93cda6",
+      "duration_seconds": 101.54,
+      "periodic_frames": 14,
+      "scene_frames": 75,
+      "algorithm_window_approximate_seconds": [56, 101],
+      "observation": "Slides describe FRAIG input-side matching, simulation and structural similarity, recursive output-side cut matching, subset selection verified by ABC, and additional constant and AIG optimizations. No measured result table is visible in the reviewed frames."
+    },
+    {
+      "team_id": "cada0032",
+      "placement": 3,
+      "source": "https://drive.google.com/file/d/1jJwbw_OelESnz7tSqkdgnJ1q7tIlmiE7/view?usp=sharing",
+      "source_sha256": "a58f9ab71a3d19d124a35f78be83788c1cca5c015f640d982c3032e9157cc6c0",
+      "duration_seconds": 88.61,
+      "periodic_frames": 13,
+      "scene_frames": 30,
+      "algorithm_window_approximate_seconds": [28, 84],
+      "observation": "Slides describe a first SAT sweep on G1 and R2, recursive structural target pairing, ABC patch resynthesis, equivalence-guided patch removal, and a second SAT sweep. No measured result table is visible in the reviewed frames."
+    }
+  ],
+  "matched_comparison_evidence": {
+    "official_placements": "documented",
+    "final_per_case_scores": "not recovered from the reviewed frames",
+    "final_input_hashes": "not recovered from the reviewed frames",
+    "original_finalist_patch_artifacts": "not recovered from the reviewed frames"
+  }
+}

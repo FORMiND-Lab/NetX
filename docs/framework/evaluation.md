@@ -1385,6 +1385,16 @@ The official winners page gives the final placements.
 python -m benchmarks.eco_beta_scores --out eco-beta-readback.json
 ~~~
 
+The organizer also links separate videos for the three 2021 A finalists.
+A review of 140 periodic and scene-change frames recovered the second-place
+team's input and output cut-matching approach and the third-place team's
+two SAT sweeps, structural targets and patch minimization. The reviewed
+frames provided no final per-case score table, input hashes or submission
+artifacts. The historical comparison still rests on the published tables
+and the organizer's documented case versions.
+[Finalist video audit](literature/iccad2021-a-finalist-videos.json) ·
+[Organizer's videos and placements](https://www.iccad-contest.org/2021/Winners.html)
+
 ## Installed ICCAD command verification
 
 The initial installed-wheel run on single-vCPU Debian verified 14 ECO
@@ -1586,13 +1596,25 @@ input assignments. CaDiCaL excluded each table on the compact circuit.
 Kissat independently excluded each one on the uncompacted original circuit.
 The four raw queries each contain 160,538 variables and 789,818 clauses.
 With both cost-three families excluded, the verified cost-four patch is
-optimal among repairs using at most four cuts. The unrestricted lower
-bound remains three because repairs using five or more cuts remain open.
+optimal among repairs using at most four cuts.
 [Counts, query hashes and bounded scope](eco-four-cut-test09.json) ·
 [Refinement assignments](eco-four-cut-test09-refinement-samples.json)
 
 ~~~sh
 python -m benchmarks.eco_four_cut_bound --jobs 6 --out eco-four-cut-readback.json
+~~~
+
+The same 94 assignments also exclude the essential binary cost-three
+family over every remaining cut topology. This query admits five or more
+cuts at the 251 original named bits and has no upper cut cap. It omits
+positive copies of their own old drivers because those taps can be removed.
+Kissat returned UNSAT on the raw original circuit. The unrestricted lower
+bound remains three while the signed-copy and constant family using five
+or more cuts remains open.
+[Unbounded binary query receipt](eco-test09-remaining-cuts.json)
+
+~~~sh
+python -m benchmarks.eco_remaining_cuts --out eco-remaining-cut-readback.json
 ~~~
 
 ## Same-environment ECO runtime
@@ -1967,3 +1989,22 @@ typed emitted-word certificate. The wall-time comparison covers test09.
 
 [Wheel identities and per-stage receipt](reverse-shifted-proof-test09.json) ·
 [Measured drivers](artifacts/reverse-shifted-test09)
+
+### Complete installed-wheel replay at 351fb6d
+
+The Linux x86-64 wheel built from the exact published revision passed both
+original suites with one logical CPU per case and the contest time limits.
+All 30 reverse outputs matched their previously proved source and RTL
+hashes and passed fresh typed cost, port-order and reduction checks. All 14
+ECO patches matched the earlier proved bytes and passed fresh independent
+equivalence against the organizer's original sources.
+
+| Track | Verified cases | NetX cost | Reference cost | NetX points | Reference points | Summed command time |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| PA-30 vs RTLREX | 30 | 491 | 498 | 3000.000000 | 2951.880752 | 1844.553 s |
+| Functional ECO vs FunctionalECO | 14 | 152 | 431 | 14.000000 | 8.377761 | 787.369 s |
+
+The record binds each case to its inputs and output artifact, and uses
+the smaller verified per-case cost as the pairwise scoring numerator.
+[Full release receipt](installed-351fb6d-results.json) ·
+[Measured drivers and dependency versions](artifacts/installed-351fb6d)

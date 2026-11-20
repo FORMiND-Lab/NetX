@@ -1,0 +1,33 @@
+{
+  "schema": "netx.eco.remaining-cuts.v1",
+  "case": "test09",
+  "cost_cap": 3,
+  "min_cuts": 5,
+  "max_cuts": null,
+  "source_sha256": {
+    "g1.v": "c98ac7599fde71f6b2b2e2c7a07e722ad7d991c7e77ea1d6563ccba88d4d1705",
+    "r2.v": "f33d326438eb22f91f149e8d68a44490e2f6293b180b0bd53265e494401325c3"
+  },
+  "sample_count": 94,
+  "sample_sha256": "a31d12f62515bf73549f9ade32fc11b463b53e27d0e2e4f1cea4369125ef9c95",
+  "prior_four_cut_receipt_sha256": "b00061b151bba87a4dbd07bad085e0bfcfb92eade8aa3e000535bdcebd6bf438",
+  "prior_four_cut_binary_readback_sha256": "60092b54fd8c250a85affd466fb96ff3b0163b8f823d310bfee1d9732cb4b1f6",
+  "incumbent": {
+    "status": "proved",
+    "cost": 4,
+    "artifact_sha256": "9357c26246d014235674f8191acce4b88cc1ea220113667e3eb51d2349c059cc"
+  },
+  "families": {
+    "binary": {
+      "named_bits": 251,
+      "variables": 159792,
+      "clauses": 788079,
+      "cnf_sha256": "40154453f029d3a8607ad605b9b2e27d7068415ba1c1225d5e6dfa5ce0f1ecdf",
+      "unsat_solvers": [
+        "Kissat404"
+      ],
+      "linux_solver_seconds": 1248.0816878648475,
+      "result_sha256": "96823b7c878329933082307479bad68e6bdc25c24b380a21e841dc2a89631c6b"
+    }
+  }
+}
