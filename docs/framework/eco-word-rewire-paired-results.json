@@ -1,0 +1,1017 @@
+{
+  "scope": "One alternating paired run of the guided ECO portfolio on all original ICCAD2021 A cases, on the same Debian ARM64 virtual machine with one vCPU.",
+  "summary": {
+    "control": {
+      "planned": 14,
+      "finished": 14,
+      "proved": 14,
+      "cost": 152,
+      "seconds": 788.645
+    },
+    "treatment": {
+      "planned": 14,
+      "finished": 14,
+      "proved": 14,
+      "cost": 152,
+      "seconds": 769.574
+    }
+  },
+  "comparisons": [
+    {
+      "case": "test09",
+      "cost_delta": 0,
+      "seconds_delta": 4.681000000000012,
+      "identical_patch": true
+    },
+    {
+      "case": "test10",
+      "cost_delta": 0,
+      "seconds_delta": -11.299000000000007,
+      "identical_patch": true
+    },
+    {
+      "case": "test02",
+      "cost_delta": 0,
+      "seconds_delta": 3.414999999999992,
+      "identical_patch": true
+    },
+    {
+      "case": "test03",
+      "cost_delta": 0,
+      "seconds_delta": -0.3299999999999983,
+      "identical_patch": true
+    },
+    {
+      "case": "test08",
+      "cost_delta": 0,
+      "seconds_delta": -2.121000000000002,
+      "identical_patch": true
+    },
+    {
+      "case": "test11",
+      "cost_delta": 0,
+      "seconds_delta": -0.3309999999999995,
+      "identical_patch": true
+    },
+    {
+      "case": "test01",
+      "cost_delta": 0,
+      "seconds_delta": -0.056999999999999496,
+      "identical_patch": true
+    },
+    {
+      "case": "test04",
+      "cost_delta": 0,
+      "seconds_delta": 0.022999999999999687,
+      "identical_patch": true
+    },
+    {
+      "case": "test05",
+      "cost_delta": 0,
+      "seconds_delta": -0.1259999999999999,
+      "identical_patch": true
+    },
+    {
+      "case": "test06",
+      "cost_delta": 0,
+      "seconds_delta": -6.120000000000001,
+      "identical_patch": true
+    },
+    {
+      "case": "test07",
+      "cost_delta": 0,
+      "seconds_delta": -6.072000000000003,
+      "identical_patch": true
+    },
+    {
+      "case": "test12",
+      "cost_delta": 0,
+      "seconds_delta": -0.06300000000000061,
+      "identical_patch": false
+    },
+    {
+      "case": "test13",
+      "cost_delta": 0,
+      "seconds_delta": 0.27899999999999636,
+      "identical_patch": false
+    },
+    {
+      "case": "test14",
+      "cost_delta": 0,
+      "seconds_delta": -0.9499999999999993,
+      "identical_patch": true
+    }
+  ],
+  "environment": {
+    "platform": "Linux-6.12.115-0-virt-aarch64-with-glibc2.41",
+    "python": "3.13.5",
+    "packages": {
+      "numpy": "2.5.3",
+      "python-sat": "1.9.dev17",
+      "scipy": "1.18.1",
+      "z3-solver": "5.1.0.0",
+      "psutil": "7.2.2",
+      "pyslang": "11.0.0"
+    }
+  },
+  "toolchain": {
+    "yosys": {
+      "configured": "/usr/bin/yosys",
+      "path": "/usr/bin/yosys",
+      "realpath": "/usr/bin/yosys",
+      "sha256": "c31c4d3b78db431a8d94b4b5b7d1f70673354da37157e80bc7e688b25b41fb3c"
+    },
+    "yosys-abc": {
+      "configured": "/usr/bin/yosys-abc",
+      "path": "/usr/bin/yosys-abc",
+      "realpath": "/usr/bin/yosys-abc",
+      "sha256": "e1f9d6c6c49678082a10ce4a80f89536cb3134123574d349f33721ff4d079182"
+    },
+    "sby": {
+      "configured": "sby",
+      "path": null
+    },
+    "arisca": {
+      "configured": "/check/arisca",
+      "path": "/check/arisca",
+      "mode": "single",
+      "realpath": "/check/arisca",
+      "sha256": "e1e41da72abe76d6a9f8f92c2d4fd890aafc9f66396ef9f522836512483f349d"
+    },
+    "amulet": {
+      "configured": "amulet",
+      "path": null
+    }
+  },
+  "control_revision": "ffd9b04332a915453428ef6dfa3ea2aaa8b47bcd",
+  "experimental_revision": "0bed707bcf72371570dec4070a7343e19c3d2f71",
+  "experimental_full_tests": "1595 passed, 1 skipped in 458.05s (0:07:38)",
+  "guest_log_sha256": "00b6d505b19cea06e6c393c45e8bb9a491ed29c0cda8e7da9ce30d5e09021b14",
+  "plan_sha256": "dcfa3c92e426b0e4c1580ee3f1cf887ce1b10fd76ff5d99f0fd9447ae5b52d26",
+  "guest_runner_sha256": "886a33f5246a725178aa3c9c579f7e72d9979ff1228593a79be60a4708c5af4c",
+  "treatment_patch_sha256": "5ad6fb38795f4ecd2f98cf752875ddf762603f7dfaa57f73a5e9f06f677d54cb",
+  "rows": [
+    {
+      "arm": "control",
+      "case": "test09",
+      "cost": 4,
+      "seconds": 218.021,
+      "patch_sha256": "aa45ca5da0d6ae9f458cdb36b73272656c74d8e30a8ead2f89d728a3ea07eca1",
+      "artifacts": "binary-material",
+      "first_verified_seconds": 84.354277291,
+      "independent_host_raw_proof": {
+        "status": "proved",
+        "artifact_sha256": "aa45ca5da0d6ae9f458cdb36b73272656c74d8e30a8ead2f89d728a3ea07eca1",
+        "source_sha256": {
+          "g1.v": "c98ac7599fde71f6b2b2e2c7a07e722ad7d991c7e77ea1d6563ccba88d4d1705",
+          "r2.v": "f33d326438eb22f91f149e8d68a44490e2f6293b180b0bd53265e494401325c3"
+        }
+      },
+      "word_rewire_attempts": [
+        {
+          "budget_seconds": 39.6,
+          "operation": "propose_word_rewire",
+          "reason": "TimeoutError: word-rewire deadline",
+          "seconds": 31.81400684799999,
+          "status": "unknown",
+          "tactic": "word-rewire"
+        }
+      ]
+    },
+    {
+      "arm": "treatment",
+      "case": "test09",
+      "cost": 4,
+      "seconds": 222.702,
+      "patch_sha256": "aa45ca5da0d6ae9f458cdb36b73272656c74d8e30a8ead2f89d728a3ea07eca1",
+      "artifacts": "binary-material",
+      "first_verified_seconds": 86.81554608300002,
+      "independent_host_raw_proof": {
+        "status": "proved",
+        "artifact_sha256": "aa45ca5da0d6ae9f458cdb36b73272656c74d8e30a8ead2f89d728a3ea07eca1",
+        "source_sha256": {
+          "g1.v": "c98ac7599fde71f6b2b2e2c7a07e722ad7d991c7e77ea1d6563ccba88d4d1705",
+          "r2.v": "f33d326438eb22f91f149e8d68a44490e2f6293b180b0bd53265e494401325c3"
+        }
+      },
+      "word_rewire_attempts": [
+        {
+          "budget_seconds": 39.6,
+          "operation": "propose_word_rewire",
+          "reason": "TimeoutError: word-rewire deadline",
+          "seconds": 31.854045015999986,
+          "status": "candidate",
+          "tactic": "word-rewire"
+        },
+        {
+          "budget_seconds": 28.145940901000017,
+          "candidate_sha256": "00c0c99c263617111ef88cdf2343aca84b3932e9ff44e3c686e1754db7043a2a",
+          "operation": "combine",
+          "reason": null,
+          "seconds": 0.7254789170000322,
+          "status": "refuted",
+          "tactic": "word-rewire"
+        },
+        {
+          "budget_seconds": 27.420427275999998,
+          "candidate_sha256": "034de8d4fc92c7520e2650f3b3b39ceb59f1c518702cf88748e88117ead8b13c",
+          "operation": "combine",
+          "reason": null,
+          "seconds": 0.7267362509999771,
+          "status": "refuted",
+          "tactic": "word-rewire"
+        },
+        {
+          "budget_seconds": 26.693673984000043,
+          "candidate_sha256": "078e23495c6014b3cf577e10a9842e2c91a27e835238f6c1bbad4efb631fdfb5",
+          "operation": "combine",
+          "reason": null,
+          "seconds": 0.7046187920000193,
+          "status": "refuted",
+          "tactic": "word-rewire"
+        }
+      ]
+    },
+    {
+      "arm": "treatment",
+      "case": "test10",
+      "cost": 7,
+      "seconds": 162.987,
+      "patch_sha256": "fc0fbdc7aa7b9a04db1579ad5bd58dfb7acfcf0162edea799b1304330a364601",
+      "artifacts": "unary-boundaries",
+      "first_verified_seconds": 49.355518690999986,
+      "independent_host_raw_proof": {
+        "status": "proved",
+        "artifact_sha256": "fc0fbdc7aa7b9a04db1579ad5bd58dfb7acfcf0162edea799b1304330a364601",
+        "source_sha256": {
+          "g1.v": "c98ac7599fde71f6b2b2e2c7a07e722ad7d991c7e77ea1d6563ccba88d4d1705",
+          "r2.v": "e1c6b9a4933b01bf724155efc1e7a73cd65ce752cdc18f9e284a645408e99a6d"
+        }
+      },
+      "word_rewire_attempts": [
+        {
+          "budget_seconds": 39.6,
+          "operation": "propose_word_rewire",
+          "reason": null,
+          "seconds": 30.721814515000005,
+          "status": "unknown",
+          "tactic": "word-rewire"
+        }
+      ]
+    },
+    {
+      "arm": "control",
+      "case": "test10",
+      "cost": 7,
+      "seconds": 174.286,
+      "patch_sha256": "fc0fbdc7aa7b9a04db1579ad5bd58dfb7acfcf0162edea799b1304330a364601",
+      "artifacts": "unary-boundaries",
+      "first_verified_seconds": 50.33758623199992,
+      "independent_host_raw_proof": {
+        "status": "proved",
+        "artifact_sha256": "fc0fbdc7aa7b9a04db1579ad5bd58dfb7acfcf0162edea799b1304330a364601",
+        "source_sha256": {
+          "g1.v": "c98ac7599fde71f6b2b2e2c7a07e722ad7d991c7e77ea1d6563ccba88d4d1705",
+          "r2.v": "e1c6b9a4933b01bf724155efc1e7a73cd65ce752cdc18f9e284a645408e99a6d"
+        }
+      },
+      "word_rewire_attempts": [
+        {
+          "budget_seconds": 39.6,
+          "operation": "propose_word_rewire",
+          "reason": "TimeoutError: word-rewire deadline",
+          "seconds": 31.833619724000073,
+          "status": "unknown",
+          "tactic": "word-rewire"
+        }
+      ]
+    },
+    {
+      "arm": "control",
+      "case": "test02",
+      "cost": 2,
+      "seconds": 61.325,
+      "patch_sha256": "6a8095b7ed8a5cf8e5d774c5126c6a0e1092fdf8cc03ae934068fed4dbd3e38e",
+      "artifacts": "shared-material",
+      "first_verified_seconds": 35.40319276699995,
+      "independent_host_raw_proof": {
+        "status": "proved",
+        "artifact_sha256": "6a8095b7ed8a5cf8e5d774c5126c6a0e1092fdf8cc03ae934068fed4dbd3e38e",
+        "source_sha256": {
+          "g1.v": "d578d3db24a265912be4ab1a891356a68349c594a2ecfe3c60f8fbf47c74e8bb",
+          "r2.v": "cb7a5d62f999cb0aeb0d66055f3e9d05b2248fa57583da3d60072f3a82984ae3"
+        }
+      },
+      "word_rewire_attempts": [
+        {
+          "budget_seconds": 39.6,
+          "operation": "propose_word_rewire",
+          "reason": null,
+          "seconds": 2.3982940429999644,
+          "status": "unknown",
+          "tactic": "word-rewire"
+        }
+      ]
+    },
+    {
+      "arm": "treatment",
+      "case": "test02",
+      "cost": 2,
+      "seconds": 64.74,
+      "patch_sha256": "6a8095b7ed8a5cf8e5d774c5126c6a0e1092fdf8cc03ae934068fed4dbd3e38e",
+      "artifacts": "shared-material",
+      "first_verified_seconds": 38.82243364399994,
+      "independent_host_raw_proof": {
+        "status": "proved",
+        "artifact_sha256": "6a8095b7ed8a5cf8e5d774c5126c6a0e1092fdf8cc03ae934068fed4dbd3e38e",
+        "source_sha256": {
+          "g1.v": "d578d3db24a265912be4ab1a891356a68349c594a2ecfe3c60f8fbf47c74e8bb",
+          "r2.v": "cb7a5d62f999cb0aeb0d66055f3e9d05b2248fa57583da3d60072f3a82984ae3"
+        }
+      },
+      "word_rewire_attempts": [
+        {
+          "budget_seconds": 39.6,
+          "operation": "propose_word_rewire",
+          "reason": null,
+          "seconds": 0.7868112500000279,
+          "status": "unknown",
+          "tactic": "word-rewire"
+        }
+      ]
+    },
+    {
+      "arm": "treatment",
+      "case": "test03",
+      "cost": 11,
+      "seconds": 97.057,
+      "patch_sha256": "4f90b2d65ef44fb2a2ad5ba39b49c49f7ca558d209be83f7c920b9b86c3c04ad",
+      "artifacts": "paired-pi",
+      "first_verified_seconds": 2.644284626000058,
+      "independent_host_raw_proof": {
+        "status": "proved",
+        "artifact_sha256": "4f90b2d65ef44fb2a2ad5ba39b49c49f7ca558d209be83f7c920b9b86c3c04ad",
+        "source_sha256": {
+          "g1.v": "1e8c55f046570c5baf5d23405bda2c8102983283b4da06792dc09da841e8e4a5",
+          "r2.v": "579b4b4064e0a45df3e66bbcf7cc258c3bf1d681b7d8499a7649ebe267e833de"
+        }
+      },
+      "word_rewire_attempts": [
+        {
+          "budget_seconds": 39.6,
+          "operation": "propose_word_rewire",
+          "reason": null,
+          "seconds": 0.8079344590000801,
+          "status": "unknown",
+          "tactic": "word-rewire"
+        }
+      ]
+    },
+    {
+      "arm": "control",
+      "case": "test03",
+      "cost": 11,
+      "seconds": 97.387,
+      "patch_sha256": "4f90b2d65ef44fb2a2ad5ba39b49c49f7ca558d209be83f7c920b9b86c3c04ad",
+      "artifacts": "paired-pi",
+      "first_verified_seconds": 2.6254763350000303,
+      "independent_host_raw_proof": {
+        "status": "proved",
+        "artifact_sha256": "4f90b2d65ef44fb2a2ad5ba39b49c49f7ca558d209be83f7c920b9b86c3c04ad",
+        "source_sha256": {
+          "g1.v": "1e8c55f046570c5baf5d23405bda2c8102983283b4da06792dc09da841e8e4a5",
+          "r2.v": "579b4b4064e0a45df3e66bbcf7cc258c3bf1d681b7d8499a7649ebe267e833de"
+        }
+      },
+      "word_rewire_attempts": [
+        {
+          "budget_seconds": 39.6,
+          "operation": "propose_word_rewire",
+          "reason": null,
+          "seconds": 2.258823667999991,
+          "status": "unknown",
+          "tactic": "word-rewire"
+        }
+      ]
+    },
+    {
+      "arm": "control",
+      "case": "test08",
+      "cost": 4,
+      "seconds": 55.091,
+      "patch_sha256": "8c7f604082bf968a3b0f204aab7b70c3e4bc505a58644d2b59d9e460e4a59864",
+      "artifacts": "shared-imports",
+      "first_verified_seconds": 47.88934756399999,
+      "independent_host_raw_proof": {
+        "status": "proved",
+        "artifact_sha256": "8c7f604082bf968a3b0f204aab7b70c3e4bc505a58644d2b59d9e460e4a59864",
+        "source_sha256": {
+          "g1.v": "2844748a8b314eaf612fc4ddb11e7c707e6d8c34d9b4a5b7fe2c01374681be84",
+          "r2.v": "0c068c6018861a9bf58c9046abfb7773690d87532164f27c11c554966426c3b2"
+        }
+      },
+      "word_rewire_attempts": [
+        {
+          "budget_seconds": 39.6,
+          "operation": "propose_word_rewire",
+          "reason": "TimeoutError: word-rewire deadline",
+          "seconds": 31.822326182000097,
+          "status": "candidate",
+          "tactic": "word-rewire"
+        },
+        {
+          "budget_seconds": 28.177659027000118,
+          "candidate_sha256": "1b201470e6b5c675e6de28218ea9b310bf31b41e095776f3b74b5979a418d3cc",
+          "operation": "combine",
+          "reason": null,
+          "seconds": 0.7074772500000108,
+          "status": "refuted",
+          "tactic": "word-rewire"
+        },
+        {
+          "budget_seconds": 27.47016369300013,
+          "candidate_sha256": "224558d66d8590ae672d7b18d2e40accd997f96960af7e35c45dd6c36a31e5c0",
+          "operation": "combine",
+          "reason": null,
+          "seconds": 0.7041744170001039,
+          "status": "refuted",
+          "tactic": "word-rewire"
+        },
+        {
+          "budget_seconds": 26.76597198500008,
+          "candidate_sha256": "2439b9402397049b65be0bc48b3669286c81e985aabb20e43f618a47c852805e",
+          "operation": "combine",
+          "reason": null,
+          "seconds": 0.7051438340001823,
+          "status": "refuted",
+          "tactic": "word-rewire"
+        }
+      ]
+    },
+    {
+      "arm": "treatment",
+      "case": "test08",
+      "cost": 4,
+      "seconds": 52.97,
+      "patch_sha256": "8c7f604082bf968a3b0f204aab7b70c3e4bc505a58644d2b59d9e460e4a59864",
+      "artifacts": "shared-imports",
+      "first_verified_seconds": 45.8198386470001,
+      "independent_host_raw_proof": {
+        "status": "proved",
+        "artifact_sha256": "8c7f604082bf968a3b0f204aab7b70c3e4bc505a58644d2b59d9e460e4a59864",
+        "source_sha256": {
+          "g1.v": "2844748a8b314eaf612fc4ddb11e7c707e6d8c34d9b4a5b7fe2c01374681be84",
+          "r2.v": "0c068c6018861a9bf58c9046abfb7773690d87532164f27c11c554966426c3b2"
+        }
+      },
+      "word_rewire_attempts": [
+        {
+          "budget_seconds": 39.6,
+          "operation": "propose_word_rewire",
+          "reason": "TimeoutError: word-rewire deadline",
+          "seconds": 31.832252514999936,
+          "status": "unknown",
+          "tactic": "word-rewire"
+        }
+      ]
+    },
+    {
+      "arm": "treatment",
+      "case": "test11",
+      "cost": 11,
+      "seconds": 11.464,
+      "patch_sha256": "02fef3123117748e3c4abdccca2f78f21f6f350b751b9cfcf880316d5eaab8c1",
+      "artifacts": "word-rewire",
+      "first_verified_seconds": 2.9428343760000644,
+      "independent_host_raw_proof": {
+        "status": "proved",
+        "artifact_sha256": "02fef3123117748e3c4abdccca2f78f21f6f350b751b9cfcf880316d5eaab8c1",
+        "source_sha256": {
+          "g1.v": "d9fb3510c7641292a2983ea6fc7c5b634104cf81bf47384f10c34a87245183b6",
+          "r2.v": "830fa7e21e042a860c8259a95b60ca485d035025045d31482a69e7feb5584924"
+        }
+      },
+      "word_rewire_attempts": [
+        {
+          "budget_seconds": 39.6,
+          "operation": "propose_word_rewire",
+          "reason": null,
+          "seconds": 0.7253941259998555,
+          "status": "candidate",
+          "tactic": "word-rewire"
+        },
+        {
+          "artifact_sha256": "02fef3123117748e3c4abdccca2f78f21f6f350b751b9cfcf880316d5eaab8c1",
+          "budget_seconds": 59.27459437399989,
+          "candidate_sha256": "02fef3123117748e3c4abdccca2f78f21f6f350b751b9cfcf880316d5eaab8c1",
+          "cost": 11,
+          "operation": "combine",
+          "reason": null,
+          "seconds": 0.9094230420000713,
+          "status": "proved",
+          "tactic": "word-rewire"
+        }
+      ]
+    },
+    {
+      "arm": "control",
+      "case": "test11",
+      "cost": 11,
+      "seconds": 11.795,
+      "patch_sha256": "02fef3123117748e3c4abdccca2f78f21f6f350b751b9cfcf880316d5eaab8c1",
+      "artifacts": "word-rewire",
+      "first_verified_seconds": 3.0647656270000425,
+      "independent_host_raw_proof": {
+        "status": "proved",
+        "artifact_sha256": "02fef3123117748e3c4abdccca2f78f21f6f350b751b9cfcf880316d5eaab8c1",
+        "source_sha256": {
+          "g1.v": "d9fb3510c7641292a2983ea6fc7c5b634104cf81bf47384f10c34a87245183b6",
+          "r2.v": "830fa7e21e042a860c8259a95b60ca485d035025045d31482a69e7feb5584924"
+        }
+      },
+      "word_rewire_attempts": [
+        {
+          "budget_seconds": 39.6,
+          "operation": "propose_word_rewire",
+          "reason": null,
+          "seconds": 0.84541620899995,
+          "status": "candidate",
+          "tactic": "word-rewire"
+        },
+        {
+          "artifact_sha256": "02fef3123117748e3c4abdccca2f78f21f6f350b751b9cfcf880316d5eaab8c1",
+          "budget_seconds": 59.15457258300012,
+          "candidate_sha256": "02fef3123117748e3c4abdccca2f78f21f6f350b751b9cfcf880316d5eaab8c1",
+          "cost": 11,
+          "operation": "combine",
+          "reason": null,
+          "seconds": 0.9085095830000682,
+          "status": "proved",
+          "tactic": "word-rewire"
+        }
+      ]
+    },
+    {
+      "arm": "control",
+      "case": "test01",
+      "cost": 3,
+      "seconds": 7.77,
+      "patch_sha256": "3af2f32a6a2374e9a1a928a85b1dd58d233c3a358dd0313a715200eee051e6cf",
+      "artifacts": "word-rewire",
+      "first_verified_seconds": 2.6416243349999604,
+      "independent_host_raw_proof": {
+        "status": "proved",
+        "artifact_sha256": "3af2f32a6a2374e9a1a928a85b1dd58d233c3a358dd0313a715200eee051e6cf",
+        "source_sha256": {
+          "g1.v": "c7d85d110015cd93feadaad4ffb75243a02ea146b25ff9763ba3e0b76f663fae",
+          "r2.v": "d93717e077805303269e1e755523f17363f11e0e8f27fca7716c133a8ba0999e"
+        }
+      },
+      "word_rewire_attempts": [
+        {
+          "budget_seconds": 39.6,
+          "operation": "propose_word_rewire",
+          "reason": null,
+          "seconds": 0.6250255830000242,
+          "status": "candidate",
+          "tactic": "word-rewire"
+        },
+        {
+          "artifact_sha256": "3af2f32a6a2374e9a1a928a85b1dd58d233c3a358dd0313a715200eee051e6cf",
+          "budget_seconds": 59.374946707999925,
+          "candidate_sha256": "3af2f32a6a2374e9a1a928a85b1dd58d233c3a358dd0313a715200eee051e6cf",
+          "cost": 3,
+          "operation": "combine",
+          "reason": null,
+          "seconds": 0.7865461670000968,
+          "status": "proved",
+          "tactic": "word-rewire"
+        }
+      ]
+    },
+    {
+      "arm": "treatment",
+      "case": "test01",
+      "cost": 3,
+      "seconds": 7.713,
+      "patch_sha256": "3af2f32a6a2374e9a1a928a85b1dd58d233c3a358dd0313a715200eee051e6cf",
+      "artifacts": "word-rewire",
+      "first_verified_seconds": 2.6400045020000107,
+      "independent_host_raw_proof": {
+        "status": "proved",
+        "artifact_sha256": "3af2f32a6a2374e9a1a928a85b1dd58d233c3a358dd0313a715200eee051e6cf",
+        "source_sha256": {
+          "g1.v": "c7d85d110015cd93feadaad4ffb75243a02ea146b25ff9763ba3e0b76f663fae",
+          "r2.v": "d93717e077805303269e1e755523f17363f11e0e8f27fca7716c133a8ba0999e"
+        }
+      },
+      "word_rewire_attempts": [
+        {
+          "budget_seconds": 39.6,
+          "operation": "propose_word_rewire",
+          "reason": null,
+          "seconds": 0.6253469589998986,
+          "status": "candidate",
+          "tactic": "word-rewire"
+        },
+        {
+          "artifact_sha256": "3af2f32a6a2374e9a1a928a85b1dd58d233c3a358dd0313a715200eee051e6cf",
+          "budget_seconds": 59.37464087500007,
+          "candidate_sha256": "3af2f32a6a2374e9a1a928a85b1dd58d233c3a358dd0313a715200eee051e6cf",
+          "cost": 3,
+          "operation": "combine",
+          "reason": null,
+          "seconds": 0.7849597089998497,
+          "status": "proved",
+          "tactic": "word-rewire"
+        }
+      ]
+    },
+    {
+      "arm": "treatment",
+      "case": "test04",
+      "cost": 1,
+      "seconds": 2.211,
+      "patch_sha256": "ec95751d8bcc42826b3244eb6a5d1f6ab1918153d5dd94eff96d965ba5750380",
+      "artifacts": "unit-cost-pi",
+      "first_verified_seconds": 1.5138836680000622,
+      "independent_host_raw_proof": {
+        "status": "proved",
+        "artifact_sha256": "ec95751d8bcc42826b3244eb6a5d1f6ab1918153d5dd94eff96d965ba5750380",
+        "source_sha256": {
+          "g1.v": "ce4d8cc91c8c7fdf8e713f9821830a6965f77949e1e8675f83427ad917f28a4a",
+          "r2.v": "874644eb1772e75aedad45bfb2611a2fdc4bfad1ceca996181eba16d76fda778"
+        }
+      },
+      "word_rewire_attempts": []
+    },
+    {
+      "arm": "control",
+      "case": "test04",
+      "cost": 1,
+      "seconds": 2.188,
+      "patch_sha256": "ec95751d8bcc42826b3244eb6a5d1f6ab1918153d5dd94eff96d965ba5750380",
+      "artifacts": "unit-cost-pi",
+      "first_verified_seconds": 1.472571958999879,
+      "independent_host_raw_proof": {
+        "status": "proved",
+        "artifact_sha256": "ec95751d8bcc42826b3244eb6a5d1f6ab1918153d5dd94eff96d965ba5750380",
+        "source_sha256": {
+          "g1.v": "ce4d8cc91c8c7fdf8e713f9821830a6965f77949e1e8675f83427ad917f28a4a",
+          "r2.v": "874644eb1772e75aedad45bfb2611a2fdc4bfad1ceca996181eba16d76fda778"
+        }
+      },
+      "word_rewire_attempts": []
+    },
+    {
+      "arm": "control",
+      "case": "test05",
+      "cost": 1,
+      "seconds": 2.255,
+      "patch_sha256": "c25832d63183eed9efdd57b6cefd95b89e384ebd8bdba2d83cec9848b8e3353a",
+      "artifacts": "unit-cost-pi",
+      "first_verified_seconds": 1.5270017919999646,
+      "independent_host_raw_proof": {
+        "status": "proved",
+        "artifact_sha256": "c25832d63183eed9efdd57b6cefd95b89e384ebd8bdba2d83cec9848b8e3353a",
+        "source_sha256": {
+          "g1.v": "28af14dcfadfaf6739e05cf93eb5599186268e1482a19d336d013671ccb37689",
+          "r2.v": "093c3be6c01b36966932e830fa0e0fc87f81c5d51714909b2f4db1a0775f6ca7"
+        }
+      },
+      "word_rewire_attempts": []
+    },
+    {
+      "arm": "treatment",
+      "case": "test05",
+      "cost": 1,
+      "seconds": 2.129,
+      "patch_sha256": "c25832d63183eed9efdd57b6cefd95b89e384ebd8bdba2d83cec9848b8e3353a",
+      "artifacts": "unit-cost-pi",
+      "first_verified_seconds": 1.449869751000051,
+      "independent_host_raw_proof": {
+        "status": "proved",
+        "artifact_sha256": "c25832d63183eed9efdd57b6cefd95b89e384ebd8bdba2d83cec9848b8e3353a",
+        "source_sha256": {
+          "g1.v": "28af14dcfadfaf6739e05cf93eb5599186268e1482a19d336d013671ccb37689",
+          "r2.v": "093c3be6c01b36966932e830fa0e0fc87f81c5d51714909b2f4db1a0775f6ca7"
+        }
+      },
+      "word_rewire_attempts": []
+    },
+    {
+      "arm": "treatment",
+      "case": "test06",
+      "cost": 2,
+      "seconds": 20.525,
+      "patch_sha256": "2c3000179035f8fa4d3f3a4d1d287997a18e1c816033634b31a9850a0933320d",
+      "artifacts": "shared-pi",
+      "first_verified_seconds": 5.76410721100001,
+      "independent_host_raw_proof": {
+        "status": "proved",
+        "artifact_sha256": "2c3000179035f8fa4d3f3a4d1d287997a18e1c816033634b31a9850a0933320d",
+        "source_sha256": {
+          "g1.v": "7d31d7a8a0e381b2873a3b1add9070b8a46cc8139875583bb5dfa5c6d071b865",
+          "r2.v": "9253fd2187686be8b716c5e4419f7c46f528262f17e1037f58cd34bb38765f70"
+        }
+      },
+      "word_rewire_attempts": [
+        {
+          "budget_seconds": 39.6,
+          "operation": "propose_word_rewire",
+          "reason": null,
+          "seconds": 1.1896862509997845,
+          "status": "unknown",
+          "tactic": "word-rewire"
+        }
+      ]
+    },
+    {
+      "arm": "control",
+      "case": "test06",
+      "cost": 2,
+      "seconds": 26.645,
+      "patch_sha256": "2c3000179035f8fa4d3f3a4d1d287997a18e1c816033634b31a9850a0933320d",
+      "artifacts": "shared-pi",
+      "first_verified_seconds": 11.7279405889999,
+      "independent_host_raw_proof": {
+        "status": "proved",
+        "artifact_sha256": "2c3000179035f8fa4d3f3a4d1d287997a18e1c816033634b31a9850a0933320d",
+        "source_sha256": {
+          "g1.v": "7d31d7a8a0e381b2873a3b1add9070b8a46cc8139875583bb5dfa5c6d071b865",
+          "r2.v": "9253fd2187686be8b716c5e4419f7c46f528262f17e1037f58cd34bb38765f70"
+        }
+      },
+      "word_rewire_attempts": [
+        {
+          "budget_seconds": 39.6,
+          "operation": "propose_word_rewire",
+          "reason": null,
+          "seconds": 7.067293961999894,
+          "status": "unknown",
+          "tactic": "word-rewire"
+        }
+      ]
+    },
+    {
+      "arm": "control",
+      "case": "test07",
+      "cost": 2,
+      "seconds": 26.213,
+      "patch_sha256": "351a73fad887e42e63928f1145f1ffa280068f78e53c4debafaa37bcf9b35e50",
+      "artifacts": "shared-pi",
+      "first_verified_seconds": 11.459631380000019,
+      "independent_host_raw_proof": {
+        "status": "proved",
+        "artifact_sha256": "351a73fad887e42e63928f1145f1ffa280068f78e53c4debafaa37bcf9b35e50",
+        "source_sha256": {
+          "g1.v": "93b4f1c22297c53f0d4904276795bcba35e283e5559ee8d882746d0acc2e15d9",
+          "r2.v": "3c4fb377a0a88ecdace68b8b99e8825237b934f54e79bc6598556eb3a88e12fa"
+        }
+      },
+      "word_rewire_attempts": [
+        {
+          "budget_seconds": 39.6,
+          "operation": "propose_word_rewire",
+          "reason": null,
+          "seconds": 7.243584003000024,
+          "status": "unknown",
+          "tactic": "word-rewire"
+        }
+      ]
+    },
+    {
+      "arm": "treatment",
+      "case": "test07",
+      "cost": 2,
+      "seconds": 20.141,
+      "patch_sha256": "351a73fad887e42e63928f1145f1ffa280068f78e53c4debafaa37bcf9b35e50",
+      "artifacts": "shared-pi",
+      "first_verified_seconds": 5.426347544999999,
+      "independent_host_raw_proof": {
+        "status": "proved",
+        "artifact_sha256": "351a73fad887e42e63928f1145f1ffa280068f78e53c4debafaa37bcf9b35e50",
+        "source_sha256": {
+          "g1.v": "93b4f1c22297c53f0d4904276795bcba35e283e5559ee8d882746d0acc2e15d9",
+          "r2.v": "3c4fb377a0a88ecdace68b8b99e8825237b934f54e79bc6598556eb3a88e12fa"
+        }
+      },
+      "word_rewire_attempts": [
+        {
+          "budget_seconds": 39.6,
+          "operation": "propose_word_rewire",
+          "reason": null,
+          "seconds": 1.2487785430000713,
+          "status": "unknown",
+          "tactic": "word-rewire"
+        }
+      ]
+    },
+    {
+      "arm": "treatment",
+      "case": "test12",
+      "cost": 16,
+      "seconds": 14.985,
+      "patch_sha256": "0f86534eb1b0b131ac9dc6b98f1fb1cdcc8a75630772b87479eda4c58e170a9e",
+      "artifacts": "word-rewire",
+      "first_verified_seconds": 3.067918918000032,
+      "independent_host_raw_proof": {
+        "status": "proved",
+        "artifact_sha256": "0f86534eb1b0b131ac9dc6b98f1fb1cdcc8a75630772b87479eda4c58e170a9e",
+        "source_sha256": {
+          "g1.v": "3da9c1b541bd551b9e5d046135a2cce67f8bdb8b8651f308a02f620bb7058fab",
+          "r2.v": "624897a19420a575e769158f3a996d663a31b8c41cc10445eba12bff53d5e883"
+        }
+      },
+      "word_rewire_attempts": [
+        {
+          "budget_seconds": 39.6,
+          "operation": "propose_word_rewire",
+          "reason": null,
+          "seconds": 0.7456496250001692,
+          "status": "candidate",
+          "tactic": "word-rewire"
+        },
+        {
+          "artifact_sha256": "0f86534eb1b0b131ac9dc6b98f1fb1cdcc8a75630772b87479eda4c58e170a9e",
+          "budget_seconds": 59.25433991700015,
+          "candidate_sha256": "0f86534eb1b0b131ac9dc6b98f1fb1cdcc8a75630772b87479eda4c58e170a9e",
+          "cost": 16,
+          "operation": "combine",
+          "reason": null,
+          "seconds": 0.9690494999999828,
+          "status": "proved",
+          "tactic": "word-rewire"
+        }
+      ]
+    },
+    {
+      "arm": "control",
+      "case": "test12",
+      "cost": 16,
+      "seconds": 15.048,
+      "patch_sha256": "13c4f4898361434a0230ee6cd3f5258c30d4c29931bc5d59e10e57e5dd340701",
+      "artifacts": "word-rewire",
+      "first_verified_seconds": 3.164474709999922,
+      "independent_host_raw_proof": {
+        "status": "proved",
+        "artifact_sha256": "13c4f4898361434a0230ee6cd3f5258c30d4c29931bc5d59e10e57e5dd340701",
+        "source_sha256": {
+          "g1.v": "3da9c1b541bd551b9e5d046135a2cce67f8bdb8b8651f308a02f620bb7058fab",
+          "r2.v": "624897a19420a575e769158f3a996d663a31b8c41cc10445eba12bff53d5e883"
+        }
+      },
+      "word_rewire_attempts": [
+        {
+          "budget_seconds": 39.6,
+          "operation": "propose_word_rewire",
+          "reason": null,
+          "seconds": 0.8865589999998065,
+          "status": "candidate",
+          "tactic": "word-rewire"
+        },
+        {
+          "artifact_sha256": "13c4f4898361434a0230ee6cd3f5258c30d4c29931bc5d59e10e57e5dd340701",
+          "budget_seconds": 59.11342829199998,
+          "candidate_sha256": "13c4f4898361434a0230ee6cd3f5258c30d4c29931bc5d59e10e57e5dd340701",
+          "cost": 16,
+          "operation": "combine",
+          "reason": null,
+          "seconds": 0.9478925829998843,
+          "status": "proved",
+          "tactic": "word-rewire"
+        }
+      ]
+    },
+    {
+      "arm": "control",
+      "case": "test13",
+      "cost": 37,
+      "seconds": 68.784,
+      "patch_sha256": "1b8ce998545b4cf572ca62051b97bea013eb2fbe0b6a7984826243e93e659107",
+      "artifacts": "word-rewire",
+      "first_verified_seconds": 8.682022003999919,
+      "independent_host_raw_proof": {
+        "status": "proved",
+        "artifact_sha256": "1b8ce998545b4cf572ca62051b97bea013eb2fbe0b6a7984826243e93e659107",
+        "source_sha256": {
+          "g1.v": "cbb79a187df5fbbca9158d045c3b0b36dc1dd5795e2499c9d99cb83a8a6f8472",
+          "r2.v": "ca69364ef5927034916fab5a1d4ba7222348ca12fa1e0ae25d0e77cd62cac2b4"
+        }
+      },
+      "word_rewire_attempts": [
+        {
+          "budget_seconds": 39.6,
+          "operation": "propose_word_rewire",
+          "reason": null,
+          "seconds": 5.9601737529999355,
+          "status": "candidate",
+          "tactic": "word-rewire"
+        },
+        {
+          "artifact_sha256": "1b8ce998545b4cf572ca62051b97bea013eb2fbe0b6a7984826243e93e659107",
+          "budget_seconds": 54.039815371999794,
+          "candidate_sha256": "1b8ce998545b4cf572ca62051b97bea013eb2fbe0b6a7984826243e93e659107",
+          "cost": 37,
+          "operation": "combine",
+          "reason": null,
+          "seconds": 1.287544958000126,
+          "status": "proved",
+          "tactic": "word-rewire"
+        }
+      ]
+    },
+    {
+      "arm": "treatment",
+      "case": "test13",
+      "cost": 37,
+      "seconds": 69.063,
+      "patch_sha256": "b6162f25fbd476a789ce92b733eff6d5c830b943e0107116fd4a90dc5cfffa30",
+      "artifacts": "word-rewire",
+      "first_verified_seconds": 8.558120795999912,
+      "independent_host_raw_proof": {
+        "status": "proved",
+        "artifact_sha256": "b6162f25fbd476a789ce92b733eff6d5c830b943e0107116fd4a90dc5cfffa30",
+        "source_sha256": {
+          "g1.v": "cbb79a187df5fbbca9158d045c3b0b36dc1dd5795e2499c9d99cb83a8a6f8472",
+          "r2.v": "ca69364ef5927034916fab5a1d4ba7222348ca12fa1e0ae25d0e77cd62cac2b4"
+        }
+      },
+      "word_rewire_attempts": [
+        {
+          "budget_seconds": 39.6,
+          "operation": "propose_word_rewire",
+          "reason": null,
+          "seconds": 5.796710628000028,
+          "status": "candidate",
+          "tactic": "word-rewire"
+        },
+        {
+          "artifact_sha256": "b6162f25fbd476a789ce92b733eff6d5c830b943e0107116fd4a90dc5cfffa30",
+          "budget_seconds": 54.20327903899988,
+          "candidate_sha256": "b6162f25fbd476a789ce92b733eff6d5c830b943e0107116fd4a90dc5cfffa30",
+          "cost": 37,
+          "operation": "combine",
+          "reason": null,
+          "seconds": 1.3068133340000259,
+          "status": "proved",
+          "tactic": "word-rewire"
+        }
+      ]
+    },
+    {
+      "arm": "treatment",
+      "case": "test14",
+      "cost": 51,
+      "seconds": 20.887,
+      "patch_sha256": "64235254f4ab335c07ff7fe4ff299f4b4417c634748ab31463acf3dd7dd9ccb1",
+      "artifacts": "control-phase",
+      "first_verified_seconds": 5.961604169000111,
+      "independent_host_raw_proof": {
+        "status": "proved",
+        "artifact_sha256": "64235254f4ab335c07ff7fe4ff299f4b4417c634748ab31463acf3dd7dd9ccb1",
+        "source_sha256": {
+          "g1.v": "74e784ba3231e5df9531e2576191864fc30192e22296e7b00ca0569e82093181",
+          "r2.v": "e2c38326c8941b5d5c11f4b9377d27cb687da258a8768d03fb7c2e357831aa65"
+        }
+      },
+      "word_rewire_attempts": [
+        {
+          "budget_seconds": 39.6,
+          "operation": "propose_word_rewire",
+          "reason": null,
+          "seconds": 0.9259628750000957,
+          "status": "unknown",
+          "tactic": "word-rewire"
+        }
+      ]
+    },
+    {
+      "arm": "control",
+      "case": "test14",
+      "cost": 51,
+      "seconds": 21.837,
+      "patch_sha256": "64235254f4ab335c07ff7fe4ff299f4b4417c634748ab31463acf3dd7dd9ccb1",
+      "artifacts": "control-phase",
+      "first_verified_seconds": 6.987101628000119,
+      "independent_host_raw_proof": {
+        "status": "proved",
+        "artifact_sha256": "64235254f4ab335c07ff7fe4ff299f4b4417c634748ab31463acf3dd7dd9ccb1",
+        "source_sha256": {
+          "g1.v": "74e784ba3231e5df9531e2576191864fc30192e22296e7b00ca0569e82093181",
+          "r2.v": "e2c38326c8941b5d5c11f4b9377d27cb687da258a8768d03fb7c2e357831aa65"
+        }
+      },
+      "word_rewire_attempts": [
+        {
+          "budget_seconds": 39.6,
+          "operation": "propose_word_rewire",
+          "reason": null,
+          "seconds": 1.9505157919998055,
+          "status": "unknown",
+          "tactic": "word-rewire"
+        }
+      ]
+    }
+  ]
+}

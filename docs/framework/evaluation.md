@@ -1699,3 +1699,38 @@ search stages on test03 and test10. Both cold and seeded searches hit
 their deadlines, and verified zero new patches or cost bounds.
 The [per-arm receipt](eco-word-signature-index-pilot.json) records the
 parameters, input hashes, candidate proof outcomes, and measured runtimes.
+
+### Paired full ECO regression for the word-rewire index
+
+The two guided ECO portfolios ran in alternating order on the same Debian
+ARM64 guest with one vCPU and the 3,600-second contest case cap. All 28 final
+patches passed fresh raw-source equivalence against their original G1/R2
+inputs. Each case had the same proved cost in both runs. The patches for
+test12 and test13 changed bytes and passed fresh proofs at costs 16 and 37.
+
+| Metric | Control | With index |
+| --- | ---: | ---: |
+| Proved cases | 14 | 14 |
+| Total patch cost | 152 | 152 |
+| Summed word-rewire time, including candidate verification | 130.753 s | 113.387 s |
+| Summed full workflow time | 788.645 s | 769.574 s |
+
+The word-rewire stage took 13.3% less time across the 14 pairs in this run.
+On test09 it returned three candidates that failed verification, and the
+full workflow took 4.681 seconds longer. The full test10 workflow took
+11.299 seconds less time. These are single-run timings. The
+[per-case proof and timing receipt](eco-word-rewire-paired-results.json)
+records the complete trace summary.
+
+The [replay files](artifacts/eco-word-rewire-paired) include the frozen
+plan, exact guest runner, compressed transcript and source diff. To
+replay the transcript and independently verify all 28 final patches,
+use the following command from the repository root.
+
+```sh
+python -m benchmarks.eco_cone_comparison \
+  --log docs/framework/artifacts/eco-word-rewire-paired/guest.log.gz \
+  --plan docs/framework/artifacts/eco-word-rewire-paired/plan.json \
+  --runner docs/framework/artifacts/eco-word-rewire-paired/runner.py \
+  --out eco-word-rewire-paired-readback.json
+```
