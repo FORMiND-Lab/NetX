@@ -1674,3 +1674,28 @@ Tokens include cached input. Uncached input plus output totaled **1,013,604**
 for pure and **1,127,297** for guided. The workflow timings include cloud
 inference. The [per-case receipt summary](agent-eco-guided-3609de4.json)
 records source and patch digests, model usage, and tool-call counts.
+
+### ECO word-rewire signature index pilot
+
+A same-host macOS run measured the original ICCAD 2021 A word-rewire stage
+with a 31.2-second proposal budget per arm. The index filters binary
+donor pairs by sampled signatures and checks required output matches before
+collecting optional alternatives. The proof checks run after proposal timing.
+
+| Case | Control seconds / evaluated profiles | Index seconds / evaluated profiles | Lowest proved cost, control / index |
+| --- | ---: | ---: | ---: |
+| test09 | 31.202 / 181 | 31.200 / 243 | — / — |
+| test10 | 31.202 / 181 | 25.830 / 558 | — / — |
+| test13 | 4.947 / 15 | 4.623 / 15 | 37 / 37 |
+| test14 | 1.713 / 63 | 0.338 / 63 | — / — |
+
+In five separate bounded windows, both versions reported the same profile
+diagnostics, refinement counterexamples, and candidate-cost multisets.
+Candidate Verilog hashes differed on test09 and test13 in those windows.
+Promotion requires a full portfolio regression and deadline checks.
+
+A second pilot reused shared-material counterexamples across successive
+search stages on test03 and test10. Both cold and seeded searches hit
+their deadlines, and verified zero new patches or cost bounds.
+The [per-arm receipt](eco-word-signature-index-pilot.json) records the
+parameters, input hashes, candidate proof outcomes, and measured runtimes.

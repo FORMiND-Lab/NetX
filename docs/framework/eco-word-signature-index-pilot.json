@@ -1,0 +1,530 @@
+{
+  "scope": "Single paired macOS run for the word-rewire proposal stage on four original ICCAD 2021 A cases. The 31.2-second cap covers proposal generation. Whole-artifact proof runs after the timed stage. Timings apply to this proposal stage.",
+  "control_revision": "801d340f68c2bfda22d1c72adc2d9ccdaece3b60",
+  "experimental_revision": "0bed707bcf72371570dec4070a7343e19c3d2f71",
+  "decision": "Promotion requires a full portfolio regression and deadline checks.",
+  "full_tests": "1594 passed, 1 skipped in 466.28s (0:07:46)",
+  "experimental_focused_tests": "36 passed in 20.52s",
+  "paired_runs": [
+    {
+      "case": "test09",
+      "arm_order": [
+        "control",
+        "treatment"
+      ],
+      "source_sha256": {
+        "g1.v": "c98ac7599fde71f6b2b2e2c7a07e722ad7d991c7e77ea1d6563ccba88d4d1705",
+        "r1.v": "53381774d6ce7421db7424a82f4a4c6fac68df77cdf5c0113d7ecb9352801980",
+        "r2.v": "f33d326438eb22f91f149e8d68a44490e2f6293b180b0bd53265e494401325c3"
+      },
+      "parameters": {
+        "max_profiles": 512,
+        "support_cap": 256,
+        "beam": 12,
+        "max_candidates": 8,
+        "max_refinements": 4,
+        "conflicts": 100000,
+        "patterns_count": 1024,
+        "budget_s": 31.2
+      },
+      "arms": {
+        "control": {
+          "implementation_id": "0fbd49e9dbf58cabefc5dcdab6284377912be08b4bc0a8cffdf72fd7191cb73e",
+          "status": "unknown",
+          "reason": "TimeoutError: word-rewire deadline",
+          "seconds": 31.202124499999627,
+          "statistics": {
+            "planned_profiles": 196,
+            "evaluated_profiles": 181,
+            "profiles_truncated": false,
+            "source_count": 251,
+            "sample_rejections_after_actual_application": 0,
+            "graph_rejections": 32,
+            "unique_sampled_candidates": 416,
+            "total_distinct_sampled_artifacts": 2119,
+            "graph_queries": 7,
+            "refinement_rounds": 1
+          },
+          "proved_costs": [],
+          "candidates": []
+        },
+        "treatment": {
+          "implementation_id": "43a197ec4c3e4d781ec345fbb623bfcac778848a9562458cbd2f2b0f57ab1f54",
+          "status": "candidate",
+          "reason": "TimeoutError: word-rewire deadline",
+          "seconds": 31.200316500000554,
+          "statistics": {
+            "planned_profiles": 196,
+            "evaluated_profiles": 243,
+            "profiles_truncated": false,
+            "source_count": 251,
+            "sample_rejections_after_actual_application": 0,
+            "graph_rejections": 84,
+            "unique_sampled_candidates": 420,
+            "total_distinct_sampled_artifacts": 2539,
+            "graph_queries": 7,
+            "refinement_rounds": 2
+          },
+          "proved_costs": [],
+          "candidates": [
+            {
+              "artifact_sha256": "00c0c99c263617111ef88cdf2343aca84b3932e9ff44e3c686e1754db7043a2a",
+              "cost": 5,
+              "raw_source_status": "refuted",
+              "graph_status": null
+            },
+            {
+              "artifact_sha256": "034de8d4fc92c7520e2650f3b3b39ceb59f1c518702cf88748e88117ead8b13c",
+              "cost": 5,
+              "raw_source_status": "refuted",
+              "graph_status": null
+            },
+            {
+              "artifact_sha256": "078e23495c6014b3cf577e10a9842e2c91a27e835238f6c1bbad4efb631fdfb5",
+              "cost": 5,
+              "raw_source_status": "refuted",
+              "graph_status": null
+            },
+            {
+              "artifact_sha256": "079afe5469ed754825e01b46b526da6ca733874ff471a37222901848e2b9c2db",
+              "cost": 5,
+              "raw_source_status": "refuted",
+              "graph_status": null
+            },
+            {
+              "artifact_sha256": "098df003fd93cdd62b38447e770f60999adb544532f12d892fd07126ee579a94",
+              "cost": 5,
+              "raw_source_status": "refuted",
+              "graph_status": null
+            },
+            {
+              "artifact_sha256": "1958d2850b74b88fdc07d68cfaa933f8eba862a5b01080e03fbcdc42d4bb92ef",
+              "cost": 5,
+              "raw_source_status": "refuted",
+              "graph_status": null
+            },
+            {
+              "artifact_sha256": "1986fca1e954769b95ef57f5accf4379d2fe6933d72d1a798ab554ee8886c29e",
+              "cost": 5,
+              "raw_source_status": "refuted",
+              "graph_status": null
+            },
+            {
+              "artifact_sha256": "22ae6107e85cc6f437b9ae29e87d13503c62cb5c5e30ce8b6e23044a45e774ba",
+              "cost": 5,
+              "raw_source_status": "refuted",
+              "graph_status": null
+            }
+          ]
+        }
+      }
+    },
+    {
+      "case": "test10",
+      "arm_order": [
+        "treatment",
+        "control"
+      ],
+      "source_sha256": {
+        "g1.v": "c98ac7599fde71f6b2b2e2c7a07e722ad7d991c7e77ea1d6563ccba88d4d1705",
+        "r1.v": "53381774d6ce7421db7424a82f4a4c6fac68df77cdf5c0113d7ecb9352801980",
+        "r2.v": "e1c6b9a4933b01bf724155efc1e7a73cd65ce752cdc18f9e284a645408e99a6d"
+      },
+      "parameters": {
+        "max_profiles": 512,
+        "support_cap": 256,
+        "beam": 12,
+        "max_candidates": 8,
+        "max_refinements": 4,
+        "conflicts": 100000,
+        "patterns_count": 1024,
+        "budget_s": 31.2
+      },
+      "arms": {
+        "treatment": {
+          "implementation_id": "43a197ec4c3e4d781ec345fbb623bfcac778848a9562458cbd2f2b0f57ab1f54",
+          "status": "unknown",
+          "reason": null,
+          "seconds": 25.830323292000685,
+          "statistics": {
+            "planned_profiles": 196,
+            "evaluated_profiles": 558,
+            "profiles_truncated": false,
+            "source_count": 251,
+            "sample_rejections_after_actual_application": 0,
+            "graph_rejections": 32,
+            "unique_sampled_candidates": 0,
+            "total_distinct_sampled_artifacts": 2179,
+            "graph_queries": 21,
+            "refinement_rounds": 3
+          },
+          "proved_costs": [],
+          "candidates": []
+        },
+        "control": {
+          "implementation_id": "0fbd49e9dbf58cabefc5dcdab6284377912be08b4bc0a8cffdf72fd7191cb73e",
+          "status": "unknown",
+          "reason": "TimeoutError: word-rewire deadline",
+          "seconds": 31.20219137499953,
+          "statistics": {
+            "planned_profiles": 196,
+            "evaluated_profiles": 181,
+            "profiles_truncated": false,
+            "source_count": 251,
+            "sample_rejections_after_actual_application": 0,
+            "graph_rejections": 32,
+            "unique_sampled_candidates": 311,
+            "total_distinct_sampled_artifacts": 2119,
+            "graph_queries": 6,
+            "refinement_rounds": 1
+          },
+          "proved_costs": [],
+          "candidates": []
+        }
+      }
+    },
+    {
+      "case": "test13",
+      "arm_order": [
+        "control",
+        "treatment"
+      ],
+      "source_sha256": {
+        "g1.v": "cbb79a187df5fbbca9158d045c3b0b36dc1dd5795e2499c9d99cb83a8a6f8472",
+        "r1.v": "1eb627951805afc5d92d2978454d33245bea5bd984ad806e9f555387459dd33b",
+        "r2.v": "ca69364ef5927034916fab5a1d4ba7222348ca12fa1e0ae25d0e77cd62cac2b4"
+      },
+      "parameters": {
+        "max_profiles": 512,
+        "support_cap": 256,
+        "beam": 12,
+        "max_candidates": 8,
+        "max_refinements": 4,
+        "conflicts": 100000,
+        "patterns_count": 1024,
+        "budget_s": 31.2
+      },
+      "arms": {
+        "control": {
+          "implementation_id": "0fbd49e9dbf58cabefc5dcdab6284377912be08b4bc0a8cffdf72fd7191cb73e",
+          "status": "candidate",
+          "reason": null,
+          "seconds": 4.946878000000652,
+          "statistics": {
+            "planned_profiles": 47,
+            "evaluated_profiles": 15,
+            "profiles_truncated": false,
+            "source_count": 134,
+            "sample_rejections_after_actual_application": 0,
+            "graph_rejections": 0,
+            "unique_sampled_candidates": 15,
+            "total_distinct_sampled_artifacts": 15,
+            "graph_queries": 15,
+            "refinement_rounds": 1
+          },
+          "proved_costs": [
+            37,
+            38,
+            38,
+            39,
+            39,
+            39,
+            39,
+            39
+          ],
+          "candidates": [
+            {
+              "artifact_sha256": "1b8ce998545b4cf572ca62051b97bea013eb2fbe0b6a7984826243e93e659107",
+              "cost": 37,
+              "raw_source_status": "proved",
+              "graph_status": "proved"
+            },
+            {
+              "artifact_sha256": "1cb44603343530e3aadf1e1db4024f04b6961e1e29e27e1e017b2b884aee1978",
+              "cost": 38,
+              "raw_source_status": "proved",
+              "graph_status": "proved"
+            },
+            {
+              "artifact_sha256": "a97bd2c3b1b4b78fb0da24890e880e68d0d61dd8337fab87246828938c223519",
+              "cost": 38,
+              "raw_source_status": "proved",
+              "graph_status": "proved"
+            },
+            {
+              "artifact_sha256": "00a14690f69fea203e71e80ea725188551395ef881e792e7af3165ad1ba14667",
+              "cost": 39,
+              "raw_source_status": "proved",
+              "graph_status": "proved"
+            },
+            {
+              "artifact_sha256": "238d4966f3f93225b8682120c4d433cd4af5d362ea129012ff47094179f11dff",
+              "cost": 39,
+              "raw_source_status": "proved",
+              "graph_status": "proved"
+            },
+            {
+              "artifact_sha256": "2fe52462127b3a7eac3e2b3316535c18f6bffea28d0c20debd188af37bb85607",
+              "cost": 39,
+              "raw_source_status": "proved",
+              "graph_status": "proved"
+            },
+            {
+              "artifact_sha256": "8b0a6ec0d617cdb2bd9ff97f2de2ae7c706d420dcd82b67cf71b98fe1b044421",
+              "cost": 39,
+              "raw_source_status": "proved",
+              "graph_status": "proved"
+            },
+            {
+              "artifact_sha256": "93e40337dc09f78e85f4adfab7fbcdd8a7bfb523fc51414bd586dbdad09039a9",
+              "cost": 39,
+              "raw_source_status": "proved",
+              "graph_status": "proved"
+            }
+          ]
+        },
+        "treatment": {
+          "implementation_id": "43a197ec4c3e4d781ec345fbb623bfcac778848a9562458cbd2f2b0f57ab1f54",
+          "status": "candidate",
+          "reason": null,
+          "seconds": 4.623354417000883,
+          "statistics": {
+            "planned_profiles": 47,
+            "evaluated_profiles": 15,
+            "profiles_truncated": false,
+            "source_count": 134,
+            "sample_rejections_after_actual_application": 0,
+            "graph_rejections": 0,
+            "unique_sampled_candidates": 15,
+            "total_distinct_sampled_artifacts": 15,
+            "graph_queries": 15,
+            "refinement_rounds": 1
+          },
+          "proved_costs": [
+            37,
+            38,
+            38,
+            39,
+            39,
+            39,
+            39,
+            39
+          ],
+          "candidates": [
+            {
+              "artifact_sha256": "b6162f25fbd476a789ce92b733eff6d5c830b943e0107116fd4a90dc5cfffa30",
+              "cost": 37,
+              "raw_source_status": "proved",
+              "graph_status": "proved"
+            },
+            {
+              "artifact_sha256": "76c15f265113098a951792fad533ed00541612517b567fb61ba2dd6a61f7b31b",
+              "cost": 38,
+              "raw_source_status": "proved",
+              "graph_status": "proved"
+            },
+            {
+              "artifact_sha256": "821b41734ff0d7c8607a18f7c594305e6c610750358251ef98eb825aeda2e14f",
+              "cost": 38,
+              "raw_source_status": "proved",
+              "graph_status": "proved"
+            },
+            {
+              "artifact_sha256": "31590eb1b92a6cc32fcac6b97ae0b9a54f2592efc9197bf94e35070c9df10558",
+              "cost": 39,
+              "raw_source_status": "proved",
+              "graph_status": "proved"
+            },
+            {
+              "artifact_sha256": "3d16c950ece6410fcb80c7dc734968297cb8d5a42f88b95ab18a24159901fdcb",
+              "cost": 39,
+              "raw_source_status": "proved",
+              "graph_status": "proved"
+            },
+            {
+              "artifact_sha256": "437fc814a15be41d87df74644cfa7f681807a603fdacb72c990352aeb18fc6cc",
+              "cost": 39,
+              "raw_source_status": "proved",
+              "graph_status": "proved"
+            },
+            {
+              "artifact_sha256": "4b9198fbf5a67db2b992983c84acf389c9cb02718a01dd8e223fc4553d83584d",
+              "cost": 39,
+              "raw_source_status": "proved",
+              "graph_status": "proved"
+            },
+            {
+              "artifact_sha256": "5b0ca00024cc52ecb6b682314dfb314e4778fde8e4834cbf60aae051a5a9dd63",
+              "cost": 39,
+              "raw_source_status": "proved",
+              "graph_status": "proved"
+            }
+          ]
+        }
+      }
+    },
+    {
+      "case": "test14",
+      "arm_order": [
+        "treatment",
+        "control"
+      ],
+      "source_sha256": {
+        "g1.v": "74e784ba3231e5df9531e2576191864fc30192e22296e7b00ca0569e82093181",
+        "r1.v": "b2acd7cd4979eff4b1fa1519dd330d8be986f9054ae5ca551adab82e29c370c5",
+        "r2.v": "e2c38326c8941b5d5c11f4b9377d27cb687da258a8768d03fb7c2e357831aa65"
+      },
+      "parameters": {
+        "max_profiles": 512,
+        "support_cap": 256,
+        "beam": 12,
+        "max_candidates": 8,
+        "max_refinements": 4,
+        "conflicts": 100000,
+        "patterns_count": 1024,
+        "budget_s": 31.2
+      },
+      "arms": {
+        "treatment": {
+          "implementation_id": "43a197ec4c3e4d781ec345fbb623bfcac778848a9562458cbd2f2b0f57ab1f54",
+          "status": "unknown",
+          "reason": null,
+          "seconds": 0.3378512920007779,
+          "statistics": {
+            "planned_profiles": 63,
+            "evaluated_profiles": 63,
+            "profiles_truncated": false,
+            "source_count": 256,
+            "sample_rejections_after_actual_application": 0,
+            "graph_rejections": 0,
+            "unique_sampled_candidates": 0,
+            "total_distinct_sampled_artifacts": 0,
+            "graph_queries": 0,
+            "refinement_rounds": 1
+          },
+          "proved_costs": [],
+          "candidates": []
+        },
+        "control": {
+          "implementation_id": "0fbd49e9dbf58cabefc5dcdab6284377912be08b4bc0a8cffdf72fd7191cb73e",
+          "status": "unknown",
+          "reason": null,
+          "seconds": 1.7130296249997627,
+          "statistics": {
+            "planned_profiles": 63,
+            "evaluated_profiles": 63,
+            "profiles_truncated": false,
+            "source_count": 256,
+            "sample_rejections_after_actual_application": 0,
+            "graph_rejections": 0,
+            "unique_sampled_candidates": 0,
+            "total_distinct_sampled_artifacts": 0,
+            "graph_queries": 0,
+            "refinement_rounds": 1
+          },
+          "proved_costs": [],
+          "candidates": []
+        }
+      }
+    }
+  ],
+  "bounded_window_diagnostics": {
+    "parameters": {
+      "max_profiles": 5,
+      "support_cap": 128,
+      "budget_s": 15.0,
+      "patterns_count": 1024,
+      "max_refinements": 1
+    },
+    "cases": {
+      "test03": {
+        "profile_diagnostics_equal": true,
+        "resolved_counterexamples_equal": true,
+        "candidate_costs": [],
+        "candidate_bytes_equal": true
+      },
+      "test09": {
+        "profile_diagnostics_equal": true,
+        "resolved_counterexamples_equal": true,
+        "candidate_costs": [
+          5,
+          5
+        ],
+        "candidate_bytes_equal": false
+      },
+      "test10": {
+        "profile_diagnostics_equal": true,
+        "resolved_counterexamples_equal": true,
+        "candidate_costs": [],
+        "candidate_bytes_equal": true
+      },
+      "test13": {
+        "profile_diagnostics_equal": true,
+        "resolved_counterexamples_equal": true,
+        "candidate_costs": [
+          37,
+          38,
+          38,
+          39,
+          39,
+          39,
+          39,
+          39
+        ],
+        "candidate_bytes_equal": false
+      },
+      "test14": {
+        "profile_diagnostics_equal": true,
+        "resolved_counterexamples_equal": true,
+        "candidate_costs": [],
+        "candidate_bytes_equal": true
+      }
+    }
+  },
+  "shared_material_counterexample_transfer": [
+    {
+      "case": "test03",
+      "source_sha256": {
+        "g1.v": "1e8c55f046570c5baf5d23405bda2c8102983283b4da06792dc09da841e8e4a5",
+        "r2.v": "579b4b4064e0a45df3e66bbcf7cc258c3bf1d681b7d8499a7649ebe267e833de"
+      },
+      "transferred_counterexamples": 8,
+      "arms": {
+        "warm": {
+          "status": "unknown",
+          "reason": "TimeoutError: shared-material deadline",
+          "seconds": 52.22083658300107,
+          "queries": 12
+        },
+        "cold": {
+          "status": "unknown",
+          "reason": "TimeoutError: shared-material deadline",
+          "seconds": 54.909468291998564,
+          "queries": 15
+        }
+      }
+    },
+    {
+      "case": "test10",
+      "source_sha256": {
+        "g1.v": "c98ac7599fde71f6b2b2e2c7a07e722ad7d991c7e77ea1d6563ccba88d4d1705",
+        "r2.v": "e1c6b9a4933b01bf724155efc1e7a73cd65ce752cdc18f9e284a645408e99a6d"
+      },
+      "transferred_counterexamples": 16,
+      "arms": {
+        "cold": {
+          "status": "unknown",
+          "reason": "TimeoutError: shared-material deadline",
+          "seconds": 63.529079249999995,
+          "queries": 20
+        },
+        "warm": {
+          "status": "unknown",
+          "reason": "TimeoutError: shared-material deadline",
+          "seconds": 55.2729700839991,
+          "queries": 6
+        }
+      }
+    }
+  ]
+}
