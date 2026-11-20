@@ -2267,3 +2267,32 @@ and test22. The installed MCP server proved and exported both cases from the
 original netlists. A fresh invocation on the exported test04 RTL matched all
 three exact output polynomial digests.
 [Installed replay, paired timings and proof receipts](installed-8619fc9-results.json)
+
+### Reusing the validated Yosys elaboration
+
+The original and candidate RTL frontend now elaborates the closed input once.
+It validates the initial JSON and reloads the same design for mapping with
+parameter widths intact. The mapped check reuses the JSON scratch file. Both
+validation stages still run before the caller receives the AIG.
+
+The exact installed wheel reproduced all 44 proved outputs byte for byte.
+The 30 PA-30 results passed the typed interface and reduction checks at total
+cost 491. All 14 ECO patches passed fresh raw G1/R2 equivalence at total cost
+152. The sums of command times for this replay were 1,537.347 and 781.165
+seconds, respectively. Linux tests passed 1,615 with three skips.
+
+| PA-30 measurement | Logical CPU | Control | Reused elaboration |
+| --- | ---: | ---: | ---: |
+| test22 raw lowering, control first | 92 | 37.476 s | 31.461 s |
+| test22 raw lowering, candidate first | 93 | 37.508 s | 31.150 s |
+| test22 installed CLI, control first | 76 | 294.384 s | 285.763 s |
+| test22 installed CLI, candidate first | 77 | 293.158 s | 282.546 s |
+| test04 installed CLI, median of two per arm | 80 | 12.450 s | 12.115 s |
+| test24 installed CLI, control first | 83 | 123.658 s | 121.527 s |
+
+Both test22 source-lowering pairs independently proved the complete
+original-source bridge with byte-identical emitted AIGs. The installed MCP
+server proved and exported the same test04 and test22 RTL from the original
+netlists. A fresh proof of the test04 export matched all three exact
+polynomial digests.
+[Release wheel, original inputs, timing pairs and proof receipts](installed-4f9a7ff-results.json)
