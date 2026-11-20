@@ -2966,3 +2966,31 @@ its source-bound proof and preserves the original positional interface.
 macOS independently replayed the three grouped identities and selected
 the same exact RTL bytes for all three layouts.
 [Grouped packing proofs and exact export receipts](reverse-packed-accumulator-results.json)
+
+### Automatic packing in the installed contest command
+
+`netx-iccad22` now considers automatic packing after it proves the
+recovered RTL. It uses up to 25 seconds of remaining contest time and keeps
+only a strictly cheaper result with a verified positional interface and
+the required gate-count reduction. The command takes the same two paths.
+
+An offline-built Linux wheel ran against the 30 original PA-30 inputs and
+all 14 original ECO triples. Each command was pinned to one logical CPU.
+The PA-30 output for `test24` changed from cost 86 to cost 75 and the other
+29 outputs matched their previously proved bytes. All 14 ECO patches
+matched the earlier release and passed fresh whole-output raw-source
+verification.
+
+| Track | Verified cases | NetX cost | Matched reference cost | Summed command time |
+| --- | ---: | ---: | ---: | ---: |
+| ICCAD 2022 A | 30/30 | 480 | 498, RTLREX | 1,280.349 s |
+| ICCAD 2021 A | 14/14 | 152 | 431, FunctionalECO | 807.580 s |
+
+For `test24`, the installed command took 54.178 seconds. A separate
+installed stdio MCP session rediscovered the accumulator with only the
+baseline evidence ID and artifact hash. It proved both original outputs,
+spent 1.139 seconds on packing after recovery, and exported the same RTL
+bytes as the contest command. The standalone grader also regenerated the
+same rewrite and freshly re-proved the reference against the original
+netlist in 23.703 seconds, including both checks.
+[Wheel identity, all case receipts, and the source-bound MCP readback](installed-contest-autopack-results.json)
