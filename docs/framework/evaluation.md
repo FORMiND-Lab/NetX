@@ -1072,8 +1072,9 @@ cost 152, versus 431 for FunctionalECO. The published
 are the exact NetX outputs in the [per-case results](public-contest-results.json).
 The [matched Agent cohort](#complete-matched-agent-cohort-at-b317f01) records
 model workflow times and tokens. The artifact comparisons use the published
-cost formulas and independently checked outputs. Reference solver timings use
-separate environments.
+cost formulas and independently checked outputs. The
+[paired ECO experiment](#same-environment-eco-runtime) records both solver
+times under the same conditions.
 
 Run the release audit from the repository checkout after installing the
 scoring and solver dependencies. It checks the published input and artifact
@@ -1312,6 +1313,57 @@ and corpus identity as separate evidence requirements.
 ~~~sh
 python -m benchmarks.eco_alignment
 ~~~
+
+## Same-environment ECO runtime
+
+NetX at `400a373` and [FunctionalECO at `0210fde`](https://github.com/JerryFlyTiger/FunctionalECO/tree/0210fde0bf277e7a9aba882704d5f5be9a89803a)
+ran on one Debian ARM64 vCPU with a 3,600-second per-case limit and the same
+ABC binary. The harness alternated solver order by case. NetX used its public
+guided solver with G1, R1 and R2. FunctionalECO used its built-in serial mode
+with G1 and R2. All 28 reference-input hashes match the contest copies after
+normalizing uppercase primitive keywords in the two `test01` files.
+
+The recorded wall time includes process startup, solver-native verification
+and final output. For NetX it also includes the application evidence export.
+Outside that timed interval, each emitted patch was checked
+against original G1 and R2 by the raw-source verifier and checked with the
+unchanged FunctionalECO evaluator. The evaluator's cost was independently
+recomputed from the patch bytes. The
+[per-case receipt](eco-paired-native-results.json) includes those bytes,
+input and toolchain hashes, both check results, and solver wall times.
+
+| Solver | Verified cases | Total patch cost | Solver wall time |
+| --- | ---: | ---: | ---: |
+| NetX | 14/14 | 152 | 850.403 s |
+| FunctionalECO | 14/14 | 431 | 41.732 s |
+
+NetX reduced total patch cost by 64.7%, with 10 lower-cost cases and four
+ties. FunctionalECO finished sooner in every case and used 4.9% of NetX's
+summed solver time. NetX reproduced all 14 published patch hashes.
+FunctionalECO reproduced all 14 earlier costs and emitted different patch
+bytes for `test06` and `test13`. Both new patches passed the same checks.
+
+~~~sh
+python -m benchmarks.paired_eco --score-only
+python -m benchmarks.paired_eco
+~~~
+
+The first command checks all 42 original sources against the nine organizer
+archives and rechecks patch costs and receipt consistency.
+The second also repeats every whole-netlist proof against the original
+sources. Use the same Yosys and ABC versions for identical toolchain coverage.
+
+The [measured driver](../../benchmarks/reproduction/paired_eco_guest.py)
+has the SHA-256 recorded in the receipt. It runs in the disposable guest
+with the NetX solver checkout and dependencies on `PYTHONPATH`, NetX at
+`/netx-checkout`, and the pinned FunctionalECO tree at `/check/functionaleco`.
+In that tree, configure `tools/cadical` with `CC=gcc-14 CXX=g++-14`, build
+with `make -j1`, then build `eco` with `make -j1 CXX=g++-14`. Place the
+receipt's `plan` object in `/check/paired-eco-identity.json` and the exact
+driver at `/check/paired-eco-linux-runner.py`. Invoke the driver as an
+unprivileged user with a fresh writable `/case-tests`, with `NETX_YOSYS`
+and `NETX_ABC` set to the two recorded guest executables and with numeric
+libraries limited to one thread.
 
 ## Complete matched Agent cohort at b317f01
 

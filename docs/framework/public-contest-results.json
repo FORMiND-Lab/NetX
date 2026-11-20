@@ -595,6 +595,10 @@
         "functionaleco_patch_sha256": "e24e8feb9be1cd9a429db1e3c23e2e33d441fa320cd42f74bba52fb893fd3b29",
         "netx_workflow_seconds": 23.512
       }
-    ]
+    ],
+    "paired_native_reference_receipt": {
+      "path": "eco-paired-native-results.json",
+      "sha256": "a6054b433774068b008dec5be4a88356213c49c6a99db38fad967fa64aab5227"
+    }
   }
 }

@@ -1,0 +1,1899 @@
+{
+  "schema": "netx.eco-paired-native-results.v1",
+  "guest_log_sha256": "339db7da0929954d2e153a88b16febb9693755749ee1c26b1af8e59a2a080fda",
+  "scope": "ICCAD2021-A public cases, fixed deterministic solvers, same serial Debian ARM64 guest",
+  "plan": {
+    "build_debs": {
+      "binutils-aarch64-linux-gnu_2.44-3_arm64.deb": "79cbf1459118bce3535133ffbf1fd2adbd57af65271f95c829af5cfa7f474168",
+      "binutils-common_2.44-3_arm64.deb": "f2d6b7d0b5521c4c90fc105e32819cd5268c1aa69104173b3fb856595f898249",
+      "binutils_2.44-3_arm64.deb": "7228716cad15e78d1571f1cd4ec7141f64608790d0fbcba23a07f2eda6298272",
+      "cpp-14-aarch64-linux-gnu_14.2.0-19_arm64.deb": "8e588ac3efe06f7784b08feac584c70e6965b74c045bae7e4e80bb42938f7dbe",
+      "cpp-14_14.2.0-19_arm64.deb": "0b440241f7c3e2e87f2d0f1dd36792c4e2705d38a699ed331818799f21ef9437",
+      "g++-14-aarch64-linux-gnu_14.2.0-19_arm64.deb": "411dac8f1c1d0293e58deddeb170c641ad82c56d51a95f056ee12ba02c24288b",
+      "g++-14_14.2.0-19_arm64.deb": "f4813643994aa96c527e687c9c7d01855aa5fdd86e63cc8bd05c63ecc9373796",
+      "gcc-14-aarch64-linux-gnu_14.2.0-19_arm64.deb": "5ff736a332ba5d60ad463355ed25c8c39da1281acf9155cc2f8a55fc1d478be8",
+      "gcc-14_14.2.0-19_arm64.deb": "f4ba77903d7efc3c64c69a8a98c7efa8ea1ae4331521bb74abd76bcc43f1b576",
+      "libasan8_14.2.0-19_arm64.deb": "5621bd583a3390b45726a8eebe23601f7fad86a25193e5349976cbf17e2bc9ad",
+      "libatomic1_14.2.0-19_arm64.deb": "7ccff90234484bf21ae5ecb79d25b6a84b2f4038f65dd139085b2e3a937cd8dc",
+      "libbinutils_2.44-3_arm64.deb": "c51c0cc0272202d00fc3e6da8b96bfed2a428c239b689363abddd3bac6bd7a02",
+      "libc-dev-bin_2.41-12+deb13u4_arm64.deb": "cd4b3bdf404a01792003f4ca400bc602252ab24e0a8c53e45d474d1818dc02e3",
+      "libc6-dev_2.41-12+deb13u4_arm64.deb": "71e373cb5e9da975b02fb4af555929cb1977560e2dd8245de4eb8a7b03677a08",
+      "libcc1-0_14.2.0-19_arm64.deb": "f5e390b5fd65432b820afa403a61ab4d6286948fc07ca3aacb4d230a81f5c9a5",
+      "libcrypt-dev_4.4.38-1_arm64.deb": "eec6d4658495cdb8ce505cad91e0918edb8086677f280f3851c07ccd70543054",
+      "libctf-nobfd0_2.44-3_arm64.deb": "7b1894cbd09bd59507af259ba680a1f5d3b68c6ba9e5d69508ea2d75b3f01be6",
+      "libctf0_2.44-3_arm64.deb": "12cb7df9eafd965c00c38a8720c5b78e7b0106390f69fe180a3b3589f407d550",
+      "libgcc-14-dev_14.2.0-19_arm64.deb": "64b8ebc7182a69aa9525df6eab5e7eb849b947e350d821549f8a8a3e9b19e5ba",
+      "libgomp1_14.2.0-19_arm64.deb": "43e84cb7971d8a4d8870cab6204e998ea4f23ee1339bb0ff556dd881bac82d25",
+      "libgprofng0_2.44-3_arm64.deb": "4642014c84f3d070d889725900fbd23165189597d45deddc7bdcf9928de9e32e",
+      "libhwasan0_14.2.0-19_arm64.deb": "5a758db399fafd354b6488c4f250b7670fb1f61c31b4e4f329d0fbb750a17084",
+      "libisl23_0.27-1_arm64.deb": "21c490db3fa5f0a517c55090a199334da6164589772ebd922dff1e569c78515d",
+      "libitm1_14.2.0-19_arm64.deb": "d6f0255b498af876ab7bf4420672e43cbe58dcd577f0711131cbfbcbee283cdb",
+      "libjansson4_2.14-2+b3_arm64.deb": "7938472b1ddfa8b0c8f58d5f44406ae7a77a342dbb502a02f6bf292b4f853ab0",
+      "liblsan0_14.2.0-19_arm64.deb": "488a54a5fe01a926ae16d73dc7ea9f530f1bf63fae73640f741695eec2541a38",
+      "libmpc3_1.3.1-1+b3_arm64.deb": "d4cfe026a624e51641c80ef2af77387185714f62f3b5c87035e62d9ed8d9eec1",
+      "libmpfr6_4.2.2-1_arm64.deb": "628a4ef58cc6815880f72e9d3953984a379a017e4042bc575f1fcbf3954d79ac",
+      "libsframe1_2.44-3_arm64.deb": "d4a90764fa79858347aaa3197bc4489404f005d9cdbea9b2ec75a607ea5ff518",
+      "libstdc++-14-dev_14.2.0-19_arm64.deb": "8760122d044cd8eb8c69426311d6b5ce7bb8f0f76e9cda1944d153ae878138f8",
+      "libtsan2_14.2.0-19_arm64.deb": "c767c05f3dade13b5780478366029f2ff32e44bea852c6a4d7a1f93f1363d3e3",
+      "libubsan1_14.2.0-19_arm64.deb": "b5539003465ea1e60f66b9e3a1019da182e826c82d480944f3656b12351c74c8",
+      "linux-libc-dev_6.12.107-1_all.deb": "dc68dd53c7356598d005866da0d19d7bd33af2a62971aced624cdf04492902b4",
+      "make_4.4.1-2_arm64.deb": "043219839669c431def9bb410c4a827f115ee5bf377469d55c4ed905f81f73be",
+      "rpcsvc-proto_1.4.3-1+b1_arm64.deb": "6ae3c216e6c7d8e042ad3f122b8aa89aff56b2b5174b1c5780a7841b3becd61c"
+    },
+    "case_inputs": {
+      "test01": {
+        "keyword_normalizations": {
+          "g1.v": [
+            "AND"
+          ],
+          "r2.v": [
+            "AND",
+            "OR"
+          ]
+        },
+        "raw": {
+          "g1.v": "c7d85d110015cd93feadaad4ffb75243a02ea146b25ff9763ba3e0b76f663fae",
+          "r1.v": "b1f43289394ebf9dca8243ca1755ca07c0880ee4ab574bcf70e1baf3c8abfc41",
+          "r2.v": "d93717e077805303269e1e755523f17363f11e0e8f27fca7716c133a8ba0999e"
+        },
+        "reference": {
+          "g1.v": "0a1aca3701ce37faca3b7bc171cd7632146c30cd443ab29dd8b41152ba770e1f",
+          "r2.v": "a7ebdd96fffe8856c1d0de7b11dd8a4fafae168c5471593e616c866b342ab7f9"
+        }
+      },
+      "test02": {
+        "keyword_normalizations": {
+          "g1.v": [],
+          "r2.v": []
+        },
+        "raw": {
+          "g1.v": "d578d3db24a265912be4ab1a891356a68349c594a2ecfe3c60f8fbf47c74e8bb",
+          "r1.v": "ada8b506be40739c14416dd05e1691e53ede860d58b003f2046bba53b3568078",
+          "r2.v": "cb7a5d62f999cb0aeb0d66055f3e9d05b2248fa57583da3d60072f3a82984ae3"
+        },
+        "reference": {
+          "g1.v": "d578d3db24a265912be4ab1a891356a68349c594a2ecfe3c60f8fbf47c74e8bb",
+          "r2.v": "cb7a5d62f999cb0aeb0d66055f3e9d05b2248fa57583da3d60072f3a82984ae3"
+        }
+      },
+      "test03": {
+        "keyword_normalizations": {
+          "g1.v": [],
+          "r2.v": []
+        },
+        "raw": {
+          "g1.v": "1e8c55f046570c5baf5d23405bda2c8102983283b4da06792dc09da841e8e4a5",
+          "r1.v": "7245b192b7bcbe877d3a810cef441b5b218f5ea1a43f7f17e3c7c633298ca830",
+          "r2.v": "579b4b4064e0a45df3e66bbcf7cc258c3bf1d681b7d8499a7649ebe267e833de"
+        },
+        "reference": {
+          "g1.v": "1e8c55f046570c5baf5d23405bda2c8102983283b4da06792dc09da841e8e4a5",
+          "r2.v": "579b4b4064e0a45df3e66bbcf7cc258c3bf1d681b7d8499a7649ebe267e833de"
+        }
+      },
+      "test04": {
+        "keyword_normalizations": {
+          "g1.v": [],
+          "r2.v": []
+        },
+        "raw": {
+          "g1.v": "ce4d8cc91c8c7fdf8e713f9821830a6965f77949e1e8675f83427ad917f28a4a",
+          "r1.v": "c2ed7a5f19dec28394dc593f85262ed0c228b7372d2e50528e77f698db490be5",
+          "r2.v": "874644eb1772e75aedad45bfb2611a2fdc4bfad1ceca996181eba16d76fda778"
+        },
+        "reference": {
+          "g1.v": "ce4d8cc91c8c7fdf8e713f9821830a6965f77949e1e8675f83427ad917f28a4a",
+          "r2.v": "874644eb1772e75aedad45bfb2611a2fdc4bfad1ceca996181eba16d76fda778"
+        }
+      },
+      "test05": {
+        "keyword_normalizations": {
+          "g1.v": [],
+          "r2.v": []
+        },
+        "raw": {
+          "g1.v": "28af14dcfadfaf6739e05cf93eb5599186268e1482a19d336d013671ccb37689",
+          "r1.v": "a2a8b33100b4d960b854a6103de631e219e63eb88fc64f134dbe1c8924ba6815",
+          "r2.v": "093c3be6c01b36966932e830fa0e0fc87f81c5d51714909b2f4db1a0775f6ca7"
+        },
+        "reference": {
+          "g1.v": "28af14dcfadfaf6739e05cf93eb5599186268e1482a19d336d013671ccb37689",
+          "r2.v": "093c3be6c01b36966932e830fa0e0fc87f81c5d51714909b2f4db1a0775f6ca7"
+        }
+      },
+      "test06": {
+        "keyword_normalizations": {
+          "g1.v": [],
+          "r2.v": []
+        },
+        "raw": {
+          "g1.v": "7d31d7a8a0e381b2873a3b1add9070b8a46cc8139875583bb5dfa5c6d071b865",
+          "r1.v": "dfb6cdf4e11102a5bc1dd0987323a2f01014c1713df11fa42f2ff9c8579b6192",
+          "r2.v": "9253fd2187686be8b716c5e4419f7c46f528262f17e1037f58cd34bb38765f70"
+        },
+        "reference": {
+          "g1.v": "7d31d7a8a0e381b2873a3b1add9070b8a46cc8139875583bb5dfa5c6d071b865",
+          "r2.v": "9253fd2187686be8b716c5e4419f7c46f528262f17e1037f58cd34bb38765f70"
+        }
+      },
+      "test07": {
+        "keyword_normalizations": {
+          "g1.v": [],
+          "r2.v": []
+        },
+        "raw": {
+          "g1.v": "93b4f1c22297c53f0d4904276795bcba35e283e5559ee8d882746d0acc2e15d9",
+          "r1.v": "b25a1c3d9fe2895db718f1e0e335f16e7745e0673325e24d082c7e3ef47a5f51",
+          "r2.v": "3c4fb377a0a88ecdace68b8b99e8825237b934f54e79bc6598556eb3a88e12fa"
+        },
+        "reference": {
+          "g1.v": "93b4f1c22297c53f0d4904276795bcba35e283e5559ee8d882746d0acc2e15d9",
+          "r2.v": "3c4fb377a0a88ecdace68b8b99e8825237b934f54e79bc6598556eb3a88e12fa"
+        }
+      },
+      "test08": {
+        "keyword_normalizations": {
+          "g1.v": [],
+          "r2.v": []
+        },
+        "raw": {
+          "g1.v": "2844748a8b314eaf612fc4ddb11e7c707e6d8c34d9b4a5b7fe2c01374681be84",
+          "r1.v": "0ef909e35371f84f430c8037211aad94a99548e18b5ffc60528c6c35e2e7b505",
+          "r2.v": "0c068c6018861a9bf58c9046abfb7773690d87532164f27c11c554966426c3b2"
+        },
+        "reference": {
+          "g1.v": "2844748a8b314eaf612fc4ddb11e7c707e6d8c34d9b4a5b7fe2c01374681be84",
+          "r2.v": "0c068c6018861a9bf58c9046abfb7773690d87532164f27c11c554966426c3b2"
+        }
+      },
+      "test09": {
+        "keyword_normalizations": {
+          "g1.v": [],
+          "r2.v": []
+        },
+        "raw": {
+          "g1.v": "c98ac7599fde71f6b2b2e2c7a07e722ad7d991c7e77ea1d6563ccba88d4d1705",
+          "r1.v": "53381774d6ce7421db7424a82f4a4c6fac68df77cdf5c0113d7ecb9352801980",
+          "r2.v": "f33d326438eb22f91f149e8d68a44490e2f6293b180b0bd53265e494401325c3"
+        },
+        "reference": {
+          "g1.v": "c98ac7599fde71f6b2b2e2c7a07e722ad7d991c7e77ea1d6563ccba88d4d1705",
+          "r2.v": "f33d326438eb22f91f149e8d68a44490e2f6293b180b0bd53265e494401325c3"
+        }
+      },
+      "test10": {
+        "keyword_normalizations": {
+          "g1.v": [],
+          "r2.v": []
+        },
+        "raw": {
+          "g1.v": "c98ac7599fde71f6b2b2e2c7a07e722ad7d991c7e77ea1d6563ccba88d4d1705",
+          "r1.v": "53381774d6ce7421db7424a82f4a4c6fac68df77cdf5c0113d7ecb9352801980",
+          "r2.v": "e1c6b9a4933b01bf724155efc1e7a73cd65ce752cdc18f9e284a645408e99a6d"
+        },
+        "reference": {
+          "g1.v": "c98ac7599fde71f6b2b2e2c7a07e722ad7d991c7e77ea1d6563ccba88d4d1705",
+          "r2.v": "e1c6b9a4933b01bf724155efc1e7a73cd65ce752cdc18f9e284a645408e99a6d"
+        }
+      },
+      "test11": {
+        "keyword_normalizations": {
+          "g1.v": [],
+          "r2.v": []
+        },
+        "raw": {
+          "g1.v": "d9fb3510c7641292a2983ea6fc7c5b634104cf81bf47384f10c34a87245183b6",
+          "r1.v": "e99410ee2e73df6f5e65dada35d0ec4d25df7e87c47950009eb1e97c5f8431d6",
+          "r2.v": "830fa7e21e042a860c8259a95b60ca485d035025045d31482a69e7feb5584924"
+        },
+        "reference": {
+          "g1.v": "d9fb3510c7641292a2983ea6fc7c5b634104cf81bf47384f10c34a87245183b6",
+          "r2.v": "830fa7e21e042a860c8259a95b60ca485d035025045d31482a69e7feb5584924"
+        }
+      },
+      "test12": {
+        "keyword_normalizations": {
+          "g1.v": [],
+          "r2.v": []
+        },
+        "raw": {
+          "g1.v": "3da9c1b541bd551b9e5d046135a2cce67f8bdb8b8651f308a02f620bb7058fab",
+          "r1.v": "e77092b5c5cbe93d8b89a22b919a697b3d46d287d9adcb3a68e807ba7ec76971",
+          "r2.v": "624897a19420a575e769158f3a996d663a31b8c41cc10445eba12bff53d5e883"
+        },
+        "reference": {
+          "g1.v": "3da9c1b541bd551b9e5d046135a2cce67f8bdb8b8651f308a02f620bb7058fab",
+          "r2.v": "624897a19420a575e769158f3a996d663a31b8c41cc10445eba12bff53d5e883"
+        }
+      },
+      "test13": {
+        "keyword_normalizations": {
+          "g1.v": [],
+          "r2.v": []
+        },
+        "raw": {
+          "g1.v": "cbb79a187df5fbbca9158d045c3b0b36dc1dd5795e2499c9d99cb83a8a6f8472",
+          "r1.v": "1eb627951805afc5d92d2978454d33245bea5bd984ad806e9f555387459dd33b",
+          "r2.v": "ca69364ef5927034916fab5a1d4ba7222348ca12fa1e0ae25d0e77cd62cac2b4"
+        },
+        "reference": {
+          "g1.v": "cbb79a187df5fbbca9158d045c3b0b36dc1dd5795e2499c9d99cb83a8a6f8472",
+          "r2.v": "ca69364ef5927034916fab5a1d4ba7222348ca12fa1e0ae25d0e77cd62cac2b4"
+        }
+      },
+      "test14": {
+        "keyword_normalizations": {
+          "g1.v": [],
+          "r2.v": []
+        },
+        "raw": {
+          "g1.v": "74e784ba3231e5df9531e2576191864fc30192e22296e7b00ca0569e82093181",
+          "r1.v": "b2acd7cd4979eff4b1fa1519dd330d8be986f9054ae5ca551adab82e29c370c5",
+          "r2.v": "e2c38326c8941b5d5c11f4b9377d27cb687da258a8768d03fb7c2e357831aa65"
+        },
+        "reference": {
+          "g1.v": "74e784ba3231e5df9531e2576191864fc30192e22296e7b00ca0569e82093181",
+          "r2.v": "e2c38326c8941b5d5c11f4b9377d27cb687da258a8768d03fb7c2e357831aa65"
+        }
+      }
+    },
+    "case_order": [
+      "test01",
+      "test02",
+      "test03",
+      "test04",
+      "test05",
+      "test06",
+      "test07",
+      "test08",
+      "test09",
+      "test10",
+      "test11",
+      "test12",
+      "test13",
+      "test14"
+    ],
+    "cpu_affinity": [
+      0
+    ],
+    "driver_sha256": "5ac8f2a37d4c7db2854b5b7c3c6e52f43e04f0ab6d77d852ee564fc4c3698ff4",
+    "functionaleco_serial": true,
+    "guest": "Linux-6.12.115-0-virt-aarch64-with-glibc2.41",
+    "guest_init_sha256": "284af771e7825447ac43149b5c4f09aae1bccd34f485b3f7099d7528aefc3f9c",
+    "model_calls": 0,
+    "netx_commit": "400a373b49767a7b3d9373f5517eccabe39b4c48",
+    "netx_implementation": "358e4a536d89847dfcbabffc3a9f2b50ea5b534c28e43129c949f43d577c3d92",
+    "netx_source_archive_sha256": "197441ea35fc1a78bd741b17a34dcc1371c2fbc9408f42a15528897e7a978803",
+    "netx_strategy": "guided",
+    "official_per_case_cap_seconds": 3600,
+    "order_policy": "NetX first on odd cases, FunctionalECO first on even cases",
+    "proof_cap_seconds_per_checker": 120,
+    "raw_inputs": {
+      "test01": {
+        "g1.v": "c7d85d110015cd93feadaad4ffb75243a02ea146b25ff9763ba3e0b76f663fae",
+        "r1.v": "b1f43289394ebf9dca8243ca1755ca07c0880ee4ab574bcf70e1baf3c8abfc41",
+        "r2.v": "d93717e077805303269e1e755523f17363f11e0e8f27fca7716c133a8ba0999e"
+      },
+      "test02": {
+        "g1.v": "d578d3db24a265912be4ab1a891356a68349c594a2ecfe3c60f8fbf47c74e8bb",
+        "r1.v": "ada8b506be40739c14416dd05e1691e53ede860d58b003f2046bba53b3568078",
+        "r2.v": "cb7a5d62f999cb0aeb0d66055f3e9d05b2248fa57583da3d60072f3a82984ae3"
+      },
+      "test03": {
+        "g1.v": "1e8c55f046570c5baf5d23405bda2c8102983283b4da06792dc09da841e8e4a5",
+        "r1.v": "7245b192b7bcbe877d3a810cef441b5b218f5ea1a43f7f17e3c7c633298ca830",
+        "r2.v": "579b4b4064e0a45df3e66bbcf7cc258c3bf1d681b7d8499a7649ebe267e833de"
+      },
+      "test04": {
+        "g1.v": "ce4d8cc91c8c7fdf8e713f9821830a6965f77949e1e8675f83427ad917f28a4a",
+        "r1.v": "c2ed7a5f19dec28394dc593f85262ed0c228b7372d2e50528e77f698db490be5",
+        "r2.v": "874644eb1772e75aedad45bfb2611a2fdc4bfad1ceca996181eba16d76fda778"
+      },
+      "test05": {
+        "g1.v": "28af14dcfadfaf6739e05cf93eb5599186268e1482a19d336d013671ccb37689",
+        "r1.v": "a2a8b33100b4d960b854a6103de631e219e63eb88fc64f134dbe1c8924ba6815",
+        "r2.v": "093c3be6c01b36966932e830fa0e0fc87f81c5d51714909b2f4db1a0775f6ca7"
+      },
+      "test06": {
+        "g1.v": "7d31d7a8a0e381b2873a3b1add9070b8a46cc8139875583bb5dfa5c6d071b865",
+        "r1.v": "dfb6cdf4e11102a5bc1dd0987323a2f01014c1713df11fa42f2ff9c8579b6192",
+        "r2.v": "9253fd2187686be8b716c5e4419f7c46f528262f17e1037f58cd34bb38765f70"
+      },
+      "test07": {
+        "g1.v": "93b4f1c22297c53f0d4904276795bcba35e283e5559ee8d882746d0acc2e15d9",
+        "r1.v": "b25a1c3d9fe2895db718f1e0e335f16e7745e0673325e24d082c7e3ef47a5f51",
+        "r2.v": "3c4fb377a0a88ecdace68b8b99e8825237b934f54e79bc6598556eb3a88e12fa"
+      },
+      "test08": {
+        "g1.v": "2844748a8b314eaf612fc4ddb11e7c707e6d8c34d9b4a5b7fe2c01374681be84",
+        "r1.v": "0ef909e35371f84f430c8037211aad94a99548e18b5ffc60528c6c35e2e7b505",
+        "r2.v": "0c068c6018861a9bf58c9046abfb7773690d87532164f27c11c554966426c3b2"
+      },
+      "test09": {
+        "g1.v": "c98ac7599fde71f6b2b2e2c7a07e722ad7d991c7e77ea1d6563ccba88d4d1705",
+        "r1.v": "53381774d6ce7421db7424a82f4a4c6fac68df77cdf5c0113d7ecb9352801980",
+        "r2.v": "f33d326438eb22f91f149e8d68a44490e2f6293b180b0bd53265e494401325c3"
+      },
+      "test10": {
+        "g1.v": "c98ac7599fde71f6b2b2e2c7a07e722ad7d991c7e77ea1d6563ccba88d4d1705",
+        "r1.v": "53381774d6ce7421db7424a82f4a4c6fac68df77cdf5c0113d7ecb9352801980",
+        "r2.v": "e1c6b9a4933b01bf724155efc1e7a73cd65ce752cdc18f9e284a645408e99a6d"
+      },
+      "test11": {
+        "g1.v": "d9fb3510c7641292a2983ea6fc7c5b634104cf81bf47384f10c34a87245183b6",
+        "r1.v": "e99410ee2e73df6f5e65dada35d0ec4d25df7e87c47950009eb1e97c5f8431d6",
+        "r2.v": "830fa7e21e042a860c8259a95b60ca485d035025045d31482a69e7feb5584924"
+      },
+      "test12": {
+        "g1.v": "3da9c1b541bd551b9e5d046135a2cce67f8bdb8b8651f308a02f620bb7058fab",
+        "r1.v": "e77092b5c5cbe93d8b89a22b919a697b3d46d287d9adcb3a68e807ba7ec76971",
+        "r2.v": "624897a19420a575e769158f3a996d663a31b8c41cc10445eba12bff53d5e883"
+      },
+      "test13": {
+        "g1.v": "cbb79a187df5fbbca9158d045c3b0b36dc1dd5795e2499c9d99cb83a8a6f8472",
+        "r1.v": "1eb627951805afc5d92d2978454d33245bea5bd984ad806e9f555387459dd33b",
+        "r2.v": "ca69364ef5927034916fab5a1d4ba7222348ca12fa1e0ae25d0e77cd62cac2b4"
+      },
+      "test14": {
+        "g1.v": "74e784ba3231e5df9531e2576191864fc30192e22296e7b00ca0569e82093181",
+        "r1.v": "b2acd7cd4979eff4b1fa1519dd330d8be986f9054ae5ca551adab82e29c370c5",
+        "r2.v": "e2c38326c8941b5d5c11f4b9377d27cb687da258a8768d03fb7c2e357831aa65"
+      }
+    },
+    "reference_commit": "0210fde0bf277e7a9aba882704d5f5be9a89803a",
+    "reference_source_archive_sha256": "140a74bf6e23690163dc270c4e3173520f286bebccf56995bcf07a9805970868",
+    "timing_scope": "Cold solver subprocess wall time, including solver-native certification. Grading of both outputs follows each timed pair and is recorded independently.",
+    "tools": {
+      "abc_sha256": "e1f9d6c6c49678082a10ce4a80f89536cb3134123574d349f33721ff4d079182",
+      "amulet": {
+        "configured": "amulet",
+        "path": null
+      },
+      "arisca": {
+        "configured": "/check/arisca",
+        "mode": "single",
+        "path": "/check/arisca",
+        "realpath": "/check/arisca",
+        "sha256": "e1e41da72abe76d6a9f8f92c2d4fd890aafc9f66396ef9f522836512483f349d"
+      },
+      "cadical_library_sha256": "ee83148445ea7e8dd62df25a7840899be293ed1c2890e6ae96ba7976ae371f77",
+      "gcc_sha256": "ac4f48ec03aa3988b0c087fd8a0ae681c2922354b321065ff49911b8ab20db73",
+      "reference_engine_sha256": "7a9e14ab524cc0354181831154a922d9e038c0dfe5120e066967ef8068d05a7a",
+      "reference_evaluator_sha256": "1d7524a509ee13ec68838ba5c821cfa22065fb9accc8e6cc4e1561c6c08529e8",
+      "sby": {
+        "configured": "sby",
+        "path": null
+      },
+      "yosys": {
+        "configured": "/usr/bin/yosys",
+        "path": "/usr/bin/yosys",
+        "realpath": "/usr/bin/yosys",
+        "sha256": "c31c4d3b78db431a8d94b4b5b7d1f70673354da37157e80bc7e688b25b41fb3c"
+      },
+      "yosys-abc": {
+        "configured": "/usr/bin/yosys-abc",
+        "path": "/usr/bin/yosys-abc",
+        "realpath": "/usr/bin/yosys-abc",
+        "sha256": "e1f9d6c6c49678082a10ce4a80f89536cb3134123574d349f33721ff4d079182"
+      }
+    }
+  },
+  "summary": {
+    "functionaleco": {
+      "accepted_patch_cost": 431,
+      "grade_counts": {
+        "proved": 14
+      },
+      "planned": 14,
+      "proved": 14,
+      "wall_seconds": 41.732306
+    },
+    "netx": {
+      "accepted_patch_cost": 152,
+      "grade_counts": {
+        "proved": 14
+      },
+      "planned": 14,
+      "proved": 14,
+      "wall_seconds": 850.403149
+    },
+    "paired_quality": {
+      "netx_lower": 10,
+      "equal": 4,
+      "eligible_pairs": 14
+    }
+  },
+  "rows": [
+    {
+      "accepted": true,
+      "arm": "netx",
+      "case": "test01",
+      "exit_code": 0,
+      "grade": {
+        "cost": 3,
+        "cost_error": null,
+        "external_evaluator": {
+          "exit_code": 0,
+          "log_sha256": "e2e197ef1b9dd6d0786d702721116137c0d47d5d1a4709527c429138d1359203",
+          "passed": true,
+          "seconds": 0.066217,
+          "tail": "PASS cost=3\n",
+          "timed_out": false
+        },
+        "patch_sha256": "3af2f32a6a2374e9a1a928a85b1dd58d233c3a358dd0313a715200eee051e6cf",
+        "patch_v": "module top_eco(o,a,a_in,o_in);\noutput o;\noutput a;\ninput a_in;\ninput o_in;\nwire netx_cut_0;\nwire netx_cut_3;\nnot(netx_cut_0,a_in);\nor(netx_cut_3,o_in,a_in);\nbuf(o,netx_cut_3);\nbuf(a,netx_cut_0);\nendmodule\n",
+        "raw_proof": {
+          "artifact_sha256": "3af2f32a6a2374e9a1a928a85b1dd58d233c3a358dd0313a715200eee051e6cf",
+          "detail": "ABC command line: \"cec /tmp/netx-source-patch-o_j1rfil/patched.aig /tmp/netx-source-patch-o_j1rfil/gold.aig\".\n\nNetworks are equivalent.  Time =     0.01 sec\n",
+          "method": "yosys-json-all-fanout + raw-source ABC CEC",
+          "primitive_keyword_normalizations": {
+            "g1.v": [
+              "AND"
+            ],
+            "r2.v": [
+              "AND",
+              "OR"
+            ]
+          },
+          "scope": "raw G1/R2 parsed by Yosys; original directed RTLIL connections materialized before composition",
+          "seconds": 0.05328779200000611,
+          "source_sha256": {
+            "g1.v": "c7d85d110015cd93feadaad4ffb75243a02ea146b25ff9763ba3e0b76f663fae",
+            "r2.v": "d93717e077805303269e1e755523f17363f11e0e8f27fca7716c133a8ba0999e"
+          },
+          "status": "proved"
+        },
+        "status": "proved"
+      },
+      "log_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "seconds": 8.188315,
+      "solver_receipt": {
+        "cost": 3,
+        "evidence_id": "c53d5da601448bca2e9f17153e0f41ba5b7d3fae3cd618a314874fe3da409d6f",
+        "raw_proof": {
+          "artifact_sha256": "3af2f32a6a2374e9a1a928a85b1dd58d233c3a358dd0313a715200eee051e6cf",
+          "detail": "ABC command line: \"cec /case-tests/test01/netx/workspace/call-7s0b80uf/eco-tactic-e3x16r39/netx-source-patch-htvuj52k/patched.aig /case-tests/test01/netx/workspace/call-7s0b80uf/eco-tactic-e3x16r39/netx-source-patch-htvuj52k/gold.aig\".\n\nNetworks are equivalent.  Time =     0.01 sec\n",
+          "method": "yosys-json-all-fanout + raw-source ABC CEC",
+          "primitive_keyword_normalizations": {
+            "g1.v": [
+              "AND"
+            ],
+            "r2.v": [
+              "AND",
+              "OR"
+            ]
+          },
+          "scope": "raw G1/R2 parsed by Yosys; original directed RTLIL connections materialized before composition",
+          "seconds": 0.04763891599999681,
+          "source_sha256": {
+            "g1.v": "c7d85d110015cd93feadaad4ffb75243a02ea146b25ff9763ba3e0b76f663fae",
+            "r2.v": "d93717e077805303269e1e755523f17363f11e0e8f27fca7716c133a8ba0999e"
+          },
+          "status": "proved"
+        },
+        "reason": null,
+        "seconds": 7.825,
+        "status": "proved",
+        "target_digest": "9c5ab4d7d421293109960446dcf05b6ef6bd8acbfb884cbef662700d308859ab"
+      },
+      "timed_out": false
+    },
+    {
+      "accepted": true,
+      "arm": "functionaleco",
+      "case": "test01",
+      "exit_code": 0,
+      "grade": {
+        "cost": 5,
+        "cost_error": null,
+        "external_evaluator": {
+          "exit_code": 0,
+          "log_sha256": "c26fb0fdd73166d478a9f95a135dc3662bd0add4be4f717cc2283146eba87bd2",
+          "passed": true,
+          "seconds": 0.032514,
+          "tail": "PASS cost=5\n",
+          "timed_out": false
+        },
+        "patch_sha256": "8f39439babf4f03e2161abb8b4fbc92f95fb0eeb53334946f2ffc0967ef36ea7",
+        "patch_v": "module top_eco (o, a, b, c);\n  output o;\n  input a, b, c;\n  wire eco_w0, eco_w1, eco_w2, eco_w3, eco_w4;\n  not eco_g0 (eco_w0, a);\n  and eco_g1 (eco_w1, b, c);\n  not eco_g2 (eco_w2, eco_w1);\n  and eco_g3 (eco_w3, eco_w0, eco_w2);\n  not eco_g4 (eco_w4, eco_w3);\n  buf eco_g5 (o, eco_w4);\nendmodule\n",
+        "raw_proof": {
+          "artifact_sha256": "8f39439babf4f03e2161abb8b4fbc92f95fb0eeb53334946f2ffc0967ef36ea7",
+          "detail": "ABC command line: \"cec /tmp/netx-source-patch-d83v1yan/patched.aig /tmp/netx-source-patch-d83v1yan/gold.aig\".\n\nNetworks are equivalent after structural hashing.  Time =     0.00 sec\n",
+          "method": "yosys-json-all-fanout + raw-source ABC CEC",
+          "primitive_keyword_normalizations": {
+            "g1.v": [
+              "AND"
+            ],
+            "r2.v": [
+              "AND",
+              "OR"
+            ]
+          },
+          "scope": "raw G1/R2 parsed by Yosys; original directed RTLIL connections materialized before composition",
+          "seconds": 0.04748816699999736,
+          "source_sha256": {
+            "g1.v": "c7d85d110015cd93feadaad4ffb75243a02ea146b25ff9763ba3e0b76f663fae",
+            "r2.v": "d93717e077805303269e1e755523f17363f11e0e8f27fca7716c133a8ba0999e"
+          },
+          "status": "proved"
+        },
+        "status": "proved"
+      },
+      "log_sha256": "3d5677a30457a9fdd18ad003cb3135b0c3418311ee55bd8c7743a01260779599",
+      "seconds": 0.369538,
+      "timed_out": false
+    },
+    {
+      "accepted": true,
+      "arm": "functionaleco",
+      "case": "test02",
+      "exit_code": 0,
+      "grade": {
+        "cost": 7,
+        "cost_error": null,
+        "external_evaluator": {
+          "exit_code": 0,
+          "log_sha256": "fb24d508f55dd9f8f9baf8a7438c10e48e84f2b7d5d6b710ddac0ee5bede7954",
+          "passed": true,
+          "seconds": 0.066861,
+          "tail": "PASS cost=7\n",
+          "timed_out": false
+        },
+        "patch_sha256": "2cd9c6b84fdae1ad328461819c0e5f597132ed1481dd65106f2b9722873cfbd2",
+        "patch_v": "module top_eco (\\y[7] , \\y[6] , n_513, n_502, n_495, n_498, \\op[0] , \\op[1] , overflow);\n  output \\y[7] , \\y[6] , n_513, n_502;\n  input n_495, n_498, \\op[0] , \\op[1] , overflow;\n  wire eco_w0, eco_w1, eco_w2, eco_w3, eco_w4;\n  not eco_g0 (eco_w0, n_498);\n  and eco_g1 (eco_w1, eco_w0, \\op[0] );\n  not eco_g2 (eco_w2, \\op[1] );\n  and eco_g3 (eco_w3, eco_w1, eco_w2);\n  buf eco_g4 (\\y[7] , eco_w3);\n  buf eco_g5 (\\y[6] , overflow);\n  not eco_g6 (eco_w4, overflow);\n  buf eco_g7 (n_513, eco_w4);\n  buf eco_g8 (n_502, n_495);\nendmodule\n",
+        "raw_proof": {
+          "artifact_sha256": "2cd9c6b84fdae1ad328461819c0e5f597132ed1481dd65106f2b9722873cfbd2",
+          "detail": "ABC command line: \"cec /tmp/netx-source-patch-nzqf378_/patched.aig /tmp/netx-source-patch-nzqf378_/gold.aig\".\n\nNetworks are equivalent.  Time =     0.01 sec\n",
+          "method": "yosys-json-all-fanout + raw-source ABC CEC",
+          "primitive_keyword_normalizations": {
+            "g1.v": [],
+            "r2.v": []
+          },
+          "scope": "raw G1/R2 parsed by Yosys; original directed RTLIL connections materialized before composition",
+          "seconds": 0.14340116599998964,
+          "source_sha256": {
+            "g1.v": "d578d3db24a265912be4ab1a891356a68349c594a2ecfe3c60f8fbf47c74e8bb",
+            "r2.v": "cb7a5d62f999cb0aeb0d66055f3e9d05b2248fa57583da3d60072f3a82984ae3"
+          },
+          "status": "proved"
+        },
+        "status": "proved"
+      },
+      "log_sha256": "5bdd47192bf6dde618bd2176bed126b046202d6b888d8743009ad94870503cde",
+      "seconds": 1.372745,
+      "timed_out": false
+    },
+    {
+      "accepted": true,
+      "arm": "netx",
+      "case": "test02",
+      "exit_code": 0,
+      "grade": {
+        "cost": 2,
+        "cost_error": null,
+        "external_evaluator": {
+          "exit_code": 0,
+          "log_sha256": "6dff85dbddd56f422ff0f4d1999528a06f000ad8c09d86e8f85650213c9169f2",
+          "passed": true,
+          "seconds": 0.065383,
+          "tail": "PASS cost=2\n",
+          "timed_out": false
+        },
+        "patch_sha256": "4566e36af2e20b0f9763aa556c7a20219c469ec3195a4a06b690d3aa42db94aa",
+        "patch_v": "module top_eco(n_815,n_752,n_594,n_546,n_498,wc17);\noutput n_815;\noutput n_752;\noutput n_594;\noutput n_546;\ninput n_498;\ninput wc17;\nwire netx_cut_0;\nnot(netx_cut_0,n_498);\nbuf(n_815,wc17);\nbuf(n_752,netx_cut_0);\nbuf(n_594,netx_cut_0);\nbuf(n_546,netx_cut_0);\nendmodule\n",
+        "raw_proof": {
+          "artifact_sha256": "4566e36af2e20b0f9763aa556c7a20219c469ec3195a4a06b690d3aa42db94aa",
+          "detail": "ABC command line: \"cec /tmp/netx-source-patch-ix4qz_pq/patched.aig /tmp/netx-source-patch-ix4qz_pq/gold.aig\".\n\nNetworks are equivalent.  Time =     0.01 sec\n",
+          "method": "yosys-json-all-fanout + raw-source ABC CEC",
+          "primitive_keyword_normalizations": {
+            "g1.v": [],
+            "r2.v": []
+          },
+          "scope": "raw G1/R2 parsed by Yosys; original directed RTLIL connections materialized before composition",
+          "seconds": 0.1344245829999977,
+          "source_sha256": {
+            "g1.v": "d578d3db24a265912be4ab1a891356a68349c594a2ecfe3c60f8fbf47c74e8bb",
+            "r2.v": "cb7a5d62f999cb0aeb0d66055f3e9d05b2248fa57583da3d60072f3a82984ae3"
+          },
+          "status": "proved"
+        },
+        "status": "proved"
+      },
+      "log_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "seconds": 75.520963,
+      "solver_receipt": {
+        "cost": 2,
+        "evidence_id": "b12a12a8d3b0a99a6463f2a0bbba5887bfeedc46db7cc71f88d8c87d3928d41d",
+        "raw_proof": {
+          "artifact_sha256": "4566e36af2e20b0f9763aa556c7a20219c469ec3195a4a06b690d3aa42db94aa",
+          "detail": "ABC command line: \"cec /case-tests/test02/netx/workspace/call-gsyq9ajd/eco-tactic-drwz7lbk/netx-source-patch-qmb7h5uu/patched.aig /case-tests/test02/netx/workspace/call-gsyq9ajd/eco-tactic-drwz7lbk/netx-source-patch-qmb7h5uu/gold.aig\".\n\nNetworks are equivalent.  Time =     0.01 sec\n",
+          "method": "yosys-json-all-fanout + raw-source ABC CEC",
+          "primitive_keyword_normalizations": {
+            "g1.v": [],
+            "r2.v": []
+          },
+          "scope": "raw G1/R2 parsed by Yosys; original directed RTLIL connections materialized before composition",
+          "seconds": 0.21609920899999224,
+          "source_sha256": {
+            "g1.v": "d578d3db24a265912be4ab1a891356a68349c594a2ecfe3c60f8fbf47c74e8bb",
+            "r2.v": "cb7a5d62f999cb0aeb0d66055f3e9d05b2248fa57583da3d60072f3a82984ae3"
+          },
+          "status": "proved"
+        },
+        "reason": null,
+        "seconds": 75.112,
+        "status": "proved",
+        "target_digest": "cad12ce9836b6f90b8c5ab216305a407a1b7aa6cc98bd5cb682707bef7ecfc9a"
+      },
+      "timed_out": false
+    },
+    {
+      "accepted": true,
+      "arm": "netx",
+      "case": "test03",
+      "exit_code": 0,
+      "grade": {
+        "cost": 11,
+        "cost_error": null,
+        "external_evaluator": {
+          "exit_code": 0,
+          "log_sha256": "62c756044148281bcb110ba96447489168f8d046883a0b1076e805569492c868",
+          "passed": true,
+          "seconds": 0.068194,
+          "tail": "PASS cost=11\n",
+          "timed_out": false
+        },
+        "patch_sha256": "4f90b2d65ef44fb2a2ad5ba39b49c49f7ca558d209be83f7c920b9b86c3c04ad",
+        "patch_v": "module top_eco(\\b[0] ,\\b[1] ,clk,\\b[0]_in ,\\b[7] ,\\b[1]_in ,wc8);\noutput \\b[0] ;\noutput \\b[1] ;\ninput clk;\ninput \\b[0]_in ;\ninput \\b[7] ;\ninput \\b[1]_in ;\ninput wc8;\nwire netx_cut_0;\nwire netx_cut_2;\nwire netx_cut_4;\nwire netx_cut_5;\nwire netx_cut_6;\nwire netx_cut_10;\nwire netx_cut_11;\nwire netx_cut_12;\nnot(netx_cut_0,clk);\nand(netx_cut_2,clk,\\b[0]_in );\nand(netx_cut_4,netx_cut_0,\\b[7] );\nand(netx_cut_5,clk,\\b[1]_in );\nor(netx_cut_6,netx_cut_4,netx_cut_5);\nnot(netx_cut_10,wc8);\nand(netx_cut_11,netx_cut_0,netx_cut_10);\nor(netx_cut_12,netx_cut_11,netx_cut_2);\nbuf(\\b[0] ,netx_cut_12);\nbuf(\\b[1] ,netx_cut_6);\nendmodule\n",
+        "raw_proof": {
+          "artifact_sha256": "4f90b2d65ef44fb2a2ad5ba39b49c49f7ca558d209be83f7c920b9b86c3c04ad",
+          "detail": "ABC command line: \"cec /tmp/netx-source-patch-nalsr0p8/patched.aig /tmp/netx-source-patch-nalsr0p8/gold.aig\".\n\nNetworks are equivalent.  Time =     0.01 sec\n",
+          "method": "yosys-json-all-fanout + raw-source ABC CEC",
+          "primitive_keyword_normalizations": {
+            "g1.v": [],
+            "r2.v": []
+          },
+          "scope": "raw G1/R2 parsed by Yosys; original directed RTLIL connections materialized before composition",
+          "seconds": 0.13180620800000042,
+          "source_sha256": {
+            "g1.v": "1e8c55f046570c5baf5d23405bda2c8102983283b4da06792dc09da841e8e4a5",
+            "r2.v": "579b4b4064e0a45df3e66bbcf7cc258c3bf1d681b7d8499a7649ebe267e833de"
+          },
+          "status": "proved"
+        },
+        "status": "proved"
+      },
+      "log_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "seconds": 119.15186,
+      "solver_receipt": {
+        "cost": 11,
+        "evidence_id": "afee4be9b034186810972e9b578288a498cf48ed18cadba42e660102933cd188",
+        "raw_proof": {
+          "artifact_sha256": "4f90b2d65ef44fb2a2ad5ba39b49c49f7ca558d209be83f7c920b9b86c3c04ad",
+          "detail": "ABC command line: \"cec /case-tests/test03/netx/workspace/call-kqjna9lk/eco-tactic-0ocgtwuu/netx-source-patch-64jykhtf/patched.aig /case-tests/test03/netx/workspace/call-kqjna9lk/eco-tactic-0ocgtwuu/netx-source-patch-64jykhtf/gold.aig\".\n\nNetworks are equivalent.  Time =     0.01 sec\n",
+          "method": "yosys-json-all-fanout + raw-source ABC CEC",
+          "primitive_keyword_normalizations": {
+            "g1.v": [],
+            "r2.v": []
+          },
+          "scope": "raw G1/R2 parsed by Yosys; original directed RTLIL connections materialized before composition",
+          "seconds": 0.14119908399999304,
+          "source_sha256": {
+            "g1.v": "1e8c55f046570c5baf5d23405bda2c8102983283b4da06792dc09da841e8e4a5",
+            "r2.v": "579b4b4064e0a45df3e66bbcf7cc258c3bf1d681b7d8499a7649ebe267e833de"
+          },
+          "status": "proved"
+        },
+        "reason": null,
+        "seconds": 118.775,
+        "status": "proved",
+        "target_digest": "26971953d7465b9fc6020c952ea5eb07c8ea815a857f535a10e5d18d51ea490c"
+      },
+      "timed_out": false
+    },
+    {
+      "accepted": true,
+      "arm": "functionaleco",
+      "case": "test03",
+      "exit_code": 0,
+      "grade": {
+        "cost": 11,
+        "cost_error": null,
+        "external_evaluator": {
+          "exit_code": 0,
+          "log_sha256": "62c756044148281bcb110ba96447489168f8d046883a0b1076e805569492c868",
+          "passed": true,
+          "seconds": 0.068634,
+          "tail": "PASS cost=11\n",
+          "timed_out": false
+        },
+        "patch_sha256": "af6714ec24b56bcd17c576da55c0e7d491ec1c1f28c5d37aaefbd64bcd53565f",
+        "patch_v": "module top_eco (\\b[1] , \\b[0] , \\b[0]_in , \\b[1]_in , \\b[6] , \\b[7] , clk);\n  output \\b[1] , \\b[0] ;\n  input \\b[0]_in , \\b[1]_in , \\b[6] , \\b[7] , clk;\n  wire eco_w0, eco_w1, eco_w10, eco_w11, eco_w12, eco_w2, eco_w3, eco_w4, eco_w5, eco_w6, eco_w7, eco_w8, eco_w9;\n  and eco_g0 (eco_w0, \\b[1]_in , clk);\n  not eco_g1 (eco_w1, eco_w0);\n  not eco_g2 (eco_w2, clk);\n  and eco_g3 (eco_w3, \\b[7] , eco_w2);\n  not eco_g4 (eco_w4, eco_w3);\n  and eco_g5 (eco_w5, eco_w1, eco_w4);\n  not eco_g6 (eco_w6, eco_w5);\n  buf eco_g7 (\\b[1] , eco_w6);\n  and eco_g8 (eco_w7, clk, \\b[0]_in );\n  not eco_g9 (eco_w8, eco_w7);\n  and eco_g10 (eco_w9, eco_w2, \\b[6] );\n  not eco_g11 (eco_w10, eco_w9);\n  and eco_g12 (eco_w11, eco_w8, eco_w10);\n  not eco_g13 (eco_w12, eco_w11);\n  buf eco_g14 (\\b[0] , eco_w12);\nendmodule\n",
+        "raw_proof": {
+          "artifact_sha256": "af6714ec24b56bcd17c576da55c0e7d491ec1c1f28c5d37aaefbd64bcd53565f",
+          "detail": "ABC command line: \"cec /tmp/netx-source-patch-rb09ynym/patched.aig /tmp/netx-source-patch-rb09ynym/gold.aig\".\n\nNetworks are equivalent.  Time =     0.01 sec\n",
+          "method": "yosys-json-all-fanout + raw-source ABC CEC",
+          "primitive_keyword_normalizations": {
+            "g1.v": [],
+            "r2.v": []
+          },
+          "scope": "raw G1/R2 parsed by Yosys; original directed RTLIL connections materialized before composition",
+          "seconds": 0.13729370799995877,
+          "source_sha256": {
+            "g1.v": "1e8c55f046570c5baf5d23405bda2c8102983283b4da06792dc09da841e8e4a5",
+            "r2.v": "579b4b4064e0a45df3e66bbcf7cc258c3bf1d681b7d8499a7649ebe267e833de"
+          },
+          "status": "proved"
+        },
+        "status": "proved"
+      },
+      "log_sha256": "a2ac84ecd555d872abbb057fcae89ddfef7a15690f8f991ddd29b6f9dba44053",
+      "seconds": 8.936817,
+      "timed_out": false
+    },
+    {
+      "accepted": true,
+      "arm": "functionaleco",
+      "case": "test04",
+      "exit_code": 0,
+      "grade": {
+        "cost": 1,
+        "cost_error": null,
+        "external_evaluator": {
+          "exit_code": 0,
+          "log_sha256": "faedaddfa9bf48f611cbd56e4698fb55a4205cda79be0429712283e8e78e0ef8",
+          "passed": true,
+          "seconds": 0.068931,
+          "tail": "PASS cost=1\n",
+          "timed_out": false
+        },
+        "patch_sha256": "7e38b6ddb4ea50050502cc1500073cbf828f07f38d3536c1403419d9eee9311d",
+        "patch_v": "module top_eco (Gate);\n  output Gate;\n  buf eco_g0 (Gate, 1'b0);\nendmodule\n",
+        "raw_proof": {
+          "artifact_sha256": "7e38b6ddb4ea50050502cc1500073cbf828f07f38d3536c1403419d9eee9311d",
+          "detail": "ABC command line: \"cec /tmp/netx-source-patch-ns4m8o91/patched.aig /tmp/netx-source-patch-ns4m8o91/gold.aig\".\n\nNetworks are equivalent.  Time =     0.01 sec\n",
+          "method": "yosys-json-all-fanout + raw-source ABC CEC",
+          "primitive_keyword_normalizations": {
+            "g1.v": [],
+            "r2.v": []
+          },
+          "scope": "raw G1/R2 parsed by Yosys; original directed RTLIL connections materialized before composition",
+          "seconds": 0.06304466699998557,
+          "source_sha256": {
+            "g1.v": "ce4d8cc91c8c7fdf8e713f9821830a6965f77949e1e8675f83427ad917f28a4a",
+            "r2.v": "874644eb1772e75aedad45bfb2611a2fdc4bfad1ceca996181eba16d76fda778"
+          },
+          "status": "proved"
+        },
+        "status": "proved"
+      },
+      "log_sha256": "121ccd18f21ff2a7267d227220d6b1e59a416a46f4252109efd66ec686f3726b",
+      "seconds": 0.066,
+      "timed_out": false
+    },
+    {
+      "accepted": true,
+      "arm": "netx",
+      "case": "test04",
+      "exit_code": 0,
+      "grade": {
+        "cost": 1,
+        "cost_error": null,
+        "external_evaluator": {
+          "exit_code": 0,
+          "log_sha256": "faedaddfa9bf48f611cbd56e4698fb55a4205cda79be0429712283e8e78e0ef8",
+          "passed": true,
+          "seconds": 0.066012,
+          "tail": "PASS cost=1\n",
+          "timed_out": false
+        },
+        "patch_sha256": "ec95751d8bcc42826b3244eb6a5d1f6ab1918153d5dd94eff96d965ba5750380",
+        "patch_v": "module top_eco(Gate);\noutput Gate;\nbuf (Gate,1'b0);\nendmodule\n",
+        "raw_proof": {
+          "artifact_sha256": "ec95751d8bcc42826b3244eb6a5d1f6ab1918153d5dd94eff96d965ba5750380",
+          "detail": "ABC command line: \"cec /tmp/netx-source-patch-9s_c4ouf/patched.aig /tmp/netx-source-patch-9s_c4ouf/gold.aig\".\n\nNetworks are equivalent.  Time =     0.01 sec\n",
+          "method": "yosys-json-all-fanout + raw-source ABC CEC",
+          "primitive_keyword_normalizations": {
+            "g1.v": [],
+            "r2.v": []
+          },
+          "scope": "raw G1/R2 parsed by Yosys; original directed RTLIL connections materialized before composition",
+          "seconds": 0.06872041700000864,
+          "source_sha256": {
+            "g1.v": "ce4d8cc91c8c7fdf8e713f9821830a6965f77949e1e8675f83427ad917f28a4a",
+            "r2.v": "874644eb1772e75aedad45bfb2611a2fdc4bfad1ceca996181eba16d76fda778"
+          },
+          "status": "proved"
+        },
+        "status": "proved"
+      },
+      "log_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "seconds": 2.569878,
+      "solver_receipt": {
+        "cost": 1,
+        "evidence_id": "de6379e9aaae0ed490eb8051edd442502b322542653c4a88e15b34a138f59e4d",
+        "raw_proof": {
+          "artifact_sha256": "ec95751d8bcc42826b3244eb6a5d1f6ab1918153d5dd94eff96d965ba5750380",
+          "detail": "ABC command line: \"cec /case-tests/test04/netx/workspace/call-__jlh7mu/eco-tactic-j20wch74/netx-source-patch-gdz73hof/patched.aig /case-tests/test04/netx/workspace/call-__jlh7mu/eco-tactic-j20wch74/netx-source-patch-gdz73hof/gold.aig\".\n\nNetworks are equivalent.  Time =     0.01 sec\n",
+          "method": "yosys-json-all-fanout + raw-source ABC CEC",
+          "primitive_keyword_normalizations": {
+            "g1.v": [],
+            "r2.v": []
+          },
+          "scope": "raw G1/R2 parsed by Yosys; original directed RTLIL connections materialized before composition",
+          "seconds": 0.0615337089999457,
+          "source_sha256": {
+            "g1.v": "ce4d8cc91c8c7fdf8e713f9821830a6965f77949e1e8675f83427ad917f28a4a",
+            "r2.v": "874644eb1772e75aedad45bfb2611a2fdc4bfad1ceca996181eba16d76fda778"
+          },
+          "status": "proved"
+        },
+        "reason": null,
+        "seconds": 2.197,
+        "status": "proved",
+        "target_digest": "2164239a7c60bba2e9ff64589613bb5077a915ffb722ca871c73cd0ca35e062d"
+      },
+      "timed_out": false
+    },
+    {
+      "accepted": true,
+      "arm": "netx",
+      "case": "test05",
+      "exit_code": 0,
+      "grade": {
+        "cost": 1,
+        "cost_error": null,
+        "external_evaluator": {
+          "exit_code": 0,
+          "log_sha256": "faedaddfa9bf48f611cbd56e4698fb55a4205cda79be0429712283e8e78e0ef8",
+          "passed": true,
+          "seconds": 0.067881,
+          "tail": "PASS cost=1\n",
+          "timed_out": false
+        },
+        "patch_sha256": "c25832d63183eed9efdd57b6cefd95b89e384ebd8bdba2d83cec9848b8e3353a",
+        "patch_v": "module top_eco(\\prev_cnt_len[8] , n_335, \\prev_state[4] );\noutput \\prev_cnt_len[8] , n_335;\ninput \\prev_state[4] ;\nbuf (\\prev_cnt_len[8] , \\prev_state[4] );\nnot (n_335, \\prev_state[4] );\nendmodule\n",
+        "raw_proof": {
+          "artifact_sha256": "c25832d63183eed9efdd57b6cefd95b89e384ebd8bdba2d83cec9848b8e3353a",
+          "detail": "ABC command line: \"cec /tmp/netx-source-patch-2uaocix7/patched.aig /tmp/netx-source-patch-2uaocix7/gold.aig\".\n\nNetworks are equivalent.  Time =     0.01 sec\n",
+          "method": "yosys-json-all-fanout + raw-source ABC CEC",
+          "primitive_keyword_normalizations": {
+            "g1.v": [],
+            "r2.v": []
+          },
+          "scope": "raw G1/R2 parsed by Yosys; original directed RTLIL connections materialized before composition",
+          "seconds": 0.06532887499997742,
+          "source_sha256": {
+            "g1.v": "28af14dcfadfaf6739e05cf93eb5599186268e1482a19d336d013671ccb37689",
+            "r2.v": "093c3be6c01b36966932e830fa0e0fc87f81c5d51714909b2f4db1a0775f6ca7"
+          },
+          "status": "proved"
+        },
+        "status": "proved"
+      },
+      "log_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "seconds": 2.674962,
+      "solver_receipt": {
+        "cost": 1,
+        "evidence_id": "7c553d7249c743ae8cc2a8914b52b8ee26075a672f5dfae3ac82ed1fcbc5314e",
+        "raw_proof": {
+          "artifact_sha256": "c25832d63183eed9efdd57b6cefd95b89e384ebd8bdba2d83cec9848b8e3353a",
+          "detail": "ABC command line: \"cec /case-tests/test05/netx/workspace/call-oq9nw4vj/eco-tactic-4lzm5sm4/netx-source-patch-yt5frq8t/patched.aig /case-tests/test05/netx/workspace/call-oq9nw4vj/eco-tactic-4lzm5sm4/netx-source-patch-yt5frq8t/gold.aig\".\n\nNetworks are equivalent.  Time =     0.01 sec\n",
+          "method": "yosys-json-all-fanout + raw-source ABC CEC",
+          "primitive_keyword_normalizations": {
+            "g1.v": [],
+            "r2.v": []
+          },
+          "scope": "raw G1/R2 parsed by Yosys; original directed RTLIL connections materialized before composition",
+          "seconds": 0.06912195800003929,
+          "source_sha256": {
+            "g1.v": "28af14dcfadfaf6739e05cf93eb5599186268e1482a19d336d013671ccb37689",
+            "r2.v": "093c3be6c01b36966932e830fa0e0fc87f81c5d51714909b2f4db1a0775f6ca7"
+          },
+          "status": "proved"
+        },
+        "reason": null,
+        "seconds": 2.281,
+        "status": "proved",
+        "target_digest": "a2ad27d0bcc827f28cdeaebaae99368b64bd96791c9a3315051fcc9d08de4209"
+      },
+      "timed_out": false
+    },
+    {
+      "accepted": true,
+      "arm": "functionaleco",
+      "case": "test05",
+      "exit_code": 0,
+      "grade": {
+        "cost": 2,
+        "cost_error": null,
+        "external_evaluator": {
+          "exit_code": 0,
+          "log_sha256": "6dff85dbddd56f422ff0f4d1999528a06f000ad8c09d86e8f85650213c9169f2",
+          "passed": true,
+          "seconds": 0.065126,
+          "tail": "PASS cost=2\n",
+          "timed_out": false
+        },
+        "patch_sha256": "d92d8f26a5786dd117d333b54a9037289e30cf0d30c1a4c0fc89cea7a94a58f2",
+        "patch_v": "module top_eco (Sync, Gate, Done, n_410);\n  output Sync, Gate, Done;\n  input n_410;\n  wire eco_w0;\n  not eco_g0 (eco_w0, n_410);\n  buf eco_g1 (Sync, eco_w0);\n  buf eco_g2 (Gate, 1'b0);\n  buf eco_g3 (Done, 1'b0);\nendmodule\n",
+        "raw_proof": {
+          "artifact_sha256": "d92d8f26a5786dd117d333b54a9037289e30cf0d30c1a4c0fc89cea7a94a58f2",
+          "detail": "ABC command line: \"cec /tmp/netx-source-patch-ujyxan2n/patched.aig /tmp/netx-source-patch-ujyxan2n/gold.aig\".\n\nNetworks are equivalent.  Time =     0.01 sec\n",
+          "method": "yosys-json-all-fanout + raw-source ABC CEC",
+          "primitive_keyword_normalizations": {
+            "g1.v": [],
+            "r2.v": []
+          },
+          "scope": "raw G1/R2 parsed by Yosys; original directed RTLIL connections materialized before composition",
+          "seconds": 0.05945370799997818,
+          "source_sha256": {
+            "g1.v": "28af14dcfadfaf6739e05cf93eb5599186268e1482a19d336d013671ccb37689",
+            "r2.v": "093c3be6c01b36966932e830fa0e0fc87f81c5d51714909b2f4db1a0775f6ca7"
+          },
+          "status": "proved"
+        },
+        "status": "proved"
+      },
+      "log_sha256": "4c7a6b1859f14a763a0fa96fce8d943d4da567a2d75eaf62fa5ef853b7b0d8ed",
+      "seconds": 0.117483,
+      "timed_out": false
+    },
+    {
+      "accepted": true,
+      "arm": "functionaleco",
+      "case": "test06",
+      "exit_code": 0,
+      "grade": {
+        "cost": 60,
+        "cost_error": null,
+        "external_evaluator": {
+          "exit_code": 0,
+          "log_sha256": "c5b4336319620bfd14f137885e09771be9ec2f87228de31dfee36f1709a1e6ac",
+          "passed": true,
+          "seconds": 0.066622,
+          "tail": "PASS cost=60\n",
+          "timed_out": false
+        },
+        "patch_sha256": "321a110feb5494129656ee741ebb8501ea514b9a1039c20ca88c36b7967de9ba",
+        "patch_v": "module top_eco (Gate, Done, \\cnt[0] , \\cnt[8] , \\cnt[9] , \\cnt[10] , \\cnt[11] , \\cnt[12] , \\cnt[13] , \\cnt[14] , \\cnt[15] , \\cnt[2] , Sync, \\cnt[1] , \\cnt[3] , \\cnt[4] , \\cnt[5] , \\cnt[6] , \\cnt[7] , wc41, n_1174, \\prev_cnt[7] , \\Tsync[7] , n_1277, \\prev_cnt[6] , \\Tsync[6] , \\prev_cnt[5] , \\Tsync[5] , \\prev_cnt[4] , \\Tsync[4] , \\prev_cnt[3] , \\Tsync[3] , \\prev_cnt[1] , \\Tsync[1] , \\prev_cnt[2] , n_1453, \\prev_cnt[15] , \\prev_cnt[14] , \\prev_cnt[13] , \\prev_cnt[12] , \\prev_cnt[11] , \\prev_cnt[10] , \\prev_cnt[9] , \\prev_cnt[8] , n_1347, \\prev_cnt[0] );\n  output Gate, Done, \\cnt[0] , \\cnt[8] , \\cnt[9] , \\cnt[10] , \\cnt[11] , \\cnt[12] , \\cnt[13] , \\cnt[14] , \\cnt[15] , \\cnt[2] , Sync, \\cnt[1] , \\cnt[3] , \\cnt[4] , \\cnt[5] , \\cnt[6] , \\cnt[7] ;\n  input wc41, n_1174, \\prev_cnt[7] , \\Tsync[7] , n_1277, \\prev_cnt[6] , \\Tsync[6] , \\prev_cnt[5] , \\Tsync[5] , \\prev_cnt[4] , \\Tsync[4] , \\prev_cnt[3] , \\Tsync[3] , \\prev_cnt[1] , \\Tsync[1] , \\prev_cnt[2] , n_1453, \\prev_cnt[15] , \\prev_cnt[14] , \\prev_cnt[13] , \\prev_cnt[12] , \\prev_cnt[11] , \\prev_cnt[10] , \\prev_cnt[9] , \\prev_cnt[8] , n_1347, \\prev_cnt[0] ;\n  wire eco_w0, eco_w1, eco_w10, eco_w11, eco_w12, eco_w13, eco_w14, eco_w15, eco_w16, eco_w17, eco_w18, eco_w19, eco_w2, eco_w3, eco_w4, eco_w5, eco_w6, eco_w7, eco_w8, eco_w9;\n  not eco_g0 (eco_w0, n_1347);\n  buf eco_g1 (eco_w1, eco_w0);\n  not eco_g2 (eco_w2, eco_w8);\n  not eco_g3 (eco_w3, eco_w2);\n  and eco_g4 (eco_w4, eco_w3, \\prev_cnt[0] );\n  or eco_g5 (\\cnt[0] , eco_w4, eco_w1);\n  and eco_g6 (\\cnt[8] , eco_w3, \\prev_cnt[8] );\n  and eco_g7 (\\cnt[9] , eco_w3, \\prev_cnt[9] );\n  and eco_g8 (\\cnt[10] , eco_w3, \\prev_cnt[10] );\n  and eco_g9 (\\cnt[11] , eco_w3, \\prev_cnt[11] );\n  and eco_g10 (\\cnt[12] , eco_w3, \\prev_cnt[12] );\n  and eco_g11 (\\cnt[13] , eco_w3, \\prev_cnt[13] );\n  and eco_g12 (\\cnt[14] , eco_w3, \\prev_cnt[14] );\n  and eco_g13 (\\cnt[15] , eco_w3, \\prev_cnt[15] );\n  or eco_g14 (eco_w5, eco_w2, \\prev_cnt[2] );\n  or eco_g15 (eco_w6, eco_w3, n_1453);\n  and eco_g16 (\\cnt[2] , eco_w6, eco_w5);\n  not eco_g17 (Sync, n_1277);\n  and eco_g18 (eco_w7, \\Tsync[1] , Sync);\n  nor eco_g19 (eco_w8, n_1174, wc41);\n  and eco_g20 (eco_w9, eco_w8, \\prev_cnt[1] );\n  or eco_g21 (\\cnt[1] , eco_w9, eco_w7);\n  and eco_g22 (eco_w10, \\Tsync[3] , Sync);\n  and eco_g23 (eco_w11, eco_w8, \\prev_cnt[3] );\n  or eco_g24 (\\cnt[3] , eco_w11, eco_w10);\n  and eco_g25 (eco_w12, \\Tsync[4] , Sync);\n  and eco_g26 (eco_w13, eco_w8, \\prev_cnt[4] );\n  or eco_g27 (\\cnt[4] , eco_w13, eco_w12);\n  and eco_g28 (eco_w14, \\Tsync[5] , Sync);\n  and eco_g29 (eco_w15, eco_w8, \\prev_cnt[5] );\n  or eco_g30 (\\cnt[5] , eco_w15, eco_w14);\n  and eco_g31 (eco_w16, \\Tsync[6] , Sync);\n  and eco_g32 (eco_w17, eco_w8, \\prev_cnt[6] );\n  or eco_g33 (\\cnt[6] , eco_w17, eco_w16);\n  and eco_g34 (eco_w18, Sync, \\Tsync[7] );\n  and eco_g35 (eco_w19, eco_w8, \\prev_cnt[7] );\n  or eco_g36 (\\cnt[7] , eco_w19, eco_w18);\n  buf eco_g37 (Gate, 1'b0);\n  buf eco_g38 (Done, 1'b0);\nendmodule\n",
+        "raw_proof": {
+          "artifact_sha256": "321a110feb5494129656ee741ebb8501ea514b9a1039c20ca88c36b7967de9ba",
+          "detail": "ABC command line: \"cec /tmp/netx-source-patch-reqb9q5f/patched.aig /tmp/netx-source-patch-reqb9q5f/gold.aig\".\n\nNetworks are equivalent.  Time =     0.01 sec\n",
+          "method": "yosys-json-all-fanout + raw-source ABC CEC",
+          "primitive_keyword_normalizations": {
+            "g1.v": [],
+            "r2.v": []
+          },
+          "scope": "raw G1/R2 parsed by Yosys; original directed RTLIL connections materialized before composition",
+          "seconds": 0.10087854099998594,
+          "source_sha256": {
+            "g1.v": "7d31d7a8a0e381b2873a3b1add9070b8a46cc8139875583bb5dfa5c6d071b865",
+            "r2.v": "9253fd2187686be8b716c5e4419f7c46f528262f17e1037f58cd34bb38765f70"
+          },
+          "status": "proved"
+        },
+        "status": "proved"
+      },
+      "log_sha256": "0f798e2b6261fb29618bbb697346aaa5583b70e5cbec02c357d8a09120c56e5a",
+      "seconds": 4.678091,
+      "timed_out": false
+    },
+    {
+      "accepted": true,
+      "arm": "netx",
+      "case": "test06",
+      "exit_code": 0,
+      "grade": {
+        "cost": 2,
+        "cost_error": null,
+        "external_evaluator": {
+          "exit_code": 0,
+          "log_sha256": "6dff85dbddd56f422ff0f4d1999528a06f000ad8c09d86e8f85650213c9169f2",
+          "passed": true,
+          "seconds": 0.065577,
+          "tail": "PASS cost=2\n",
+          "timed_out": false
+        },
+        "patch_sha256": "2c3000179035f8fa4d3f3a4d1d287997a18e1c816033634b31a9850a0933320d",
+        "patch_v": "module top_eco(clk, \\Tgdel[0] , \\Tgdel[1] , \\Tgdel[2] , \\Tgdel[3] , \\Tgdel[4] , \\Tgdel[5] , \\Tgdel[6] , \\Tgate[0] , \\Tgate[1] , \\Tgate[2] , \\Tgate[3] , \\Tgate[4] , \\Tgate[5] , \\Tgate[6] , \\Tgate[7] , \\Tgate[8] , \\Tgate[9] , \\Tgate[10] , \\Tgate[11] , \\Tgate[12] , \\Tgate[13] , \\Tgate[14] , \\Tgate[15] , \\Tlen[0] , \\Tlen[1] , \\Tlen[2] , \\Tlen[3] , \\Tlen[4] , \\Tlen[5] , \\Tlen[6] , \\Tlen[7] , \\Tlen[8] , \\Tlen[9] , \\Tlen[10] , \\Tlen[11] , \\Tlen[12] , \\Tlen[13] , \\Tlen[14] , \\Tlen[15] , \\prev_cnt[0] , \\prev_cnt[1] , \\prev_cnt_len[0] , \\prev_cnt_len[1] , \\prev_cnt_len[3] , \\prev_cnt_len[8] , wc33, wc34, wc35, wc37, wc14, wc19, wc22, wc27, wc28, wc32, wc15, wc31, wc25, wc24, wc38, wc16, wc26, wc36, wc21, wc20, wc3, n_1192, wc30, wc29, wc42, n_1249, n_1245, n_1237, n_1238, n_1239, n_1240, n_1264, wc45, n_1208, n_1207, wc18, wc17, \\prev_cnt[0]_in , \\prev_cnt[1]_in );\noutput clk, \\Tgdel[0] , \\Tgdel[1] , \\Tgdel[2] , \\Tgdel[3] , \\Tgdel[4] , \\Tgdel[5] , \\Tgdel[6] , \\Tgate[0] , \\Tgate[1] , \\Tgate[2] , \\Tgate[3] , \\Tgate[4] , \\Tgate[5] , \\Tgate[6] , \\Tgate[7] , \\Tgate[8] , \\Tgate[9] , \\Tgate[10] , \\Tgate[11] , \\Tgate[12] , \\Tgate[13] , \\Tgate[14] , \\Tgate[15] , \\Tlen[0] , \\Tlen[1] , \\Tlen[2] , \\Tlen[3] , \\Tlen[4] , \\Tlen[5] , \\Tlen[6] , \\Tlen[7] , \\Tlen[8] , \\Tlen[9] , \\Tlen[10] , \\Tlen[11] , \\Tlen[12] , \\Tlen[13] , \\Tlen[14] , \\Tlen[15] , \\prev_cnt[0] , \\prev_cnt[1] , \\prev_cnt_len[0] , \\prev_cnt_len[1] , \\prev_cnt_len[3] , \\prev_cnt_len[8] , wc33, wc34, wc35, wc37, wc14, wc19, wc22, wc27, wc28, wc32, wc15, wc31, wc25, wc24, wc38, wc16, wc26, wc36, wc21, wc20, wc3, n_1192, wc30, wc29, wc42, n_1249, n_1245, n_1237, n_1238, n_1239, n_1240, n_1264, wc45, n_1208, n_1207, wc18, wc17;\ninput \\prev_cnt[0]_in , \\prev_cnt[1]_in ;\nbuf (clk, \\prev_cnt[0]_in );\nbuf (\\Tgdel[0] , \\prev_cnt[0]_in );\nbuf (\\Tgdel[1] , \\prev_cnt[0]_in );\nbuf (\\Tgdel[2] , \\prev_cnt[0]_in );\nbuf (\\Tgdel[3] , \\prev_cnt[0]_in );\nbuf (\\Tgdel[4] , \\prev_cnt[0]_in );\nbuf (\\Tgdel[5] , \\prev_cnt[0]_in );\nbuf (\\Tgdel[6] , \\prev_cnt[0]_in );\nbuf (\\Tgate[0] , \\prev_cnt[0]_in );\nbuf (\\Tgate[1] , \\prev_cnt[0]_in );\nbuf (\\Tgate[2] , \\prev_cnt[0]_in );\nbuf (\\Tgate[3] , \\prev_cnt[0]_in );\nbuf (\\Tgate[4] , \\prev_cnt[0]_in );\nbuf (\\Tgate[5] , \\prev_cnt[0]_in );\nbuf (\\Tgate[6] , \\prev_cnt[0]_in );\nbuf (\\Tgate[7] , \\prev_cnt[0]_in );\nbuf (\\Tgate[8] , \\prev_cnt[1]_in );\nbuf (\\Tgate[9] , \\prev_cnt[1]_in );\nbuf (\\Tgate[10] , \\prev_cnt[0]_in );\nbuf (\\Tgate[11] , \\prev_cnt[0]_in );\nbuf (\\Tgate[12] , \\prev_cnt[0]_in );\nbuf (\\Tgate[13] , \\prev_cnt[0]_in );\nbuf (\\Tgate[14] , \\prev_cnt[0]_in );\nbuf (\\Tgate[15] , \\prev_cnt[0]_in );\nbuf (\\Tlen[0] , \\prev_cnt[0]_in );\nbuf (\\Tlen[1] , \\prev_cnt[0]_in );\nbuf (\\Tlen[2] , \\prev_cnt[0]_in );\nbuf (\\Tlen[3] , \\prev_cnt[0]_in );\nbuf (\\Tlen[4] , \\prev_cnt[0]_in );\nbuf (\\Tlen[5] , \\prev_cnt[0]_in );\nbuf (\\Tlen[6] , \\prev_cnt[0]_in );\nbuf (\\Tlen[7] , \\prev_cnt[0]_in );\nbuf (\\Tlen[8] , \\prev_cnt[0]_in );\nbuf (\\Tlen[9] , \\prev_cnt[0]_in );\nbuf (\\Tlen[10] , \\prev_cnt[0]_in );\nbuf (\\Tlen[11] , \\prev_cnt[0]_in );\nbuf (\\Tlen[12] , \\prev_cnt[0]_in );\nbuf (\\Tlen[13] , \\prev_cnt[0]_in );\nbuf (\\Tlen[14] , \\prev_cnt[0]_in );\nbuf (\\Tlen[15] , \\prev_cnt[0]_in );\nnot (\\prev_cnt[0] , \\prev_cnt[0]_in );\nbuf (\\prev_cnt[1] , \\prev_cnt[0]_in );\nnot (\\prev_cnt_len[0] , \\prev_cnt[0]_in );\nbuf (\\prev_cnt_len[1] , \\prev_cnt[1]_in );\nbuf (\\prev_cnt_len[3] , \\prev_cnt[0]_in );\nbuf (\\prev_cnt_len[8] , \\prev_cnt[1]_in );\nbuf (wc33, \\prev_cnt[0]_in );\nbuf (wc34, \\prev_cnt[0]_in );\nbuf (wc35, \\prev_cnt[0]_in );\nbuf (wc37, \\prev_cnt[0]_in );\nbuf (wc14, \\prev_cnt[0]_in );\nbuf (wc19, \\prev_cnt[1]_in );\nbuf (wc22, \\prev_cnt[0]_in );\nbuf (wc27, \\prev_cnt[0]_in );\nbuf (wc28, \\prev_cnt[0]_in );\nbuf (wc32, \\prev_cnt[0]_in );\nbuf (wc15, \\prev_cnt[0]_in );\nbuf (wc31, \\prev_cnt[0]_in );\nbuf (wc25, \\prev_cnt[0]_in );\nbuf (wc24, \\prev_cnt[0]_in );\nbuf (wc38, \\prev_cnt[0]_in );\nbuf (wc16, \\prev_cnt[0]_in );\nbuf (wc26, \\prev_cnt[1]_in );\nbuf (wc36, \\prev_cnt[1]_in );\nbuf (wc21, \\prev_cnt[0]_in );\nbuf (wc20, \\prev_cnt[0]_in );\nnot (wc3, \\prev_cnt[1]_in );\nbuf (n_1192, \\prev_cnt[1]_in );\nbuf (wc30, \\prev_cnt[0]_in );\nbuf (wc29, \\prev_cnt[0]_in );\nbuf (wc42, \\prev_cnt[1]_in );\nbuf (n_1249, \\prev_cnt[1]_in );\nbuf (n_1245, \\prev_cnt[1]_in );\nbuf (n_1237, \\prev_cnt[0]_in );\nbuf (n_1238, \\prev_cnt[0]_in );\nbuf (n_1239, \\prev_cnt[1]_in );\nbuf (n_1240, \\prev_cnt[1]_in );\nbuf (n_1264, \\prev_cnt[1]_in );\nbuf (wc45, \\prev_cnt[0]_in );\nbuf (n_1208, \\prev_cnt[1]_in );\nbuf (n_1207, \\prev_cnt[1]_in );\nbuf (wc18, \\prev_cnt[0]_in );\nbuf (wc17, \\prev_cnt[0]_in );\nendmodule\n",
+        "raw_proof": {
+          "artifact_sha256": "2c3000179035f8fa4d3f3a4d1d287997a18e1c816033634b31a9850a0933320d",
+          "detail": "ABC command line: \"cec /tmp/netx-source-patch-hpm1lc64/patched.aig /tmp/netx-source-patch-hpm1lc64/gold.aig\".\n\nNetworks are equivalent.  Time =     0.01 sec\n",
+          "method": "yosys-json-all-fanout + raw-source ABC CEC",
+          "primitive_keyword_normalizations": {
+            "g1.v": [],
+            "r2.v": []
+          },
+          "scope": "raw G1/R2 parsed by Yosys; original directed RTLIL connections materialized before composition",
+          "seconds": 0.09706499999998641,
+          "source_sha256": {
+            "g1.v": "7d31d7a8a0e381b2873a3b1add9070b8a46cc8139875583bb5dfa5c6d071b865",
+            "r2.v": "9253fd2187686be8b716c5e4419f7c46f528262f17e1037f58cd34bb38765f70"
+          },
+          "status": "proved"
+        },
+        "status": "proved"
+      },
+      "log_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "seconds": 26.366588,
+      "solver_receipt": {
+        "cost": 2,
+        "evidence_id": "7191a8fa3787baa385a95b9ae712bdbc145acd7f2036e18dd73b818b4bed6e34",
+        "raw_proof": {
+          "artifact_sha256": "2c3000179035f8fa4d3f3a4d1d287997a18e1c816033634b31a9850a0933320d",
+          "detail": "ABC command line: \"cec /case-tests/test06/netx/workspace/call-cc3w5l_n/eco-tactic-8104_ibu/netx-source-patch-h84sz6g5/patched.aig /case-tests/test06/netx/workspace/call-cc3w5l_n/eco-tactic-8104_ibu/netx-source-patch-h84sz6g5/gold.aig\".\n\nNetworks are equivalent.  Time =     0.01 sec\n",
+          "method": "yosys-json-all-fanout + raw-source ABC CEC",
+          "primitive_keyword_normalizations": {
+            "g1.v": [],
+            "r2.v": []
+          },
+          "scope": "raw G1/R2 parsed by Yosys; original directed RTLIL connections materialized before composition",
+          "seconds": 0.10277091599999721,
+          "source_sha256": {
+            "g1.v": "7d31d7a8a0e381b2873a3b1add9070b8a46cc8139875583bb5dfa5c6d071b865",
+            "r2.v": "9253fd2187686be8b716c5e4419f7c46f528262f17e1037f58cd34bb38765f70"
+          },
+          "status": "proved"
+        },
+        "reason": null,
+        "seconds": 25.978,
+        "status": "proved",
+        "target_digest": "8bd275ed9aff037d177b198aaad45de7bfa8aeb87ac9df1d5da167213fb63ff1"
+      },
+      "timed_out": false
+    },
+    {
+      "accepted": true,
+      "arm": "netx",
+      "case": "test07",
+      "exit_code": 0,
+      "grade": {
+        "cost": 2,
+        "cost_error": null,
+        "external_evaluator": {
+          "exit_code": 0,
+          "log_sha256": "6dff85dbddd56f422ff0f4d1999528a06f000ad8c09d86e8f85650213c9169f2",
+          "passed": true,
+          "seconds": 0.065009,
+          "tail": "PASS cost=2\n",
+          "timed_out": false
+        },
+        "patch_sha256": "351a73fad887e42e63928f1145f1ffa280068f78e53c4debafaa37bcf9b35e50",
+        "patch_v": "module top_eco(clk, \\Tgdel[0] , \\Tgdel[1] , \\Tgdel[2] , \\Tgdel[3] , \\Tgdel[4] , \\Tgdel[5] , \\Tgdel[6] , \\Tgdel[7] , \\Tgate[0] , \\Tgate[1] , \\Tgate[2] , \\Tgate[3] , \\Tgate[4] , \\Tgate[5] , \\Tgate[6] , \\Tgate[7] , \\Tgate[8] , \\Tgate[9] , \\Tgate[10] , \\Tgate[11] , \\Tgate[12] , \\Tgate[13] , \\Tgate[14] , \\Tgate[15] , \\Tlen[0] , \\Tlen[1] , \\Tlen[2] , \\Tlen[3] , \\Tlen[4] , \\Tlen[5] , \\Tlen[6] , \\Tlen[7] , \\Tlen[8] , \\Tlen[9] , \\Tlen[10] , \\Tlen[11] , \\Tlen[12] , \\Tlen[13] , \\Tlen[14] , \\Tlen[15] , \\prev_cnt[0] , \\prev_cnt[1] , \\prev_cnt_len[1] , \\prev_cnt_len[2] , \\prev_cnt_len[3] , \\prev_cnt_len[4] , \\prev_cnt_len[5] , \\prev_cnt_len[6] , \\prev_cnt_len[7] , \\prev_cnt_len[8] , \\prev_cnt_len[9] , \\prev_cnt_len[10] , \\prev_cnt_len[11] , \\prev_cnt_len[12] , \\prev_cnt_len[13] , \\prev_cnt_len[14] , \\prev_cnt_len[15] , n_1413, n_1411, wc23, wc4, wc8, wc12, wc19, wc24, wc7, wc22, wc13, wc18, wc2, wc1, wc15, wc14, wc11, wc17, wc3, wc16, wc10, wc9, n_1282, wc21, wc20, wc6, wc5, wc0, n_68, n_1329, n_1321, n_1322, n_1330, n_1323, n_1324, n_1334, n_1326, n_1332, n_1327, n_1328, \\prev_cnt[1]_in , \\prev_cnt[0]_in );\noutput clk, \\Tgdel[0] , \\Tgdel[1] , \\Tgdel[2] , \\Tgdel[3] , \\Tgdel[4] , \\Tgdel[5] , \\Tgdel[6] , \\Tgdel[7] , \\Tgate[0] , \\Tgate[1] , \\Tgate[2] , \\Tgate[3] , \\Tgate[4] , \\Tgate[5] , \\Tgate[6] , \\Tgate[7] , \\Tgate[8] , \\Tgate[9] , \\Tgate[10] , \\Tgate[11] , \\Tgate[12] , \\Tgate[13] , \\Tgate[14] , \\Tgate[15] , \\Tlen[0] , \\Tlen[1] , \\Tlen[2] , \\Tlen[3] , \\Tlen[4] , \\Tlen[5] , \\Tlen[6] , \\Tlen[7] , \\Tlen[8] , \\Tlen[9] , \\Tlen[10] , \\Tlen[11] , \\Tlen[12] , \\Tlen[13] , \\Tlen[14] , \\Tlen[15] , \\prev_cnt[0] , \\prev_cnt[1] , \\prev_cnt_len[1] , \\prev_cnt_len[2] , \\prev_cnt_len[3] , \\prev_cnt_len[4] , \\prev_cnt_len[5] , \\prev_cnt_len[6] , \\prev_cnt_len[7] , \\prev_cnt_len[8] , \\prev_cnt_len[9] , \\prev_cnt_len[10] , \\prev_cnt_len[11] , \\prev_cnt_len[12] , \\prev_cnt_len[13] , \\prev_cnt_len[14] , \\prev_cnt_len[15] , n_1413, n_1411, wc23, wc4, wc8, wc12, wc19, wc24, wc7, wc22, wc13, wc18, wc2, wc1, wc15, wc14, wc11, wc17, wc3, wc16, wc10, wc9, n_1282, wc21, wc20, wc6, wc5, wc0, n_68, n_1329, n_1321, n_1322, n_1330, n_1323, n_1324, n_1334, n_1326, n_1332, n_1327, n_1328;\ninput \\prev_cnt[1]_in , \\prev_cnt[0]_in ;\nbuf (clk, \\prev_cnt[1]_in );\nbuf (\\Tgdel[0] , \\prev_cnt[1]_in );\nbuf (\\Tgdel[1] , \\prev_cnt[1]_in );\nbuf (\\Tgdel[2] , \\prev_cnt[1]_in );\nbuf (\\Tgdel[3] , \\prev_cnt[1]_in );\nbuf (\\Tgdel[4] , \\prev_cnt[1]_in );\nbuf (\\Tgdel[5] , \\prev_cnt[1]_in );\nbuf (\\Tgdel[6] , \\prev_cnt[1]_in );\nbuf (\\Tgdel[7] , \\prev_cnt[1]_in );\nbuf (\\Tgate[0] , \\prev_cnt[1]_in );\nbuf (\\Tgate[1] , \\prev_cnt[1]_in );\nbuf (\\Tgate[2] , \\prev_cnt[1]_in );\nbuf (\\Tgate[3] , \\prev_cnt[1]_in );\nbuf (\\Tgate[4] , \\prev_cnt[1]_in );\nbuf (\\Tgate[5] , \\prev_cnt[1]_in );\nbuf (\\Tgate[6] , \\prev_cnt[1]_in );\nbuf (\\Tgate[7] , \\prev_cnt[1]_in );\nbuf (\\Tgate[8] , \\prev_cnt[1]_in );\nbuf (\\Tgate[9] , \\prev_cnt[1]_in );\nbuf (\\Tgate[10] , \\prev_cnt[1]_in );\nbuf (\\Tgate[11] , \\prev_cnt[1]_in );\nbuf (\\Tgate[12] , \\prev_cnt[1]_in );\nbuf (\\Tgate[13] , \\prev_cnt[1]_in );\nbuf (\\Tgate[14] , \\prev_cnt[1]_in );\nbuf (\\Tgate[15] , \\prev_cnt[1]_in );\nbuf (\\Tlen[0] , \\prev_cnt[1]_in );\nbuf (\\Tlen[1] , \\prev_cnt[1]_in );\nbuf (\\Tlen[2] , \\prev_cnt[1]_in );\nbuf (\\Tlen[3] , \\prev_cnt[1]_in );\nbuf (\\Tlen[4] , \\prev_cnt[1]_in );\nbuf (\\Tlen[5] , \\prev_cnt[1]_in );\nbuf (\\Tlen[6] , \\prev_cnt[1]_in );\nbuf (\\Tlen[7] , \\prev_cnt[1]_in );\nbuf (\\Tlen[8] , \\prev_cnt[1]_in );\nbuf (\\Tlen[9] , \\prev_cnt[1]_in );\nbuf (\\Tlen[10] , \\prev_cnt[1]_in );\nbuf (\\Tlen[11] , \\prev_cnt[1]_in );\nbuf (\\Tlen[12] , \\prev_cnt[1]_in );\nbuf (\\Tlen[13] , \\prev_cnt[1]_in );\nbuf (\\Tlen[14] , \\prev_cnt[1]_in );\nbuf (\\Tlen[15] , \\prev_cnt[1]_in );\nnot (\\prev_cnt[0] , \\prev_cnt[0]_in );\nbuf (\\prev_cnt[1] , \\prev_cnt[0]_in );\nnot (\\prev_cnt_len[1] , \\prev_cnt[0]_in );\nbuf (\\prev_cnt_len[2] , \\prev_cnt[1]_in );\nbuf (\\prev_cnt_len[3] , \\prev_cnt[1]_in );\nnot (\\prev_cnt_len[4] , \\prev_cnt[0]_in );\nbuf (\\prev_cnt_len[5] , \\prev_cnt[1]_in );\nbuf (\\prev_cnt_len[6] , \\prev_cnt[1]_in );\nbuf (\\prev_cnt_len[7] , \\prev_cnt[1]_in );\nbuf (\\prev_cnt_len[8] , \\prev_cnt[1]_in );\nnot (\\prev_cnt_len[9] , \\prev_cnt[0]_in );\nnot (\\prev_cnt_len[10] , \\prev_cnt[0]_in );\nbuf (\\prev_cnt_len[11] , \\prev_cnt[1]_in );\nbuf (\\prev_cnt_len[12] , \\prev_cnt[1]_in );\nnot (\\prev_cnt_len[13] , \\prev_cnt[0]_in );\nnot (\\prev_cnt_len[14] , \\prev_cnt[0]_in );\nnot (\\prev_cnt_len[15] , \\prev_cnt[0]_in );\nnot (n_1413, \\prev_cnt[0]_in );\nbuf (n_1411, \\prev_cnt[1]_in );\nbuf (wc23, \\prev_cnt[1]_in );\nnot (wc4, \\prev_cnt[0]_in );\nnot (wc8, \\prev_cnt[0]_in );\nbuf (wc12, \\prev_cnt[1]_in );\nnot (wc19, \\prev_cnt[0]_in );\nnot (wc24, \\prev_cnt[0]_in );\nnot (wc7, \\prev_cnt[0]_in );\nbuf (wc22, \\prev_cnt[1]_in );\nnot (wc13, \\prev_cnt[0]_in );\nnot (wc18, \\prev_cnt[0]_in );\nnot (wc2, \\prev_cnt[0]_in );\nnot (wc1, \\prev_cnt[0]_in );\nnot (wc15, \\prev_cnt[0]_in );\nnot (wc14, \\prev_cnt[0]_in );\nnot (wc11, \\prev_cnt[0]_in );\nnot (wc17, \\prev_cnt[0]_in );\nnot (wc3, \\prev_cnt[0]_in );\nbuf (wc16, \\prev_cnt[1]_in );\nnot (wc10, \\prev_cnt[0]_in );\nnot (wc9, \\prev_cnt[0]_in );\nbuf (n_1282, \\prev_cnt[1]_in );\nnot (wc21, \\prev_cnt[0]_in );\nnot (wc20, \\prev_cnt[0]_in );\nnot (wc6, \\prev_cnt[0]_in );\nnot (wc5, \\prev_cnt[0]_in );\nbuf (wc0, \\prev_cnt[1]_in );\nbuf (n_68, \\prev_cnt[1]_in );\nbuf (n_1329, \\prev_cnt[0]_in );\nbuf (n_1321, \\prev_cnt[1]_in );\nnot (n_1322, \\prev_cnt[0]_in );\nnot (n_1330, \\prev_cnt[0]_in );\nnot (n_1323, \\prev_cnt[0]_in );\nnot (n_1324, \\prev_cnt[0]_in );\nnot (n_1334, \\prev_cnt[0]_in );\nnot (n_1326, \\prev_cnt[0]_in );\nnot (n_1332, \\prev_cnt[0]_in );\nnot (n_1327, \\prev_cnt[0]_in );\nnot (n_1328, \\prev_cnt[0]_in );\nendmodule\n",
+        "raw_proof": {
+          "artifact_sha256": "351a73fad887e42e63928f1145f1ffa280068f78e53c4debafaa37bcf9b35e50",
+          "detail": "ABC command line: \"cec /tmp/netx-source-patch-j1jud31m/patched.aig /tmp/netx-source-patch-j1jud31m/gold.aig\".\n\nNetworks are equivalent.  Time =     0.01 sec\n",
+          "method": "yosys-json-all-fanout + raw-source ABC CEC",
+          "primitive_keyword_normalizations": {
+            "g1.v": [],
+            "r2.v": []
+          },
+          "scope": "raw G1/R2 parsed by Yosys; original directed RTLIL connections materialized before composition",
+          "seconds": 0.1086136249999754,
+          "source_sha256": {
+            "g1.v": "93b4f1c22297c53f0d4904276795bcba35e283e5559ee8d882746d0acc2e15d9",
+            "r2.v": "3c4fb377a0a88ecdace68b8b99e8825237b934f54e79bc6598556eb3a88e12fa"
+          },
+          "status": "proved"
+        },
+        "status": "proved"
+      },
+      "log_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "seconds": 26.885092,
+      "solver_receipt": {
+        "cost": 2,
+        "evidence_id": "3a140265ff37adff067af50cd5b495ce2ecdc1ff495aca5a795166abbc3be5d0",
+        "raw_proof": {
+          "artifact_sha256": "351a73fad887e42e63928f1145f1ffa280068f78e53c4debafaa37bcf9b35e50",
+          "detail": "ABC command line: \"cec /case-tests/test07/netx/workspace/call-eyphn0rf/eco-tactic-8zqifu5h/netx-source-patch-1pu_er75/patched.aig /case-tests/test07/netx/workspace/call-eyphn0rf/eco-tactic-8zqifu5h/netx-source-patch-1pu_er75/gold.aig\".\n\nNetworks are equivalent.  Time =     0.01 sec\n",
+          "method": "yosys-json-all-fanout + raw-source ABC CEC",
+          "primitive_keyword_normalizations": {
+            "g1.v": [],
+            "r2.v": []
+          },
+          "scope": "raw G1/R2 parsed by Yosys; original directed RTLIL connections materialized before composition",
+          "seconds": 0.10658458300002849,
+          "source_sha256": {
+            "g1.v": "93b4f1c22297c53f0d4904276795bcba35e283e5559ee8d882746d0acc2e15d9",
+            "r2.v": "3c4fb377a0a88ecdace68b8b99e8825237b934f54e79bc6598556eb3a88e12fa"
+          },
+          "status": "proved"
+        },
+        "reason": null,
+        "seconds": 26.47,
+        "status": "proved",
+        "target_digest": "f7ddbadabbac301e4d9550a921e713244bcffb53e14479c82fdffac1a8f79e57"
+      },
+      "timed_out": false
+    },
+    {
+      "accepted": true,
+      "arm": "functionaleco",
+      "case": "test07",
+      "exit_code": 0,
+      "grade": {
+        "cost": 59,
+        "cost_error": null,
+        "external_evaluator": {
+          "exit_code": 0,
+          "log_sha256": "b381c3a0639160bc3938133f27dde9a896ed4567df158858f3771d3f852b33d3",
+          "passed": true,
+          "seconds": 0.067938,
+          "tail": "PASS cost=59\n",
+          "timed_out": false
+        },
+        "patch_sha256": "82ea254d0d4e459ad84996f0837c6216faba2389cc9a0f2555e6dbe851842d05",
+        "patch_v": "module top_eco (Gate, Done, \\cnt[1] , \\cnt[8] , \\cnt[9] , \\cnt[10] , \\cnt[11] , \\cnt[12] , \\cnt[13] , \\cnt[14] , \\cnt[15] , \\state[0] , \\state[1] , \\state[2] , \\state[4] , \\cnt[3] , \\cnt[0] , \\cnt[2] , \\cnt[4] , \\cnt[5] , \\cnt[6] , \\cnt[7] , Sync, n_1365, \\Tsync[7] , \\prev_cnt[7] , \\Tsync[6] , \\prev_cnt[6] , n_1529, n_277, \\prev_cnt[5] , n_931, \\Tsync[4] , \\prev_cnt[4] , \\Tsync[2] , \\prev_cnt[2] , n_1444, \\prev_cnt[0] , \\Tsync[3] , \\prev_cnt[3] , \\prev_cnt[15] , \\prev_cnt[14] , \\prev_cnt[13] , \\prev_cnt[12] , \\prev_cnt[11] , \\prev_cnt[10] , \\prev_cnt[9] , \\prev_cnt[8] , \\Tsync[1] , \\prev_cnt[1] );\n  output Gate, Done, \\cnt[1] , \\cnt[8] , \\cnt[9] , \\cnt[10] , \\cnt[11] , \\cnt[12] , \\cnt[13] , \\cnt[14] , \\cnt[15] , \\state[0] , \\state[1] , \\state[2] , \\state[4] , \\cnt[3] , \\cnt[0] , \\cnt[2] , \\cnt[4] , \\cnt[5] , \\cnt[6] , \\cnt[7] , Sync;\n  input n_1365, \\Tsync[7] , \\prev_cnt[7] , \\Tsync[6] , \\prev_cnt[6] , n_1529, n_277, \\prev_cnt[5] , n_931, \\Tsync[4] , \\prev_cnt[4] , \\Tsync[2] , \\prev_cnt[2] , n_1444, \\prev_cnt[0] , \\Tsync[3] , \\prev_cnt[3] , \\prev_cnt[15] , \\prev_cnt[14] , \\prev_cnt[13] , \\prev_cnt[12] , \\prev_cnt[11] , \\prev_cnt[10] , \\prev_cnt[9] , \\prev_cnt[8] , \\Tsync[1] , \\prev_cnt[1] ;\n  wire eco_w0, eco_w1, eco_w10, eco_w11, eco_w12, eco_w13, eco_w14, eco_w15, eco_w16, eco_w17, eco_w18, eco_w2, eco_w3, eco_w4, eco_w5, eco_w6, eco_w7, eco_w8, eco_w9;\n  not eco_g0 (\\state[1] , n_1365);\n  buf eco_g1 (eco_w0, eco_w4);\n  and eco_g2 (eco_w1, eco_w0, \\prev_cnt[1] );\n  and eco_g3 (eco_w2, \\Tsync[1] , \\state[1] );\n  or eco_g4 (\\cnt[1] , eco_w2, eco_w1);\n  not eco_g5 (eco_w3, n_277);\n  or eco_g6 (eco_w4, n_931, eco_w3);\n  and eco_g7 (\\cnt[8] , eco_w4, \\prev_cnt[8] );\n  and eco_g8 (\\cnt[9] , eco_w4, \\prev_cnt[9] );\n  and eco_g9 (\\cnt[10] , eco_w4, \\prev_cnt[10] );\n  and eco_g10 (\\cnt[11] , eco_w4, \\prev_cnt[11] );\n  and eco_g11 (\\cnt[12] , eco_w4, \\prev_cnt[12] );\n  and eco_g12 (\\cnt[13] , eco_w4, \\prev_cnt[13] );\n  and eco_g13 (\\cnt[14] , eco_w4, \\prev_cnt[14] );\n  and eco_g14 (\\cnt[15] , eco_w4, \\prev_cnt[15] );\n  and eco_g15 (eco_w5, eco_w0, \\prev_cnt[3] );\n  and eco_g16 (eco_w6, \\Tsync[3] , \\state[1] );\n  or eco_g17 (\\cnt[3] , eco_w6, eco_w5);\n  not eco_g18 (eco_w7, n_1444);\n  and eco_g19 (eco_w8, eco_w4, \\prev_cnt[0] );\n  or eco_g20 (\\cnt[0] , eco_w8, eco_w7);\n  and eco_g21 (eco_w9, eco_w0, \\prev_cnt[2] );\n  and eco_g22 (eco_w10, \\Tsync[2] , \\state[1] );\n  or eco_g23 (\\cnt[2] , eco_w10, eco_w9);\n  and eco_g24 (eco_w11, eco_w0, \\prev_cnt[4] );\n  and eco_g25 (eco_w12, \\Tsync[4] , \\state[1] );\n  or eco_g26 (\\cnt[4] , eco_w12, eco_w11);\n  not eco_g27 (eco_w13, n_1529);\n  and eco_g28 (eco_w14, eco_w4, \\prev_cnt[5] );\n  or eco_g29 (\\cnt[5] , eco_w14, eco_w13);\n  and eco_g30 (eco_w15, eco_w0, \\prev_cnt[6] );\n  and eco_g31 (eco_w16, \\Tsync[6] , \\state[1] );\n  or eco_g32 (\\cnt[6] , eco_w16, eco_w15);\n  and eco_g33 (eco_w17, eco_w0, \\prev_cnt[7] );\n  and eco_g34 (eco_w18, \\Tsync[7] , \\state[1] );\n  or eco_g35 (\\cnt[7] , eco_w18, eco_w17);\n  buf eco_g36 (Gate, 1'b0);\n  buf eco_g37 (Done, 1'b0);\n  buf eco_g38 (\\state[2] , 1'b0);\n  buf eco_g39 (\\state[4] , 1'b0);\n  buf eco_g40 (\\state[0] , n_1365);\n  buf eco_g41 (Sync, \\state[1] );\nendmodule\n",
+        "raw_proof": {
+          "artifact_sha256": "82ea254d0d4e459ad84996f0837c6216faba2389cc9a0f2555e6dbe851842d05",
+          "detail": "ABC command line: \"cec /tmp/netx-source-patch-a8iryw0k/patched.aig /tmp/netx-source-patch-a8iryw0k/gold.aig\".\n\nNetworks are equivalent.  Time =     0.01 sec\n",
+          "method": "yosys-json-all-fanout + raw-source ABC CEC",
+          "primitive_keyword_normalizations": {
+            "g1.v": [],
+            "r2.v": []
+          },
+          "scope": "raw G1/R2 parsed by Yosys; original directed RTLIL connections materialized before composition",
+          "seconds": 0.09707304200003364,
+          "source_sha256": {
+            "g1.v": "93b4f1c22297c53f0d4904276795bcba35e283e5559ee8d882746d0acc2e15d9",
+            "r2.v": "3c4fb377a0a88ecdace68b8b99e8825237b934f54e79bc6598556eb3a88e12fa"
+          },
+          "status": "proved"
+        },
+        "status": "proved"
+      },
+      "log_sha256": "1899147107ad14d858313689ba9bb9e7511d6e52587639521621a9f8e45d0bcb",
+      "seconds": 5.181244,
+      "timed_out": false
+    },
+    {
+      "accepted": true,
+      "arm": "functionaleco",
+      "case": "test08",
+      "exit_code": 0,
+      "grade": {
+        "cost": 4,
+        "cost_error": null,
+        "external_evaluator": {
+          "exit_code": 0,
+          "log_sha256": "d271b276ef7d6715469ff703483f8862995f1a77801e9b7467db38b88f60cf4e",
+          "passed": true,
+          "seconds": 0.067283,
+          "tail": "PASS cost=4\n",
+          "timed_out": false
+        },
+        "patch_sha256": "b18499afce6a8d846dcfc7db60f99c975d51278b88f22372d5a87574470be4a0",
+        "patch_v": "module top_eco (wc34, \\state[1] , \\state2[1] , \\state2[2] , \\state2[3] , \\state2[4] , Gate, n_1430, \\state[2] , \\state[4] );\n  output wc34, \\state[1] , \\state2[1] , \\state2[2] , \\state2[3] , \\state2[4] ;\n  input Gate, n_1430, \\state[2] , \\state[4] ;\n  wire eco_w0;\n  buf eco_g0 (wc34, n_1430);\n  not eco_g1 (eco_w0, n_1430);\n  buf eco_g2 (\\state[1] , eco_w0);\n  buf eco_g3 (\\state2[1] , eco_w0);\n  buf eco_g4 (\\state2[2] , \\state[4] );\n  buf eco_g5 (\\state2[3] , \\state[2] );\n  buf eco_g6 (\\state2[4] , Gate);\nendmodule\n",
+        "raw_proof": {
+          "artifact_sha256": "b18499afce6a8d846dcfc7db60f99c975d51278b88f22372d5a87574470be4a0",
+          "detail": "ABC command line: \"cec /tmp/netx-source-patch-qsy55ogu/patched.aig /tmp/netx-source-patch-qsy55ogu/gold.aig\".\n\nNetworks are equivalent.  Time =     0.01 sec\n",
+          "method": "yosys-json-all-fanout + raw-source ABC CEC",
+          "primitive_keyword_normalizations": {
+            "g1.v": [],
+            "r2.v": []
+          },
+          "scope": "raw G1/R2 parsed by Yosys; original directed RTLIL connections materialized before composition",
+          "seconds": 0.12353270799997063,
+          "source_sha256": {
+            "g1.v": "2844748a8b314eaf612fc4ddb11e7c707e6d8c34d9b4a5b7fe2c01374681be84",
+            "r2.v": "0c068c6018861a9bf58c9046abfb7773690d87532164f27c11c554966426c3b2"
+          },
+          "status": "proved"
+        },
+        "status": "proved"
+      },
+      "log_sha256": "b0e07ae201a749c9de4d62ec42cb7f663b8e416ed1ba894d703c0894d8958388",
+      "seconds": 0.565277,
+      "timed_out": false
+    },
+    {
+      "accepted": true,
+      "arm": "netx",
+      "case": "test08",
+      "exit_code": 0,
+      "grade": {
+        "cost": 4,
+        "cost_error": null,
+        "external_evaluator": {
+          "exit_code": 0,
+          "log_sha256": "d271b276ef7d6715469ff703483f8862995f1a77801e9b7467db38b88f60cf4e",
+          "passed": true,
+          "seconds": 0.066186,
+          "tail": "PASS cost=4\n",
+          "timed_out": false
+        },
+        "patch_sha256": "c8c619c13afa2aee0007564099812c25759605a4333555fc554de39347ad3d6b",
+        "patch_v": "module top_eco(\\state[1] ,\\state2[1] ,\\state2[2] ,\\state2[3] ,\\state2[4] ,wc34,n_1430,\\state[4] ,\\state[2] ,Gate);\noutput \\state[1] ;\noutput \\state2[1] ;\noutput \\state2[2] ;\noutput \\state2[3] ;\noutput \\state2[4] ;\noutput wc34;\ninput n_1430;\ninput \\state[4] ;\ninput \\state[2] ;\ninput Gate;\nwire netx_cut_0;\nnot(netx_cut_0,n_1430);\nbuf(\\state[1] ,netx_cut_0);\nbuf(\\state2[1] ,netx_cut_0);\nbuf(\\state2[2] ,\\state[4] );\nbuf(\\state2[3] ,\\state[2] );\nbuf(\\state2[4] ,Gate);\nbuf(wc34,n_1430);\nendmodule\n",
+        "raw_proof": {
+          "artifact_sha256": "c8c619c13afa2aee0007564099812c25759605a4333555fc554de39347ad3d6b",
+          "detail": "ABC command line: \"cec /tmp/netx-source-patch-iracig5g/patched.aig /tmp/netx-source-patch-iracig5g/gold.aig\".\n\nNetworks are equivalent.  Time =     0.01 sec\n",
+          "method": "yosys-json-all-fanout + raw-source ABC CEC",
+          "primitive_keyword_normalizations": {
+            "g1.v": [],
+            "r2.v": []
+          },
+          "scope": "raw G1/R2 parsed by Yosys; original directed RTLIL connections materialized before composition",
+          "seconds": 0.11965512500000841,
+          "source_sha256": {
+            "g1.v": "2844748a8b314eaf612fc4ddb11e7c707e6d8c34d9b4a5b7fe2c01374681be84",
+            "r2.v": "0c068c6018861a9bf58c9046abfb7773690d87532164f27c11c554966426c3b2"
+          },
+          "status": "proved"
+        },
+        "status": "proved"
+      },
+      "log_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "seconds": 55.828176,
+      "solver_receipt": {
+        "cost": 4,
+        "evidence_id": "9671dc4c03cc6099090803a897bd593b2a6275aae170801371c242faecc09d26",
+        "raw_proof": {
+          "artifact_sha256": "c8c619c13afa2aee0007564099812c25759605a4333555fc554de39347ad3d6b",
+          "detail": "ABC command line: \"cec /case-tests/test08/netx/workspace/call-4uvfvdl4/eco-tactic-rfih1dvc/netx-source-patch-tizh1ctm/patched.aig /case-tests/test08/netx/workspace/call-4uvfvdl4/eco-tactic-rfih1dvc/netx-source-patch-tizh1ctm/gold.aig\".\n\nNetworks are equivalent.  Time =     0.01 sec\n",
+          "method": "yosys-json-all-fanout + raw-source ABC CEC",
+          "primitive_keyword_normalizations": {
+            "g1.v": [],
+            "r2.v": []
+          },
+          "scope": "raw G1/R2 parsed by Yosys; original directed RTLIL connections materialized before composition",
+          "seconds": 0.12542820800001664,
+          "source_sha256": {
+            "g1.v": "2844748a8b314eaf612fc4ddb11e7c707e6d8c34d9b4a5b7fe2c01374681be84",
+            "r2.v": "0c068c6018861a9bf58c9046abfb7773690d87532164f27c11c554966426c3b2"
+          },
+          "status": "proved"
+        },
+        "reason": null,
+        "seconds": 55.459,
+        "status": "proved",
+        "target_digest": "78e154462d4c67d71b7a901ff7ba52d27d583a618df70a02ce445a65bad21ded"
+      },
+      "timed_out": false
+    },
+    {
+      "accepted": true,
+      "arm": "netx",
+      "case": "test09",
+      "exit_code": 0,
+      "grade": {
+        "cost": 4,
+        "cost_error": null,
+        "external_evaluator": {
+          "exit_code": 0,
+          "log_sha256": "d271b276ef7d6715469ff703483f8862995f1a77801e9b7467db38b88f60cf4e",
+          "passed": true,
+          "seconds": 0.066609,
+          "tail": "PASS cost=4\n",
+          "timed_out": false
+        },
+        "patch_sha256": "9357c26246d014235674f8191acce4b88cc1ea220113667e3eb51d2349c059cc",
+        "patch_v": "module top_eco(n_1769,n_1716,n_1716_in,n_1769_in);\noutput n_1769;\noutput n_1716;\ninput n_1716_in;\ninput n_1769_in;\nwire netx_cut_0;\nand(netx_cut_0,n_1716_in,n_1769_in);\nbuf(n_1769,1'b1);\nbuf(n_1716,netx_cut_0);\nendmodule\n",
+        "raw_proof": {
+          "artifact_sha256": "9357c26246d014235674f8191acce4b88cc1ea220113667e3eb51d2349c059cc",
+          "detail": "ABC command line: \"cec /tmp/netx-source-patch-enkv13li/patched.aig /tmp/netx-source-patch-enkv13li/gold.aig\".\n\nNetworks are equivalent after structural hashing.  Time =     0.00 sec\n",
+          "method": "yosys-json-all-fanout + raw-source ABC CEC",
+          "primitive_keyword_normalizations": {
+            "g1.v": [],
+            "r2.v": []
+          },
+          "scope": "raw G1/R2 parsed by Yosys; original directed RTLIL connections materialized before composition",
+          "seconds": 0.13781616599999325,
+          "source_sha256": {
+            "g1.v": "c98ac7599fde71f6b2b2e2c7a07e722ad7d991c7e77ea1d6563ccba88d4d1705",
+            "r2.v": "f33d326438eb22f91f149e8d68a44490e2f6293b180b0bd53265e494401325c3"
+          },
+          "status": "proved"
+        },
+        "status": "proved"
+      },
+      "log_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "seconds": 220.391367,
+      "solver_receipt": {
+        "cost": 4,
+        "evidence_id": "008e820fae3755277f74d56773471ed71170caea633c6c3803ace4093b3d6c28",
+        "raw_proof": {
+          "artifact_sha256": "9357c26246d014235674f8191acce4b88cc1ea220113667e3eb51d2349c059cc",
+          "detail": "ABC command line: \"cec /case-tests/test09/netx/workspace/call-scvduujw/eco-tactic-mlmgy0ki/netx-source-patch-0fwvg97a/patched.aig /case-tests/test09/netx/workspace/call-scvduujw/eco-tactic-mlmgy0ki/netx-source-patch-0fwvg97a/gold.aig\".\n\nNetworks are equivalent after structural hashing.  Time =     0.00 sec\n",
+          "method": "yosys-json-all-fanout + raw-source ABC CEC",
+          "primitive_keyword_normalizations": {
+            "g1.v": [],
+            "r2.v": []
+          },
+          "scope": "raw G1/R2 parsed by Yosys; original directed RTLIL connections materialized before composition",
+          "seconds": 0.13738454100007402,
+          "source_sha256": {
+            "g1.v": "c98ac7599fde71f6b2b2e2c7a07e722ad7d991c7e77ea1d6563ccba88d4d1705",
+            "r2.v": "f33d326438eb22f91f149e8d68a44490e2f6293b180b0bd53265e494401325c3"
+          },
+          "status": "proved"
+        },
+        "reason": null,
+        "seconds": 219.986,
+        "status": "proved",
+        "target_digest": "5008125f5507ddc3bd9f62cf7021776326b8535fdc638b6748fe9e3b7f069f54"
+      },
+      "timed_out": false
+    },
+    {
+      "accepted": true,
+      "arm": "functionaleco",
+      "case": "test09",
+      "exit_code": 0,
+      "grade": {
+        "cost": 5,
+        "cost_error": null,
+        "external_evaluator": {
+          "exit_code": 0,
+          "log_sha256": "c26fb0fdd73166d478a9f95a135dc3662bd0add4be4f717cc2283146eba87bd2",
+          "passed": true,
+          "seconds": 0.065241,
+          "tail": "PASS cost=5\n",
+          "timed_out": false
+        },
+        "patch_sha256": "a420ec5128cda0712e488248a21b852513fa5491311a5185d81797562189f19a",
+        "patch_v": "module top_eco (n_676, n_676_in, n_782, n_794);\n  output n_676;\n  input n_676_in, n_782, n_794;\n  wire eco_w0, eco_w1, eco_w2, eco_w3;\n  not eco_g0 (eco_w0, n_782);\n  and eco_g1 (eco_w1, n_794, eco_w0);\n  not eco_g2 (eco_w2, eco_w1);\n  and eco_g3 (eco_w3, n_676_in, eco_w2);\n  buf eco_g4 (n_676, eco_w3);\nendmodule\n",
+        "raw_proof": {
+          "artifact_sha256": "a420ec5128cda0712e488248a21b852513fa5491311a5185d81797562189f19a",
+          "detail": "ABC command line: \"cec /tmp/netx-source-patch-c7x0z2bu/patched.aig /tmp/netx-source-patch-c7x0z2bu/gold.aig\".\n\nNetworks are equivalent.  Time =     0.01 sec\n",
+          "method": "yosys-json-all-fanout + raw-source ABC CEC",
+          "primitive_keyword_normalizations": {
+            "g1.v": [],
+            "r2.v": []
+          },
+          "scope": "raw G1/R2 parsed by Yosys; original directed RTLIL connections materialized before composition",
+          "seconds": 0.13228574999993725,
+          "source_sha256": {
+            "g1.v": "c98ac7599fde71f6b2b2e2c7a07e722ad7d991c7e77ea1d6563ccba88d4d1705",
+            "r2.v": "f33d326438eb22f91f149e8d68a44490e2f6293b180b0bd53265e494401325c3"
+          },
+          "status": "proved"
+        },
+        "status": "proved"
+      },
+      "log_sha256": "9c9f1297197960af6fa135bd9c22698d2f99ecf8d0d03df97a9692cd52531aab",
+      "seconds": 1.671885,
+      "timed_out": false
+    },
+    {
+      "accepted": true,
+      "arm": "functionaleco",
+      "case": "test10",
+      "exit_code": 0,
+      "grade": {
+        "cost": 10,
+        "cost_error": null,
+        "external_evaluator": {
+          "exit_code": 0,
+          "log_sha256": "b69487492daacdc9945e538295106c13fc402faf04a3227b975d4bf1a06b68a5",
+          "passed": true,
+          "seconds": 0.064463,
+          "tail": "PASS cost=10\n",
+          "timed_out": false
+        },
+        "patch_sha256": "a696229417bad50c8603a5b790c902267294a59ae0b35579a39b9daaaeef40b7",
+        "patch_v": "module top_eco (\\next_state[9] , n_1743, n_1750, n_1769, expire, n_1604, n_1623, n_686, n_995, \\next_state[9]_in );\n  output \\next_state[9] , n_1743, n_1750, n_1769;\n  input expire, n_1604, n_1623, n_686, n_995, \\next_state[9]_in ;\n  wire eco_w0, eco_w1, eco_w10, eco_w2, eco_w3, eco_w4, eco_w5, eco_w6, eco_w7, eco_w8, eco_w9;\n  not eco_g0 (eco_w0, \\next_state[9]_in );\n  not eco_g1 (eco_w1, n_995);\n  and eco_g2 (eco_w2, eco_w0, eco_w1);\n  not eco_g3 (eco_w3, eco_w2);\n  buf eco_g4 (\\next_state[9] , eco_w3);\n  not eco_g5 (eco_w4, expire);\n  and eco_g6 (eco_w5, eco_w4, n_1604);\n  not eco_g7 (eco_w6, eco_w5);\n  buf eco_g8 (n_1743, eco_w6);\n  and eco_g9 (eco_w7, eco_w4, n_1623);\n  not eco_g10 (eco_w8, eco_w7);\n  buf eco_g11 (n_1750, eco_w8);\n  and eco_g12 (eco_w9, expire, n_686);\n  not eco_g13 (eco_w10, eco_w9);\n  buf eco_g14 (n_1769, eco_w10);\nendmodule\n",
+        "raw_proof": {
+          "artifact_sha256": "a696229417bad50c8603a5b790c902267294a59ae0b35579a39b9daaaeef40b7",
+          "detail": "ABC command line: \"cec /tmp/netx-source-patch-hk0stqa0/patched.aig /tmp/netx-source-patch-hk0stqa0/gold.aig\".\n\nNetworks are equivalent.  Time =     0.01 sec\n",
+          "method": "yosys-json-all-fanout + raw-source ABC CEC",
+          "primitive_keyword_normalizations": {
+            "g1.v": [],
+            "r2.v": []
+          },
+          "scope": "raw G1/R2 parsed by Yosys; original directed RTLIL connections materialized before composition",
+          "seconds": 0.14993854200008627,
+          "source_sha256": {
+            "g1.v": "c98ac7599fde71f6b2b2e2c7a07e722ad7d991c7e77ea1d6563ccba88d4d1705",
+            "r2.v": "e1c6b9a4933b01bf724155efc1e7a73cd65ce752cdc18f9e284a645408e99a6d"
+          },
+          "status": "proved"
+        },
+        "status": "proved"
+      },
+      "log_sha256": "4a958627ff77f1e20e9d357f2e427b91c849183b00245ac1a12aa8c1b276e922",
+      "seconds": 1.472256,
+      "timed_out": false
+    },
+    {
+      "accepted": true,
+      "arm": "netx",
+      "case": "test10",
+      "exit_code": 0,
+      "grade": {
+        "cost": 7,
+        "cost_error": null,
+        "external_evaluator": {
+          "exit_code": 0,
+          "log_sha256": "fb24d508f55dd9f8f9baf8a7438c10e48e84f2b7d5d6b710ddac0ee5bede7954",
+          "passed": true,
+          "seconds": 0.067885,
+          "tail": "PASS cost=7\n",
+          "timed_out": false
+        },
+        "patch_sha256": "51dd4bd1a2c586abea4ab24a6406bf2f2b818f2e4f3d668a435aae82981871eb",
+        "patch_v": "module top_eco(n_1698,n_1769,n_1745,expire,n_686,n_1609,n_995);\noutput n_1698;\noutput n_1769;\noutput n_1745;\ninput expire;\ninput n_686;\ninput n_1609;\ninput n_995;\nwire netx_cut_0;\nwire netx_cut_1;\nwire netx_cut_2;\nwire netx_cut_3;\nwire netx_cut_4;\nwire netx_cut_5;\nwire netx_cut_6;\nnot(netx_cut_0,expire);\nand(netx_cut_1,netx_cut_0,n_686);\nand(netx_cut_2,n_686,expire);\nnot(netx_cut_3,netx_cut_2);\nor(netx_cut_4,n_1609,n_995);\nnot(netx_cut_5,netx_cut_4);\nnot(netx_cut_6,netx_cut_1);\nbuf(n_1698,netx_cut_6);\nbuf(n_1769,netx_cut_3);\nbuf(n_1745,netx_cut_5);\nendmodule\n",
+        "raw_proof": {
+          "artifact_sha256": "51dd4bd1a2c586abea4ab24a6406bf2f2b818f2e4f3d668a435aae82981871eb",
+          "detail": "ABC command line: \"cec /tmp/netx-source-patch-robka20a/patched.aig /tmp/netx-source-patch-robka20a/gold.aig\".\n\nNetworks are equivalent.  Time =     0.01 sec\n",
+          "method": "yosys-json-all-fanout + raw-source ABC CEC",
+          "primitive_keyword_normalizations": {
+            "g1.v": [],
+            "r2.v": []
+          },
+          "scope": "raw G1/R2 parsed by Yosys; original directed RTLIL connections materialized before composition",
+          "seconds": 0.12853974999995899,
+          "source_sha256": {
+            "g1.v": "c98ac7599fde71f6b2b2e2c7a07e722ad7d991c7e77ea1d6563ccba88d4d1705",
+            "r2.v": "e1c6b9a4933b01bf724155efc1e7a73cd65ce752cdc18f9e284a645408e99a6d"
+          },
+          "status": "proved"
+        },
+        "status": "proved"
+      },
+      "log_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "seconds": 165.786889,
+      "solver_receipt": {
+        "cost": 7,
+        "evidence_id": "e773cd64528ec064552c78e98ae3f3b5f28e08ec846a6276ea0769ec65a0c5c9",
+        "raw_proof": {
+          "artifact_sha256": "51dd4bd1a2c586abea4ab24a6406bf2f2b818f2e4f3d668a435aae82981871eb",
+          "detail": "ABC command line: \"cec /case-tests/test10/netx/workspace/call-h1ywpgqv/eco-tactic-cg_tl0ni/netx-source-patch-pr8pympy/patched.aig /case-tests/test10/netx/workspace/call-h1ywpgqv/eco-tactic-cg_tl0ni/netx-source-patch-pr8pympy/gold.aig\".\n\nNetworks are equivalent.  Time =     0.01 sec\n",
+          "method": "yosys-json-all-fanout + raw-source ABC CEC",
+          "primitive_keyword_normalizations": {
+            "g1.v": [],
+            "r2.v": []
+          },
+          "scope": "raw G1/R2 parsed by Yosys; original directed RTLIL connections materialized before composition",
+          "seconds": 0.1444637079999893,
+          "source_sha256": {
+            "g1.v": "c98ac7599fde71f6b2b2e2c7a07e722ad7d991c7e77ea1d6563ccba88d4d1705",
+            "r2.v": "e1c6b9a4933b01bf724155efc1e7a73cd65ce752cdc18f9e284a645408e99a6d"
+          },
+          "status": "proved"
+        },
+        "reason": null,
+        "seconds": 165.354,
+        "status": "proved",
+        "target_digest": "9e2c575810c1b305f63a7d5d8aa7552f5b9948ccada00aca57789e0d99175278"
+      },
+      "timed_out": false
+    },
+    {
+      "accepted": true,
+      "arm": "netx",
+      "case": "test11",
+      "exit_code": 0,
+      "grade": {
+        "cost": 11,
+        "cost_error": null,
+        "external_evaluator": {
+          "exit_code": 0,
+          "log_sha256": "62c756044148281bcb110ba96447489168f8d046883a0b1076e805569492c868",
+          "passed": true,
+          "seconds": 0.064514,
+          "tail": "PASS cost=11\n",
+          "timed_out": false
+        },
+        "patch_sha256": "02fef3123117748e3c4abdccca2f78f21f6f350b751b9cfcf880316d5eaab8c1",
+        "patch_v": "module top_eco(\\prim_out[22] ,\\prim_out[16] ,\\prim_out[23] ,\\prim_out[17] ,\\prim_out[20] ,n_73,w0,n_573,n_71,n_49,n_53);\noutput \\prim_out[22] ;\noutput \\prim_out[16] ;\noutput \\prim_out[23] ;\noutput \\prim_out[17] ;\noutput \\prim_out[20] ;\ninput n_73;\ninput w0;\ninput n_573;\ninput n_71;\ninput n_49;\ninput n_53;\nwire netx_cut_325;\nwire netx_cut_339;\nwire netx_cut_411;\nwire netx_cut_448;\nwire netx_cut_449;\nwire netx_cut_456;\nor(netx_cut_325,n_73,w0);\nxor(netx_cut_339,n_573,w0);\nxor(netx_cut_411,n_71,w0);\nor(netx_cut_448,n_49,w0);\nnot(netx_cut_449,netx_cut_448);\nor(netx_cut_456,n_53,w0);\nbuf(\\prim_out[22] ,netx_cut_449);\nbuf(\\prim_out[16] ,netx_cut_325);\nbuf(\\prim_out[23] ,netx_cut_456);\nbuf(\\prim_out[17] ,netx_cut_339);\nbuf(\\prim_out[20] ,netx_cut_411);\nendmodule\n",
+        "raw_proof": {
+          "artifact_sha256": "02fef3123117748e3c4abdccca2f78f21f6f350b751b9cfcf880316d5eaab8c1",
+          "detail": "ABC command line: \"cec /tmp/netx-source-patch-tr8_kmsa/patched.aig /tmp/netx-source-patch-tr8_kmsa/gold.aig\".\n\nNetworks are equivalent.  Time =     0.01 sec\n",
+          "method": "yosys-json-all-fanout + raw-source ABC CEC",
+          "primitive_keyword_normalizations": {
+            "g1.v": [],
+            "r2.v": []
+          },
+          "scope": "raw G1/R2 parsed by Yosys; original directed RTLIL connections materialized before composition",
+          "seconds": 0.08716762500000641,
+          "source_sha256": {
+            "g1.v": "d9fb3510c7641292a2983ea6fc7c5b634104cf81bf47384f10c34a87245183b6",
+            "r2.v": "830fa7e21e042a860c8259a95b60ca485d035025045d31482a69e7feb5584924"
+          },
+          "status": "proved"
+        },
+        "status": "proved"
+      },
+      "log_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "seconds": 22.201863,
+      "solver_receipt": {
+        "cost": 11,
+        "evidence_id": "7460e43ec9aa19928a0c8de947e62bf78cbbd45117caa6e943dac133c82241f5",
+        "raw_proof": {
+          "artifact_sha256": "02fef3123117748e3c4abdccca2f78f21f6f350b751b9cfcf880316d5eaab8c1",
+          "detail": "ABC command line: \"cec /case-tests/test11/netx/workspace/call-xglrp4hm/eco-tactic-n58qu6k6/netx-source-patch-s1nq_mv4/patched.aig /case-tests/test11/netx/workspace/call-xglrp4hm/eco-tactic-n58qu6k6/netx-source-patch-s1nq_mv4/gold.aig\".\n\nNetworks are equivalent.  Time =     0.01 sec\n",
+          "method": "yosys-json-all-fanout + raw-source ABC CEC",
+          "primitive_keyword_normalizations": {
+            "g1.v": [],
+            "r2.v": []
+          },
+          "scope": "raw G1/R2 parsed by Yosys; original directed RTLIL connections materialized before composition",
+          "seconds": 0.0896312920000355,
+          "source_sha256": {
+            "g1.v": "d9fb3510c7641292a2983ea6fc7c5b634104cf81bf47384f10c34a87245183b6",
+            "r2.v": "830fa7e21e042a860c8259a95b60ca485d035025045d31482a69e7feb5584924"
+          },
+          "status": "proved"
+        },
+        "reason": null,
+        "seconds": 21.816,
+        "status": "proved",
+        "target_digest": "9b8cbde5334e17c51ad4518f640a017641f42c4f76fe4e1f5a2d78ec4f8fa42f"
+      },
+      "timed_out": false
+    },
+    {
+      "accepted": true,
+      "arm": "functionaleco",
+      "case": "test11",
+      "exit_code": 0,
+      "grade": {
+        "cost": 11,
+        "cost_error": null,
+        "external_evaluator": {
+          "exit_code": 0,
+          "log_sha256": "62c756044148281bcb110ba96447489168f8d046883a0b1076e805569492c868",
+          "passed": true,
+          "seconds": 0.064692,
+          "tail": "PASS cost=11\n",
+          "timed_out": false
+        },
+        "patch_sha256": "bcded3db4b8f1f91e4e0d5934118fe878e458ddde2f72cdf11e55f28e7fd2981",
+        "patch_v": "module top_eco (\\prim_out[16] , \\prim_out[17] , \\prim_out[20] , \\prim_out[22] , \\prim_out[23] , n_59, n_73, \\prim_out[25] , \\prim_out[30] , \\prim_out[31] , w0);\n  output \\prim_out[16] , \\prim_out[17] , \\prim_out[20] , \\prim_out[22] , \\prim_out[23] ;\n  input n_59, n_73, \\prim_out[25] , \\prim_out[30] , \\prim_out[31] , w0;\n  wire eco_w0, eco_w1, eco_w10, eco_w11, eco_w2, eco_w3, eco_w4, eco_w5, eco_w6, eco_w7, eco_w8, eco_w9;\n  not eco_g0 (eco_w0, n_73);\n  not eco_g1 (eco_w1, w0);\n  and eco_g2 (eco_w2, eco_w0, eco_w1);\n  not eco_g3 (eco_w3, eco_w2);\n  buf eco_g4 (\\prim_out[16] , eco_w3);\n  and eco_g5 (eco_w4, eco_w1, \\prim_out[25] );\n  buf eco_g6 (\\prim_out[17] , eco_w4);\n  not eco_g7 (eco_w5, n_59);\n  and eco_g8 (eco_w6, eco_w1, eco_w5);\n  not eco_g9 (eco_w7, eco_w6);\n  buf eco_g10 (\\prim_out[20] , eco_w7);\n  and eco_g11 (eco_w8, eco_w1, \\prim_out[30] );\n  buf eco_g12 (\\prim_out[22] , eco_w8);\n  not eco_g13 (eco_w9, \\prim_out[31] );\n  and eco_g14 (eco_w10, eco_w1, eco_w9);\n  not eco_g15 (eco_w11, eco_w10);\n  buf eco_g16 (\\prim_out[23] , eco_w11);\nendmodule\n",
+        "raw_proof": {
+          "artifact_sha256": "bcded3db4b8f1f91e4e0d5934118fe878e458ddde2f72cdf11e55f28e7fd2981",
+          "detail": "ABC command line: \"cec /tmp/netx-source-patch-pis_olkn/patched.aig /tmp/netx-source-patch-pis_olkn/gold.aig\".\n\nNetworks are equivalent.  Time =     0.01 sec\n",
+          "method": "yosys-json-all-fanout + raw-source ABC CEC",
+          "primitive_keyword_normalizations": {
+            "g1.v": [],
+            "r2.v": []
+          },
+          "scope": "raw G1/R2 parsed by Yosys; original directed RTLIL connections materialized before composition",
+          "seconds": 0.08780420899995534,
+          "source_sha256": {
+            "g1.v": "d9fb3510c7641292a2983ea6fc7c5b634104cf81bf47384f10c34a87245183b6",
+            "r2.v": "830fa7e21e042a860c8259a95b60ca485d035025045d31482a69e7feb5584924"
+          },
+          "status": "proved"
+        },
+        "status": "proved"
+      },
+      "log_sha256": "efdb853fd7b4c9998607845d883f1988ea843a2fef9eb39fb4be5fcb02af5009",
+      "seconds": 0.667785,
+      "timed_out": false
+    },
+    {
+      "accepted": true,
+      "arm": "functionaleco",
+      "case": "test12",
+      "exit_code": 0,
+      "grade": {
+        "cost": 24,
+        "cost_error": null,
+        "external_evaluator": {
+          "exit_code": 0,
+          "log_sha256": "a2fe2b7c5cb0c38f0f2d4f7a6c1b17a584f34ca6a821a8224e7dff6b397857f4",
+          "passed": true,
+          "seconds": 0.067352,
+          "tail": "PASS cost=24\n",
+          "timed_out": false
+        },
+        "patch_sha256": "0119ca1a05a599dc8a34bb7e20dc23dc6c4e678748e031a7a8ac8a0567fa9183",
+        "patch_v": "module top_eco (\\prim_out[1] , \\prim_out[2] , \\prim_out[4] , \\prim_out[5] , \\prim_out[6] , \\prim_out[7] , \\prim_out[16] , \\prim_out[17] , \\prim_out[20] , \\prim_out[22] , \\prim_out[23] , \\prim_out[28] , \\prim_out[24] , n_58, \\sel_prim[3] , \\prim_out[30] , n_58_in, n_38, n_67, w, w0, \\prim_out[31] , n_44, n_59, \\prim_out[25] , n_73, \\sel_prim[0] );\n  output \\prim_out[1] , \\prim_out[2] , \\prim_out[4] , \\prim_out[5] , \\prim_out[6] , \\prim_out[7] , \\prim_out[16] , \\prim_out[17] , \\prim_out[20] , \\prim_out[22] , \\prim_out[23] , \\prim_out[28] , \\prim_out[24] , n_58;\n  input \\sel_prim[3] , \\prim_out[30] , n_58_in, n_38, n_67, w, w0, \\prim_out[31] , n_44, n_59, \\prim_out[25] , n_73, \\sel_prim[0] ;\n  wire eco_w0, eco_w1, eco_w2;\n  not eco_g0 (\\prim_out[2] , w0);\n  nor eco_g1 (\\prim_out[6] , \\sel_prim[0] , n_44);\n  not eco_g2 (\\prim_out[7] , \\prim_out[6] );\n  or eco_g3 (\\prim_out[16] , n_73, n_44);\n  not eco_g4 (eco_w0, n_44);\n  and eco_g5 (\\prim_out[17] , \\prim_out[25] , eco_w0);\n  or eco_g6 (\\prim_out[20] , n_59, n_44);\n  and eco_g7 (\\prim_out[22] , eco_w0, \\prim_out[30] );\n  or eco_g8 (\\prim_out[23] , n_44, \\prim_out[31] );\n  nor eco_g9 (\\prim_out[28] , w0, w);\n  xor eco_g10 (\\prim_out[24] , n_67, n_38);\n  and eco_g11 (eco_w1, \\prim_out[30] , \\sel_prim[3] );\n  xor eco_g12 (eco_w2, n_38, n_58_in);\n  or eco_g13 (n_58, eco_w2, eco_w1);\n  buf eco_g14 (\\prim_out[1] , w0);\n  buf eco_g15 (\\prim_out[4] , \\prim_out[2] );\n  buf eco_g16 (\\prim_out[5] , \\prim_out[2] );\nendmodule\n",
+        "raw_proof": {
+          "artifact_sha256": "0119ca1a05a599dc8a34bb7e20dc23dc6c4e678748e031a7a8ac8a0567fa9183",
+          "detail": "ABC command line: \"cec /tmp/netx-source-patch-8no7p544/patched.aig /tmp/netx-source-patch-8no7p544/gold.aig\".\n\nNetworks are equivalent.  Time =     0.01 sec\n",
+          "method": "yosys-json-all-fanout + raw-source ABC CEC",
+          "primitive_keyword_normalizations": {
+            "g1.v": [],
+            "r2.v": []
+          },
+          "scope": "raw G1/R2 parsed by Yosys; original directed RTLIL connections materialized before composition",
+          "seconds": 0.08898162500008766,
+          "source_sha256": {
+            "g1.v": "3da9c1b541bd551b9e5d046135a2cce67f8bdb8b8651f308a02f620bb7058fab",
+            "r2.v": "624897a19420a575e769158f3a996d663a31b8c41cc10445eba12bff53d5e883"
+          },
+          "status": "proved"
+        },
+        "status": "proved"
+      },
+      "log_sha256": "a52bf2204313065bd7c84256a3bc6a3ad4643e90c19912a6ac2431ab3308c901",
+      "seconds": 1.117537,
+      "timed_out": false
+    },
+    {
+      "accepted": true,
+      "arm": "netx",
+      "case": "test12",
+      "exit_code": 0,
+      "grade": {
+        "cost": 16,
+        "cost_error": null,
+        "external_evaluator": {
+          "exit_code": 0,
+          "log_sha256": "ad7235e93579a5ea50b75ed2f8055364b0d1896f2ed48bba68c1e6648dcb7e93",
+          "passed": true,
+          "seconds": 0.068731,
+          "tail": "PASS cost=16\n",
+          "timed_out": false
+        },
+        "patch_sha256": "13c4f4898361434a0230ee6cd3f5258c30d4c29931bc5d59e10e57e5dd340701",
+        "patch_v": "module top_eco(\\prim_out[22] ,\\prim_out[30] ,\\sel_prim[18] ,\\prim_out[16] ,\\prim_out[29] ,\\prim_out[23] ,\\prim_out[17] ,\\prim_out[20] ,\\sel_prim[18]_in ,\\prim_out[16]_in ,w0,\\prim_out[17]_in ,\\prim_out[20]_in ,\\prim_out[22]_in ,\\prim_out[23]_in ,n_10,\\prim_out[29]_in );\noutput \\prim_out[22] ;\noutput \\prim_out[30] ;\noutput \\sel_prim[18] ;\noutput \\prim_out[16] ;\noutput \\prim_out[29] ;\noutput \\prim_out[23] ;\noutput \\prim_out[17] ;\noutput \\prim_out[20] ;\ninput \\sel_prim[18]_in ;\ninput \\prim_out[16]_in ;\ninput w0;\ninput \\prim_out[17]_in ;\ninput \\prim_out[20]_in ;\ninput \\prim_out[22]_in ;\ninput \\prim_out[23]_in ;\ninput n_10;\ninput \\prim_out[29]_in ;\nwire netx_cut_815;\nwire netx_cut_1082;\nwire netx_cut_1083;\nwire netx_cut_1084;\nwire netx_cut_1085;\nwire netx_cut_1086;\nwire netx_cut_1131;\nwire netx_cut_1151;\nwire netx_cut_1152;\nnot(netx_cut_815,\\sel_prim[18]_in );\nxor(netx_cut_1082,\\prim_out[16]_in ,w0);\nxor(netx_cut_1083,\\prim_out[17]_in ,w0);\nxor(netx_cut_1084,\\prim_out[20]_in ,w0);\nxor(netx_cut_1085,\\prim_out[22]_in ,w0);\nxor(netx_cut_1086,\\prim_out[23]_in ,w0);\nnot(netx_cut_1131,n_10);\nand(netx_cut_1151,netx_cut_1131,\\prim_out[22]_in );\nxor(netx_cut_1152,netx_cut_1151,\\prim_out[29]_in );\nbuf(\\prim_out[22] ,netx_cut_1085);\nbuf(\\prim_out[30] ,\\prim_out[22]_in );\nbuf(\\sel_prim[18] ,netx_cut_815);\nbuf(\\prim_out[16] ,netx_cut_1082);\nbuf(\\prim_out[29] ,netx_cut_1152);\nbuf(\\prim_out[23] ,netx_cut_1086);\nbuf(\\prim_out[17] ,netx_cut_1083);\nbuf(\\prim_out[20] ,netx_cut_1084);\nendmodule\n",
+        "raw_proof": {
+          "artifact_sha256": "13c4f4898361434a0230ee6cd3f5258c30d4c29931bc5d59e10e57e5dd340701",
+          "detail": "ABC command line: \"cec /tmp/netx-source-patch-zyzem8qi/patched.aig /tmp/netx-source-patch-zyzem8qi/gold.aig\".\n\nNetworks are equivalent.  Time =     0.01 sec\n",
+          "method": "yosys-json-all-fanout + raw-source ABC CEC",
+          "primitive_keyword_normalizations": {
+            "g1.v": [],
+            "r2.v": []
+          },
+          "scope": "raw G1/R2 parsed by Yosys; original directed RTLIL connections materialized before composition",
+          "seconds": 0.0833538749999434,
+          "source_sha256": {
+            "g1.v": "3da9c1b541bd551b9e5d046135a2cce67f8bdb8b8651f308a02f620bb7058fab",
+            "r2.v": "624897a19420a575e769158f3a996d663a31b8c41cc10445eba12bff53d5e883"
+          },
+          "status": "proved"
+        },
+        "status": "proved"
+      },
+      "log_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "seconds": 26.321764,
+      "solver_receipt": {
+        "cost": 16,
+        "evidence_id": "65ee5a756f11874bd06d040b4271d4347dc7f02642de89aed358f8ab7bc029e2",
+        "raw_proof": {
+          "artifact_sha256": "13c4f4898361434a0230ee6cd3f5258c30d4c29931bc5d59e10e57e5dd340701",
+          "detail": "ABC command line: \"cec /case-tests/test12/netx/workspace/call-4lekqm89/eco-tactic-_4tbvlai/netx-source-patch-i72u90sl/patched.aig /case-tests/test12/netx/workspace/call-4lekqm89/eco-tactic-_4tbvlai/netx-source-patch-i72u90sl/gold.aig\".\n\nNetworks are equivalent.  Time =     0.01 sec\n",
+          "method": "yosys-json-all-fanout + raw-source ABC CEC",
+          "primitive_keyword_normalizations": {
+            "g1.v": [],
+            "r2.v": []
+          },
+          "scope": "raw G1/R2 parsed by Yosys; original directed RTLIL connections materialized before composition",
+          "seconds": 0.08658975000003011,
+          "source_sha256": {
+            "g1.v": "3da9c1b541bd551b9e5d046135a2cce67f8bdb8b8651f308a02f620bb7058fab",
+            "r2.v": "624897a19420a575e769158f3a996d663a31b8c41cc10445eba12bff53d5e883"
+          },
+          "status": "proved"
+        },
+        "reason": null,
+        "seconds": 25.925,
+        "status": "proved",
+        "target_digest": "bfffad7e4aeb8e502f68d14b1ff1fe668930171ff1ad1617bba8a3126c24460e"
+      },
+      "timed_out": false
+    },
+    {
+      "accepted": true,
+      "arm": "netx",
+      "case": "test13",
+      "exit_code": 0,
+      "grade": {
+        "cost": 37,
+        "cost_error": null,
+        "external_evaluator": {
+          "exit_code": 0,
+          "log_sha256": "36b94e2bd5293bf7544a78e8f56dffb8d39484963d9f138bf9912d4e58fb5264",
+          "passed": true,
+          "seconds": 0.067537,
+          "tail": "PASS cost=37\n",
+          "timed_out": false
+        },
+        "patch_sha256": "1b8ce998545b4cf572ca62051b97bea013eb2fbe0b6a7984826243e93e659107",
+        "patch_v": "module top_eco(\\bitVector[17] ,\\bitVector[9] ,n_26,\\bitVector[0] ,\\bitVector[1] ,\\bitVector[8] ,\\bitVector[24] ,\\bitVector[16] ,\\bitVector[2] ,\\bitVector[27] ,\\bitVector[18] ,\\bitVector[3] ,\\bitVector[10] ,\\bitVector[23] ,\\bitVector[22] ,n_27,\\bitVector[15] ,\\bitVector[14] ,\\bitVector[4] ,\\bitVector[28] ,\\bitVector[19] ,\\bitVector[11] ,w11,\\bitVector[29] ,\\bitVector[31] ,\\bitVector[20] ,w14,\\bitVector[5] ,\\bitVector[7] ,\\bitVector[12] ,\\bitVector[13] ,\\bitVector[30] ,\\bitVector[21] ,\\bitVector[6] ,\\bitVector[26] ,\\bitVector[25] ,\\adr[1] ,\\adr[0] ,\\adr[2] ,\\adr[0]_in ,\\adr[1]_in ,\\adr[2]_in ,\\bitVector[1]_in ,\\bitVector[25]_in ,n_26_in,\\bitVector[22]_in ,\\bitVector[14]_in ,\\bitVector[7]_in ,\\bitVector[6]_in ,\\bitVector[15]_in ,\\bitVector[31]_in ,\\bitVector[23]_in ,\\bitVector[5]_in ,\\bitVector[28]_in ,\\bitVector[21]_in ,\\bitVector[4]_in ,\\bitVector[13]_in ,\\bitVector[16]_in ,\\bitVector[17]_in ,\\bitVector[8]_in ,\\bitVector[9]_in ,\\bitVector[3]_in ,\\bitVector[27]_in ,\\bitVector[20]_in ,\\bitVector[12]_in ,n_17,\\bitVector[26]_in ,\\bitVector[24]_in ,\\bitVector[19]_in ,\\bitVector[2]_in ,\\bitVector[0]_in ,\\bitVector[11]_in ,\\bitVector[10]_in ,\\bitVector[18]_in ,\\bitVector[29]_in ,\\bitVector[30]_in );\noutput \\bitVector[17] ;\noutput \\bitVector[9] ;\noutput n_26;\noutput \\bitVector[0] ;\noutput \\bitVector[1] ;\noutput \\bitVector[8] ;\noutput \\bitVector[24] ;\noutput \\bitVector[16] ;\noutput \\bitVector[2] ;\noutput \\bitVector[27] ;\noutput \\bitVector[18] ;\noutput \\bitVector[3] ;\noutput \\bitVector[10] ;\noutput \\bitVector[23] ;\noutput \\bitVector[22] ;\noutput n_27;\noutput \\bitVector[15] ;\noutput \\bitVector[14] ;\noutput \\bitVector[4] ;\noutput \\bitVector[28] ;\noutput \\bitVector[19] ;\noutput \\bitVector[11] ;\noutput w11;\noutput \\bitVector[29] ;\noutput \\bitVector[31] ;\noutput \\bitVector[20] ;\noutput w14;\noutput \\bitVector[5] ;\noutput \\bitVector[7] ;\noutput \\bitVector[12] ;\noutput \\bitVector[13] ;\noutput \\bitVector[30] ;\noutput \\bitVector[21] ;\noutput \\bitVector[6] ;\noutput \\bitVector[26] ;\noutput \\bitVector[25] ;\noutput \\adr[1] ;\noutput \\adr[0] ;\noutput \\adr[2] ;\ninput \\adr[0]_in ;\ninput \\adr[1]_in ;\ninput \\adr[2]_in ;\ninput \\bitVector[1]_in ;\ninput \\bitVector[25]_in ;\ninput n_26_in;\ninput \\bitVector[22]_in ;\ninput \\bitVector[14]_in ;\ninput \\bitVector[7]_in ;\ninput \\bitVector[6]_in ;\ninput \\bitVector[15]_in ;\ninput \\bitVector[31]_in ;\ninput \\bitVector[23]_in ;\ninput \\bitVector[5]_in ;\ninput \\bitVector[28]_in ;\ninput \\bitVector[21]_in ;\ninput \\bitVector[4]_in ;\ninput \\bitVector[13]_in ;\ninput \\bitVector[16]_in ;\ninput \\bitVector[17]_in ;\ninput \\bitVector[8]_in ;\ninput \\bitVector[9]_in ;\ninput \\bitVector[3]_in ;\ninput \\bitVector[27]_in ;\ninput \\bitVector[20]_in ;\ninput \\bitVector[12]_in ;\ninput n_17;\ninput \\bitVector[26]_in ;\ninput \\bitVector[24]_in ;\ninput \\bitVector[19]_in ;\ninput \\bitVector[2]_in ;\ninput \\bitVector[0]_in ;\ninput \\bitVector[11]_in ;\ninput \\bitVector[10]_in ;\ninput \\bitVector[18]_in ;\ninput \\bitVector[29]_in ;\ninput \\bitVector[30]_in ;\nwire netx_cut_113;\nwire netx_cut_123;\nwire netx_cut_133;\nwire netx_cut_297;\nwire netx_cut_325;\nwire netx_cut_403;\nnot(netx_cut_113,\\adr[0]_in );\nnot(netx_cut_123,\\adr[1]_in );\nnot(netx_cut_133,\\adr[2]_in );\nnot(netx_cut_297,\\bitVector[1]_in );\nnot(netx_cut_325,\\bitVector[25]_in );\nnot(netx_cut_403,n_26_in);\nbuf(\\bitVector[17] ,\\bitVector[22]_in );\nbuf(\\bitVector[9] ,\\bitVector[14]_in );\nbuf(n_26,netx_cut_325);\nbuf(\\bitVector[0] ,\\bitVector[7]_in );\nbuf(\\bitVector[1] ,\\bitVector[6]_in );\nbuf(\\bitVector[8] ,\\bitVector[15]_in );\nbuf(\\bitVector[24] ,\\bitVector[31]_in );\nbuf(\\bitVector[16] ,\\bitVector[23]_in );\nbuf(\\bitVector[2] ,\\bitVector[5]_in );\nbuf(\\bitVector[27] ,\\bitVector[28]_in );\nbuf(\\bitVector[18] ,\\bitVector[21]_in );\nbuf(\\bitVector[3] ,\\bitVector[4]_in );\nbuf(\\bitVector[10] ,\\bitVector[13]_in );\nbuf(\\bitVector[23] ,\\bitVector[16]_in );\nbuf(\\bitVector[22] ,\\bitVector[17]_in );\nbuf(n_27,netx_cut_403);\nbuf(\\bitVector[15] ,\\bitVector[8]_in );\nbuf(\\bitVector[14] ,\\bitVector[9]_in );\nbuf(\\bitVector[4] ,\\bitVector[3]_in );\nbuf(\\bitVector[28] ,\\bitVector[27]_in );\nbuf(\\bitVector[19] ,\\bitVector[20]_in );\nbuf(\\bitVector[11] ,\\bitVector[12]_in );\nbuf(w11,n_17);\nbuf(\\bitVector[29] ,\\bitVector[26]_in );\nbuf(\\bitVector[31] ,\\bitVector[24]_in );\nbuf(\\bitVector[20] ,\\bitVector[19]_in );\nbuf(w14,netx_cut_297);\nbuf(\\bitVector[5] ,\\bitVector[2]_in );\nbuf(\\bitVector[7] ,\\bitVector[0]_in );\nbuf(\\bitVector[12] ,\\bitVector[11]_in );\nbuf(\\bitVector[13] ,\\bitVector[10]_in );\nbuf(\\bitVector[30] ,\\bitVector[25]_in );\nbuf(\\bitVector[21] ,\\bitVector[18]_in );\nbuf(\\bitVector[6] ,\\bitVector[1]_in );\nbuf(\\bitVector[26] ,\\bitVector[29]_in );\nbuf(\\bitVector[25] ,\\bitVector[30]_in );\nbuf(\\adr[1] ,netx_cut_123);\nbuf(\\adr[0] ,netx_cut_113);\nbuf(\\adr[2] ,netx_cut_133);\nendmodule\n",
+        "raw_proof": {
+          "artifact_sha256": "1b8ce998545b4cf572ca62051b97bea013eb2fbe0b6a7984826243e93e659107",
+          "detail": "ABC command line: \"cec /tmp/netx-source-patch-sj2obv70/patched.aig /tmp/netx-source-patch-sj2obv70/gold.aig\".\n\nNetworks are equivalent.  Time =     0.01 sec\n",
+          "method": "yosys-json-all-fanout + raw-source ABC CEC",
+          "primitive_keyword_normalizations": {
+            "g1.v": [],
+            "r2.v": []
+          },
+          "scope": "raw G1/R2 parsed by Yosys; original directed RTLIL connections materialized before composition",
+          "seconds": 0.09428183300008186,
+          "source_sha256": {
+            "g1.v": "cbb79a187df5fbbca9158d045c3b0b36dc1dd5795e2499c9d99cb83a8a6f8472",
+            "r2.v": "ca69364ef5927034916fab5a1d4ba7222348ca12fa1e0ae25d0e77cd62cac2b4"
+          },
+          "status": "proved"
+        },
+        "status": "proved"
+      },
+      "log_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "seconds": 72.815668,
+      "solver_receipt": {
+        "cost": 37,
+        "evidence_id": "e7e09e2957634304784348964499ff17992c122cb5c3b94eb8a2e3aca6b7867c",
+        "raw_proof": {
+          "artifact_sha256": "1b8ce998545b4cf572ca62051b97bea013eb2fbe0b6a7984826243e93e659107",
+          "detail": "ABC command line: \"cec /case-tests/test13/netx/workspace/call-3cpo8dmu/eco-tactic-33_gmpuj/netx-source-patch-2g5cepfv/patched.aig /case-tests/test13/netx/workspace/call-3cpo8dmu/eco-tactic-33_gmpuj/netx-source-patch-2g5cepfv/gold.aig\".\n\nNetworks are equivalent.  Time =     0.01 sec\n",
+          "method": "yosys-json-all-fanout + raw-source ABC CEC",
+          "primitive_keyword_normalizations": {
+            "g1.v": [],
+            "r2.v": []
+          },
+          "scope": "raw G1/R2 parsed by Yosys; original directed RTLIL connections materialized before composition",
+          "seconds": 0.09638120900001468,
+          "source_sha256": {
+            "g1.v": "cbb79a187df5fbbca9158d045c3b0b36dc1dd5795e2499c9d99cb83a8a6f8472",
+            "r2.v": "ca69364ef5927034916fab5a1d4ba7222348ca12fa1e0ae25d0e77cd62cac2b4"
+          },
+          "status": "proved"
+        },
+        "reason": null,
+        "seconds": 72.413,
+        "status": "proved",
+        "target_digest": "88aeb2fd67bce9d819653f091875bb062ad3e304b1cf28ba52b26e9b5cd9d9af"
+      },
+      "timed_out": false
+    },
+    {
+      "accepted": true,
+      "arm": "functionaleco",
+      "case": "test13",
+      "exit_code": 0,
+      "grade": {
+        "cost": 98,
+        "cost_error": null,
+        "external_evaluator": {
+          "exit_code": 0,
+          "log_sha256": "b1400a9e9ff29131ab65c072e9218f37179c9f28a5422afd728f1d089c79a485",
+          "passed": true,
+          "seconds": 0.066212,
+          "tail": "PASS cost=98\n",
+          "timed_out": false
+        },
+        "patch_sha256": "0e2fd8f971e21c0dd876bb7fe7d9807296a75c582d6d3bde94948da3661115db",
+        "patch_v": "module top_eco (\\adr[0] , \\adr[1] , \\adr[2] , n_53, n_58, n_26, n_11, \\bitVector[15] , n_60, \\bitVector[20] , \\bitVector[14] , \\bitVector[23] , \\bitVector[22] , \\bitVector[21] , n_41, \\bitVector[10] , \\bitVector[26] , \\bitVector[2] , \\bitVector[6] , \\bitVector[18] , \\bitVector[11] , \\bitVector[7] , \\bitVector[19] , \\bitVector[3] , \\bitVector[27] , \\bitVector[31] , \\bitVector[30] , \\bitVector[9] , \\bitVector[25] , \\bitVector[29] , \\bitVector[5] , \\bitVector[1] , \\bitVector[13] , \\bitVector[17] );\n  output \\adr[0] , \\adr[1] , \\adr[2] ;\n  input n_53, n_58, n_26, n_11, \\bitVector[15] , n_60, \\bitVector[20] , \\bitVector[14] , \\bitVector[23] , \\bitVector[22] , \\bitVector[21] , n_41, \\bitVector[10] , \\bitVector[26] , \\bitVector[2] , \\bitVector[6] , \\bitVector[18] , \\bitVector[11] , \\bitVector[7] , \\bitVector[19] , \\bitVector[3] , \\bitVector[27] , \\bitVector[31] , \\bitVector[30] , \\bitVector[9] , \\bitVector[25] , \\bitVector[29] , \\bitVector[5] , \\bitVector[1] , \\bitVector[13] , \\bitVector[17] ;\n  wire eco_w0, eco_w1, eco_w10, eco_w11, eco_w12, eco_w13, eco_w14, eco_w15, eco_w16, eco_w17, eco_w18, eco_w19, eco_w2, eco_w20, eco_w21, eco_w22, eco_w23, eco_w24, eco_w25, eco_w26, eco_w27, eco_w28, eco_w29, eco_w3, eco_w30, eco_w31, eco_w32, eco_w33, eco_w34, eco_w35, eco_w36, eco_w37, eco_w38, eco_w39, eco_w4, eco_w40, eco_w41, eco_w42, eco_w43, eco_w44, eco_w45, eco_w46, eco_w47, eco_w48, eco_w49, eco_w5, eco_w50, eco_w51, eco_w52, eco_w53, eco_w54, eco_w55, eco_w56, eco_w57, eco_w58, eco_w59, eco_w6, eco_w60, eco_w61, eco_w62, eco_w63, eco_w64, eco_w65, eco_w66, eco_w67, eco_w68, eco_w69, eco_w7, eco_w70, eco_w71, eco_w72, eco_w73, eco_w74, eco_w75, eco_w8, eco_w9;\n  not eco_g0 (eco_w0, \\bitVector[19] );\n  and eco_g1 (eco_w1, \\bitVector[22] , \\bitVector[23] );\n  and eco_g2 (eco_w2, \\bitVector[21] , n_60);\n  and eco_g3 (eco_w3, eco_w2, \\bitVector[20] );\n  and eco_g4 (eco_w4, eco_w3, eco_w1);\n  and eco_g5 (eco_w5, eco_w4, eco_w0);\n  and eco_g6 (eco_w6, n_58, n_53);\n  not eco_g7 (eco_w7, n_26);\n  or eco_g8 (eco_w8, \\bitVector[3] , eco_w7);\n  nand eco_g9 (eco_w9, eco_w8, \\bitVector[7] );\n  and eco_g10 (eco_w10, eco_w9, eco_w6);\n  not eco_g11 (eco_w11, \\bitVector[11] );\n  and eco_g12 (eco_w12, \\bitVector[14] , n_53);\n  and eco_g13 (eco_w13, \\bitVector[15] , n_11);\n  and eco_g14 (eco_w14, eco_w13, eco_w12);\n  and eco_g15 (eco_w15, eco_w14, eco_w11);\n  not eco_g16 (eco_w16, n_41);\n  nor eco_g17 (eco_w17, \\bitVector[27] , eco_w16);\n  not eco_g18 (eco_w18, \\bitVector[15] );\n  nand eco_g19 (eco_w19, eco_w18, n_53);\n  nand eco_g20 (eco_w20, eco_w19, \\bitVector[31] );\n  or eco_g21 (eco_w21, eco_w20, eco_w17);\n  or eco_g22 (eco_w22, eco_w21, eco_w15);\n  or eco_g23 (eco_w23, eco_w22, eco_w10);\n  or eco_g24 (eco_w24, eco_w23, eco_w5);\n  nand eco_g25 (eco_w25, \\bitVector[26] , n_41);\n  nor eco_g26 (eco_w26, eco_w25, \\bitVector[25] );\n  not eco_g27 (eco_w27, n_60);\n  nor eco_g28 (eco_w28, \\bitVector[23] , eco_w27);\n  nand eco_g29 (eco_w29, \\bitVector[22] , n_60);\n  nor eco_g30 (eco_w30, eco_w29, \\bitVector[21] );\n  or eco_g31 (eco_w31, eco_w30, eco_w28);\n  or eco_g32 (eco_w32, eco_w31, eco_w26);\n  not eco_g33 (eco_w33, \\bitVector[10] );\n  nor eco_g34 (eco_w34, \\bitVector[9] , eco_w33);\n  and eco_g35 (eco_w35, eco_w34, eco_w14);\n  not eco_g36 (eco_w36, \\bitVector[13] );\n  and eco_g37 (eco_w37, eco_w12, eco_w36);\n  not eco_g38 (eco_w38, \\bitVector[30] );\n  nor eco_g39 (eco_w39, \\bitVector[29] , eco_w38);\n  or eco_g40 (eco_w40, eco_w39, eco_w37);\n  or eco_g41 (eco_w41, eco_w40, eco_w35);\n  or eco_g42 (eco_w42, eco_w41, eco_w32);\n  not eco_g43 (eco_w43, \\bitVector[6] );\n  nor eco_g44 (eco_w44, \\bitVector[5] , eco_w43);\n  nand eco_g45 (eco_w45, \\bitVector[2] , n_26);\n  nor eco_g46 (eco_w46, eco_w45, \\bitVector[1] );\n  or eco_g47 (eco_w47, eco_w46, eco_w44);\n  and eco_g48 (eco_w48, eco_w47, eco_w6);\n  not eco_g49 (eco_w49, \\bitVector[18] );\n  nor eco_g50 (eco_w50, \\bitVector[17] , eco_w49);\n  and eco_g51 (eco_w51, eco_w50, eco_w4);\n  or eco_g52 (eco_w52, eco_w51, eco_w48);\n  or eco_g53 (eco_w53, eco_w52, eco_w42);\n  or eco_g54 (\\adr[0] , eco_w53, eco_w24);\n  and eco_g55 (eco_w54, eco_w4, eco_w49);\n  and eco_g56 (eco_w55, eco_w14, eco_w33);\n  nor eco_g57 (eco_w56, \\bitVector[26] , eco_w16);\n  or eco_g58 (eco_w57, eco_w56, eco_w38);\n  or eco_g59 (eco_w58, eco_w57, eco_w55);\n  nor eco_g60 (eco_w59, eco_w1, eco_w27);\n  not eco_g61 (eco_w60, \\bitVector[14] );\n  and eco_g62 (eco_w61, eco_w60, n_53);\n  or eco_g63 (eco_w62, eco_w61, eco_w59);\n  nor eco_g64 (eco_w63, \\bitVector[2] , eco_w7);\n  or eco_g65 (eco_w64, eco_w63, eco_w43);\n  and eco_g66 (eco_w65, eco_w64, eco_w6);\n  or eco_g67 (eco_w66, eco_w65, eco_w62);\n  or eco_g68 (eco_w67, eco_w66, eco_w58);\n  or eco_g69 (eco_w68, eco_w67, eco_w54);\n  or eco_g70 (\\adr[1] , eco_w68, eco_w24);\n  nor eco_g71 (eco_w69, \\bitVector[20] , eco_w27);\n  or eco_g72 (eco_w70, eco_w69, eco_w16);\n  or eco_g73 (eco_w71, eco_w70, eco_w30);\n  nand eco_g74 (eco_w72, eco_w7, n_58);\n  nand eco_g75 (eco_w73, eco_w72, eco_w13);\n  and eco_g76 (eco_w74, eco_w73, n_53);\n  or eco_g77 (eco_w75, eco_w74, eco_w62);\n  or eco_g78 (\\adr[2] , eco_w75, eco_w71);\nendmodule\n",
+        "raw_proof": {
+          "artifact_sha256": "0e2fd8f971e21c0dd876bb7fe7d9807296a75c582d6d3bde94948da3661115db",
+          "detail": "ABC command line: \"cec /tmp/netx-source-patch-pz3mp3zu/patched.aig /tmp/netx-source-patch-pz3mp3zu/gold.aig\".\n\nNetworks are equivalent.  Time =     0.01 sec\n",
+          "method": "yosys-json-all-fanout + raw-source ABC CEC",
+          "primitive_keyword_normalizations": {
+            "g1.v": [],
+            "r2.v": []
+          },
+          "scope": "raw G1/R2 parsed by Yosys; original directed RTLIL connections materialized before composition",
+          "seconds": 0.0925411250000252,
+          "source_sha256": {
+            "g1.v": "cbb79a187df5fbbca9158d045c3b0b36dc1dd5795e2499c9d99cb83a8a6f8472",
+            "r2.v": "ca69364ef5927034916fab5a1d4ba7222348ca12fa1e0ae25d0e77cd62cac2b4"
+          },
+          "status": "proved"
+        },
+        "status": "proved"
+      },
+      "log_sha256": "dd793d1796f6c525c763a6358c94557a535b1cc73403e0bb7de008ad975cc42d",
+      "seconds": 1.568683,
+      "timed_out": false
+    },
+    {
+      "accepted": true,
+      "arm": "functionaleco",
+      "case": "test14",
+      "exit_code": 0,
+      "grade": {
+        "cost": 134,
+        "cost_error": null,
+        "external_evaluator": {
+          "exit_code": 0,
+          "log_sha256": "473e464d68b37f8b9d114409137f28bb24b819f533b1c8d9810fb3f1c8421532",
+          "passed": true,
+          "seconds": 0.065423,
+          "tail": "PASS cost=134\n",
+          "timed_out": false
+        },
+        "patch_sha256": "e24e8feb9be1cd9a429db1e3c23e2e33d441fa320cd42f74bba52fb893fd3b29",
+        "patch_v": "module top_eco (\\z[0] , \\z[1] , \\z[4] , \\z[5] , \\z[8] , \\z[9] , \\z[12] , \\z[13] , \\z[2] , \\z[16] , \\z[17] , \\z[18] , \\z[19] , \\z[20] , \\z[21] , \\z[22] , \\z[23] , \\z[24] , \\z[25] , \\z[3] , \\z[27] , \\z[28] , \\z[6] , \\z[10] , \\z[11] , \\z[14] , \\z[15] , \\z[26] , \\z[29] , \\z[30] , \\z[31] , \\z[7] , n_115, \\shiftCnt[3] , \\a[31] , \\shiftCnt[1] , \\shiftCnt[2] , \\shiftCnt[4] , n_90, n_114, n_33, n_58, n_57, n_126, n_195, n_120, w102, n_103, n_42, n_112, n_76, n_88, n_37, n_100, n_94, n_108, n_78, n_204, n_194, n_193, n_557, n_182, n_180, n_191, n_190, n_189, n_197, n_179, n_186, n_184, n_183, n_200, n_181, n_208, n_187, n_206, n_203, n_202, n_199, n_198);\n  output \\z[0] , \\z[1] , \\z[4] , \\z[5] , \\z[8] , \\z[9] , \\z[12] , \\z[13] , \\z[2] , \\z[16] , \\z[17] , \\z[18] , \\z[19] , \\z[20] , \\z[21] , \\z[22] , \\z[23] , \\z[24] , \\z[25] , \\z[3] , \\z[27] , \\z[28] , \\z[6] , \\z[10] , \\z[11] , \\z[14] , \\z[15] , \\z[26] , \\z[29] , \\z[30] , \\z[31] , \\z[7] ;\n  input n_115, \\shiftCnt[3] , \\a[31] , \\shiftCnt[1] , \\shiftCnt[2] , \\shiftCnt[4] , n_90, n_114, n_33, n_58, n_57, n_126, n_195, n_120, w102, n_103, n_42, n_112, n_76, n_88, n_37, n_100, n_94, n_108, n_78, n_204, n_194, n_193, n_557, n_182, n_180, n_191, n_190, n_189, n_197, n_179, n_186, n_184, n_183, n_200, n_181, n_208, n_187, n_206, n_203, n_202, n_199, n_198;\n  wire eco_w0, eco_w1, eco_w10, eco_w11, eco_w12, eco_w13, eco_w14, eco_w15, eco_w16, eco_w17, eco_w18, eco_w19, eco_w2, eco_w20, eco_w21, eco_w22, eco_w23, eco_w24, eco_w25, eco_w26, eco_w27, eco_w28, eco_w29, eco_w3, eco_w30, eco_w31, eco_w32, eco_w33, eco_w34, eco_w35, eco_w36, eco_w37, eco_w38, eco_w39, eco_w4, eco_w40, eco_w41, eco_w42, eco_w43, eco_w44, eco_w45, eco_w46, eco_w47, eco_w48, eco_w49, eco_w5, eco_w50, eco_w51, eco_w52, eco_w53, eco_w54, eco_w55, eco_w56, eco_w57, eco_w58, eco_w59, eco_w6, eco_w60, eco_w61, eco_w62, eco_w63, eco_w64, eco_w65, eco_w66, eco_w67, eco_w68, eco_w69, eco_w7, eco_w8, eco_w9;\n  not eco_g0 (\\z[0] , n_198);\n  not eco_g1 (\\z[1] , n_199);\n  not eco_g2 (\\z[4] , n_202);\n  not eco_g3 (\\z[5] , n_203);\n  and eco_g4 (eco_w0, \\shiftCnt[4] , \\shiftCnt[3] );\n  xnor eco_g5 (\\z[8] , eco_w0, n_206);\n  xnor eco_g6 (\\z[9] , eco_w0, n_187);\n  xnor eco_g7 (\\z[12] , eco_w0, n_208);\n  xnor eco_g8 (\\z[13] , eco_w0, n_181);\n  and eco_g9 (eco_w1, \\shiftCnt[2] , \\shiftCnt[1] );\n  and eco_g10 (eco_w2, eco_w1, eco_w0);\n  xnor eco_g11 (\\z[2] , eco_w2, n_200);\n  not eco_g12 (\\z[16] , n_183);\n  not eco_g13 (\\z[17] , n_184);\n  not eco_g14 (eco_w3, n_114);\n  and eco_g15 (eco_w4, eco_w1, eco_w3);\n  xnor eco_g16 (\\z[18] , eco_w4, n_186);\n  xnor eco_g17 (\\z[19] , eco_w4, n_179);\n  not eco_g18 (\\z[20] , n_197);\n  not eco_g19 (\\z[21] , n_189);\n  not eco_g20 (eco_w5, \\shiftCnt[2] );\n  and eco_g21 (eco_w6, eco_w5, \\shiftCnt[1] );\n  and eco_g22 (eco_w7, eco_w6, eco_w3);\n  xnor eco_g23 (\\z[22] , eco_w7, n_190);\n  xnor eco_g24 (\\z[23] , eco_w7, n_191);\n  xor eco_g25 (\\z[24] , n_180, n_114);\n  xor eco_g26 (\\z[25] , n_182, n_114);\n  xor eco_g27 (\\z[3] , eco_w2, n_557);\n  nand eco_g28 (eco_w8, n_126, \\shiftCnt[1] );\n  and eco_g29 (eco_w9, eco_w8, n_114);\n  xor eco_g30 (\\z[27] , eco_w9, n_193);\n  xor eco_g31 (\\z[28] , n_194, n_114);\n  nand eco_g32 (eco_w10, eco_w6, eco_w0);\n  xor eco_g33 (\\z[6] , eco_w10, n_204);\n  not eco_g34 (eco_w11, n_120);\n  not eco_g35 (eco_w12, \\shiftCnt[1] );\n  or eco_g36 (eco_w13, eco_w12, \\a[31] );\n  and eco_g37 (eco_w14, eco_w13, w102);\n  or eco_g38 (eco_w15, eco_w14, eco_w5);\n  not eco_g39 (eco_w16, \\shiftCnt[3] );\n  nand eco_g40 (eco_w17, n_42, eco_w5);\n  and eco_g41 (eco_w18, eco_w17, eco_w16);\n  and eco_g42 (eco_w19, eco_w18, eco_w15);\n  or eco_g43 (eco_w20, eco_w19, eco_w11);\n  and eco_g44 (eco_w21, eco_w20, \\shiftCnt[4] );\n  and eco_g45 (eco_w22, n_108, eco_w3);\n  not eco_g46 (eco_w23, n_112);\n  and eco_g47 (eco_w24, n_78, eco_w23);\n  or eco_g48 (eco_w25, eco_w24, eco_w22);\n  or eco_g49 (\\z[10] , eco_w25, eco_w21);\n  nor eco_g50 (eco_w26, n_37, \\shiftCnt[2] );\n  xnor eco_g51 (eco_w27, \\shiftCnt[1] , \\a[31] );\n  and eco_g52 (eco_w28, eco_w27, \\shiftCnt[2] );\n  or eco_g53 (eco_w29, eco_w28, eco_w26);\n  and eco_g54 (eco_w30, eco_w29, eco_w16);\n  or eco_g55 (eco_w31, eco_w30, eco_w11);\n  and eco_g56 (eco_w32, eco_w31, \\shiftCnt[4] );\n  and eco_g57 (eco_w33, n_94, eco_w3);\n  and eco_g58 (eco_w34, n_100, eco_w23);\n  or eco_g59 (eco_w35, eco_w34, eco_w33);\n  or eco_g60 (\\z[11] , eco_w35, eco_w32);\n  or eco_g61 (eco_w36, eco_w14, \\shiftCnt[2] );\n  nand eco_g62 (eco_w37, \\shiftCnt[2] , \\a[31] );\n  and eco_g63 (eco_w38, eco_w37, eco_w16);\n  and eco_g64 (eco_w39, eco_w38, eco_w36);\n  or eco_g65 (eco_w40, eco_w39, eco_w11);\n  and eco_g66 (eco_w41, eco_w40, \\shiftCnt[4] );\n  and eco_g67 (eco_w42, n_88, eco_w23);\n  and eco_g68 (eco_w43, n_76, eco_w3);\n  or eco_g69 (eco_w44, eco_w43, eco_w42);\n  or eco_g70 (\\z[14] , eco_w44, eco_w41);\n  or eco_g71 (eco_w45, eco_w27, \\shiftCnt[2] );\n  and eco_g72 (eco_w46, eco_w45, eco_w37);\n  and eco_g73 (eco_w47, eco_w46, eco_w16);\n  or eco_g74 (eco_w48, eco_w47, eco_w11);\n  and eco_g75 (eco_w49, eco_w48, \\shiftCnt[4] );\n  and eco_g76 (eco_w50, eco_w3, n_115);\n  and eco_g77 (eco_w51, eco_w23, n_90);\n  or eco_g78 (eco_w52, eco_w51, eco_w50);\n  or eco_g79 (\\z[15] , eco_w52, eco_w49);\n  or eco_g80 (eco_w53, eco_w20, \\shiftCnt[4] );\n  and eco_g81 (\\z[26] , eco_w53, n_195);\n  and eco_g82 (eco_w54, n_103, eco_w16);\n  or eco_g83 (eco_w55, eco_w11, \\shiftCnt[4] );\n  or eco_g84 (eco_w56, eco_w55, eco_w54);\n  and eco_g85 (\\z[29] , eco_w56, n_195);\n  or eco_g86 (eco_w57, eco_w55, eco_w39);\n  and eco_g87 (\\z[30] , eco_w57, n_195);\n  or eco_g88 (eco_w58, eco_w55, eco_w47);\n  and eco_g89 (\\z[31] , eco_w58, n_195);\n  or eco_g90 (eco_w59, eco_w46, eco_w16);\n  or eco_g91 (eco_w60, \\shiftCnt[3] , n_115);\n  and eco_g92 (eco_w61, eco_w60, \\shiftCnt[4] );\n  and eco_g93 (eco_w62, eco_w61, eco_w59);\n  not eco_g94 (eco_w63, n_33);\n  and eco_g95 (eco_w64, n_58, eco_w63);\n  not eco_g96 (eco_w65, n_57);\n  and eco_g97 (eco_w66, n_126, eco_w65);\n  and eco_g98 (eco_w67, eco_w3, n_90);\n  or eco_g99 (eco_w68, eco_w67, eco_w66);\n  or eco_g100 (eco_w69, eco_w68, eco_w64);\n  or eco_g101 (\\z[7] , eco_w69, eco_w62);\nendmodule\n",
+        "raw_proof": {
+          "artifact_sha256": "e24e8feb9be1cd9a429db1e3c23e2e33d441fa320cd42f74bba52fb893fd3b29",
+          "detail": "ABC command line: \"cec /tmp/netx-source-patch-259o8_df/patched.aig /tmp/netx-source-patch-259o8_df/gold.aig\".\n\nNetworks are equivalent.  Time =     0.01 sec\n",
+          "method": "yosys-json-all-fanout + raw-source ABC CEC",
+          "primitive_keyword_normalizations": {
+            "g1.v": [],
+            "r2.v": []
+          },
+          "scope": "raw G1/R2 parsed by Yosys; original directed RTLIL connections materialized before composition",
+          "seconds": 0.2137929579999991,
+          "source_sha256": {
+            "g1.v": "74e784ba3231e5df9531e2576191864fc30192e22296e7b00ca0569e82093181",
+            "r2.v": "e2c38326c8941b5d5c11f4b9377d27cb687da258a8768d03fb7c2e357831aa65"
+          },
+          "status": "proved"
+        },
+        "status": "proved"
+      },
+      "log_sha256": "6b14630bc61af6b5833f83e198748c483cf91f1ec89062d0864bb65efd7d6f2d",
+      "seconds": 13.946965,
+      "timed_out": false
+    },
+    {
+      "accepted": true,
+      "arm": "netx",
+      "case": "test14",
+      "exit_code": 0,
+      "grade": {
+        "cost": 51,
+        "cost_error": null,
+        "external_evaluator": {
+          "exit_code": 0,
+          "log_sha256": "83e5e8fcade487cda2893f70669f7ea70d9ced114b810a2b1e762f46908e7cff",
+          "passed": true,
+          "seconds": 0.065586,
+          "tail": "PASS cost=51\n",
+          "timed_out": false
+        },
+        "patch_sha256": "64235254f4ab335c07ff7fe4ff299f4b4417c634748ab31463acf3dd7dd9ccb1",
+        "patch_v": "module top_eco(\\z[31] , n_136, n_120, n_105, n_64, \\z[8] , \\z[11] , \\z[12] , \\z[14] , \\z[9] , \\z[10] , \\z[3] , \\z[13] , \\z[0] , \\z[1] , \\z[2] , \\z[7] , \\z[5] , \\z[6] , \\z[4] , \\z[28] , \\z[27] , \\z[26] , \\z[17] , \\z[16] , \\z[24] , \\z[21] , \\z[23] , \\z[18] , \\z[30] , \\z[20] , \\z[25] , \\z[15] , \\z[19] , \\z[29] , \\z[22] , \\shiftCnt[3] , \\shiftCnt[1] , \\shiftCnt[2] , \\shiftCnt[4] , \\a[31] , n_136_in, n_105_in, n_64_in, \\z[8]_in , \\z[11]_in , \\z[12]_in , \\z[14]_in , \\z[9]_in , \\z[10]_in , \\z[3]_in , \\z[13]_in , \\z[0]_in , \\z[1]_in , \\z[2]_in , \\z[7]_in , \\z[5]_in , \\z[6]_in , \\z[4]_in , \\z[28]_in , \\z[27]_in , \\z[26]_in , \\z[17]_in , \\z[16]_in , \\z[24]_in , \\z[21]_in , \\z[23]_in , \\z[18]_in , \\z[30]_in , \\z[20]_in , \\z[25]_in , \\z[15]_in , \\z[19]_in , \\z[29]_in , \\z[22]_in );\n  output \\z[31] ;\n  output n_136;\n  output n_120;\n  output n_105;\n  output n_64;\n  output \\z[8] ;\n  output \\z[11] ;\n  output \\z[12] ;\n  output \\z[14] ;\n  output \\z[9] ;\n  output \\z[10] ;\n  output \\z[3] ;\n  output \\z[13] ;\n  output \\z[0] ;\n  output \\z[1] ;\n  output \\z[2] ;\n  output \\z[7] ;\n  output \\z[5] ;\n  output \\z[6] ;\n  output \\z[4] ;\n  output \\z[28] ;\n  output \\z[27] ;\n  output \\z[26] ;\n  output \\z[17] ;\n  output \\z[16] ;\n  output \\z[24] ;\n  output \\z[21] ;\n  output \\z[23] ;\n  output \\z[18] ;\n  output \\z[30] ;\n  output \\z[20] ;\n  output \\z[25] ;\n  output \\z[15] ;\n  output \\z[19] ;\n  output \\z[29] ;\n  output \\z[22] ;\n  input \\shiftCnt[3] ;\n  input \\shiftCnt[1] ;\n  input \\shiftCnt[2] ;\n  input \\shiftCnt[4] ;\n  input \\a[31] ;\n  input n_136_in;\n  input n_105_in;\n  input n_64_in;\n  input \\z[8]_in ;\n  input \\z[11]_in ;\n  input \\z[12]_in ;\n  input \\z[14]_in ;\n  input \\z[9]_in ;\n  input \\z[10]_in ;\n  input \\z[3]_in ;\n  input \\z[13]_in ;\n  input \\z[0]_in ;\n  input \\z[1]_in ;\n  input \\z[2]_in ;\n  input \\z[7]_in ;\n  input \\z[5]_in ;\n  input \\z[6]_in ;\n  input \\z[4]_in ;\n  input \\z[28]_in ;\n  input \\z[27]_in ;\n  input \\z[26]_in ;\n  input \\z[17]_in ;\n  input \\z[16]_in ;\n  input \\z[24]_in ;\n  input \\z[21]_in ;\n  input \\z[23]_in ;\n  input \\z[18]_in ;\n  input \\z[30]_in ;\n  input \\z[20]_in ;\n  input \\z[25]_in ;\n  input \\z[15]_in ;\n  input \\z[19]_in ;\n  input \\z[29]_in ;\n  input \\z[22]_in ;\n  wire netx_patch_77;\n  wire netx_patch_78;\n  wire netx_patch_79;\n  wire netx_patch_80;\n  wire netx_patch_81;\n  wire netx_patch_82;\n  wire netx_patch_83;\n  wire netx_patch_84;\n  wire netx_patch_85;\n  not netx_g0(netx_patch_77, \\shiftCnt[3] );\n  not netx_g1(netx_patch_78, \\shiftCnt[4] );\n  not netx_g2(\\z[8] , \\z[8]_in );\n  not netx_g3(\\z[11] , \\z[11]_in );\n  not netx_g4(\\z[12] , \\z[12]_in );\n  not netx_g5(\\z[14] , \\z[14]_in );\n  not netx_g6(\\z[9] , \\z[9]_in );\n  not netx_g7(\\z[10] , \\z[10]_in );\n  not netx_g8(\\z[3] , \\z[3]_in );\n  not netx_g9(\\z[13] , \\z[13]_in );\n  not netx_g10(\\z[0] , \\z[0]_in );\n  not netx_g11(\\z[1] , \\z[1]_in );\n  not netx_g12(\\z[2] , \\z[2]_in );\n  not netx_g13(\\z[7] , \\z[7]_in );\n  not netx_g14(\\z[5] , \\z[5]_in );\n  not netx_g15(\\z[6] , \\z[6]_in );\n  not netx_g16(\\z[4] , \\z[4]_in );\n  not netx_g17(\\z[28] , \\z[28]_in );\n  not netx_g18(\\z[27] , \\z[27]_in );\n  not netx_g19(\\z[26] , \\z[26]_in );\n  not netx_g20(\\z[17] , \\z[17]_in );\n  not netx_g21(\\z[16] , \\z[16]_in );\n  not netx_g22(\\z[24] , \\z[24]_in );\n  not netx_g23(\\z[21] , \\z[21]_in );\n  not netx_g24(\\z[23] , \\z[23]_in );\n  not netx_g25(\\z[18] , \\z[18]_in );\n  not netx_g26(\\z[30] , \\z[30]_in );\n  not netx_g27(\\z[20] , \\z[20]_in );\n  not netx_g28(\\z[25] , \\z[25]_in );\n  not netx_g29(\\z[19] , \\z[19]_in );\n  not netx_g30(\\z[29] , \\z[29]_in );\n  not netx_g31(\\z[22] , \\z[22]_in );\n  not netx_g32(netx_patch_79, \\shiftCnt[2] );\n  or netx_g33(n_120, netx_patch_77, \\a[31] );\n  and netx_g34(netx_patch_80, \\shiftCnt[1] , netx_patch_79);\n  nor netx_g35(netx_patch_81, \\shiftCnt[3] , netx_patch_80);\n  nor netx_g36(netx_patch_82, \\shiftCnt[4] , netx_patch_81);\n  xnor netx_g37(\\z[31] , \\a[31] , netx_patch_82);\n  or netx_g38(netx_patch_83, netx_patch_77, netx_patch_80);\n  xnor netx_g39(n_136, n_136_in, netx_patch_83);\n  nand netx_g40(netx_patch_84, \\shiftCnt[1] , \\shiftCnt[2] );\n  xnor netx_g41(n_105, n_105_in, netx_patch_84);\n  xor netx_g42(n_64, \\shiftCnt[1] , n_64_in);\n  nor netx_g43(netx_patch_85, netx_patch_78, netx_patch_81);\n  xnor netx_g44(\\z[15] , \\z[15]_in , netx_patch_85);\nendmodule\n",
+        "raw_proof": {
+          "artifact_sha256": "64235254f4ab335c07ff7fe4ff299f4b4417c634748ab31463acf3dd7dd9ccb1",
+          "detail": "ABC command line: \"cec /tmp/netx-source-patch-v5zs3jg1/patched.aig /tmp/netx-source-patch-v5zs3jg1/gold.aig\".\n\nNetworks are equivalent.  Time =     0.01 sec\n",
+          "method": "yosys-json-all-fanout + raw-source ABC CEC",
+          "primitive_keyword_normalizations": {
+            "g1.v": [],
+            "r2.v": []
+          },
+          "scope": "raw G1/R2 parsed by Yosys; original directed RTLIL connections materialized before composition",
+          "seconds": 0.19987187499998527,
+          "source_sha256": {
+            "g1.v": "74e784ba3231e5df9531e2576191864fc30192e22296e7b00ca0569e82093181",
+            "r2.v": "e2c38326c8941b5d5c11f4b9377d27cb687da258a8768d03fb7c2e357831aa65"
+          },
+          "status": "proved"
+        },
+        "status": "proved"
+      },
+      "log_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "seconds": 25.699764,
+      "solver_receipt": {
+        "cost": 51,
+        "evidence_id": "449dfbcc8d22db21e3f40ebf27a9242d13a14b91c4eecabf7f797c29a1c2c8b9",
+        "raw_proof": {
+          "artifact_sha256": "64235254f4ab335c07ff7fe4ff299f4b4417c634748ab31463acf3dd7dd9ccb1",
+          "detail": "ABC command line: \"cec /case-tests/test14/netx/workspace/call-06gqjz0i/eco-tactic-lod1z6ql/netx-source-patch-6jyu_cp1/patched.aig /case-tests/test14/netx/workspace/call-06gqjz0i/eco-tactic-lod1z6ql/netx-source-patch-6jyu_cp1/gold.aig\".\n\nNetworks are equivalent.  Time =     0.01 sec\n",
+          "method": "yosys-json-all-fanout + raw-source ABC CEC",
+          "primitive_keyword_normalizations": {
+            "g1.v": [],
+            "r2.v": []
+          },
+          "scope": "raw G1/R2 parsed by Yosys; original directed RTLIL connections materialized before composition",
+          "seconds": 0.23985595900001044,
+          "source_sha256": {
+            "g1.v": "74e784ba3231e5df9531e2576191864fc30192e22296e7b00ca0569e82093181",
+            "r2.v": "e2c38326c8941b5d5c11f4b9377d27cb687da258a8768d03fb7c2e357831aa65"
+          },
+          "status": "proved"
+        },
+        "reason": null,
+        "seconds": 25.288,
+        "status": "proved",
+        "target_digest": "2b7cf3dddada2d6543f41fe71eb5c1d1b99c63ca9011dcaae932d1d5d254aef8"
+      },
+      "timed_out": false
+    }
+  ]
+}

@@ -23,6 +23,9 @@ The [evaluation](docs/framework/evaluation.md#source-verified-public-contest-res
 records proof methods, deadlines and the matched Agent baseline. Run
 `python -m benchmarks.public_artifacts` from the checkout to re-score and
 prove the released files.
+In the [same-environment ECO run](docs/framework/evaluation.md#same-environment-eco-runtime),
+both solvers passed 14/14 cases. NetX used 850.403 seconds at total cost 152.
+FunctionalECO used 41.732 seconds at total cost 431.
 
 ## Install
 
