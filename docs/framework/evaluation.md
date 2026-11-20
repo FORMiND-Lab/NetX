@@ -1612,6 +1612,19 @@ cost-three lower-bound search remains open.
 python -m benchmarks.eco_counterexample_replay --receipt docs/framework/eco-test09-witnesses-278.json
 ~~~
 
+The 278 assignments also exclude all signed-copy patches with at most
+three material roots drawn only from the 28 original primary-input bits
+or literals. The two encodings use the raw G1/R2 files and permit every
+cut count across the 251 named repair sites. CaDiCaL and Glucose proved
+both queries unsatisfiable. A cost-three signed-copy repair, if one
+exists, therefore requires an original internal donor.
+[Source hashes, DIMACS hashes and solver results](eco-test09-pi-donor-results.json)
+
+~~~sh
+python -m benchmarks.eco_pi_donor_bound --encoding direct
+python -m benchmarks.eco_pi_donor_bound --encoding general
+~~~
+
 For ICCAD2021 A `test09`, cost four is minimal among patches that rectify
 at most three sites. The audit considers all 251 original named bits as
 possible targets and donors. Both cost-three families are unsatisfiable at

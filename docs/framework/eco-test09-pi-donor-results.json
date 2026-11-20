@@ -1,0 +1,45 @@
+{
+  "case": "test09",
+  "source_sha256": {
+    "g1.v": "c98ac7599fde71f6b2b2e2c7a07e722ad7d991c7e77ea1d6563ccba88d4d1705",
+    "r2.v": "f33d326438eb22f91f149e8d68a44490e2f6293b180b0bd53265e494401325c3"
+  },
+  "witness_receipt_sha256": "5f635aa3b1ce5ba2517a0d50dd7c433183c6fa7bc76c00c321a0a2f153023536",
+  "scope": "at most three signed-copy roots from original primary-input bits or literals",
+  "status": "excluded",
+  "sample_count": 278,
+  "primary_input_bits": 28,
+  "named_repair_sites": 251,
+  "encodings": {
+    "direct": {
+      "variables": 255776,
+      "clauses": 1436690,
+      "dimacs_sha256": "ba121ad32f0fe7260edd24f0218500332319fd37c7c5e1afa36862eb5dd11de6",
+      "solvers": {
+        "Cadical195": {
+          "satisfiable": false,
+          "seconds": 46.3427948821336
+        },
+        "Glucose4": {
+          "satisfiable": false,
+          "seconds": 50.50512379594147
+        }
+      }
+    },
+    "general": {
+      "variables": 458231,
+      "clauses": 2291702,
+      "dimacs_sha256": "62a80feb3aaa9696d3aec391336b0d83c8444572a695398b00e96059fdf05f98",
+      "solvers": {
+        "Cadical195": {
+          "satisfiable": false,
+          "seconds": 267.4340575870592
+        },
+        "Glucose4": {
+          "satisfiable": false,
+          "seconds": 324.3396792970598
+        }
+      }
+    }
+  }
+}
