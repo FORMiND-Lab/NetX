@@ -261,6 +261,73 @@ def _compact_mux_artifact(session, text, outputs, signed, timeout, deadline):
     return None
 
 
+def _try_weighted_datapath(session, engine, timeout, deadline):
+    """Schedule exact arithmetic first for a mixed-width quadratic datapath."""
+    import random
+
+    from netx.expr import ast
+    from netx.regress.interp import modular_quadratic
+
+    view = session.base
+    if (session.nl is not view or session.focus_spec or session.states
+            or session.fold_path is not None or Path(session.path).suffix != '.v'):
+        return None
+    if not 1024 < len(view.gates) <= 16384:
+        return None
+    inputs = [word.width for word in view.in_words]
+    outputs = [word.width for word in view.out_words]
+    if not (2 <= len(inputs) <= 8 and min(inputs) > 4 and max(inputs) <= 64
+            and 2 <= len(outputs) <= 8 and max(outputs) <= 256
+            and min(outputs) > 1 and max(outputs) >= 2 * max(inputs)
+            and min(outputs) <= max(inputs) + 1):
+        return None
+
+    if deadline is not None and deadline - time.monotonic() <= .5:
+        return None
+    # Only the scheduling probe is sampled. The existing weighted provider
+    # rediscovers the functions and binds the actual RTL to the raw source.
+    rng = random.Random(0)
+    zeros = dict.fromkeys(engine.widths, 0)
+    nonlinear = False
+    for output in view.out_words:
+        names = [word.name for word in engine._support_words(output)]
+        expression = modular_quadratic(
+            lambda rows: engine._sim_po(output, [zeros | row for row in rows]),
+            names, engine.widths, 1 << output.width, rng)
+        if expression is None:
+            return None
+        pending = [expression]
+        while pending and not nonlinear:
+            term = pending.pop()
+            if isinstance(term, ast.Mul) and isinstance(term.a, ast.Var) and isinstance(term.b, ast.Var):
+                nonlinear = True
+            pending.extend(ast.children(term))
+    if not nonlinear:
+        return None
+
+    seconds = min(timeout, 15.)
+    if deadline is not None:
+        seconds = min(seconds, deadline - time.monotonic() - .25)
+    if seconds <= .5:
+        return None
+    from netx.providers.arithmetic import recover_arithmetic
+
+    result = recover_arithmetic(session, polynomial_backend='weighted', budget_s=seconds,
+                                deadline_monotonic=deadline)
+    proof = result.get('artifact_proof', {})
+    artifact = result.get('candidate_verilog')
+    if (result['status'] != 'proved' or proof.get('status') != 'proved'
+            or result.get('proved_outputs') != len(outputs)
+            or result.get('quality_accepted') is not True or not isinstance(artifact, str)
+            or proof.get('artifact_sha256') != hashlib.sha256(artifact.encode()).hexdigest()):
+        return None
+    rows = [dict(po=row['po'], status=row['status'], method='NetX weighted datapath',
+                 expr=row.get('expression'), proof=row['method'])
+            for row in proof['outputs']]
+    return dict(result, outputs=rows, stats=dict(engine.stats),
+                recovery_method='weighted-datapath')
+
+
 def recover(session, flow='netx', abc_timeout=10.0, egraph=False, *,
             shifted_proof_timeout=None, deadline_monotonic=None):
     if flow == 'netx':
@@ -271,6 +338,9 @@ def recover(session, flow='netx', abc_timeout=10.0, egraph=False, *,
                                       abc_timeout if shifted_proof_timeout is None else shifted_proof_timeout)
             if direct is not None:
                 return audit_result(session, direct)
+            weighted = _try_weighted_datapath(session, engine, abc_timeout, deadline_monotonic)
+            if weighted is not None:
+                return weighted
     else:
         from netx.flow.wolfex import WolfexFlow
         engine = WolfexFlow(session.nl, seed=session.seed, abc_timeout=abc_timeout, use_egraph=egraph)

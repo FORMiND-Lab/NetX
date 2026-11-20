@@ -30,6 +30,55 @@ def test_nonquadratic_full_domain_probes_reject_the_small_domain_fit():
     assert expr is None
 
 
+def test_weighted_datapath_requires_a_complete_bound_artifact(monkeypatch):
+    import hashlib
+    from types import SimpleNamespace
+
+    from netx.providers import arithmetic
+    from netx.providers.recovery import _try_weighted_datapath
+
+    def word(name, width):
+        return SimpleNamespace(name=name, width=width)
+
+    graph = SimpleNamespace(gates=[None] * 1025, in_words=[word('p', 8), word('q', 8)],
+                            out_words=[word('sum', 9), word('product', 16)])
+    session = SimpleNamespace(base=graph, nl=graph, focus_spec={}, states=[],
+                              fold_path=None, path='arbitrary.v')
+
+    def simulate(output, rows):
+        return [row['p'] + row['q'] if output.name == 'sum' else row['p'] * row['q']
+                for row in rows]
+
+    engine = SimpleNamespace(widths={'p': 8, 'q': 8}, _support_words=lambda _: graph.in_words,
+                             _sim_po=simulate, stats={})
+    calls = []
+    text = 'verified emitted RTL'
+    proof = {'status': 'proved', 'artifact_sha256': hashlib.sha256(text.encode()).hexdigest(),
+             'outputs': [{'po': w.name, 'status': 'proved', 'method': 'polynomial'}
+                         for w in graph.out_words]}
+    response = dict(status='proved', proved_outputs=1, artifact_proof=proof,
+                    candidate_verilog=text, quality_accepted=True)
+
+    def exact(target, **args):
+        calls.append((target, args))
+        return response
+
+    monkeypatch.setattr(arithmetic, 'recover_arithmetic', exact)
+    assert _try_weighted_datapath(session, engine, 30., None) is None
+    response['proved_outputs'] = 2
+    proof['artifact_sha256'] = '0' * 64
+    assert _try_weighted_datapath(session, engine, 30., None) is None
+    proof['artifact_sha256'] = hashlib.sha256(text.encode()).hexdigest()
+    accepted = _try_weighted_datapath(session, engine, 30., None)
+    assert accepted['recovery_method'] == 'weighted-datapath'
+    assert [row['po'] for row in accepted['outputs']] == ['sum', 'product']
+    assert len(calls) == 3 and {args['budget_s'] for _, args in calls} == {15.}
+
+    graph.out_words[0].width = 16
+    assert _try_weighted_datapath(session, engine, 30., None) is None
+    assert len(calls) == 3
+
+
 def test_shared_boolean_products_preserve_all_values_and_share_datapaths():
     exprs = {}
     for coeff in (12, 24):
