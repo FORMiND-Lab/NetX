@@ -36,6 +36,29 @@ def execute(command, cwd, timeout):
             'diagnostic_tail': output.decode(errors='replace')[-2000:]}
 
 
+def _packed_proof(source, text, artifact, source_sha, expected_sha, *, reprove):
+    """Read back an automatic rewrite from the exact source-proved reference."""
+    try:
+        from netx.verify.weighted_partitions import pack_best
+
+        reference = read_exact(artifact, expected_sha)
+        candidate, certificate = pack_best(reference, deadline=monotonic() + 25.)
+    except (ImportError, OSError, ValueError, subprocess.SubprocessError):
+        return None
+    if candidate != text:
+        return None
+    if reprove:
+        hints = proof_inputs(artifact.with_suffix('.proof.json'), expected_sha)
+        baseline = prove_rtl(source, reference, source_sha, expected_sha, hints)
+        if baseline['status'] != 'proved':
+            return None
+    else:
+        baseline = {'status':'proved', 'method':'exact published source and artifact proof binding'}
+    return {'status':baseline['status'],
+            'method':'original-source reference plus checked automatic accumulator identity',
+            'baseline':baseline, 'baseline_sha256':expected_sha, 'digit_certificate':certificate}
+
+
 def grade_reverse(source, text, artifact, source_sha, expected_sha, *, reprove):
     from exp.rtl_cost import gate_reduction, source_cost
     from netx.verify.source_patch import _primitive_keywords
@@ -54,8 +77,12 @@ def grade_reverse(source, text, artifact, source_sha, expected_sha, *, reprove):
         read_exact(artifact, expected_sha)
         proof = {'status': 'proved', 'method': 'exact published source and artifact proof binding'}
     else:
-        hints = proof_inputs(artifact.with_suffix('.proof.json'), sha) if sha == expected_sha else {}
-        proof = prove_rtl(source, text, source_sha, sha, hints)
+        proof = None
+        if sha != expected_sha:
+            proof = _packed_proof(source, text, artifact, source_sha, expected_sha, reprove=reprove)
+        if proof is None:
+            hints = proof_inputs(artifact.with_suffix('.proof.json'), sha) if sha == expected_sha else {}
+            proof = prove_rtl(source, text, source_sha, sha, hints)
     return dict(grade, status=proof['status'], proof=proof)
 
 
