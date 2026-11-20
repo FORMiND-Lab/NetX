@@ -5,6 +5,7 @@ application host may supply authenticated saved chunks to an artifact check.
 No expression semantics, IR admissions or whole-artifact claim are made here.
 """
 from __future__ import annotations
+from collections import Counter
 import hashlib, math, time, tempfile
 from pathlib import Path
 from netx.api.session import Session
@@ -13,7 +14,7 @@ from netx.circuit.netlist import Word
 from netx.contracts.decomposition import MAX_COMPONENT_CONTEXTS, validate
 from netx.domain.identity import canonical, digest
 from netx.poly.adders import _snapshot, view_digest
-from netx.verify.component_graphs import join_actual_module
+from netx.verify.component_graphs import ComponentStructure, join_actual_module
 from netx.verify.cofactor import circuit
 from netx.verify.control_transfer import transfer_signatures
 from netx.verify.decomposition import Components
@@ -94,7 +95,13 @@ class _CofactorViews:
 
 
 def prepare(session,text,proposal,word,remaining):
+    return prepare_pairs(session, text, proposal, {word}, remaining)[word]
+
+
+def prepare_pairs(session,text,proposal,words,remaining):
     validate(proposal);validate_text(text)
+    pending=set(words);pairs={}
+    if not pending:raise ValueError('select at least one component word')
     if session.states or session.focus_spec:raise ValueError('requires original combinational source')
     fresh=Session(session.path,session.seed);fresh.fold_path=None
     if fresh.states:raise ValueError('requires original combinational source')
@@ -115,7 +122,7 @@ def prepare(session,text,proposal,word,remaining):
             ports=dict(selected['inputs']);available={w.name:w for w in fresh._current_words()}
             if not set(ports)<=set(available) or len(set(ports.values()))!=len(ports):raise ValueError('component binding must use distinct ports and prior original words')
             if selected['output'] in ports.values():raise ValueError('component output/input port collision')
-            if name==word:
+            if name in pending:
                 view=_snapshot(fresh._block(target,uses=set(ports)))
                 front.to_aig(text,selected['module'],root/'actual.aig',remaining())
                 actual=_snapshot(parse_aiger(str(root/'actual.aig')))
@@ -123,9 +130,31 @@ def prepare(session,text,proposal,word,remaining):
                 row={'word':name,'module':selected['module'],'instance_path':selected['instance_path'],
                      'source_target_bits':list(bits),'source_input_binding':{n:list(available[n].bits) for n in sorted(ports)},
                      'view_digest':view_digest(pair),'actual_aig_sha256':hashlib.sha256((root/'actual.aig').read_bytes()).hexdigest()}
-                remaining();return pair,row
+                pairs[name]=pair,row
+                pending.remove(name)
+                remaining()
+                if not pending:
+                    return pairs
             fresh._enter(name,{k:v for k,v in entry.items() if k not in ('name','component')})
     raise ValueError('selected word is not a component')
+
+
+def plan_reuse(session, text, proposal, schedule, remaining):
+    """Suggest representatives for equal structures in decomposition order."""
+    counts = Counter(spec['contexts'] for spec in schedule)
+    words = {spec['word'] for spec in schedule if counts[spec['contexts']] > 1}
+    if not words:
+        return {}
+    structure = ComponentStructure()
+    representatives, reused = {}, {}
+    for name, (pair, _) in prepare_pairs(session, text, proposal, words, remaining).items():
+        match = structure.match_key(pair, remaining)
+        if match is not None:
+            key, _ = match
+            first = representatives.setdefault(key, name)
+            if first != name:
+                reused[name] = first
+    return reused
 
 
 def prove(session,verilog,decomposition,word,controls,start,count,budget_s=120.,*,allow_prefix=False,deadline_monotonic=None):

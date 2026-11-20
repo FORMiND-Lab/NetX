@@ -1,6 +1,7 @@
 import hashlib
 import json
 from pathlib import Path
+import subprocess
 import time
 
 from netx.providers.rtl_cost import audit_result
@@ -39,6 +40,7 @@ def _portable_witnesses(session, expressions, signed, artifact_sha):
 
 def propose_shifted_hierarchy(session, *, deadline_monotonic):
     from netx.regress.shifted_hierarchy import propose
+    from netx.verify.component_chunks import plan_reuse
 
     if session.focus_spec or session.states or Path(session.path).suffix != '.v':
         return {'status':'unsupported','reason':'requires the original combinational Verilog target'}
@@ -48,11 +50,27 @@ def propose_shifted_hierarchy(session, *, deadline_monotonic):
     artifact, decomposition, schedule = proposal
     artifact_sha = hashlib.sha256(artifact.encode()).hexdigest()
     original_sha = hashlib.sha256(Path(session.path).read_bytes()).hexdigest()
+    reuse_deadline = min(deadline_monotonic - .35, time.monotonic() + 5.)
+
+    def reuse_remaining():
+        left = reuse_deadline - time.monotonic()
+        if left < .01:
+            raise TimeoutError('component grouping budget')
+        return left
+
+    reused = {}
+    if reuse_deadline > time.monotonic() + .5:
+        try:
+            reused = plan_reuse(session, artifact, decomposition, schedule, reuse_remaining)
+        except (ValueError, TypeError, KeyError, RecursionError, OSError, subprocess.SubprocessError):
+            pass
+    schedule = [spec for spec in schedule if spec['word'] not in reused]
     return audit_result(session, {
         'status':'candidate','artifact_status':'unverified','candidate_verilog':artifact,
         'candidate_sha256':artifact_sha,'original_source_sha256':original_sha,
         'decomposition':decomposition,
         'partition_plan':{'artifact_sha256':artifact_sha,'components':schedule},
+        'shared_component_proof_candidates':reused,
         'method':'shifted multiply-add hierarchy',
     })
 

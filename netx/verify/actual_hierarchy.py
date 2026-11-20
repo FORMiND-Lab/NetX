@@ -16,7 +16,7 @@ from netx.contracts.decomposition import validate
 from netx.domain.identity import digest
 from netx.poly.adders import _snapshot,view_digest
 from netx.verify.bit_pair import prove_pair
-from netx.verify.component_graphs import join_actual_module
+from netx.verify.component_graphs import ComponentStructure, join_actual_module
 from netx.verify.compositional import verify_residual
 from netx.verify.decomposition import Components,original_bridge
 from netx.verify.cec import _to_aig,_abc_cec,netlist_to_verilog
@@ -60,6 +60,8 @@ def verify(session,text,proposal,raw_original,timeout=30.,*,partition=False,refi
     deadline=started+timeout
     component_proofs=[] if component_proofs is None else component_proofs
     used_chunks=set()
+    structure = ComponentStructure() if component_proofs else None
+    proved_structures = {}
     if component_proofs and original_source_sha256!=hashlib.sha256(Path(session.path).read_bytes()).hexdigest():
         raise ValueError('component proof original source mismatch')
     def remaining():
@@ -113,8 +115,23 @@ def verify(session,text,proposal,raw_original,timeout=30.,*,partition=False,refi
                     saved=reuse(pair,identity(original_source_sha256,report['artifact_sha256'],proposal,row),component_proofs,remaining)
                 if saved is not None:
                     row['chunk_proofs']=saved;row['status']=saved['status'];used_chunks.update(saved['evidence_ids'])
+                if structure is not None and (saved is None or saved['status'] == 'proved'):
+                    match = structure.match_key(pair, remaining)
+                    if match is not None:
+                        key, order = match
+                        if saved is not None:
+                            proved_structures.setdefault(key, (name, row['view_digest'], order))
+                        elif key in proved_structures:
+                            peer, peer_view, peer_order = proved_structures[key]
+                            row['status'] = 'proved'
+                            row['structural_reuse'] = {
+                                'method': 'identical-pair-under-input-word-bijection',
+                                'reference_word': peer, 'reference_view_digest': peer_view,
+                                'input_mapping': dict(zip(peer_order, order, strict=True)),
+                            }
                 per_component=min(10.,remaining()/left_count)
                 if saved is not None:row['enumeration']={'status':'skipped','reason':'explicit saved-chunk coverage; no hidden missing-range solve'}
+                elif 'structural_reuse' in row:row['enumeration']={'status':'skipped','reason':'same proved pair under a bit-preserving word bijection'}
                 elif len(pair.pis)<=25 and len(pair.gates)<=20000:
                     enum=prove_pair(pair,per_component);row['enumeration']=enum
                     if enum['status']=='proved':row['status']='proved'

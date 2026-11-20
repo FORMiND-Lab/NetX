@@ -83,6 +83,54 @@ def test_raw_whole_output_bridge_is_mandatory(tmp_path,monkeypatch):
     assert r['status']=='unknown' and not r['components']
 
 
+@pytest.mark.parametrize('mode', ['match', 'altered_body', 'partial_peer', 'wrong_binding'])
+def test_saved_chunks_share_only_exact_component_pairs(tmp_path, mode):
+    p, _, _ = target(tmp_path)
+    proposal = copy.deepcopy(PROPOSAL)
+    text = RTL
+    if mode == 'altered_body':
+        text = text.replace('module layer', 'module different(input u,v,output result);assign result=u|v;endmodule\nmodule layer')
+        text = text.replace('leaf #(.W(1)) second', 'different second')
+    if mode == 'wrong_binding':
+        proposal['entries'][1]['component']['inputs'] = {'p':'v', 'c':'u'}
+
+    app = Investigation(tmp_path/'db')
+    sid = app.open({'path': str(p)})['session_id']
+    arguments = {'verilog': text, 'decomposition': proposal}
+
+    def chunk(word, control, count):
+        reply = app.call({'session_id': sid, 'operation': 'prove_component_chunk',
+                          'arguments': dict(arguments, word=word, controls=[control], start=0,
+                                            count=count, budget_s=10.),
+                          'timeout': 15.})
+        assert reply['status'] == 'observed' and reply['result']['status'] == 'proved'
+        return reply['evidence_id']
+
+    evidence = [chunk('p', 'a', 2)]
+    if mode == 'partial_peer':
+        evidence.append(chunk('q', 'c', 1))
+    result = app.call({'session_id': sid, 'operation': 'check_artifact',
+                       'arguments': dict(arguments, component_proofs=evidence,
+                                         decomposition_backend='actual', abc_timeout=10., arithmetic_timeout=0.),
+                       'timeout': 15.})['result']
+    proof = result['artifact_proof']
+    first, peer = proof['components']
+    assert first['chunk_proofs']['status'] == 'proved'
+    if mode == 'match':
+        assert result['status'] == 'proved'
+        reused = peer['structural_reuse']
+        assert reused['reference_word'] == 'p' and reused['reference_view_digest'] == first['view_digest']
+        assert set(reused['input_mapping']) == {'a', 'b'}
+        assert set(reused['input_mapping'].values()) == {'p', 'c'}
+        assert proof['composition']['status'] == 'equiv'
+    else:
+        assert result['status'] == 'unknown'
+        if mode == 'wrong_binding':
+            assert proof['composition']['status'] != 'equiv'
+        else:
+            assert 'structural_reuse' not in peer
+
+
 def test_local_unknown_does_not_hide_later_independent_obligations(tmp_path,monkeypatch):
     from netx.verify import actual_hierarchy as adapter
     _,s,raw=target(tmp_path);original=adapter.prove_pair;calls=[]
