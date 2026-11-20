@@ -910,6 +910,113 @@
         }
       ],
       "receipt_sha256": "6e3d63b0e4b3e0cc3b987b54a870c9304959cd2171198723086e4977497f63c9"
+    },
+    "fixed_bank_cli_replay": {
+      "solver_revision": "a1158e80d58deb59e46c42b1454a39caa5b4a893",
+      "platform": "Linux",
+      "transport": "CLI",
+      "status": "proved",
+      "solver": "Cadical300",
+      "sample_policy": "fixed",
+      "seconds": 2898.9476,
+      "budget_seconds": 3600.0,
+      "source_sha256": {
+        "g1.v": "3da9c1b541bd551b9e5d046135a2cce67f8bdb8b8651f308a02f620bb7058fab",
+        "r2.v": "624897a19420a575e769158f3a996d663a31b8c41cc10445eba12bff53d5e883"
+      },
+      "original_named_sites": 130,
+      "samples_pointer": "/entrypoint_replays/1/samples",
+      "maximum_cost": 6,
+      "maximum_cuts": null,
+      "lower_bound": 7,
+      "partitions": [
+        {
+          "binary_root_slots": 0,
+          "cascade": false,
+          "clauses": 65898,
+          "dimacs_sha256": "5ec466eab9e541c11c1cb1aa1e6c8ad9138772352714266b503e83703115682b",
+          "imports": [
+            0,
+            1
+          ],
+          "sample_count": 30,
+          "samples_sha256": "6c0a4272fbddd494e526ffc4105b03febae245f32d9614025c13901edc82bccc",
+          "seconds": 0.3669348689727485,
+          "status": "excluded",
+          "variables": 14768
+        },
+        {
+          "binary_root_slots": 4,
+          "cascade": false,
+          "clauses": 176330,
+          "dimacs_sha256": "f8f7d36796a965982d0e8e81f0c05f348a93d10e995baca6cbe49f7fc84a7db3",
+          "imports": [
+            2
+          ],
+          "sample_count": 30,
+          "samples_sha256": "6c0a4272fbddd494e526ffc4105b03febae245f32d9614025c13901edc82bccc",
+          "seconds": 0.8884520588908345,
+          "status": "excluded",
+          "variables": 21267
+        },
+        {
+          "binary_root_slots": 3,
+          "cascade": true,
+          "clauses": 200952,
+          "dimacs_sha256": "40b07a8b56e4273396c07a6349c96ee963551f15e7649c3dac54253a8c8946ff",
+          "imports": [
+            3
+          ],
+          "sample_count": 30,
+          "samples_sha256": "6c0a4272fbddd494e526ffc4105b03febae245f32d9614025c13901edc82bccc",
+          "seconds": 29.31182494480163,
+          "status": "excluded",
+          "variables": 22622
+        },
+        {
+          "binary_root_slots": 2,
+          "cascade": true,
+          "clauses": 212549,
+          "dimacs_sha256": "d7580c02e61b16bef3d00edfbb7dee411d33089a29f766828f719e60a86af9ca",
+          "imports": [
+            4
+          ],
+          "sample_count": 30,
+          "samples_sha256": "6c0a4272fbddd494e526ffc4105b03febae245f32d9614025c13901edc82bccc",
+          "seconds": 126.69092450500466,
+          "status": "excluded",
+          "variables": 23607
+        },
+        {
+          "binary_root_slots": 1,
+          "cascade": false,
+          "clauses": 219574,
+          "dimacs_sha256": "2c44f3203d1ad93bf3fb68035ad2ff8fa714d3f65a5e21d1d3a7928046881794",
+          "imports": [
+            5
+          ],
+          "sample_count": 30,
+          "samples_sha256": "6c0a4272fbddd494e526ffc4105b03febae245f32d9614025c13901edc82bccc",
+          "seconds": 544.853854106972,
+          "status": "excluded",
+          "variables": 24534
+        },
+        {
+          "binary_root_slots": 0,
+          "cascade": false,
+          "clauses": 220017,
+          "dimacs_sha256": "4f23dcbfcf04c999783f6a06aa555480a46ff6eeae07037f1681ddf5e52779e9",
+          "imports": [
+            6
+          ],
+          "sample_count": 30,
+          "samples_sha256": "6c0a4272fbddd494e526ffc4105b03febae245f32d9614025c13901edc82bccc",
+          "seconds": 2196.5557737029158,
+          "status": "excluded",
+          "variables": 25386
+        }
+      ],
+      "receipt_sha256": "9c65b1b7385aff91d8c50da0a85c4a00ab1aa5ca5a648f02aff5b28b94083352"
     }
   },
   "fixed_bank_entrypoint_replays": [

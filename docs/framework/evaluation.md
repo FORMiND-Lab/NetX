@@ -1659,7 +1659,10 @@ cost-16 incumbent against raw G1/R2.
 The complete CLI replay with CaDiCaL 1.9.5 rebuilt the six exact queries,
 excluded five partitions and reached its SAT refinement limit on the
 six-import partition after 1,978.572 seconds overall. Its recorded result
-is `unknown`. The two standalone solver runs establish the lower bound.
+is `unknown`. The fixed-bank CLI replay using CaDiCaL 3 subsequently
+excluded all six partitions in 2,898.948 seconds within the 3,600-second
+case cap. All six DIMACS fingerprints match both standalone solver audits,
+and the CLI evidence establishes the complete lower bound of 7.
 [Input banks, source hashes and replay results](eco-material-bound-entrypoint-results.json)
 
 ~~~sh
@@ -2936,3 +2939,30 @@ nodes. Its exported RTL matched the evidence SHA-256. The CLI used the same
 ledger, chose one layout in 1.075 seconds and proved a cost-79 artifact.
 Both proofs cover both original outputs.
 [Original-source, transport and export receipts](reverse-packed-accumulator-results.json)
+
+### Grouped products across an accumulator
+
+`pack_weighted_sum` also accepts `group_sizes` for non-contiguous positive
+products. In `test24` it finds 14 eligible terms, including two products
+of unsigned pre-additions. It retains the other four terms and checks their
+elaborated widths, signs, and expression structure. The rewrite moves the
+eligible terms within a single fixed-width modular addition chain. For each
+group the proof bounds the retained and lower convolution digits, checks the actual
+pre-adders, and independently checks the packed product and output slice.
+The same original-source proof covers both outputs.
+
+| Group sizes | Entry point | Source cost | Linux AIG ANDs | Packing time |
+| --- | --- | ---: | ---: | ---: |
+| 6, 4, 4 | CLI | 81 | 42,394 | 22.164 s |
+| 7, 7 | stdio MCP | 78 | 48,527 | 29.461 s |
+| 14 | CLI | 75 | 77,081 | 39.130 s |
+
+The Linux replay recovered the cost-86 reference from the same original
+primitive netlist in 42.993 seconds. The cost-78 result uses 22.0% fewer AIG
+AND nodes than the previous cost-79 packed artifact. The cost-75 result
+gives an offline PA-30 source-cost total of 480 when substituted into the
+same 30-case collection. Each exported RTL file matches the SHA-256 in
+its source-bound proof and preserves the original positional interface.
+macOS independently replayed the three grouped identities and selected
+the same exact RTL bytes for all three layouts.
+[Grouped packing proofs and exact export receipts](reverse-packed-accumulator-results.json)

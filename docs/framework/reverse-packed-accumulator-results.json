@@ -881,5 +881,353 @@
     "receipt_sha256": "ad21fdeaabb6fb3bc8c79be60f093302a74355278f21452b313766965cdece30",
     "targeted_linux_tests": "47 passed in 22.19s",
     "exported_matches_mcp": true
+  },
+  "grouped_entrypoint_replay": {
+    "case": "test24",
+    "source_sha256": "fc4dfc4f4d8710c1e6d3ce02d9dbc58f1c8b717deedf0be22c7850b20fa63545",
+    "baseline_sha256": "fd2abacc5f2635d46a1f25447f763531f690db704e9e79757588ee6afc3ceafc",
+    "baseline_strategy": "netx",
+    "baseline_proof": "external-decomposition-compositional-certificate",
+    "baseline_seconds": 42.9926,
+    "baseline_source_cost": 86,
+    "candidates": [
+      {
+        "transport": "MCP",
+        "group_sizes": [
+          7,
+          7
+        ],
+        "source_cost": 78,
+        "candidate_sha256": "f286506cd0cbfc8cbafc7a640e179574b6e1cc1d764b33a669b21f163c6e4266",
+        "digit_certificate": {
+          "aig_ands": 48527,
+          "group_sizes": [
+            7,
+            7
+          ],
+          "groups": [
+            {
+              "active_partial_products": 1435,
+              "coefficients": [
+                250,
+                109,
+                203,
+                292,
+                14,
+                12,
+                3
+              ],
+              "maximum_convolution_digit": 117570687,
+              "packed_product_width": 189,
+              "ports": [
+                [
+                  "cut12"
+                ],
+                [
+                  "cut9"
+                ],
+                [
+                  "cut11"
+                ],
+                [
+                  "cut13"
+                ],
+                [
+                  "cut3",
+                  "cut4"
+                ],
+                [
+                  "cut2"
+                ],
+                [
+                  "cut6"
+                ]
+              ],
+              "radix_bits": 27
+            },
+            {
+              "active_partial_products": 1504,
+              "coefficients": [
+                378,
+                373,
+                355,
+                156,
+                328,
+                65,
+                9
+              ],
+              "maximum_convolution_digit": 194509175,
+              "packed_product_width": 196,
+              "ports": [
+                [
+                  "in55"
+                ],
+                [
+                  "cut16"
+                ],
+                [
+                  "cut15"
+                ],
+                [
+                  "cut10"
+                ],
+                [
+                  "cut14"
+                ],
+                [
+                  "cut8"
+                ],
+                [
+                  "cut1",
+                  "cut5"
+                ]
+              ],
+              "radix_bits": 28
+            }
+          ],
+          "module": "wordblock27",
+          "orders_measured": 3,
+          "signal": "value$full",
+          "word_width": 30
+        },
+        "seconds": 29.4606,
+        "receipt_sha256": "5e5162a0dc9a3ff28b973510e7f19f3d18389676e1e7752e64914ce645b96f02",
+        "export_receipt_sha256": "8eef3a284b3071a9d42e5454370ac37e20de126016d8139b4b272ae86ee30783",
+        "macos_component_replay": {
+          "candidate_sha256": "f286506cd0cbfc8cbafc7a640e179574b6e1cc1d764b33a669b21f163c6e4266",
+          "artifact_bytes_match": true,
+          "source_cost": 78,
+          "aig_ands": 48531
+        },
+        "offline_collection_source_cost": 483
+      },
+      {
+        "transport": "CLI",
+        "group_sizes": [
+          14
+        ],
+        "source_cost": 75,
+        "candidate_sha256": "101442b8e8d937f8f51c956156df30823d60c2bcace0e736a2948c00276d38d6",
+        "digit_certificate": {
+          "aig_ands": 77081,
+          "group_sizes": [
+            14
+          ],
+          "groups": [
+            {
+              "active_partial_products": 5399,
+              "coefficients": [
+                378,
+                250,
+                373,
+                109,
+                203,
+                355,
+                156,
+                292,
+                328,
+                14,
+                12,
+                65,
+                3,
+                9
+              ],
+              "maximum_convolution_digit": 312079862,
+              "packed_product_width": 406,
+              "ports": [
+                [
+                  "in55"
+                ],
+                [
+                  "cut12"
+                ],
+                [
+                  "cut16"
+                ],
+                [
+                  "cut9"
+                ],
+                [
+                  "cut11"
+                ],
+                [
+                  "cut15"
+                ],
+                [
+                  "cut10"
+                ],
+                [
+                  "cut13"
+                ],
+                [
+                  "cut14"
+                ],
+                [
+                  "cut3",
+                  "cut4"
+                ],
+                [
+                  "cut2"
+                ],
+                [
+                  "cut8"
+                ],
+                [
+                  "cut6"
+                ],
+                [
+                  "cut1",
+                  "cut5"
+                ]
+              ],
+              "radix_bits": 29
+            }
+          ],
+          "module": "wordblock27",
+          "orders_measured": 2,
+          "signal": "value$full",
+          "word_width": 30
+        },
+        "seconds": 39.1299,
+        "receipt_sha256": "d8b2405f2bba25278e21f7c83d8ca1ab302a1218001070ce56c09dd05e5db92d",
+        "export_receipt_sha256": "ae95e25d5e1749d2bcab4bed174f35f7fe5b498a0ded04f4b43d436e30967626",
+        "macos_component_replay": {
+          "candidate_sha256": "101442b8e8d937f8f51c956156df30823d60c2bcace0e736a2948c00276d38d6",
+          "artifact_bytes_match": true,
+          "source_cost": 75,
+          "aig_ands": 77085
+        },
+        "offline_collection_source_cost": 480
+      },
+      {
+        "transport": "CLI",
+        "group_sizes": [
+          6,
+          4,
+          4
+        ],
+        "source_cost": 81,
+        "candidate_sha256": "ef4c60a38a887de4bc42c54ecf33edfe259f5cf9fbed153c707a12586747ae03",
+        "digit_certificate": {
+          "aig_ands": 42394,
+          "group_sizes": [
+            6,
+            4,
+            4
+          ],
+          "groups": [
+            {
+              "active_partial_products": 917,
+              "coefficients": [
+                378,
+                203,
+                328,
+                65,
+                12,
+                9
+              ],
+              "maximum_convolution_digit": 106822676,
+              "packed_product_width": 162,
+              "ports": [
+                [
+                  "in55"
+                ],
+                [
+                  "cut11"
+                ],
+                [
+                  "cut14"
+                ],
+                [
+                  "cut8"
+                ],
+                [
+                  "cut2"
+                ],
+                [
+                  "cut1",
+                  "cut5"
+                ]
+              ],
+              "radix_bits": 27
+            },
+            {
+              "active_partial_products": 527,
+              "coefficients": [
+                373,
+                156,
+                292,
+                3
+              ],
+              "maximum_convolution_digit": 108002504,
+              "packed_product_width": 108,
+              "ports": [
+                [
+                  "cut16"
+                ],
+                [
+                  "cut10"
+                ],
+                [
+                  "cut13"
+                ],
+                [
+                  "cut6"
+                ]
+              ],
+              "radix_bits": 27
+            },
+            {
+              "active_partial_products": 734,
+              "coefficients": [
+                250,
+                355,
+                109,
+                14
+              ],
+              "maximum_convolution_digit": 97254682,
+              "packed_product_width": 108,
+              "ports": [
+                [
+                  "cut12"
+                ],
+                [
+                  "cut15"
+                ],
+                [
+                  "cut9"
+                ],
+                [
+                  "cut3",
+                  "cut4"
+                ]
+              ],
+              "radix_bits": 27
+            }
+          ],
+          "module": "wordblock27",
+          "orders_measured": 3,
+          "signal": "value$full",
+          "word_width": 30
+        },
+        "seconds": 22.1638,
+        "receipt_sha256": "d3f04d98cee1f5452624d336df08ddf2f6baad7ae2b056b94e304af3d15c274c",
+        "export_receipt_sha256": "f9d4dd209f029bb2b163eae4cd900eff410ce56f68d482dfc5642633aa5f6d10",
+        "macos_component_replay": {
+          "candidate_sha256": "ef4c60a38a887de4bc42c54ecf33edfe259f5cf9fbed153c707a12586747ae03",
+          "artifact_bytes_match": true,
+          "source_cost": 81,
+          "aig_ands": 42398
+        },
+        "offline_collection_source_cost": 486
+      }
+    ],
+    "feature_revision": "d16c92c369b3b7db0a8d5a4ed6af8450dc53a85c",
+    "linux_receipt_sha256": "801ed127f587eadc38113fb5538533de93a2b7b9952a5fb3acfcc277ce9749e0",
+    "matched_positional_interface": true,
+    "proved_original_outputs": 2,
+    "total_original_outputs": 2,
+    "collection": "docs/framework/original-proof-view-results.json",
+    "collection_manifest_sha256": "899e52dbc600c7b9f7b8e82dca006340b652973e61c4c33aba19aa5f07ab6c00"
   }
 }
