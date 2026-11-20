@@ -1947,3 +1947,23 @@ the toolchain, exact source and RTL hashes, and per-case results. The
 installed wheel and dependency layout as the paired ECO run. The
 [test transcript](artifacts/installed-f7fff9d-linux/full-tests.log)
 records the suite result.
+
+### Shifted arithmetic proof on PA-30 test09
+
+The verifier checks the shifted witness on the native gate graph, which
+preserves XOR structure, then proves all original outputs equivalent to
+the raw Yosys graph. On the emitted side it uses the actual selected
+output bits and the polynomial of their driving word cell. For output
+width `w` and shift `k`, equality modulo `2**(w+k)` establishes equality
+through the observed slice, including signed arithmetic.
+
+In one matched Linux x86-64 trial on the same logical CPU, the installed
+`netx-iccad22` command went from 216.617 to 19.824 seconds. Both wheels
+emitted the same proved cost-three RTL with the original typed port order.
+The new installed stdio MCP server also proved that exact source and RTL
+pair in 19.141 seconds, including client initialization. Its evidence
+contains the weighted residual, the complete raw-source bridge and the
+typed emitted-word certificate. The wall-time comparison covers test09.
+
+[Wheel identities and per-stage receipt](reverse-shifted-proof-test09.json) ·
+[Measured drivers](artifacts/reverse-shifted-test09)
