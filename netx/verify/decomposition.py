@@ -7,7 +7,6 @@ from pathlib import Path
 import subprocess
 import tempfile
 import time
-from netx.api.session import Session
 from netx.circuit.netlist import Word
 from netx.expr.ast import verilog_name
 from netx.contracts.decomposition import validate
@@ -142,8 +141,7 @@ def verify(session,text,proposal,raw_original,timeout=30.):
             'definition_policy':'untrusted canonical word cuts; fresh source replay, actual instance bodies and universal wiring; raw-source whole-output bridge'}
     try:
         validate(proposal);report['proposal_digest']=digest(proposal)
-        fresh=Session(session.path,session.seed);fresh.fold_path=None
-        if fresh.states or session.focus_spec:raise ValueError('requires original combinational source')
+        fresh=session.original_proof_view()
         with tempfile.TemporaryDirectory(prefix='netx-decomposition-') as directory:
             root=Path(directory)
             # Before local proofs, require the complete actual candidate to be
@@ -155,7 +153,6 @@ def verify(session,text,proposal,raw_original,timeout=30.):
             bridge=original_bridge(fresh.base,raw_original,root,timeout);report['original_bridge']=bridge
             if bridge['status']!='proved':raise ValueError('canonical/raw original bridge did not prove')
             frontend=Components(text,proposal['entries'],timeout)
-            fresh.words={};fresh.entries={};fresh.solved={};fresh.proof_links={}
             for entry in proposal['entries']:
                 fresh.entries[entry['name']]={k:v for k,v in entry.items() if k not in ('name','component')}
             from netx.verify.compositional import verify as compose_verify

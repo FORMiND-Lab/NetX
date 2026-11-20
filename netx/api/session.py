@@ -51,7 +51,7 @@ def _some(names, limit=12) -> str:
 
 
 class Session:
-    def __init__(self, path: str, seed: int = 0):
+    def __init__(self, path: str, seed: int = 0, *, load_overlay: bool = True):
         from ..flow.runner import load_netlist
         self.path = path
         self.seed = seed
@@ -72,7 +72,8 @@ class Session:
         # Forward recovery: register groups and proved replacements, in the
         # order they were made (the `words` of fold.json beside the netlist).
         self.entries: dict[str, dict] = {}
-        self.fold_path = Path(path).with_name("fold.json") if path.endswith(".v") and cells.is_file() else None
+        self.fold_path = (Path(path).with_name("fold.json")
+                          if load_overlay and path.endswith(".v") and cells.is_file() else None)
         self.focus_spec: dict = {}
         self.legal = {c["port"]: c["values"] for c in self.contract.get("input_constraints") or []}
         self.stats = {"abc_cec": 0, "sim_batches": 0, "fit_calls": 0,
@@ -84,6 +85,16 @@ class Session:
             # free cuts, and the host re-proves every entry in order.
             for name, spec in json.loads(self.fold_path.read_text())["words"].items():
                 self._enter(name, spec)
+
+    def original_proof_view(self) -> Session:
+        """Reopen the original combinational source without saved word annotations."""
+        if self.states or self.focus_spec:
+            raise OpError("requires original combinational source")
+        fresh = Session(self.path, self.seed, load_overlay=False)
+        if fresh.states:
+            raise OpError("requires original combinational source")
+        fresh.proof_links = {}
+        return fresh
 
     def _view(self, nl) -> None:
         """Make `nl` the netlist every op works on; facts are per view."""

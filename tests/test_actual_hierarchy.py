@@ -41,6 +41,28 @@ def test_complete_actual_hierarchy_proves_without_admitting_expression_claims(tm
     assert (s.words,s.entries,s.solved)==before
 
 
+def test_original_proof_reopens_source_without_reading_saved_words(tmp_path, monkeypatch):
+    from netx.circuit import stepview
+
+    source, session, raw = target(tmp_path)
+    cells = tmp_path / 'cells.v'
+    cells.write_text('')
+    saved = tmp_path / 'fold.json'
+    saved.write_text('damaged word annotations')
+    session.define('saved_word', ['middle'])
+
+    def load_source(path, library, contract):
+        assert (path, library, contract) == (source, cells, {})
+        return session.base, []
+
+    monkeypatch.setattr(stepview, 'read_contract', lambda path: {})
+    monkeypatch.setattr(stepview, 'load_step_view', load_source)
+    result = verify(session, RTL, PROPOSAL, raw, 10)
+    assert result['status'] == 'proved', result
+    assert set(session.words) == {'saved_word'}
+    assert saved.read_text() == 'damaged word annotations'
+
+
 def test_grouped_original_inputs_and_parameterized_actual_module(tmp_path):
     source='module original(a0,a1,y);input a0,a1;output [1:0] y;buf(y[0],a0);buf(y[1],a1);endmodule'
     text='''module copier #(parameter W=1)(input [W-1:0] d,output [W-1:0] result);assign result=d;endmodule

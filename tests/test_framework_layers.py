@@ -16,12 +16,6 @@ LAYERS = (
     {'netx.application'},
     {'netx.agent', 'netx.api.cli', 'netx.cli', 'netx.mcp_server', 'netx.server'},
 )
-# These proof backends construct a fresh, unannotated symbolic session.
-EXISTING_OUTWARD_IMPORTS = {
-    ('netx.verify.actual_hierarchy', 'netx.api.session'),
-    ('netx.verify.component_chunks', 'netx.api.session'),
-    ('netx.verify.decomposition', 'netx.api.session'),
-}
 
 
 def _layer(module):
@@ -63,7 +57,4 @@ def test_framework_imports_follow_declared_layers():
         for target in _imports(ast.parse(path.read_bytes(), filename=str(path)), package, sources):
             if sources[target][2] > layer:
                 outward.add((module, target))
-    added = outward - EXISTING_OUTWARD_IMPORTS
-    removed = EXISTING_OUTWARD_IMPORTS - outward
-    assert not added, f'New outward imports {sorted(added)}'
-    assert not removed, f'Remove stale outward-import entries {sorted(removed)}'
+    assert not outward, f'Outward imports {sorted(outward)}'

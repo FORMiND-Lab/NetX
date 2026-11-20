@@ -8,7 +8,6 @@ from __future__ import annotations
 from collections import Counter
 import hashlib, math, re, subprocess, time, tempfile
 from pathlib import Path
-from netx.api.session import Session
 from netx.circuit.aiger import parse_aiger
 from netx.circuit.netlist import Word
 from netx.contracts.decomposition import MAX_COMPONENT_CONTEXTS, validate
@@ -117,10 +116,8 @@ def prepare_pairs(session,text,proposal,words,remaining):
     validate(proposal);validate_text(text)
     pending=set(words);pairs={}
     if not pending:raise ValueError('select at least one component word')
-    if session.states or session.focus_spec:raise ValueError('requires original combinational source')
-    fresh=Session(session.path,session.seed);fresh.fold_path=None
-    if fresh.states:raise ValueError('requires original combinational source')
-    fresh.words={};fresh.entries={};fresh.solved={};fresh.proof_links={};base=_snapshot(fresh.base)
+    fresh=session.original_proof_view()
+    base=_snapshot(fresh.base)
     with tempfile.TemporaryDirectory(prefix='netx-component-chunk-') as directory:
         root=Path(directory)
         expected={(w.name,w.width,w.is_input) for w in base.in_words+base.out_words}

@@ -18,12 +18,11 @@ application registry validates symbolic requests from CLI and MCP. See the
 and [MCP contracts](https://github.com/morluto/rea/blob/b74b314fbddffadb731d7cff43ea214f7808133d/docs/reference/mcp-contracts.md#schema-advertisement).
 
 REA 6.10.1 also checks import direction between declared layers and tracks
-existing outward dependencies. NetX applies the same check to its Python
-modules through `tests/test_framework_layers.py`. The expression parser lives
-with the word AST, so symbolic recovery and proof code can use it without
-loading the legacy session package. Three existing proof modules still use the
-session constructor to create fresh proof views. The check lists those imports
-individually and rejects additional outward imports.
+existing outward dependencies. NetX checks every Python module against its
+declared layers through `tests/test_framework_layers.py`. The session
+provides a fresh original-source view for each hierarchical proof. This
+view disables loading or saving word annotations, so the verifier can
+construct temporary proof cuts from the supplied decomposition alone.
 [REA 6.10.1 architecture](https://github.com/morluto/rea/blob/8bb01b514ac766c0c3ecc8f362bd38186eaec9c2/docs/architecture/architecture.mermaid)
 
 | REA source / responsibility | NetX implementation |

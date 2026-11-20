@@ -9,7 +9,6 @@ from __future__ import annotations
 import hashlib,math,subprocess,tempfile,time
 from pathlib import Path
 
-from netx.api.session import Session
 from netx.circuit.aiger import parse_aiger
 from netx.circuit.netlist import Word
 from netx.contracts.decomposition import validate
@@ -73,10 +72,8 @@ def verify(session,text,proposal,raw_original,timeout=30.,*,partition=False,refi
         return left
     try:
         validate(proposal);report['proposal_digest']=digest(proposal)
-        if session.states or session.focus_spec:raise ValueError('requires original combinational source')
-        fresh=Session(session.path,session.seed);fresh.fold_path=None
-        if fresh.states:raise ValueError('requires original combinational source')
-        fresh.words={};fresh.entries={};fresh.solved={};fresh.proof_links={};base=_snapshot(fresh.base)
+        fresh=session.original_proof_view()
+        base=_snapshot(fresh.base)
         with tempfile.TemporaryDirectory(prefix='netx-actual-hierarchy-') as tmp:
             root=Path(tmp);candidate=lower_text(text,root/'candidate.aig',remaining())
             interface=lambda n:{(w.name,w.width,w.is_input) for w in n.in_words+n.out_words}
