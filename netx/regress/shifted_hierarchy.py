@@ -333,7 +333,9 @@ def propose(graph: Netlist, deadline):
     controls = sorted(n for term in uncut for n in ast.variables(term) if h.widths[n]<=9)
     adder = reduce(ast.Add,sum_terms)
     sample = h.sample()
-    total = h.add(adder, sample.locate(adder, width), controls=controls, chunk=32)
+    # A scaled-accumulator proof prepares and binds the same component once
+    # per chunk. Keep the chunk bounded while amortizing that preparation.
+    total = h.add(adder, sample.locate(adder, width), controls=controls, chunk=128)
     if total is None:
         return None
     tail = _tail(h,tails[0],width)

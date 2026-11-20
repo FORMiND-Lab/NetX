@@ -31,7 +31,7 @@ def test_shifted_hierarchy_proposal_binds_actual_residual_without_changing_sessi
     partition = payload['partition_plan']['components']
     wide = [row for row in partition if row['contexts'] == 16384]
     assert len(wide) == 1 and wide[0]['chunk_size'] == wide[0]['contexts']
-    assert all(row['chunk_size'] == 32 for row in partition if row['contexts'] == 512)
+    assert all(row['chunk_size'] == 128 for row in partition if row['contexts'] == 512)
     assert payload['rtl_cost_audit']['candidate_cost'] == 46
     assert app.ledger.get(sid)[2] == state
 
