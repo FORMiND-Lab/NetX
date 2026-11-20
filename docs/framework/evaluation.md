@@ -430,7 +430,7 @@ were measured on macOS in separate runs on the same host.
 The shifted hierarchy also schedules a complete interpolation domain in one
 chunk when it fits the existing protocol bound. This lets repeated exact
 cofactor digests share a proof across the domain. The scaled accumulator
-retains smaller chunks. A long call can return a proved prefix when it
+used smaller chunks in that run. A long call can return a proved prefix when it
 reaches its time or trace limit, and the same scheduler covers the remainder.
 For the wide `test26` interpolation, one call proved all 16,384
 assignments in 154.45 seconds using 511 BDD calls and 15,873 identical
@@ -2008,3 +2008,26 @@ The record binds each case to its inputs and output artifact, and uses
 the smaller verified per-case cost as the pairwise scoring numerator.
 [Full release receipt](installed-351fb6d-results.json) ·
 [Measured drivers and dependency versions](artifacts/installed-351fb6d)
+
+### Exact component proof sharing on PA-30 test26
+
+The application groups repeated component pairs when both Boolean graphs
+match under a bijection of equal-width input words. The checker reconstructs
+the original cut and actual RTL body for every component and validates the
+bijection against a complete authenticated local proof. The original-source
+bridge and universal component wiring remain separate proof obligations.
+
+On test26, the proof of `tap0` covered `tap1`, `tap2`, and `tap3` under their
+individual input mappings. The new schedule and 128-context chunks reduced
+22 local proof calls to seven. The application proved all 14 components,
+44 input connections and both original outputs in 563.700 seconds. The
+installed CLI independently regenerated the same proved cost-46 RTL in
+575.612 seconds. Those are single Linux x86-64 runs.
+
+In a matched component-only trial on the same 128 cofactor views, four
+32-context calls took 87.997 seconds and one 128-context call took 79.616
+seconds. The installed MCP stdio test also verified shared component
+evidence on a two-component fixture. The complete Linux suite passed 1,603
+tests with three skips.
+[Source, artifact and proof receipts](reverse-test26-shared-proof-results.json) ·
+[Measured drivers and test log](artifacts/reverse-test26-shared-component-proof)
