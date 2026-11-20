@@ -1679,10 +1679,11 @@ timeout 3600 python -m benchmarks.eco_internal_literal_bound --solver Cadical300
 
 For the signed-copy family with one internal old driver and two distinct
 PI donors, the 378 unordered pairs are divided into six groups of 63.
-The compact query for group 3 returned UNSAT in 1,107.182 seconds, with
-278 verified assignments, all 251 named sites, and no upper cut cap.
-The raw-source replay exposes the same group through the existing
-bound checker. [Group 3 source, assignments, pair list and compact query](eco-test09-pi-pair-group3-results.json)
+Compact queries excluded groups 1 through 4, covering 252 of the
+378 pairs with 278 verified assignments, 251 named sites and no upper
+cut cap. For group 3, Kissat and CaDiCaL independently returned UNSAT
+on the same original G1/R2 DIMACS query in 526.521 and 710.426 seconds.
+[Source hashes, partition coverage, and solver receipts](eco-test09-pi-pair-group3-results.json)
 
 ~~~sh
 timeout 3600 python -m benchmarks.eco_internal_literal_bound \
@@ -2521,3 +2522,14 @@ outputs. It exported the same cost-46 RTL in 441.397 invocation seconds.
 These timings are individual full runs. The Linux test suite passed
 1,625 tests and skipped three.
 [Original-case, installed MCP and Linux-test receipts](installed-native-interpolation-results.json)
+
+Two installed CLI pairs used opposite run orders on fixed logical CPUs.
+All four commands reproduced byte-identical cost-46 RTL on the same
+original test26 input, with the original-source proof bound to those bytes.
+
+| Logical CPU | First run | Control | Native scheduling |
+| ---: | --- | ---: | ---: |
+| 211 | Control | 579.167 s | 376.948 s |
+| 212 | Native scheduling | 541.250 s | 447.391 s |
+
+[Source, artifact and installed CLI pair receipts](reverse-native-interpolation-cli-pairs.json)
