@@ -15,7 +15,10 @@ from pysat.solvers import Cadical195, Glucose4
 
 from benchmarks.paired_eco import organizer_sources
 from benchmarks.public_artifacts import FRAMEWORK, ROOT, read_exact
+from netx.circuit.netlist import Netlist, Word
 from netx.domain.patch_cost import eco_patch_cost
+from netx.eco.constant_repair import _values
+from netx.eco.shared_program import encode as encode_shared, selectors
 from netx.sat.engine import Cnf
 from netx.verify.cec import YOSYS
 from netx.verify.rtl_text import validate_text
@@ -174,15 +177,79 @@ def _restrict_family(cnf, family, donors, taps, use_binary, table):
             cnf.add([-bit if code & (1 << index) else bit for index, bit in enumerate(table)])
 
 
+_RAW_GATE_KIND = {
+    '$pos': 'buf', '$_BUF_': 'buf', '$not': 'not', '$and': 'and',
+    '$or': 'or', '$xor': 'xor', '$xnor': 'xnor',
+}
+
+
+def _raw_scalar_graph(module):
+    """Keep the raw frontend's distinct alias bits and all original drivers."""
+    lanes, bits, named = gate_lanes(module)
+    graph = Netlist()
+    local = {bit: graph.new_net() for bit in bits}
+    local.update({'0': graph.get_const(0), '1': graph.get_const(1)})
+    graph.in_words = [Word(name, [local[bit] for bit in pins], True)
+                      for name, pins in port_bits(module, 'input').items()]
+    graph.out_words = [Word(name, [local[bit] for bit in pins], False)
+                       for name, pins in port_bits(module, 'output').items()]
+    graph.pis = [bit for word in graph.in_words for bit in word.bits]
+    graph.pos = [bit for word in graph.out_words for bit in word.bits]
+    for kind, out, left, right in lanes:
+        inputs = (local[left],) if right is None else (local[left], local[right])
+        graph.add_gate(_RAW_GATE_KIND[kind], local[out], inputs)
+    return graph, [local[bit] for bit in named]
+
+
+def _validate_sample(sample, ports):
+    if set(sample) != set(ports) or any(
+        type(value) is not int or not 0 <= value < 1 << len(ports[name])
+        for name, value in sample.items()
+    ):
+        raise ValueError('invalid original PI sample')
+
+
+def _four_unit_query(g1, r2, samples, max_cuts):
+    # With four material units, genuine binary behavior uses either three
+    # leaves and one binary root or two leaves and at most two such roots.
+    # Every function of at most two leaves has a direct truth table. Feed
+    # each essential root directly from its two leaves, preserving its
+    # dependencies. The shared program permits old drivers to read earlier
+    # repairs, including repairs fed by such a root.
+    source, named = _raw_scalar_graph(g1)
+    target, _ = _raw_scalar_graph(r2)
+    if not 1 <= len(named) <= 512 or set(named) - (set(source.pis) | set(source.driver_map())):
+        raise ValueError('the four-unit audit needs at most 512 original named, driven bits')
+    cnf = Cnf()
+    program = selectors(cnf, source, named, named, source_slots=4, gate_slots=2,
+                        max_cost=4, max_repairs=min(len(named), max_cuts or len(named)))
+    pi_ports = port_bits(g1, 'input')
+    for sample in samples:
+        _validate_sample(sample, pi_ports)
+        inputs = {}
+        for word in source.in_words:
+            for index, bit in enumerate(word.bits):
+                inputs[bit] = cnf.new_var()
+                cnf.set_const(inputs[bit], bool(sample[word.name] >> index & 1))
+        expected = _values(target, sample)
+        patched = encode_shared(cnf, program, inputs, source, named, named)
+        for word in source.out_words:
+            for index, bit in enumerate(word.bits):
+                cnf.set_const(patched[bit], bool(expected[word.name][0] >> index & 1))
+    return cnf, len(named)
+
+
 def build_query(g1, r2, samples, limit, *, max_cuts=None, family=None):
-    if type(limit) is not int or limit not in (0, 1, 2, 3) or not samples:
-        raise ValueError('an explicit cost cap from zero to three and PI samples are required')
+    if type(limit) is not int or limit not in (0, 1, 2, 3, 4) or not samples:
+        raise ValueError('an explicit cost cap from zero to four and PI samples are required')
     if _interface(g1)!=_interface(r2):
         raise ValueError('raw G1/R2 interface mismatch')
     if max_cuts is not None and (type(max_cuts) is not int or max_cuts < 1):
         raise ValueError('the cut bound must be a positive integer')
     if family is not None and (limit != 3 or family not in ('unary', 'binary')):
         raise ValueError('choose unary or binary at cost three')
+    if limit == 4:
+        return _four_unit_query(g1, r2, samples, max_cuts)
     g1_lanes,g1_bits,named = gate_lanes(g1)
     r2_lanes,r2_bits,_ = gate_lanes(r2)
     g1_pi,g1_po = port_bits(g1,'input'),port_bits(g1,'output')
@@ -220,11 +287,7 @@ def build_query(g1, r2, samples, limit, *, max_cuts=None, family=None):
         _limit_taps(cnf, taps, max_cuts)
 
     for sample in samples:
-        if set(sample) != set(g1_pi) or any(
-            type(value) is not int or not 0 <= value < 1 << len(g1_pi[name])
-            for name, value in sample.items()
-        ):
-            raise ValueError('invalid original PI sample')
+        _validate_sample(sample, g1_pi)
         original = {bit:cnf.new_var() for bit in g1_bits}
         golden = {bit:cnf.new_var() for bit in r2_bits}
         original.update({'0':zero,'1':-zero})

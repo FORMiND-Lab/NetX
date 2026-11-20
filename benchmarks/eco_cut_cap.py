@@ -55,6 +55,8 @@ def load_originals(case):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--out', type=Path, help='also save the fresh proof readback')
+    parser.add_argument('--max-cuts', type=int, choices=(2, 3), default=2,
+                        help='replay both families at two cuts or the binary family at three')
     args = parser.parse_args()
     reference = json.loads((FRAMEWORK / 'eco-cut-cap-test09.json').read_bytes())
     if reference['schema'] != 'netx.eco.cut-cap.v1' or reference['max_cost'] != 3:
@@ -64,13 +66,19 @@ def main():
     if hashes != reference['source_sha256']:
         raise ValueError('cut-bound receipt refers to different official inputs')
 
-    recorded = reference['families']
-    if set(recorded) != {'unary', 'binary'}:
-        raise ValueError('both cost-three patch families are required')
-    results = {family: check_family(raw, row['samples'], reference['max_cuts'], family)
-               for family, row in recorded.items()}
-    excludes_both = all(trial['satisfiable'] is False for row in results.values()
-                        for trial in row['sat_results'].values())
+    two_cuts = args.max_cuts == reference['max_cuts']
+    recorded = reference['families'] if two_cuts else {'binary': reference['three_cut_binary']}
+    expected = {'unary', 'binary'} if two_cuts else {'binary'}
+    if set(recorded) != expected:
+        raise ValueError('incomplete cost-three family receipt')
+    results = {}
+    for family, row in recorded.items():
+        query = check_family(raw, row['samples'], args.max_cuts, family)
+        query['matches_recorded_query'] = query['dimacs_sha256'] == row['dimacs_sha256']
+        results[family] = query
+    excluded = [family for family, row in results.items()
+                if all(trial['satisfiable'] is False for trial in row['sat_results'].values())]
+    excludes_both = set(excluded) == {'unary', 'binary'}
 
     patch_sha = reference['upper_bound_patch_sha256']
     patch = read_exact(FRAMEWORK / 'artifacts' / 'iccad2021-a' / f'{case}.v', patch_sha)
@@ -79,11 +87,12 @@ def main():
     cuts = sum(word.width for word in parse_verilog_netlist(patch).out_words)
     upper_proved = (proof['status'] == 'proved' and proof['artifact_sha256'] == patch_sha
                     and proof['source_sha256'] == hashes and cost == reference['upper_bound_cost'])
-    optimal = (excludes_both and upper_proved and cuts <= reference['max_cuts']
+    optimal = (excludes_both and upper_proved and cuts <= args.max_cuts
                and cost == reference['max_cost'] + 1)
-    report = {'case': case, 'max_cost': 3, 'max_cuts': reference['max_cuts'],
+    report = {'case': case, 'max_cost': 3, 'max_cuts': args.max_cuts,
               'source_sha256': hashes, 'python_sat_version': version('python-sat'),
-              'families': results, 'excluded_within_cut_bound': excludes_both,
+              'families': results, 'excluded_families': excluded,
+              'excluded_within_cut_bound': excludes_both,
               'upper_bound_proved': upper_proved, 'upper_bound_cost': cost,
               'upper_bound_cuts': cuts, 'optimal_within_cut_bound': optimal,
               'upper_bound_patch_sha256': patch_sha}
@@ -91,7 +100,8 @@ def main():
     if args.out:
         args.out.write_text(encoded)
     print(encoded, end='')
-    return 0 if optimal else 1
+    admitted = optimal if two_cuts else set(excluded) == expected and upper_proved
+    return 0 if admitted else 1
 
 
 if __name__ == '__main__':

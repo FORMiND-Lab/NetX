@@ -5,7 +5,7 @@
     "python-sat": "1.9.dev17",
     "yosys_sha256": "c6c78631714fd02717fbcb835a3c924eff41f048338d4053f6b93ef0b878bf7e"
   },
-  "model": "Zero through three cost units. Ordered original shared roots and a gated binary truth table cover every patched source-visible bit without cyclic root dependencies.",
+  "model": "Zero through four cost units. The first four caps use ordered raw old-driver roots and a gated binary truth table. The four-unit cap uses the complete shared-root family on all original named source bits, with exact old-driver dependency checks.",
   "cases": [
     {
       "case": "test01",
@@ -3529,7 +3529,7 @@
     },
     {
       "case": "test11",
-      "max_cost": 1,
+      "max_cost": 4,
       "sources_sha256": {
         "g1.v": "d9fb3510c7641292a2983ea6fc7c5b634104cf81bf47384f10c34a87245183b6",
         "r2.v": "830fa7e21e042a860c8259a95b60ca485d035025045d31482a69e7feb5584924"
@@ -3553,31 +3553,43 @@
         },
         {
           "sel_prim": 360448
+        },
+        {
+          "sel_prim": 262144
+        },
+        {
+          "sel_prim": 520192
+        },
+        {
+          "sel_prim": 516096
+        },
+        {
+          "sel_prim": 253952
         }
       ],
       "modeled_original_bits": 130,
-      "variables": 4203,
-      "clauses": 13012,
-      "dimacs_sha256": "0269cac5dccb3fc2452f9d343ee34d3d8566ea79e7b6ada91902ec92dfff8cc6",
+      "variables": 14902,
+      "clauses": 91230,
+      "dimacs_sha256": "17b2155f093a54f7902d5f7f42f16717c4d8356956037bfd350b306ccc89b11b",
       "sat_results": {
         "Cadical195": {
           "satisfiable": false,
-          "seconds": 0.003188041038811207
+          "seconds": 1.192706707981415
         },
         "Glucose4": {
           "satisfiable": false,
-          "seconds": 0.002785917022265494
+          "seconds": 0.6396848750300705
         }
       },
       "status": "cost_excluded",
       "verified_incumbent_cost": 11,
       "verified_incumbent_sha256": "02fef3123117748e3c4abdccca2f78f21f6f350b751b9cfcf880316d5eaab8c1",
-      "certified_lower_bound": 2,
+      "certified_lower_bound": 5,
       "optimal": false
     },
     {
       "case": "test12",
-      "max_cost": 1,
+      "max_cost": 4,
       "sources_sha256": {
         "g1.v": "3da9c1b541bd551b9e5d046135a2cce67f8bdb8b8651f308a02f620bb7058fab",
         "r2.v": "624897a19420a575e769158f3a996d663a31b8c41cc10445eba12bff53d5e883"
@@ -3595,31 +3607,64 @@
         },
         {
           "sel_prim": 262144
+        },
+        {
+          "sel_prim": 4
+        },
+        {
+          "sel_prim": 131076
+        },
+        {
+          "sel_prim": 327680
+        },
+        {
+          "sel_prim": 458752
+        },
+        {
+          "sel_prim": 393216
+        },
+        {
+          "sel_prim": 513
+        },
+        {
+          "sel_prim": 1
+        },
+        {
+          "sel_prim": 131073
+        },
+        {
+          "sel_prim": 139264
+        },
+        {
+          "sel_prim": 139776
+        },
+        {
+          "sel_prim": 32
         }
       ],
       "modeled_original_bits": 130,
-      "variables": 2842,
-      "clauses": 8354,
-      "dimacs_sha256": "023a1f34cadd8ae24f087a5f41737866e71f53ff5094b879f9a37469347bf632",
+      "variables": 16937,
+      "clauses": 118990,
+      "dimacs_sha256": "3b33f79f8521d8c5823311a615ab8823fadd345c9e86a866ffb034998c919993",
       "sat_results": {
         "Cadical195": {
           "satisfiable": false,
-          "seconds": 0.0028863749466836452
+          "seconds": 1.0001479589845985
         },
         "Glucose4": {
           "satisfiable": false,
-          "seconds": 0.002807250013574958
+          "seconds": 0.6811134159797803
         }
       },
       "status": "cost_excluded",
       "verified_incumbent_cost": 16,
       "verified_incumbent_sha256": "13c4f4898361434a0230ee6cd3f5258c30d4c29931bc5d59e10e57e5dd340701",
-      "certified_lower_bound": 2,
+      "certified_lower_bound": 5,
       "optimal": false
     },
     {
       "case": "test13",
-      "max_cost": 1,
+      "max_cost": 2,
       "sources_sha256": {
         "g1.v": "cbb79a187df5fbbca9158d045c3b0b36dc1dd5795e2499c9d99cb83a8a6f8472",
         "r2.v": "ca69364ef5927034916fab5a1d4ba7222348ca12fa1e0ae25d0e77cd62cac2b4"
@@ -3652,31 +3697,55 @@
         },
         {
           "bitVector": 4294967247
+        },
+        {
+          "bitVector": 4026531840
+        },
+        {
+          "bitVector": 4278190080
+        },
+        {
+          "bitVector": 4294901760
+        },
+        {
+          "bitVector": 6295527
+        },
+        {
+          "bitVector": 2147483648
+        },
+        {
+          "bitVector": 3221225472
+        },
+        {
+          "bitVector": 805306368
+        },
+        {
+          "bitVector": 16777216
         }
       ],
       "modeled_original_bits": 134,
-      "variables": 6839,
-      "clauses": 20950,
-      "dimacs_sha256": "a7fbe0a3a8e2da125128b7c10f538b781a5e5b206dbf04b410719fc176f321bd",
+      "variables": 13693,
+      "clauses": 55631,
+      "dimacs_sha256": "39cbbd7d5569486ba9d57d287c0cfe963ea00b0ad5566c309d6144b6ddfb3ac6",
       "sat_results": {
         "Cadical195": {
           "satisfiable": false,
-          "seconds": 0.03670616599265486
+          "seconds": 1.102355125010945
         },
         "Glucose4": {
           "satisfiable": false,
-          "seconds": 0.02256029099225998
+          "seconds": 1.203794665983878
         }
       },
       "status": "cost_excluded",
       "verified_incumbent_cost": 37,
       "verified_incumbent_sha256": "1b8ce998545b4cf572ca62051b97bea013eb2fbe0b6a7984826243e93e659107",
-      "certified_lower_bound": 2,
+      "certified_lower_bound": 3,
       "optimal": false
     },
     {
       "case": "test14",
-      "max_cost": 1,
+      "max_cost": 2,
       "sources_sha256": {
         "g1.v": "74e784ba3231e5df9531e2576191864fc30192e22296e7b00ca0569e82093181",
         "r2.v": "e2c38326c8941b5d5c11f4b9377d27cb687da258a8768d03fb7c2e357831aa65"
@@ -3713,26 +3782,42 @@
         {
           "a": 4293885456,
           "shiftCnt": 17
+        },
+        {
+          "a": 4294967295,
+          "shiftCnt": 27
+        },
+        {
+          "a": 0,
+          "shiftCnt": 24
+        },
+        {
+          "a": 4294967295,
+          "shiftCnt": 15
+        },
+        {
+          "a": 4160618503,
+          "shiftCnt": 17
         }
       ],
       "modeled_original_bits": 494,
-      "variables": 24100,
-      "clauses": 74070,
-      "dimacs_sha256": "ea65287d3730470d9be41dd3030df27154b70fedd207b783abc6d2e79656767c",
+      "variables": 39210,
+      "clauses": 154330,
+      "dimacs_sha256": "9f0b68deb3ecbb8dc9c6be937bd2252a522ad278654e39bce056c1ee72501903",
       "sat_results": {
         "Cadical195": {
           "satisfiable": false,
-          "seconds": 0.07643329096026719
+          "seconds": 2.001913957996294
         },
         "Glucose4": {
           "satisfiable": false,
-          "seconds": 0.049457125016488135
+          "seconds": 1.6684777499176562
         }
       },
       "status": "cost_excluded",
       "verified_incumbent_cost": 51,
       "verified_incumbent_sha256": "64235254f4ab335c07ff7fe4ff299f4b4417c634748ab31463acf3dd7dd9ccb1",
-      "certified_lower_bound": 2,
+      "certified_lower_bound": 3,
       "optimal": false
     }
   ]

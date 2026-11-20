@@ -1377,6 +1377,13 @@ function. The binary function ranges over all 16 truth tables. These
 templates cover the legal patches at the tested cost caps.
 [ICCAD 2021 problem statement](https://drive.google.com/file/d/1TnLgtNXpMiZfAbxwWvJv3TIiP-d6PZho/view)
 
+At cost four, the audit allows four signed leaves, three leaves with one
+essential binary root, or two leaves with up to two essential roots.
+The last family can represent any two Boolean functions of those two
+leaves, including functions originally built by cascading gates. The
+encoding also permits a third imported old driver to depend on a repair
+fed by the first two leaves, subject to acyclicity.
+
 The audit builds the circuits with the Yosys raw-source frontend and preserves
 directed aliases as separate cut points. Every original named bit is
 available. An old donor reads repaired fanins and can depend on earlier roots
@@ -1385,8 +1392,8 @@ R2 on fixed original-input samples. Any correct patch must pass those samples.
 CaDiCaL and Glucose independently found the queries unsatisfiable.
 The unrestricted lower bound on `test09` is three. Its cost-two query used
 88 input assignments and allowed rectification at all 251 original named
-bits. The other six cases without an exact optimum have a certified lower
-bound of two.
+bits. The unrestricted bounds are five on `test11` and `test12`, three on
+`test13` and `test14`, and two on `test03` and `test10`.
 [Input samples, solver results and CNF hashes](eco-unit-cost-lower-bounds.json)
 
 ~~~sh
@@ -1399,11 +1406,15 @@ bits as possible targets and donors. It checks signed copies and constants
 in one SAT query, and programs with an essential two-input root in another.
 Both queries are unsatisfiable on original-input assignments. The published
 patch rectifies two sites and passed a fresh G1/R2 equivalence check.
-Cost-three patches with more than two rectifications remain unresolved.
+An independent extension excludes the essential binary family at three cuts
+as well. A cost-three solution must therefore have at least three cuts if
+it uses only signed roots, or at least four cuts if it uses an essential
+binary root.
 [Assignments, source hashes and both solver results](eco-cut-cap-test09.json)
 
 ~~~sh
 python -m benchmarks.eco_cut_cap --out eco-cut-cap-readback.json
+python -m benchmarks.eco_cut_cap --max-cuts 3 --out eco-binary-three-cut-readback.json
 ~~~
 
 ## Same-environment ECO runtime

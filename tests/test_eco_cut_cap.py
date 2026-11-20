@@ -35,3 +35,13 @@ def test_one_cut_can_use_an_essential_binary_root(tmp_path):
     inputs = [{'a': a, 'b': b} for a, b in product((0, 1), repeat=2)]
     assert not satisfiable(g1, r2, inputs, 1, 'unary')
     assert satisfiable(g1, r2, inputs, 1, 'binary')
+
+
+def test_four_units_can_share_two_binary_roots_on_the_same_leaves(tmp_path):
+    g1 = lower(tmp_path, 'g1', 'module top(input a,b, output y,z); buf(y,a); buf(z,b); endmodule')
+    r2 = lower(tmp_path, 'r2', 'module top(input a,b, output y,z); and(y,a,b); xor(z,a,b); endmodule')
+    inputs = [{'a': a, 'b': b} for a, b in product((0, 1), repeat=2)]
+    for cost, expected in ((3, False), (4, True)):
+        cnf, _ = build_query(g1, r2, inputs, cost)
+        with Cadical195(bootstrap_with=cnf.clauses) as solver:
+            assert solver.solve() is expected
