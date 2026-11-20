@@ -1332,8 +1332,9 @@ The corrected wheel at `f4813db` reproduced all 30
 published reverse artifacts on one Debian ARM64 vCPU in
 1,402.157 cumulative command seconds. The outputs keep the original
 ordered port contracts, satisfy the contest reduction threshold, and total
-cost 492. At this checkpoint, 10 of 14 ECO outputs had independently passed
-the raw G1/R2 check. The remaining ECO cases were still running.
+cost 492. All 14 ECO outputs independently passed the raw G1/R2 check,
+matched the published patch bytes and totaled cost 152 in 813.742 command
+seconds.
 The receipt records source and artifact hashes, per-case wall times and the
 wheel and toolchain fingerprints. Command time excludes the guest's separate
 proof and scoring steps.

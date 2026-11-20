@@ -1,6 +1,6 @@
 {
   "schema": "netx.iccad.installed-commands.v1",
-  "complete": false,
+  "complete": true,
   "plan": {
     "revision": "f4813db48244b152c6f43100010a3097425e8f02",
     "netx_implementation": "38ccdb03c26d7660754148d93af0c41deb23dae0ecebd4525a21e5b5ec09cfe8",
@@ -544,14 +544,14 @@
       }
     },
     "eco2021": {
-      "finished": 10,
+      "finished": 14,
       "planned": 14,
-      "proved": 10,
-      "proved_cost": 67,
-      "byte_identical_count": 10,
-      "command_wall_seconds": 586.6103654049998,
+      "proved": 14,
+      "proved_cost": 152,
+      "byte_identical_count": 14,
+      "command_wall_seconds": 813.7424478889995,
       "states": {
-        "independently_proved": 10
+        "independently_proved": 14
       }
     }
   },
@@ -1410,7 +1410,119 @@
         "detail": "ABC command line: \"cec /tmp/netx-source-patch-v3kx0jbe/patched.aig /tmp/netx-source-patch-v3kx0jbe/gold.aig\".\n\nNetworks are equivalent after structural hashing.  Time =     0.00 sec\n",
         "seconds": 0.119592750000038
       }
+    },
+    {
+      "exit_code": 0,
+      "seconds": 161.28199878500004,
+      "timed_out": false,
+      "output": "",
+      "suite": "eco2021",
+      "case": "test10",
+      "published_artifact_sha256": "51dd4bd1a2c586abea4ab24a6406bf2f2b818f2e4f3d668a435aae82981871eb",
+      "artifact_sha256": "51dd4bd1a2c586abea4ab24a6406bf2f2b818f2e4f3d668a435aae82981871eb",
+      "status": "independently_proved",
+      "cost": 7,
+      "raw_proof": {
+        "status": "proved",
+        "method": "yosys-json-all-fanout + raw-source ABC CEC",
+        "scope": "raw G1/R2 parsed by Yosys; original directed RTLIL connections materialized before composition",
+        "artifact_sha256": "51dd4bd1a2c586abea4ab24a6406bf2f2b818f2e4f3d668a435aae82981871eb",
+        "source_sha256": {
+          "g1.v": "c98ac7599fde71f6b2b2e2c7a07e722ad7d991c7e77ea1d6563ccba88d4d1705",
+          "r2.v": "e1c6b9a4933b01bf724155efc1e7a73cd65ce752cdc18f9e284a645408e99a6d"
+        },
+        "primitive_keyword_normalizations": {
+          "g1.v": [],
+          "r2.v": []
+        },
+        "detail": "ABC command line: \"cec /tmp/netx-source-patch-fzka3ygw/patched.aig /tmp/netx-source-patch-fzka3ygw/gold.aig\".\n\nNetworks are equivalent.  Time =     0.01 sec\n",
+        "seconds": 0.12158816700002717
+      }
+    },
+    {
+      "exit_code": 0,
+      "seconds": 19.369720009000048,
+      "timed_out": false,
+      "output": "",
+      "suite": "eco2021",
+      "case": "test11",
+      "published_artifact_sha256": "02fef3123117748e3c4abdccca2f78f21f6f350b751b9cfcf880316d5eaab8c1",
+      "artifact_sha256": "02fef3123117748e3c4abdccca2f78f21f6f350b751b9cfcf880316d5eaab8c1",
+      "status": "independently_proved",
+      "cost": 11,
+      "raw_proof": {
+        "status": "proved",
+        "method": "yosys-json-all-fanout + raw-source ABC CEC",
+        "scope": "raw G1/R2 parsed by Yosys; original directed RTLIL connections materialized before composition",
+        "artifact_sha256": "02fef3123117748e3c4abdccca2f78f21f6f350b751b9cfcf880316d5eaab8c1",
+        "source_sha256": {
+          "g1.v": "d9fb3510c7641292a2983ea6fc7c5b634104cf81bf47384f10c34a87245183b6",
+          "r2.v": "830fa7e21e042a860c8259a95b60ca485d035025045d31482a69e7feb5584924"
+        },
+        "primitive_keyword_normalizations": {
+          "g1.v": [],
+          "r2.v": []
+        },
+        "detail": "ABC command line: \"cec /tmp/netx-source-patch-nfptgqc7/patched.aig /tmp/netx-source-patch-nfptgqc7/gold.aig\".\n\nNetworks are equivalent.  Time =     0.01 sec\n",
+        "seconds": 0.08265066700005264
+      }
+    },
+    {
+      "exit_code": 0,
+      "seconds": 23.626239511999756,
+      "timed_out": false,
+      "output": "",
+      "suite": "eco2021",
+      "case": "test12",
+      "published_artifact_sha256": "13c4f4898361434a0230ee6cd3f5258c30d4c29931bc5d59e10e57e5dd340701",
+      "artifact_sha256": "13c4f4898361434a0230ee6cd3f5258c30d4c29931bc5d59e10e57e5dd340701",
+      "status": "independently_proved",
+      "cost": 16,
+      "raw_proof": {
+        "status": "proved",
+        "method": "yosys-json-all-fanout + raw-source ABC CEC",
+        "scope": "raw G1/R2 parsed by Yosys; original directed RTLIL connections materialized before composition",
+        "artifact_sha256": "13c4f4898361434a0230ee6cd3f5258c30d4c29931bc5d59e10e57e5dd340701",
+        "source_sha256": {
+          "g1.v": "3da9c1b541bd551b9e5d046135a2cce67f8bdb8b8651f308a02f620bb7058fab",
+          "r2.v": "624897a19420a575e769158f3a996d663a31b8c41cc10445eba12bff53d5e883"
+        },
+        "primitive_keyword_normalizations": {
+          "g1.v": [],
+          "r2.v": []
+        },
+        "detail": "ABC command line: \"cec /tmp/netx-source-patch-vc2f77i3/patched.aig /tmp/netx-source-patch-vc2f77i3/gold.aig\".\n\nNetworks are equivalent.  Time =     0.01 sec\n",
+        "seconds": 0.07886150000013004
+      }
+    },
+    {
+      "exit_code": 0,
+      "seconds": 22.854124177999893,
+      "timed_out": false,
+      "output": "",
+      "suite": "eco2021",
+      "case": "test14",
+      "published_artifact_sha256": "64235254f4ab335c07ff7fe4ff299f4b4417c634748ab31463acf3dd7dd9ccb1",
+      "artifact_sha256": "64235254f4ab335c07ff7fe4ff299f4b4417c634748ab31463acf3dd7dd9ccb1",
+      "status": "independently_proved",
+      "cost": 51,
+      "raw_proof": {
+        "status": "proved",
+        "method": "yosys-json-all-fanout + raw-source ABC CEC",
+        "scope": "raw G1/R2 parsed by Yosys; original directed RTLIL connections materialized before composition",
+        "artifact_sha256": "64235254f4ab335c07ff7fe4ff299f4b4417c634748ab31463acf3dd7dd9ccb1",
+        "source_sha256": {
+          "g1.v": "74e784ba3231e5df9531e2576191864fc30192e22296e7b00ca0569e82093181",
+          "r2.v": "e2c38326c8941b5d5c11f4b9377d27cb687da258a8768d03fb7c2e357831aa65"
+        },
+        "primitive_keyword_normalizations": {
+          "g1.v": [],
+          "r2.v": []
+        },
+        "detail": "ABC command line: \"cec /tmp/netx-source-patch-ziq8vpuv/patched.aig /tmp/netx-source-patch-ziq8vpuv/gold.aig\".\n\nNetworks are equivalent.  Time =     0.01 sec\n",
+        "seconds": 0.1883907910000744
+      }
     }
   ],
-  "guest_log_sha256": "5aa150d9ae796ed0b87c1c591ebf08d779b719fcbdf7254ee0930c3decc9981b"
+  "guest_log_sha256": "74b045ff3ec39e20c11754fe03e369823930fb34b56705c48ad3bc2f37aafb7e"
 }
