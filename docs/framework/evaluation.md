@@ -1625,6 +1625,21 @@ python -m benchmarks.eco_pi_donor_bound --encoding direct
 python -m benchmarks.eco_pi_donor_bound --encoding general
 ~~~
 
+A CaDiCaL query over the same 278 assignments excluded the signed-copy
+family using one original internal donor, one primary-input bit, and one
+literal. It allowed all 251 named sites with five or more cuts and no upper
+cap. PI and literal roots have no repair dependencies, so they precede the
+single internal root. An unreachable cut can be removed from an acyclic
+solution. The solver used the compact circuit after a SAT miter proved
+preservation of all 251 named old drivers with independent cut values.
+The query finished in 2,076.627 seconds. The raw replay below uses the
+uncompressed G1/R2 graph and leaves the cut count unrestricted.
+[Sample and compact query receipt](eco-test09-internal-literal-results.json)
+
+~~~sh
+timeout 3600 python -m benchmarks.eco_internal_literal_bound --solver Kissat404
+~~~
+
 The exact-five audit uses the uncompressed original G1/R2 graph and
 the same 278 assignments. It checks patches with five named repair sites,
 three distinct and used signed-copy roots, and at least one internal

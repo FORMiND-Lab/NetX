@@ -1,0 +1,41 @@
+{
+  "schema": "netx.eco.signed-root-bound.v1",
+  "case": "test09",
+  "scope": {
+    "cost": 3,
+    "family": "signed copies",
+    "material_basis": [
+      "one original primary-input bit",
+      "one Boolean literal with either polarity",
+      "one original internal old driver"
+    ],
+    "named_repair_sites": 251,
+    "minimum_cuts": 5,
+    "maximum_cuts": null
+  },
+  "original_source_sha256": {
+    "g1.v": "c98ac7599fde71f6b2b2e2c7a07e722ad7d991c7e77ea1d6563ccba88d4d1705",
+    "r2.v": "f33d326438eb22f91f149e8d68a44490e2f6293b180b0bd53265e494401325c3"
+  },
+  "samples": {
+    "count": 278,
+    "witness_receipt_sha256": "5f635aa3b1ce5ba2517a0d50dd7c433183c6fa7bc76c00c321a0a2f153023536",
+    "run_samples_json_sha256": "9a89f3ba7d317c1329367ac385af4324944aa929759b9ad93322c15350a01068"
+  },
+  "compact_run": {
+    "status": "sample_unsat",
+    "solver": "CaDiCaL 3.0 via python-sat 1.9.dev24",
+    "solve_seconds": 2076.6265276398044,
+    "exit_code": 0,
+    "variables": 167812,
+    "clauses": 1488259,
+    "dimacs_sha256": "3f1f5428bcfef5c512a2b1f18b6cbdcaa80147662ce59a3fcc58def316b6c5fa",
+    "driver_sha256": "99890e4b5473f8044c9fee6e2af1c230a07fb080e03cd55f18e7ca994cdbb53e",
+    "raw_run_report_sha256": "61b9a9708fbab848d71310a90a06726f10c742b65ae366726cd3a6ac8a618cc9",
+    "compaction_drivers_proved": 251,
+    "original_lanes": 660,
+    "compact_lanes": 319,
+    "retains_all_named_fanins": true,
+    "derived_clauses_checked_by_unit_propagation": 9
+  }
+}
