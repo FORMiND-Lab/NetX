@@ -4,6 +4,7 @@ from __future__ import annotations
 import argparse
 from collections import Counter
 from fractions import Fraction
+import gzip
 from hashlib import sha256
 import json
 import math
@@ -227,11 +228,14 @@ def audit(contents, frozen):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('--log', type=Path, required=True)
+    parser.add_argument('--log', type=Path, required=True, help='raw or gzip-compressed guest log')
     parser.add_argument('--plan', type=Path, required=True)
     parser.add_argument('--out', type=Path)
     args = parser.parse_args()
-    report = audit(args.log.read_bytes(), json.loads(args.plan.read_bytes()))
+    contents = args.log.read_bytes()
+    if args.log.suffix == '.gz':
+        contents = gzip.decompress(contents)
+    report = audit(contents, json.loads(args.plan.read_bytes()))
     print(json.dumps({key: report[key] for key in ('complete', 'summary', 'comparisons')}, indent=2))
     if args.out and report['complete']:
         args.out.write_text(json.dumps(report, indent=2) + '\n')

@@ -1413,9 +1413,14 @@ track comparison after every case in that track passes. It checks the input
 hashes and case order, binds byte-identical reverse outputs to their published
 proofs, checks changed RTL independently, and replays raw-source equivalence
 for every ECO patch. A full report requires the successful guest terminator.
+The `830c451` freeze includes the exact compressed transcript and plan
+needed to replay both complete tracks.
+[Guest log](artifacts/installed-830c451/guest.log.gz) · [Plan](artifacts/installed-830c451/plan.json)
 
 ~~~sh
-python -m benchmarks.installed_contest_audit --log guest.log --plan plan.json \
+python -m benchmarks.installed_contest_audit \
+  --log docs/framework/artifacts/installed-830c451/guest.log.gz \
+  --plan docs/framework/artifacts/installed-830c451/plan.json \
   --out installed-readback.json
 ~~~
 
