@@ -1526,20 +1526,32 @@ python -m benchmarks.eco_unit_lower_bound --out eco-lower-bound-readback.json
 ~~~
 
 For ICCAD2021 A `test09`, cost four is minimal among patches that rectify
-at most two sites. The lower-bound audit considers all 251 original named
-bits as possible targets and donors. It checks signed copies and constants
-in one SAT query, and programs with an essential two-input root in another.
-Both queries are unsatisfiable on original-input assignments. The published
-patch rectifies two sites and passed a fresh G1/R2 equivalence check.
-An independent extension excludes the essential binary family at three cuts
-as well. A cost-three solution must therefore have at least three cuts if
-it uses only signed roots, or at least four cuts if it uses an essential
-binary root.
+at most three sites. The audit considers all 251 original named bits as
+possible targets and donors. Both cost-three families are unsatisfiable at
+two cuts. At three cuts, the essential binary family is also unsatisfiable
+in CaDiCaL and Kissat. The published cost-four patch rectifies two sites and
+passed a fresh original G1/R2 equivalence check.
 [Assignments, source hashes and both solver results](eco-cut-cap-test09.json)
+
+The signed-copy and constant family at exactly three cuts is excluded by
+enumeration. The replay packs all eight cut-value tuples for each of 66
+original-input assignments and evaluates 2,604,125 triples. For a triple
+to pass, each original-input assignment must have a cut-value tuple that
+matches every R2 output. 947,875 triples pass when their cut values are
+unconstrained. For each passing triple, the replay tests signed outputs of
+every original named driver and a signed zero. It joins the three donors'
+per-assignment masks and checks the dependencies they acquire through
+repaired fanins. No triple has a consistent acyclic combination of donors.
+An independent Python check of the 947,875 surviving topologies found
+the same exclusion. The first 48 assignments still admit 251 topologies
+with signed donors, which serves as a positive control for the replay.
+Any cost-three repair therefore requires at least four cuts.
+[Samples, raw-source hashes and enumeration counts](eco-signed-three-cut-test09.json)
 
 ~~~sh
 python -m benchmarks.eco_cut_cap --out eco-cut-cap-readback.json
 python -m benchmarks.eco_cut_cap --max-cuts 3 --out eco-binary-three-cut-readback.json
+python -m benchmarks.eco_signed_cut_bound --out eco-signed-three-cut-readback.json
 ~~~
 
 ## Same-environment ECO runtime
