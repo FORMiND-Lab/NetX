@@ -1,8 +1,9 @@
-"""Check ICCAD2021-A zero- and unit-cost lower bounds against raw sources."""
+"""Check low-cost ICCAD2021-A lower bounds against raw sources."""
 from __future__ import annotations
 
 import argparse
 from hashlib import sha256
+from itertools import combinations
 import json
 from pathlib import Path
 import subprocess
@@ -88,9 +89,55 @@ def encode(cnf, lanes, raw, live):
             cnf.gate_xor2(-output if kind=='$xnor' else output,a,live[right])
 
 
+def _one_donor(cnf, named):
+    """Choose one declared old value or one Boolean literal, in input order."""
+    donors = {bit:cnf.new_var() for bit in [*named,'0','1']}
+    cnf.add(list(donors.values()))
+    previous = None
+    for selector in donors.values():
+        if previous is not None:
+            cnf.add([-previous,-selector])
+            prefix = cnf.new_var()
+            cnf.gate_or(prefix,[previous,selector])
+            previous = prefix
+        else:
+            previous = selector
+    return donors
+
+
+def _root_program(cnf, lanes, bits, named, count):
+    """Encode ordered roots and the dependencies after source rewiring."""
+    donors = [_one_donor(cnf, named) for _ in range(count)]
+    use_binary = cnf.new_var() if count == 3 else None
+    binary_table = tuple(cnf.new_var() for _ in range(4)) if use_binary is not None else ()
+    taps = {bit:tuple(cnf.new_var() for _ in range(2 * count)) for bit in named}
+    for flags in taps.values():
+        for left, right in combinations(flags, 2):
+            cnf.add([-left,-right])
+
+    # Each root may depend on earlier roots. Acyclic patches admit this order.
+    # A binary root using both original donors follows them in the order.
+    for index, choices in enumerate(donors):
+        needed = {bit:cnf.new_var() for bit in bits}
+        for _, out, left, right in lanes:
+            for bit in (left,right):
+                if bit not in needed:
+                    continue
+                # A tap has its own driver. Follow the old driver only where
+                # that wire is not tapped, or where it is the old donor itself.
+                cnf.add([-needed[out], *taps.get(out, ()), needed[bit]])
+                if out in choices:
+                    binary_guard = (use_binary,) if use_binary is not None and index == 2 else ()
+                    cnf.add([-choices[out], *binary_guard, needed[bit]])
+        for bit, flags in taps.items():
+            for flag in flags[2*index:]:
+                cnf.add([-needed[bit],-flag])
+    return donors, taps, use_binary, binary_table
+
+
 def build_query(g1, r2, samples, limit):
-    if type(limit) is not int or limit not in (0, 1) or not samples:
-        raise ValueError('an explicit cost cap of zero or one and PI samples are required')
+    if type(limit) is not int or limit not in (0, 1, 2, 3) or not samples:
+        raise ValueError('an explicit cost cap from zero to three and PI samples are required')
     if _interface(g1)!=_interface(r2):
         raise ValueError('raw G1/R2 interface mismatch')
     g1_lanes,g1_bits,named = gate_lanes(g1)
@@ -100,37 +147,30 @@ def build_query(g1, r2, samples, limit):
     cnf = Cnf()
     zero = cnf.new_var()
     cnf.set_const(zero,False)
-    donors = {}
+    donors = []
     taps = {}
-    if limit:
-        # One shared driver can be an original old value or either literal.
-        donors = {bit:cnf.new_var() for bit in [*named,'0','1']}
-        cnf.add(list(donors.values()))
-        previous = None
-        for selector in donors.values():
-            if previous is not None:
-                cnf.add([-previous,-selector])
-                prefix = cnf.new_var()
-                cnf.gate_or(prefix,[previous,selector])
-                previous = prefix
-            else:
-                previous = selector
+    use_binary = None
+    binary_table = ()
+    if limit == 1:
+        choices = _one_donor(cnf, named)
+        donors.append(choices)
         for bit in named:
             positive,negative = cnf.new_var(),cnf.new_var()
             cnf.add([-positive,-negative])
             taps[bit] = positive,negative
-        # Reachability from a donor's old driver follows original fanins.
-        # A replaced fanin on that path would reference the same donor again.
+        # With one root, any tap in the donor's old fanin creates a cycle.
         needed = {bit:cnf.new_var() for bit in g1_bits}
         for _,out,left,right in g1_lanes:
             for bit in (left,right):
                 if bit in needed:
                     cnf.add([-needed[out],needed[bit]])
-                    if out in donors:
-                        cnf.add([-donors[out],needed[bit]])
+                    if out in choices:
+                        cnf.add([-choices[out],needed[bit]])
         for bit,flags in taps.items():
             for flag in flags:
                 cnf.add([-needed[bit],-flag])
+    elif limit >= 2:
+        donors, taps, use_binary, binary_table = _root_program(cnf, g1_lanes, g1_bits, named, limit)
 
     for sample in samples:
         if set(sample) != set(g1_pi) or any(
@@ -148,21 +188,31 @@ def build_query(g1, r2, samples, limit):
                     cnf.set_const(values[bit],bool(sample[name] & (1<<lane)))
 
         repaired = dict(original)
-        if limit:
-            shared = cnf.new_var()
-            for bit,selector in donors.items():
-                value = original[bit]
-                cnf.add([-selector,-shared,value])
-                cnf.add([-selector,shared,-value])
-            for bit,(positive,negative) in taps.items():
+        if donors:
+            root_literals = []
+            for index, choices in enumerate(donors):
+                shared = cnf.new_var()
+                binary_guard = (use_binary,) if use_binary is not None and index == 2 else ()
+                for bit,selector in choices.items():
+                    value = original[bit]
+                    cnf.add([*binary_guard,-selector,-shared,value])
+                    cnf.add([*binary_guard,-selector,shared,-value])
+                root_literals.extend((shared,-shared))
+            if use_binary is not None:
+                first, second, output = root_literals[::2]
+                for state, value in enumerate(binary_table):
+                    gates = [-use_binary, -first if state & 1 else first,
+                             -second if state & 2 else second]
+                    cnf.add([*gates,-output,value])
+                    cnf.add([*gates,output,-value])
+            for bit,flags in taps.items():
                 value = original[bit]
                 live = repaired[bit] = cnf.new_var()
-                cnf.add([positive,negative,-live,value])
-                cnf.add([positive,negative,live,-value])
-                cnf.add([-positive,-live,shared])
-                cnf.add([-positive,live,-shared])
-                cnf.add([-negative,-live,-shared])
-                cnf.add([-negative,live,shared])
+                cnf.add([*flags,-live,value])
+                cnf.add([*flags,live,-value])
+                for flag, root in zip(flags,root_literals,strict=True):
+                    cnf.add([-flag,-live,root])
+                    cnf.add([-flag,live,-root])
         encode(cnf,g1_lanes,original,repaired)
         encode(cnf,r2_lanes,golden,golden)
         for name,left in g1_po.items():
@@ -201,7 +251,7 @@ def main():
     parser.add_argument('--out', type=Path, help='also save the fresh lower bounds and patch checks')
     args = parser.parse_args()
     evidence = json.loads((FRAMEWORK / 'eco-unit-cost-lower-bounds.json').read_bytes())
-    if evidence['schema'] != 'netx.eco.unit-cost-lower-bounds.v1':
+    if evidence['schema'] not in ('netx.eco.unit-cost-lower-bounds.v1', 'netx.eco.cost-lower-bounds.v2'):
         raise ValueError('unsupported lower-bound report')
     catalog = json.loads((FRAMEWORK / 'public-contest-results.json').read_bytes())
     published = {row['case']:row for row in catalog['ICCAD2021-A']['rows']}
