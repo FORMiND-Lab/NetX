@@ -1314,6 +1314,35 @@ and corpus identity as separate evidence requirements.
 python -m benchmarks.eco_alignment
 ~~~
 
+## ECO lower bounds on original inputs
+
+The published NetX costs are optimal on five cases under the ICCAD2021 A cost
+and cut semantics. The minimum is one on `test04` and `test05`, and two on
+`test02`, `test06` and `test07`. Each upper bound comes from a published
+patch independently proved equivalent after application to raw G1.
+[Published patches and proof receipts](public-contest-results.json)
+
+The lower-bound query covers flat, acyclic, single-driver primitive patches.
+The wire driven by a primitive with (k) inputs and the primitive itself
+contribute (k-1) together. An import or a literal contributes at least
+one unit. A patch that changes any original wire needs a leaf. At cost one,
+every replacement is therefore an original old value, its complement, or a
+constant and its complement, derived from a single shared leaf. At cost zero,
+the query evaluates G1 unchanged. [ICCAD 2021 problem statement](https://drive.google.com/file/d/1TnLgtNXpMiZfAbxwWvJv3TIiP-d6PZho/view)
+
+The audit builds the circuits with the Yosys raw-source frontend and preserves
+directed aliases as separate cut points. The SAT query covers every original
+named bit. It excludes a cut in the selected donor's transitive fanin because
+that edge would make the replacement depend on itself. It requires all
+public outputs to match R2 on fixed original-input samples. Any correct patch
+must pass those samples. CaDiCaL and Glucose independently found the queries
+unsatisfiable. The other nine cases have a certified lower bound of two.
+[Input samples, solver results and CNF hashes](eco-unit-cost-lower-bounds.json)
+
+~~~sh
+python -m benchmarks.eco_unit_lower_bound --out eco-lower-bound-readback.json
+~~~
+
 ## Same-environment ECO runtime
 
 NetX at `400a373` and [FunctionalECO at `0210fde`](https://github.com/JerryFlyTiger/FunctionalECO/tree/0210fde0bf277e7a9aba882704d5f5be9a89803a)
