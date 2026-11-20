@@ -174,7 +174,8 @@ def rewrite_input(ledger,session_id,evidence_id,artifact_sha256):
         raise ValueError('rewrite requires an authenticated complete original-source artifact proof')
     return revision,{'verilog':text,'artifact_sha256':artifact_sha256,'source_sha256':source_sha,
                      'legal_domain':result['legal_domain'],'evidence_id':record['evidence_id'],
-                     'revision':record['revision'],'outputs_total':total}
+                     'revision':record['revision'],'outputs_total':total,
+                     'proof_input_view':result.get('proof_input_view')}
 
 
 def export_artifact(ledger,session_id,evidence_id,artifact_sha256,directory,*,deadline=None,include_decomposition=True):

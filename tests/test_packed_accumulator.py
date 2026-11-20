@@ -152,3 +152,14 @@ endmodule
     assert invoke('check_artifact', {'verilog': artifact['candidate_verilog']})['status'] == 'proved'
     assert invoke('pack_weighted_sum', dict(args, group_sizes=[7]))['status'] == 'unknown'
     assert invoke('pack_weighted_sum', dict(args, lanes=4))['status'] == 'unknown'
+
+    automatic = {key: args[key] for key in ('evidence_id', 'artifact_sha256')}
+    selected = invoke('pack_weighted_sum', automatic)
+    assert selected['status'] == 'proved', selected
+    artifact = selected['result']
+    certificate = artifact['artifact_proof']['digit_certificate']
+    assert certificate['automatic'] and certificate['group_sizes'] == [8]
+    assert certificate['module'] == 'top' and certificate['signal'] == 'total'
+    assert artifact['baseline_cost'] - artifact['rtl_cost_audit']['candidate_cost'] == 5
+    assert invoke('check_artifact', {'verilog': artifact['candidate_verilog']})['status'] == 'proved'
+    assert invoke('pack_weighted_sum', dict(automatic, module='top'))['status'] == 'unknown'

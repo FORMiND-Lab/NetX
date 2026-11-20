@@ -11,6 +11,10 @@ from time import monotonic
 
 from benchmarks.contest_rules import PROFILES
 
+REVERSE_PACK_SECONDS = 25.
+REVERSE_OUTPUT_RESERVE_SECONDS = 3.
+MIN_PACKABLE_SOURCE_COST = 7
+
 
 def _serial_environment():
     if sys.platform == 'linux':
@@ -43,28 +47,63 @@ def _write_output(destination, text, deadline):
             pending.unlink(missing_ok=True)
 
 
-def _check_reverse_output(original, candidate, result, checksum):
+def _reverse_contract(original):
     from benchmarks.public_artifacts import port_contract
-    from exp.rtl_cost import gate_reduction, source_cost
+    from exp.rtl_cost import source_cost
     from netx.verify.source_patch import _primitive_keywords
 
+    original_sha = sha256(original).hexdigest()
+    source, _ = _primitive_keywords(original.decode())
+    source_audit = source_cost(source)
+    return original_sha, source_audit, port_contract(source, top=source_audit['top'])
+
+
+def _check_reverse_output(contract, candidate, result, checksum):
+    from benchmarks.public_artifacts import port_contract
+    from exp.rtl_cost import gate_reduction, source_cost
+
+    original_sha, source_audit, ports = contract
     proof = result.get('artifact_proof', {})
     total = result.get('outputs_total')
     if (result.get('proof_input_view') != 'original input/output interface'
-            or result.get('original_source_sha256') != sha256(original).hexdigest()
+            or result.get('original_source_sha256') != original_sha
             or result.get('artifact_status') != 'proved' or proof.get('status') != 'proved'
             or proof.get('artifact_sha256') != checksum
             or type(total) is not int or total < 1 or result.get('proved_outputs') != total):
         raise ValueError('recovery proof does not cover the original interface and emitted RTL')
 
-    original, _ = _primitive_keywords(original.decode())
-    source_audit = source_cost(original)
     candidate_audit = source_cost(candidate)
     top = source_audit['top']
-    if top != candidate_audit['top'] or port_contract(original, top=top) != port_contract(candidate, top=top):
+    if top != candidate_audit['top'] or ports != port_contract(candidate, top=top):
         raise ValueError('recovered RTL changes the original top or its ordered port declarations')
     if not gate_reduction(candidate_audit['cost'], source_audit)['passes_reduction_threshold']:
         raise ValueError('recovered RTL does not satisfy the 70% gate-count reduction requirement')
+    return candidate_audit['cost']
+
+
+def _pack_submission(app, session, evidence, checksum, contract, original_cost, deadline):
+    from netx.application.artifacts import select_artifact
+
+    seconds = min(REVERSE_PACK_SECONDS, deadline - monotonic() - REVERSE_OUTPUT_RESERVE_SECONDS)
+    if original_cost < MIN_PACKABLE_SOURCE_COST or seconds < .05:
+        return None
+    try:
+        reply = app.call({'session_id': session, 'operation': 'pack_weighted_sum',
+                          'arguments': {'evidence_id': evidence, 'artifact_sha256': checksum},
+                          'timeout': seconds})
+        if reply['status'] != 'proved':
+            return None
+        optimized = reply['evidence_id']
+        result = app.ledger.evidence(optimized)['result']
+        new_sha = result.get('artifact_proof', {}).get('artifact_sha256')
+        _, _, record, candidate = select_artifact(app.ledger, session, optimized, new_sha)
+        cost = _check_reverse_output(contract, candidate, record['result'], new_sha)
+        if cost < original_cost and deadline - monotonic() > REVERSE_OUTPUT_RESERVE_SECONDS:
+            return candidate
+    except (ValueError, OSError):
+        # Optional optimization can leave the already checked incumbent ready for export.
+        return None
+    return None
 
 
 def _run_submission(task, source_paths, destination, started):
@@ -119,7 +158,11 @@ def _run_submission(task, source_paths, destination, started):
         checksum = sha256(candidate.encode()).hexdigest()
         if task == 'reverse':
             _, _, record, candidate = select_artifact(app.ledger, session, evidence, checksum)
-            _check_reverse_output(original, candidate, record['result'], checksum)
+            contract = _reverse_contract(original)
+            cost = _check_reverse_output(contract, candidate, record['result'], checksum)
+            packed = _pack_submission(app, session, evidence, checksum, contract, cost, deadline)
+            if packed is not None:
+                candidate = packed
         else:
             _, bound = improvement_input(app.ledger, session, evidence, checksum)
             eco_patch_cost(bound['patch_v'])

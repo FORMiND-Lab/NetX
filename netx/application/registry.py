@@ -81,6 +81,7 @@ def operations(task):
                 'eligible consecutive window up to ten terms. Alternatively group_sizes partitions all '
                 'eligible positive terms, including products of two-input unsigned sums, across up to three '
                 'products. Optional order_trials measures lowered AIG size across bounded layouts. '
+                'Omit both module and signal to discover an accumulator and choose a proved lower source cost. '
                 'Returns a proved, strictly cheaper artifact.'
             ),
             'schema': {'type': 'object', 'properties': {
@@ -93,7 +94,7 @@ def operations(task):
                                 'items': {'type': 'integer', 'minimum': 4, 'maximum': 16},
                                 'description': 'Cover all eligible positive terms, at most 16 total. Exclusive with lanes.'},
                 'order_trials': {'type': 'integer', 'minimum': 1, 'maximum': 32, 'default': 1},
-            }, 'required': ['evidence_id', 'artifact_sha256', 'module', 'signal'], 'additionalProperties': False},
+            }, 'required': ['evidence_id', 'artifact_sha256'], 'additionalProperties': False},
         }
         specs['recover_arithmetic']={'description':'Explicit bounded arithmetic recovery or checking of ALL original combinational outputs. Fresh exact cut/SAT identities, Boolean polynomials, independently interpreted actual RTL and raw-source bridge; saved word/solved labels ignored. Optional outputs are REQUIRED specifications (expr and optional signed input names), not ignored witnesses. Optional verilog is the actual closed candidate to check; otherwise emit checked expressions. Read-only: no word/solved-state admission. polynomial_backend selects sparse (default) or exact weighted moment DAGs. With weighted, max_terms bounds final materialized PI polynomials; intermediate stores are bounded by500000 nodes,500000000 total and10000000 per-stage work, plus deadline. Allow a sufficient outer timeout for frontend and all proof stages; unknown does not establish incorrectness.',
             'schema':{'type':'object','properties':{

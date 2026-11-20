@@ -62,7 +62,7 @@ def _shape(expr, cut=None):
     raise UnsupportedPacking('unsupported expression in the retained accumulator')
 
 
-def _bind(text, module, signal):
+def _compile(text):
     validate_text(text, allow_processes=False)
     tree = syntax.SyntaxTree.fromText(text)
     compilation = ast.Compilation()
@@ -70,6 +70,11 @@ def _bind(text, module, signal):
     root = compilation.getRoot()
     if any(diagnostic.isError() for diagnostic in compilation.getAllDiagnostics()):
         raise UnsupportedPacking('the RTL does not elaborate without errors')
+    return compilation, root
+
+
+def _bind(text, module, signal):
+    compilation, root = _compile(text)
     instances = []
 
     def find(symbol):

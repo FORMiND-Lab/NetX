@@ -60,7 +60,8 @@ output file.
 The adapters use the same proved guided ECO and arithmetic portfolio operations
 as the interactive application. Each sets the contest wall-time limit and uses
 one logical CPU on Linux. The reverse adapter reads only the specified netlist
-and checks the original top-level port order, types and 70% gate-count
+and can automatically pack a proved weighted accumulator to lower its source
+cost. It checks the original top-level port order, types and 70% gate-count
 reduction rule. Both require a full source-bound proof before publishing output
 and replace the destination atomically. Install Yosys, ABC and the arithmetic
 proof backend as described above.
@@ -132,7 +133,8 @@ to partition all eligible positive products, including products of sums of
 two unsigned inputs. The group sizes must sum to the number of eligible
 terms and the total must be at most 16. The operation uses the source scoring
 extra. The optional `order_trials` argument compares lowered AIG size across
-lane layouts.
+lane layouts. Omit both `module` and `signal` to select a target automatically
+using source cost.
 
 ```sh
 .venv/bin/netx --workspace .netx call SESSION_ID pack_weighted_sum --timeout 600 \

@@ -329,13 +329,13 @@ def check_rewrite(session, baseline, verilog, abc_timeout=30., *, deadline_monot
     })
 
 
-def pack_weighted_sum(session, baseline, module, signal, *, lanes=None, group_sizes=None,
+def pack_weighted_sum(session, baseline, module=None, signal=None, *, lanes=None, group_sizes=None,
                       order_trials=1, deadline_monotonic):
     """Admit a local universal digit identity by transitivity with a host proof."""
     try:
         from exp.rtl_cost import source_cost
         from netx.verify.weighted_packing import pack
-        from netx.verify.weighted_partitions import pack_grouped
+        from netx.verify.weighted_partitions import pack_best, pack_grouped
     except ImportError:
         return {'status': 'unsupported', 'reason': 'weighted packing requires netx[scoring]'}
     lanes = None if lanes is None else int(lanes)
@@ -345,7 +345,13 @@ def pack_weighted_sum(session, baseline, module, signal, *, lanes=None, group_si
     if len(words) != baseline['outputs_total']:
         raise ValueError('authenticated baseline has a different output count')
     try:
-        if group_sizes is None:
+        if module is None and signal is None:
+            if lanes is not None or group_sizes is not None or order_trials != 1:
+                raise ValueError('layout options require both module and signal')
+            candidate, certificate = pack_best(baseline['verilog'], deadline=deadline_monotonic)
+        elif module is None or signal is None:
+            raise ValueError('module and signal must be provided together')
+        elif group_sizes is None:
             candidate, certificate = pack(baseline['verilog'], module, signal, lanes=lanes,
                                           order_trials=order_trials, deadline=deadline_monotonic)
         else:
@@ -371,9 +377,12 @@ def pack_weighted_sum(session, baseline, module, signal, *, lanes=None, group_si
         'baseline': {key: baseline[key] for key in ('evidence_id', 'revision', 'artifact_sha256')},
         'digit_certificate': certificate,
     }
-    return audit_result(session, {
+    result = {
         'status': 'proved', 'artifact_status': 'proved', 'candidate_verilog': candidate,
         'artifact_proof': proof, 'scope': 'combinational-all-original-outputs',
         'original_source_sha256': source_sha, 'legal_domain': dict(session.legal),
         'outputs_total': len(words), 'proved_outputs': len(words), 'baseline_cost': original_cost,
-    })
+    }
+    if baseline.get('proof_input_view') is not None:
+        result['proof_input_view'] = baseline['proof_input_view']
+    return audit_result(session, result)

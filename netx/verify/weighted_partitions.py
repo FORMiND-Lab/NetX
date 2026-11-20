@@ -15,6 +15,7 @@ from .weighted_packing import (
     UnsupportedPacking,
     _bind,
     _check_multiply,
+    _compile,
     _density_orders,
     _remaining,
     _shape,
@@ -25,6 +26,8 @@ from .weighted_packing import (
     _unsigned_port_bits,
     _unwrap,
 )
+
+AUTOMATIC_TARGET_LIMIT = 4
 
 
 @dataclass(frozen=True)
@@ -76,6 +79,47 @@ def _lane(index, expr, inputs, word_type):
                 operands = tuple(Term(*part, coefficient) for part in parts)
                 return Lane(index, operands, coefficient, maximum)
     return None
+
+
+def _lanes(instance, initializer, chain):
+    inputs = {port.internalSymbol.lexicalPath for port in instance.body.portList
+              if port.direction == ast.ArgumentDirection.In and port.internalSymbol is not None
+              and port.name == port.internalSymbol.name}
+    word_type = _type(initializer)
+    return [lane for i, (minus, expr) in enumerate(chain)
+            if not minus and (lane := _lane(i, expr, inputs, word_type)) is not None]
+
+
+def _targets(reference, deadline):
+    _compilation, root = _compile(reference)
+    modules = {}
+    counts = {}
+
+    def visit(symbol):
+        if isinstance(symbol, ast.InstanceSymbol):
+            _remaining(deadline)
+            if not symbol.body.parameters:
+                module = symbol.definition.name
+                modules.setdefault(module, symbol)
+                counts[module] = counts.get(module, 0) + 1
+
+    root.visit(visit)
+    candidates = []
+    for module, instance in modules.items():
+        if not re.fullmatch(r'[A-Za-z_][\w$]*', module):
+            continue
+        for wire in instance.body:
+            _remaining(deadline)
+            if (not isinstance(wire, ast.NetSymbol) or wire.netType.name != 'wire'
+                    or not re.fullmatch(r'[A-Za-z_][\w$]*', wire.name)
+                    or not isinstance(wire.initializer, ast.BinaryExpression)
+                    or not 2 <= wire.type.bitWidth <= 128 or _type(wire) != _type(wire.initializer)):
+                continue
+            lanes = _lanes(instance, wire.initializer, _spine(wire.initializer))
+            size = len(lanes)
+            if 4 <= size <= 16:
+                candidates.append((-(size - 3) * counts[module], module, wire.name, size))
+    return nsmallest(AUTOMATIC_TARGET_LIMIT, candidates)
 
 
 def _partial_products(order):
@@ -231,11 +275,7 @@ def pack_grouped(reference, module, signal, *, group_sizes, order_trials, deadli
     _compilation, instance, symbol = _bind(reference, module, signal)
     word_type = _type(symbol.initializer)
     chain = _spine(symbol.initializer)
-    inputs = {port.internalSymbol.lexicalPath for port in instance.body.portList
-              if port.direction == ast.ArgumentDirection.In and port.internalSymbol is not None
-              and port.name == port.internalSymbol.name}
-    lanes = [lane for i, (minus, expr) in enumerate(chain)
-             if not minus and (lane := _lane(i, expr, inputs, word_type)) is not None]
+    lanes = _lanes(instance, symbol.initializer, chain)
     if len(lanes) != sum(group_sizes):
         raise UnsupportedPacking(f'group_sizes must cover all {len(lanes)} eligible positive terms')
 
@@ -293,3 +333,32 @@ def pack_grouped(reference, module, signal, *, group_sizes, order_trials, deadli
             for layout in layouts
         ],
     }
+
+
+def pack_best(reference, *, deadline):
+    """Try the most promising accumulators and select the cheapest proved rewrite."""
+    from exp.rtl_cost import source_cost
+
+    best = None
+    checked = 0
+    for _, module, signal, size in _targets(reference, deadline):
+        shapes = [[size]]
+        if size >= 8:
+            shapes.append([(size + 1) // 2, size // 2])
+        for groups in shapes:
+            _remaining(deadline)
+            try:
+                text, certificate = pack_grouped(reference, module, signal, group_sizes=groups,
+                                                 order_trials=1, deadline=deadline)
+                cost = source_cost(text, top='top')['cost']
+            except ValueError:
+                continue
+            checked += 1
+            if best is None or cost < best[0]:
+                best = cost, text, certificate
+            # The single-product plan has the lowest source-operation cost.
+            break
+    if best is None:
+        raise UnsupportedPacking('no supported weighted accumulator in the proved artifact')
+    _, text, certificate = best
+    return text, dict(certificate, automatic=True, proved_layouts=checked)
