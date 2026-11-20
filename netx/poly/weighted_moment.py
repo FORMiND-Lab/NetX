@@ -104,15 +104,26 @@ class WeightedManager:
             return lo
         if not 0 <= var < self.end or min(self.rank_of(lo), self.rank_of(hi)) <= var:
             raise ValueError("unordered weighted node")
-        k = min(self.valuation(lo[0], p), self.valuation(hi[0], p))
+        low_valuation = self.valuation(lo[0], p)
+        high_valuation = self.valuation(hi[0], p)
+        low_leads = low_valuation <= high_valuation
+        k = low_valuation if low_leads else high_valuation
         q = p - k
-        c = lo[0] if self.valuation(lo[0], p) == k else hi[0]
-        inverse = pow(c >> k, -1, 1 << q)
-
-        def normalized(e):
-            return ZERO if e == ZERO else (((e[0] >> k) * inverse) % (1 << q), e[1])
-
-        low, high = normalized(lo), normalized(hi)
+        leading, other = (lo, hi) if low_leads else (hi, lo)
+        c = leading[0]
+        unit = (1, leading[1])
+        if other == ZERO:
+            normalized = ZERO
+        elif other[0] == c:
+            normalized = (1, other[1])
+        else:
+            odd = c >> k
+            weight = other[0] >> k
+            if odd != 1:
+                modulus = 1 << q
+                weight = weight * pow(odd, -1, modulus) % modulus
+            normalized = (weight, other[1])
+        low, high = (unit, normalized) if low_leads else (normalized, unit)
         self.check(low, q)
         self.check(high, q)
         key = (q, var, low, high)
@@ -201,6 +212,9 @@ class WeightedManager:
             self.check(b, p)
             if a == ZERO or b == ZERO:
                 values.append(b if a == ZERO else a)
+                continue
+            if a[1] == b[1] and a[0] + b[0] == 1 << p:
+                values.append(ZERO)
                 continue
             key = (p, min(a, b), max(a, b))
             cached = self.cached(self.plus, key)

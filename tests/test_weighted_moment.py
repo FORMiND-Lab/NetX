@@ -99,6 +99,20 @@ def test_weighted_collection_reclaims_dead_nodes_across_substitutions():
     assert d.manager.peak_store <= d.manager.max_nodes
 
 
+def test_weighted_cancellation_does_not_traverse_the_normalized_dag():
+    width = 11
+    variables = list(range(100))
+    m = WeightedManager(variables, width, Budget(time.monotonic() + 5))
+    root = ZERO
+    for var in reversed(variables):
+        root = m.node(width, var, root, m.constant(1))
+    positive = m.scale(root, 12, width)
+    negative = m.scale(root, -12, width)
+    assert positive[1] == negative[1] and m.counts[positive[1]] == len(variables)
+    m.max_work = m.work + 2
+    assert m.add(positive, negative) == m.add(negative, positive) == ZERO
+
+
 def test_wrong_precision_expired_budget_and_invalid_replacement_are_not_admitted():
     with pytest.raises(ArithmeticLimit):
         WeightedManager([0], 4, Budget(time.monotonic() - 1))
