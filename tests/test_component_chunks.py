@@ -259,6 +259,32 @@ def test_native_bdd_has_to_close_every_bit_of_the_miter():
     assert failed['status'] == 'unknown' and not failed['complete']
 
 
+def test_binary_aiger_preserves_ordered_literals_and_output_phases(tmp_path):
+    import numpy as np
+
+    from netx.circuit.aiger import parse_aiger
+    from netx.circuit.sim import simulate
+    from netx.circuit.verilog import parse_verilog_netlist
+    from netx.verify.sca import binary_aig, write_aag
+
+    source = ("module top(a,y); input [69:0] a; output [2:0] y; "
+              "nand(y[0],a[69],a[0]); xor(y[1],a[0],a[69]); "
+              "buf(y[2],1'b1); endmodule")
+    original = parse_verilog_netlist(source)
+    word = original.out_words[0]
+    ascii_path = tmp_path / "graph.aag"
+    binary_path = tmp_path / "graph.aig"
+    write_aag(original, original.in_words, word, 0b010, ascii_path)
+    binary_path.write_bytes(binary_aig(original, original.in_words, word, 0b010))
+
+    for path in (ascii_path, binary_path):
+        graph = parse_aiger(str(path))
+        patterns = [0b1010] + [0] * 68 + [0b1100]
+        values = simulate(graph, {bit: np.array([pattern], dtype=np.uint64)
+                                  for bit, pattern in zip(graph.pis, patterns, strict=True)}, 1)
+        assert [int(values[bit][0]) & 0b1111 for bit in graph.pos] == [0b0111, 0b1001, 0b1111]
+
+
 def test_cofactor_preserves_distinct_raw_input_and_pair_output_names():
     from netx.verify.component_chunks import pair_at
     from netx.verify.bit_refine import prove_pair

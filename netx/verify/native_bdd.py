@@ -8,8 +8,8 @@ import time
 from netx.circuit.netlist import Word
 from netx.poly.adders import _snapshot, view_digest
 from netx.verify.bdd_pair import variable_order
-from netx.verify.cec import ABC, YOSYS
-from netx.verify.sca import write_aag
+from netx.verify.cec import ABC
+from netx.verify.sca import binary_aig
 
 
 _NODE_LIMIT = 600_000
@@ -50,9 +50,8 @@ def prove_pair(pair, timeout):
         miter.pos = output.bits
         with tempfile.TemporaryDirectory(prefix='netx-native-bdd-') as work:
             root = Path(work)
-            write_aag(miter, [Word('ordered', ordered, True)], output, 0, root / 'miter.aag')
-            run([YOSYS, '-q', '-p', 'read_aiger miter.aag; write_aiger miter.aig'], root)
-            binary = (root / 'miter.aig').read_bytes()
+            binary = binary_aig(miter, [Word('ordered', ordered, True)], output, 0)
+            (root / 'miter.aig').write_bytes(binary)
             command = f'read_aiger miter.aig; collapse -B {_NODE_LIMIT} -r; strash; write_aiger result.aig'
             detail = run([ABC, '-c', command], root)
             collapsed = (root / 'result.aig').read_bytes()
@@ -63,7 +62,8 @@ def prove_pair(pair, timeout):
             if time.monotonic() >= deadline:
                 raise TimeoutError('late native BDD result')
             report.update(status='proved', complete=True, compared_output_bits=left.width,
-                          variable_order=ordered, miter_aig_sha256=sha256(binary).hexdigest(),
+                          variable_order=ordered, miter_serialization='binary-aiger',
+                          miter_aig_sha256=sha256(binary).hexdigest(),
                           collapsed_aig_sha256=sha256(collapsed).hexdigest(), detail=detail[-500:])
     except (ValueError, KeyError, OSError, subprocess.SubprocessError) as error:
         report['reason'] = f'{type(error).__name__}: {error}'[:800]

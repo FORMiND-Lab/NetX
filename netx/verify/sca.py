@@ -164,10 +164,7 @@ def _spec(e: ast.Expr, offsets: dict[str, tuple[int, int]], signed: set[str]) ->
     return s(e.a)
 
 
-def write_aag(nl: Netlist, inputs: list[Word], po: Word, mask: int, path: Path) -> tuple[list[int], dict]:
-    """ASCII AIGER of `po`: inputs in the order of `inputs` (bits LSB first),
-    output bit i complemented where `mask` has a 1. Returns the output
-    literals and the AND gates by literal."""
+def _aig_literals(nl: Netlist, inputs: list[Word], po: Word, mask: int):
     bits = [b for w in inputs for b in w.bits]
     lit = {b: 2 * (k + 1) for k, b in enumerate(bits)}
     ands: dict[int, tuple[int, int]] = {}
@@ -198,11 +195,60 @@ def write_aag(nl: Netlist, inputs: list[Word], po: Word, mask: int, path: Path) 
                  conj(conj(v, y ^ 1) ^ 1, conj(v ^ 1, y) ^ 1) ^ 1)
         lit[g.out] = v ^ (g.kind in ("nand", "nor", "xnor", "not"))
     outs = [lit[b] ^ ((mask >> i) & 1) for i, b in enumerate(po.bits)]
-    lines = [f"aag {len(bits) + len(ands)} {len(bits)} 0 {len(outs)} {len(ands)}"]
-    lines += [str(2 * (k + 1)) for k in range(len(bits))] + [str(o) for o in outs]
+    return len(bits), outs, ands
+
+
+def write_aag(nl: Netlist, inputs: list[Word], po: Word, mask: int, path: Path) -> tuple[list[int], dict]:
+    """Write ASCII AIGER, keeping the specified PI order and output phases."""
+    input_count, outs, ands = _aig_literals(nl, inputs, po, mask)
+    lines = [f"aag {input_count + len(ands)} {input_count} 0 {len(outs)} {len(ands)}"]
+    lines += [str(2 * (k + 1)) for k in range(input_count)] + [str(o) for o in outs]
     lines += [f"{out} {a} {b}" for out, (a, b) in ands.items()]
     path.write_text("\n".join(lines) + "\n")
     return outs, ands
+
+
+def binary_aig(nl: Netlist, inputs: list[Word], po: Word, mask: int) -> bytes:
+    """Encode the same ordered, zero-latch graph in binary AIGER."""
+    input_count, outs, ands = _aig_literals(nl, inputs, po, mask)
+    # Emit only reachable ANDs in output-rooted, fanin-first order. ABC's
+    # BDD construction can have different peak sizes for equivalent orders.
+    renumbered = {2 * index: 2 * index for index in range(input_count + 1)}
+    reachable = []
+
+    def remap(literal):
+        return renumbered[literal & ~1] ^ (literal & 1)
+
+    for output in outs:
+        pending = [(output & ~1, False)]
+        while pending:
+            node, ready = pending.pop()
+            if node in renumbered:
+                continue
+            left, right = ands[node]
+            if ready:
+                destination = 2 * (input_count + len(reachable) + 1)
+                renumbered[node] = destination
+                reachable.append((destination, remap(left), remap(right)))
+            else:
+                pending.extend(((node, True), (right & ~1, False), (left & ~1, False)))
+
+    header = f"aig {input_count + len(reachable)} {input_count} 0 {len(outs)} {len(reachable)}\n"
+    encoded = bytearray(header.encode("ascii"))
+    for literal in outs:
+        encoded.extend(f"{remap(literal)}\n".encode("ascii"))
+
+    def write_delta(value):
+        while value >= 128:
+            encoded.append((value & 127) | 128)
+            value >>= 7
+        encoded.append(value)
+
+    for output, a, b in reachable:
+        high, low = (a, b) if a >= b else (b, a)
+        write_delta(output - high)
+        write_delta(high - low)
+    return bytes(encoded)
 
 
 def _product(p: ast.Expr, in_words: list[Word], width: int, signed: set[str]):
