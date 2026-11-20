@@ -1922,3 +1922,22 @@ benchmark directory, with the recorded
 [dependencies](artifacts/installed-f7fff9d-linux/dependencies.txt) under
 `deps`. Run the drivers with the checkout on `PYTHONPATH` and with the
 recorded Yosys and ABC binaries configured.
+
+### Installed reverse regression on Linux x86-64 at f7fff9d
+
+The installed `netx-iccad22` wheel passed all 30 original PA-30 netlists,
+with total cost 491 and a summed command time of 2,136.912 seconds.
+Each case used one logical CPU and the 28,800-second contest cap. Four cases
+could run concurrently on distinct physical cores. All outputs kept their
+original ordered, typed ports and passed the contest reduction threshold.
+Every input and emitted RTL hash matched the earlier proved pair, which
+binds the equivalence result to the exact installed output.
+
+The same revision passed 1,598 project tests with three skips in the
+isolated Linux environment. The
+[reverse receipt](artifacts/installed-f7fff9d-linux/reverse.json) records
+the toolchain, exact source and RTL hashes, and per-case results. The
+[driver](artifacts/installed-f7fff9d-linux/reverse_check.py) uses the same
+installed wheel and dependency layout as the paired ECO run. The
+[test transcript](artifacts/installed-f7fff9d-linux/full-tests.log)
+records the suite result.
