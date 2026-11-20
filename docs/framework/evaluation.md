@@ -2342,6 +2342,44 @@ cost 491. All 14 ECO patches passed fresh G1/R2 equivalence at total cost 152.
 Summed command times were 1,677.064 and 807.644 seconds. The full-run test26
 took 685.464 seconds after 536.802 seconds in the previous release replay.
 Both runs produced the same proved cost-46 RTL. These are individual
-full-replay timings at different times. Fixed-core test26 pairs are in
-progress. The Linux test suite passed 1,618 tests and skipped three.
+full-replay timings at different times. Two subsequent opposite-order
+comparisons on fixed cores took 586.704 and 572.535 seconds on CPU 118,
+and 575.449 and 585.364 seconds on CPU 119, from control to candidate.
+The Linux test suite passed 1,618 tests and skipped three.
 [Installed release, paired measurements and original-source proof receipts](installed-2950bf9-results.json)
+
+### Faster component proof setup and original-source bridging
+
+Component chunks use the same closed word frontend to check a candidate's
+ordinary named public ports. Each selected component still lowers to an
+actual bit graph. The final hierarchy proof independently checks the
+complete candidate and composes the original, component and wiring proofs.
+Its original-source bridge encodes both graphs in ordered AIGER.
+
+| PA-30 test26 measurement | Logical CPU | Control | Candidate |
+| --- | ---: | ---: | ---: |
+| cut10 setup, control first | 130 | 3.691 s | 0.423 s |
+| cut10 setup, candidate first | 131 | 3.223 s | 0.450 s |
+| original-source bridge, control first | 128 | 6.644 s | 1.262 s |
+| original-source bridge, candidate first | 129 | 7.096 s | 1.266 s |
+
+The setup rows report medians of two runs per arm. All eight cut10 setups
+produced the same actual AIG and original free-cut graph identities. Both
+source-bridge arms proved the complete original interface on each core.
+
+A separate fixed-core experiment checked every cut10 cofactor with the
+existing BDD variable order and an alternative order derived from sampled
+output dependence. Both exact checkers proved all 512 cofactors. Summed
+native-check times were 337.706 and 347.865 seconds, respectively. The
+release uses the existing order.
+
+The installed stdio MCP run started from the original test26 netlist.
+It proved and exported the same cost-46 RTL in 597.220 seconds, covering
+14 components, 44 component input connections and both public outputs.
+The installed 44-case replay matched every previously proved file byte
+for byte. All 30 PA-30 artifacts passed the typed interface and reduction
+checks at total cost 491. All 14 ECO patches passed fresh G1/R2 equivalence
+at total cost 152. Summed command times were 1,676.855 and 807.270 seconds.
+Fixed-core comparisons of the complete new test26 workflow continue.
+The Linux suite passed 1,619 tests and skipped three.
+[Release and source-bound test26 proof receipts](installed-7965217-results.json)
