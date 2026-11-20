@@ -17,7 +17,10 @@ def main():
     for name,text in target['files'].items(): (inputs/name).write_bytes(base64.b64decode(text))
     op,args=request['operation'],request['arguments']
     try:
-        if request.get('internal_job') in ('eco-improvement-search','eco-incumbent-resub','eco-incumbent-component','eco-incumbent-sharing','eco-incumbent-material') and target['task']=='eco2021':
+        if request.get('internal_job') == 'eco-unit-cost-bound' and target['task']=='eco2021':
+            from netx.eco.unit_bound import prove
+            result = prove(inputs, args['budget_s'], request['worker_deadline_monotonic'])
+        elif request.get('internal_job') in ('eco-improvement-search','eco-incumbent-resub','eco-incumbent-component','eco-incumbent-sharing','eco-incumbent-material') and target['task']=='eco2021':
             from netx.eco.iccad21 import Case2021
             if request['internal_job']=='eco-incumbent-resub':
                 from netx.eco.incumbent_resubstitution import propose
@@ -42,12 +45,14 @@ def main():
             def run_tactic(operation, arguments, seconds, candidate):
                 with tempfile.TemporaryDirectory(prefix='eco-tactic-', dir=root) as phase:
                     stage = {} if candidate is None else {'artifact_candidate': candidate}
-                    return run({'target':target, 'state':stage, 'operation':operation, 'arguments':arguments},
-                               phase, seconds, own_group=False)
+                    request = {'target':target, 'state':stage, 'operation':operation, 'arguments':arguments}
+                    if operation == '_eco_unit_cost_bound':
+                        request['internal_job'] = 'eco-unit-cost-bound'
+                    return run(request, phase, seconds, own_group=False)
 
             source_hashes = {name:sha256((inputs/name).read_bytes()).hexdigest() for name in ('g1.v','r2.v')}
             result = guided(run_tactic, source_hashes, budget_s=args.get('budget_s',60.),
-                            deadline_monotonic=request['worker_deadline_monotonic'])
+                            deadline_monotonic=request['worker_deadline_monotonic'], certify_unit=True)
         elif op=='improve_patch' and target['task']=='eco2021':
             from netx.providers.patch_improvement import improve
             from netx.application.process import run

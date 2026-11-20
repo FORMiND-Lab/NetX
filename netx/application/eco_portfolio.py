@@ -50,7 +50,7 @@ _GUIDED = ('unit-cost-pi', 'paired-pi', 'word-rewire', 'control-phase', 'shared-
 _RETURN_RESERVE = .30
 
 
-def guided(run, source_hashes, *, budget_s, deadline_monotonic):
+def guided(run, source_hashes, *, budget_s, deadline_monotonic, certify_unit=False):
     """Try bounded tactics and retain the cheapest fully verified artifact."""
     if not math.isfinite(budget_s) or not .001 <= budget_s <= 1800.:
         raise ValueError('guided budget_s must be between .001 and 1800 seconds')
@@ -60,6 +60,8 @@ def guided(run, source_hashes, *, budget_s, deadline_monotonic):
     best = None
     best_cost = float('inf')
     first_verified = None
+    unit_attempted = False
+    optimal = False
 
     def observe(tactic, operation, arguments, limit, candidate=None):
         began = time.monotonic()
@@ -78,7 +80,7 @@ def guided(run, source_hashes, *, budget_s, deadline_monotonic):
         return response
 
     def accept(tactic, result):
-        nonlocal best, best_cost, first_verified
+        nonlocal best, best_cost, first_verified, unit_attempted, optimal
         patch = result.get('patch_v')
         cost = result.get('patch_cost_audit', {}).get('cost')
         proof = result.get('artifact_application', {})
@@ -98,6 +100,18 @@ def guided(run, source_hashes, *, budget_s, deadline_monotonic):
             best = dict(result, selected_tactic=tactic)
             best_cost = cost
         attempts[-1].update(status='proved', cost=cost, artifact_sha256=checksum)
+        if certify_unit and best_cost == 2 and not unit_attempted:
+            left = deadline - time.monotonic()
+            if left > 1.:
+                unit_attempted = True
+                limit = min(8., left * .5)
+                bound = observe('unit-cost-bound', '_eco_unit_cost_bound',
+                                {'budget_s': limit * .95}, limit)
+                if (bound.get('status') == 'excluded' and bound.get('excluded_max_cost') == 1
+                        and bound.get('source_sha256') == source_hashes
+                        and time.monotonic() < deadline):
+                    best['optimality'] = bound
+                    optimal = True
         return True
 
     def propose(tactic, slot, *, retry=False):
@@ -144,7 +158,7 @@ def guided(run, source_hashes, *, budget_s, deadline_monotonic):
     material_timed_out = False
     for i, tactic in enumerate(_GUIDED):
         available = deadline - time.monotonic()
-        if available < .3 or best_cost <= 1:
+        if available < .3 or best_cost <= 1 or optimal:
             break
         share = available / (len(_GUIDED) - i)
         if tactic in ('frontier', 'bitwise'):
@@ -166,7 +180,7 @@ def guided(run, source_hashes, *, budget_s, deadline_monotonic):
 
     # Spend unused time on the incomplete sparse search if a broad copy
     # remains the best answer. A larger repeat uses the same bounded library.
-    if material_timed_out and (best is None or best['selected_tactic'] in ('frontier', 'bitwise')):
+    if not optimal and material_timed_out and (best is None or best['selected_tactic'] in ('frontier', 'bitwise')):
         retry_slot = min(deadline - time.monotonic(), ECO_PROPOSALS['shared-material'][2])
         if retry_slot >= 2 * material_slot:
             propose('shared-material', retry_slot, retry=True)

@@ -165,6 +165,39 @@ def test_guided_eco_returns_after_the_first_source_verified_unit_cost_patch():
     assert result['tactic_attempts'][-1]['artifact_sha256'] == checksum
 
 
+@pytest.mark.parametrize('valid', [True, False])
+def test_guided_eco_unit_exclusion_must_bind_the_verified_sources(valid):
+    from hashlib import sha256
+    from time import monotonic
+    from netx.application.eco_portfolio import guided
+
+    hashes = {'g1.v': 'old', 'r2.v': 'new'}
+    patch = 'candidate bytes'
+    artifact = sha256(patch.encode()).hexdigest()
+    operations = []
+
+    def run(operation, arguments, seconds, candidate):
+        operations.append(operation)
+        if operation == 'propose_pi_functions':
+            return {'result': {'status': 'candidate', 'candidates': [{'patch_v': patch}]}}
+        if operation == 'combine':
+            return {'result': {'cec': 'equiv', 'patch_v': patch, 'patch_cost_audit': {'cost': 2},
+                               'artifact_application': {'status': 'proved', 'artifact_sha256': artifact,
+                                   'raw_source': {'status': 'proved', 'artifact_sha256': artifact,
+                                                  'source_sha256': hashes}}}}
+        if operation == '_eco_unit_cost_bound':
+            return {'result': {'status': 'excluded', 'excluded_max_cost': 1,
+                               'source_sha256': hashes if valid else {'g1.v': 'other', 'r2.v': 'new'}}}
+        return {'result': {'status': 'unknown'}}
+
+    result = guided(run, hashes, budget_s=100., deadline_monotonic=monotonic() + 100.,
+                    certify_unit=True)
+    assert operations.count('_eco_unit_cost_bound') == 1
+    assert (operations[-1] == '_eco_unit_cost_bound') is valid
+    assert ('optimality' in result) is valid
+    assert result['patch_v'] == patch
+
+
 @pytest.mark.parametrize('frontier_cost, final_cost, expected_caps', [
     (4, 3, [2, 3, 2, 2]),
     (2, 2, [1, 1, 1, 1]),

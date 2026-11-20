@@ -1236,6 +1236,15 @@ time to the first verified patch. A later timeout leaves any earlier proved
 patch eligible. If a broad frontier patch is still best after a shared-material
 timeout, unused budget can fund a longer attempt in that same finite library.
 
+After accepting a cost-two patch, the guided solve can run a bounded
+unit-cost search over the original G1/R2 sources. The search models every
+named site, a single imported old driver or constant, and every signed
+fanout. It uses fresh counterexamples to constrain the model. An
+unsatisfiable query bounds the incumbent from below and ends the portfolio
+early. The result records the original source hashes and assignments under
+`optimality`. If the audit reaches its deadline, the portfolio continues
+with its remaining budget.
+
 On macOS with three independent diagnostic workers and a 160-second per-case
 cap, the 14 original ECO2021 cases all proved, with total source cost 153.
 Measured per-case times summed to 493.488 seconds. The slowest case took
