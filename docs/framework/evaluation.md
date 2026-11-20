@@ -1583,10 +1583,22 @@ exported bytes.
 
 A bounded original-case pilot on `test03` and `test08` through `test14`
 kept the incumbent costs. It scanned up to 128 sites per removed subset with
-256 SAT queries and 20 seconds per case. The `test09` run consumed its SAT
-query cap. The other seven exhausted their configured subsets and sites.
+256 SAT queries and 20 seconds per case. The `test09` runs consumed the SAT
+query cap on both hosts. The Linux `test14` run reached its time limit.
+All remaining runs exhausted their configured subsets and sites.
 
 ### Cost-three search for test09
+
+Five additional scalar signed-copy repairs of cost three used five, six,
+seven, eight or nine cut sites. Each failed a fresh equivalence check on
+the original G1/R2 bytes. Raw-source simulation independently checked 56
+new distinct original-input counterexamples, extending the bank from 152 to
+208. The stronger bank leaves the unrestricted cost-three question open.
+[Five exact candidates and their witnesses](eco-test09-witnesses-208.json)
+
+~~~sh
+python -m benchmarks.eco_counterexample_replay --receipt docs/framework/eco-test09-witnesses-208.json
+~~~
 
 For ICCAD2021 A `test09`, cost four is minimal among patches that rectify
 at most three sites. The audit considers all 251 original named bits as

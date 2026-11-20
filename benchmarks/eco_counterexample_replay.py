@@ -1,4 +1,4 @@
-"""Check the released original-source counterexamples to four test09 patches."""
+"""Check released original-source counterexamples to cheaper test09 patches."""
 
 from __future__ import annotations
 
@@ -17,6 +17,8 @@ from netx.domain.patch_cost import eco_patch_cost
 from netx.verify.cec import YOSYS
 from netx.verify.raw_eco import port_bits, scalar_graph
 from netx.verify.source_patch import _binary_combinational, _compose, verify
+
+PUBLISHED = FRAMEWORK / 'eco-test09-observable-counterexamples.json'
 
 
 def _patched(raw, text):
@@ -49,6 +51,15 @@ def replay(receipt):
         seen.add(key)
 
     initial = receipt['initial_samples']
+    artifacts = set()
+    if 'previous_receipt_sha256' in receipt:
+        previous = json.loads(read_exact(PUBLISHED, receipt['previous_receipt_sha256']))
+        carried = list(previous['initial_samples'])
+        for candidate in previous['candidates']:
+            artifacts.add(candidate['artifact_sha256'])
+            carried.extend(w['inputs'] for w in candidate['counterexamples'])
+        if initial != carried or previous['source_sha256'] != sources:
+            raise ValueError('previous witness bank does not match the carried assignments')
     for sample in initial:
         add_input(sample)
 
@@ -61,7 +72,6 @@ def replay(receipt):
         raise ValueError('incumbent patch proof does not match the receipt')
 
     results = []
-    artifacts = set()
     for row in receipt['candidates']:
         text = row['patch_verilog']
         checksum = sha256(text.encode()).hexdigest()
@@ -98,9 +108,10 @@ def replay(receipt):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--out', type=Path, help='also save the verified readback')
+    parser.add_argument('--receipt', type=Path, default=PUBLISHED,
+                        help='released counterexample receipt to replay')
     args = parser.parse_args()
-    receipt = FRAMEWORK / 'eco-test09-observable-counterexamples.json'
-    encoded = json.dumps(replay(json.loads(receipt.read_bytes())), indent=2) + '\n'
+    encoded = json.dumps(replay(json.loads(args.receipt.read_bytes())), indent=2) + '\n'
     if args.out:
         args.out.write_text(encoded)
     print(encoded, end='')
