@@ -135,7 +135,7 @@ def verify_export(original, text, outputs, signed_inputs, legal=None, timeout=30
 
 
 def verify_hybrid_public(original, text, expressions, legal=None, timeout=30.0, *,
-                         strict_source=False, reference_rtl=None):
+                         strict_source=False, reference_rtl=None, canonical_original=None):
     """Prove every actual public output, with optional expression witnesses.
 
     A witness is checked against BOTH the original gates and the emitted AIG.
@@ -144,6 +144,12 @@ def verify_hybrid_public(original, text, expressions, legal=None, timeout=30.0, 
     text of the supplied original graph.
     """
     from netx.verify.cec import CecResult, miter_texts, netlist_to_verilog
+    from .shifted import _unwrapped, prove_canonical_shift
+
+    use_canonical_shift = (strict_source and canonical_original is not None
+                           and len(original.out_words) == 1
+                           and 1024 < len(canonical_original.gates) <= 16384
+                           and len(canonical_original.gates) < len(original.gates))
     proof={'method':'public-hybrid-output-certificates',
            'artifact_sha256':hashlib.sha256(text.encode()).hexdigest(),'outputs':[]}
     verdict=lambda status:{'equiv':'proved','cex':'refuted','presumed':'unknown'}.get(status,status)
@@ -162,15 +168,16 @@ def verify_hybrid_public(original, text, expressions, legal=None, timeout=30.0, 
                 return {'status':'refuted','reason':'emitted artifact interface mismatch',**proof}
         ports={w.name:w for w in candidate.out_words}
         widths={w.name:w.width for w in original.in_words}
-        polynomials = None
+        polynomial_model = None
+        tried_polynomial_model = False
         matched = {}
         if strict_source and reference_rtl is not None:
             from .polynomial_pair import matching_outputs
             matched = matching_outputs(reference_rtl, text, original.in_words, original.out_words,
                                        min(timeout / 4, 5.0))
 
-        def proves_emitted(word, expr):
-            nonlocal polynomials
+        def emitted_witness_certificate(word, expr):
+            nonlocal polynomial_model, tried_polynomial_model
             from . import polynomial_rtl
             from .range_casts import strip_proven_casts
 
@@ -179,14 +186,29 @@ def verify_hybrid_public(original, text, expressions, legal=None, timeout=30.0, 
             cap = 20_000
             try:
                 expr, _ = strip_proven_casts(expr, widths)
+                if not tried_polynomial_model:
+                    tried_polynomial_model = True
+                    module = polynomial_rtl._checked_polynomial_module(
+                        text, original.in_words, original.out_words, min(timeout, 5.0))
+                    polynomial_model = polynomial_rtl.PolynomialRTL(module, widths, cap), module['ports']
+                if polynomial_model is None:
+                    return None
+                normal, output_ports = polynomial_model
+                bits = output_ports[word.name]['bits']
+                shifted = _unwrapped(expr, word.width)
+                if isinstance(shifted, ast.Shr):
+                    actual = normal.word_before_shift(bits, shifted.k)
+                    if actual is not None:
+                        expected = polynomial_rtl.specification(
+                            shifted.a, widths, word.width + shifted.k, set(), cap=cap)
+                        if actual == expected:
+                            return 'typed-rtl-shifted-polynomial'
                 expected = polynomial_rtl.specification(expr, widths, word.width, set(), cap=cap)
-                if polynomials is None:
-                    polynomials = {}
-                    polynomials, _ = polynomial_rtl.actual_outputs(
-                        text, original.in_words, original.out_words, min(timeout, 5.0), cap=cap)
-                return polynomials.get(word.name) == expected
+                if normal.wire(bits, word.width) == expected:
+                    return 'typed-rtl-polynomial'
             except (KeyError, OSError, ValueError, RecursionError, subprocess.SubprocessError):
-                return False
+                return None
+            return None
 
         for w in original.out_words:
             expr=expressions.get(w.name);row={'po':w.name,'width':w.width}
@@ -196,13 +218,26 @@ def verify_hybrid_public(original, text, expressions, legal=None, timeout=30.0, 
                 continue
             if expr is not None:
                 # The witness is only a proposal until both independent checks pass.
-                first=check_expr(original,w,expr,signed_inputs=set(),legal=legal,abc_timeout=timeout)
-                if strict_source and first.status=='equiv' and proves_emitted(w,expr):
-                    second=CecResult('equiv',detail='typed-rtl-polynomial')
+                original_certificate = certificate = None
+                if use_canonical_shift and isinstance(_unwrapped(expr, w.width), ast.Shr):
+                    certificate = emitted_witness_certificate(w, expr)
+                    if certificate == 'typed-rtl-shifted-polynomial':
+                        original_certificate = prove_canonical_shift(
+                            canonical_original, original, w, expr, min(timeout / 2, 25.0), Path(tmp))
+                if original_certificate:
+                    first = CecResult('equiv', detail='canonical-weighted-shifted-residual-and-raw-source-cec')
+                else:
+                    first = check_expr(original, w, expr, signed_inputs=set(), legal=legal, abc_timeout=timeout)
+                if strict_source and first.status == 'equiv':
+                    certificate = certificate or emitted_witness_certificate(w, expr)
+                if certificate and first.status == 'equiv':
+                    second=CecResult('equiv',detail=certificate)
                 else:
                     second=check_expr(candidate,ports[w.name],expr,signed_inputs=set(),legal=legal,abc_timeout=timeout)
                 checks=[{'side':side,'status':verdict(r.status),'method':r.detail,'counterexample':r.cex}
                         for side,r in (('original',first),('emitted',second))]
+                if original_certificate:
+                    checks[0]['certificate'] = original_certificate
                 states=[r['status'] for r in checks]
                 status='proved' if all(s=='proved' for s in states) else 'refuted' if set(states)=={'proved','refuted'} else 'unknown'
                 row.update(method='shared-expression-certificate',expression=ast.to_string(expr),checks=checks,status=status)

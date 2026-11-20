@@ -250,6 +250,7 @@ def check_artifact(
                     legal=session.legal,
                     timeout=remaining(abc_timeout),
                     strict_source=True,
+                    canonical_original=session.base if original_path.suffix == ".v" else None,
                 )
                 if attempt is not None:
                     proof["decomposition_attempt"] = attempt

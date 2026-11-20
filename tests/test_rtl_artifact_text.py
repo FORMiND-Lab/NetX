@@ -163,6 +163,35 @@ module top(input [1:0] a,b,output [2:0] y);carry u(a,b,y);endmodule'''
     assert wrong['status']=='refuted'
 
 
+def test_shifted_witness_checks_the_actual_cell_and_output_slice(tmp_path):
+    from netx.expr import ast
+    from netx.verify.shifted import prove_canonical_shift
+
+    candidate = """module top(input [3:0] a,b, input [2:0] c, output [4:0] y);
+    wire signed [8:0] total = $signed(a) * $signed(b) + $signed(c);
+    assign y = total[7:3];
+    endmodule
+    """
+    a, b, c = (ast.Mod2k(ast.Var(name), width, True)
+               for name, width in [('a', 4), ('b', 4), ('c', 3)])
+    witnesses = {'y': ast.Shr(ast.Add(ast.Mul(a, b), c), 3)}
+    original = lower_text(candidate, tmp_path/'original-shifted.aig', 10.)
+    proof = verify_hybrid_public(original, candidate, witnesses, strict_source=True)
+    assert proof['status'] == 'proved'
+    assert proof['outputs'][0]['checks'][1]['method'] == 'typed-rtl-shifted-polynomial'
+
+    word = original.out_words[0]
+    linked = prove_canonical_shift(original, original, word, witnesses['y'], 10., tmp_path)
+    assert linked['residual']['status'] == linked['original_bridge']['status'] == 'proved'
+    different = lower_text(candidate.replace('total[7:3]', 'total[6:2]'), tmp_path/'different.aig', 10.)
+    assert prove_canonical_shift(original, different, word, witnesses['y'], 10., tmp_path) is None
+
+    for wrong in (candidate.replace('total[7:3]', 'total[6:2]'),
+                  candidate.replace('+ $signed(c)', '- $signed(c)')):
+        proof = verify_hybrid_public(original, wrong, witnesses, strict_source=True)
+        assert proof['status'] == 'refuted'
+
+
 def test_rewrite_polynomials_respect_shifted_computed_bits_and_wrapping(tmp_path):
     candidate = """module top(input [3:0] a,b, input signed [6:0] c, output [7:0] y,z);
     wire signed [4:0] delta = $signed({1'b0,a}) - $signed({1'b0,b});

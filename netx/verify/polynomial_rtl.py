@@ -140,6 +140,21 @@ class PolynomialRTL(affine._RTL):
             raise affine.Unsupported("arithmetic may wrap before widening")
         return self._widened_arithmetic(driver[0], precision)
 
+    def word_before_shift(self, bits, shift):
+        """Read the low polynomial of one cell whose exact slice is observed."""
+        precision = len(bits) + shift
+        if not bits or not 0 < shift <= 64 or precision > 128:
+            return None
+        driver = self.drivers.get(bits[0])
+        if driver is None or driver[1] != shift:
+            return None
+        name, _ = driver
+        if self.cells[name]["connections"]["Y"][shift:precision] != list(bits):
+            return None
+        # Taking this slice after equality modulo 2**precision also covers
+        # negative polynomials and any truncation above the observed window.
+        return self.cell(name, precision)
+
     def _widened_arithmetic(self, name, precision):
         """Compute a widened result after the caller has established a range bound."""
         key = (name, precision)

@@ -112,6 +112,32 @@ def _prove_residual(nl, po, expr, signed, deadline):
     }
 
 
+def prove_canonical_shift(canonical, original, word, expr, timeout, root):
+    """Link an exact shifted residual on the native graph to the raw graph."""
+    from .decomposition import original_bridge
+    from .range_casts import strip_proven_casts
+
+    deadline = time.monotonic() + timeout
+    widths = {w.name: w.width for w in canonical.in_words}
+    native = next((w for w in canonical.out_words if w.name == word.name), None)
+    try:
+        expr, _ = strip_proven_casts(expr, widths)
+        expr = _unwrapped(expr, word.width)
+        if (native is None or native.width != word.width or not supports(expr, word.width, widths)
+                or word.width + expr.k > 128):
+            return None
+        residual = _prove_residual(canonical, native, expr, set(), deadline)
+        left = deadline - time.monotonic()
+        if residual is None or left <= 0:
+            return None
+        bridge = original_bridge(canonical, original, root, left, direct_aig=True)
+        if bridge['status'] != 'proved' or time.monotonic() >= deadline:
+            return None
+    except (OSError, ValueError, KeyError, RecursionError, subprocess.SubprocessError):
+        return None
+    return {'shift': expr.k, 'residual': residual, 'original_bridge': bridge}
+
+
 def prove(nl,po,expr,signed,timeout,workdir=None,max_shift=64):
     """Prove the actual shifted result by exact range or augmented equality."""
     from . import sca
