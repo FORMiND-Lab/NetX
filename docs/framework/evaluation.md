@@ -1624,6 +1624,28 @@ or more cuts remains open.
 python -m benchmarks.eco_remaining_cuts --out eco-remaining-cut-readback.json
 ~~~
 
+The unary search now also tests a repaired-output-cone constraint. A
+minimum-cut acyclic solution has every selected live signal in a public
+output cone. An unreachable live cut can be removed because the reachable
+part of the repaired circuit has no edge to it. The check separates an
+original driver from its live replacement. A donor can read earlier
+repairs through its original gate inputs. The SAT reachability equations
+matched explicit graph traversal on 604 small acyclic root and cut
+configurations. Of those, 128 had every selected cut in the output cone.
+
+The resulting search produced four cost-three candidates with five, five,
+eleven and eight cuts. Independent raw G1/R2 equivalence checking refuted
+all four. A further 39 distinct original inputs were extracted with the
+initial 113 assignments blocked. The replay checks the four Verilog hashes,
+reproves each mismatch, and resimulates the named mismatching output bit
+on the original composition for all 39 new inputs. The same replay verifies
+the cost-four incumbent. The unrestricted unary family remains open.
+[Candidate Verilog and original-input witnesses](eco-test09-observable-counterexamples.json)
+
+~~~sh
+python -m benchmarks.eco_counterexample_replay --out eco-counterexample-readback.json
+~~~
+
 ## Same-environment ECO runtime
 
 NetX at `400a373` and [FunctionalECO at `0210fde`](https://github.com/JerryFlyTiger/FunctionalECO/tree/0210fde0bf277e7a9aba882704d5f5be9a89803a)
