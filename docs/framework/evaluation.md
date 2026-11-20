@@ -2217,3 +2217,10 @@ invocation took 11.195 seconds and exported the same file. A separate
 invocation verified the exported bytes against the original source and
 matched all three exact polynomial digests.
 [Paired wheel, source and proof receipts](reverse-early-weighted-results.json)
+
+The full installed `1137f8b` replay matched the already proved output
+bytes on all 44 original cases. The 30 reverse cases passed the typed
+interface and reduction checks at total cost 491. Each of the 14 ECO
+outputs passed fresh raw G1/R2 equivalence at total cost 152. The sums
+of per-case command times were 1,514.232 and 773.438 seconds, respectively.
+[Full installed replay](installed-1137f8b-results.json)
