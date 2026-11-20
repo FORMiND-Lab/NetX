@@ -10,6 +10,7 @@ import subprocess
 from tempfile import TemporaryDirectory
 from time import monotonic
 
+from pysat.card import CardEnc, EncType
 from pysat.solvers import Cadical195, Glucose4
 
 from benchmarks.paired_eco import organizer_sources
@@ -135,11 +136,53 @@ def _root_program(cnf, lanes, bits, named, count):
     return donors, taps, use_binary, binary_table
 
 
-def build_query(g1, r2, samples, limit):
+def _limit_taps(cnf, taps, max_cuts):
+    selected = []
+    for flags in taps.values():
+        active = cnf.new_var()
+        cnf.gate_or(active, list(flags))
+        selected.append(active)
+    encoded = CardEnc.atmost(lits=selected, bound=max_cuts, top_id=cnf.nvars,
+                             encoding=EncType.seqcounter)
+    cnf.nvars = max(cnf.nvars, encoded.nv)
+    for clause in encoded.clauses:
+        cnf.add(clause)
+
+
+def _restrict_family(cnf, family, donors, taps, use_binary, table):
+    """Partition cost-three programs into unary and essential binary families."""
+    cnf.set_const(use_binary, family == 'binary')
+    if family == 'unary':
+        for bit in table:
+            cnf.set_const(bit, False)
+        return
+
+    # A constant or duplicated operand makes a binary root unary. An
+    # unused binary root can also be removed. Those programs fit the other
+    # family. Complementing the table and all its taps preserves behavior.
+    cnf.set_const(donors[2]['0'], True)
+    for bit, selector in donors[0].items():
+        if bit in ('0', '1'):
+            cnf.set_const(selector, False)
+            cnf.set_const(donors[1][bit], False)
+        else:
+            cnf.add([-selector, -donors[1][bit]])
+    cnf.add([flag for flags in taps.values() for flag in flags[4:]])
+    essential = (1, 2, 4, 6, 7)
+    for code in range(16):
+        if code not in essential:
+            cnf.add([-bit if code & (1 << index) else bit for index, bit in enumerate(table)])
+
+
+def build_query(g1, r2, samples, limit, *, max_cuts=None, family=None):
     if type(limit) is not int or limit not in (0, 1, 2, 3) or not samples:
         raise ValueError('an explicit cost cap from zero to three and PI samples are required')
     if _interface(g1)!=_interface(r2):
         raise ValueError('raw G1/R2 interface mismatch')
+    if max_cuts is not None and (type(max_cuts) is not int or max_cuts < 1):
+        raise ValueError('the cut bound must be a positive integer')
+    if family is not None and (limit != 3 or family not in ('unary', 'binary')):
+        raise ValueError('choose unary or binary at cost three')
     g1_lanes,g1_bits,named = gate_lanes(g1)
     r2_lanes,r2_bits,_ = gate_lanes(r2)
     g1_pi,g1_po = port_bits(g1,'input'),port_bits(g1,'output')
@@ -171,6 +214,10 @@ def build_query(g1, r2, samples, limit):
                 cnf.add([-needed[bit],-flag])
     elif limit >= 2:
         donors, taps, use_binary, binary_table = _root_program(cnf, g1_lanes, g1_bits, named, limit)
+    if family is not None:
+        _restrict_family(cnf, family, donors, taps, use_binary, binary_table)
+    if max_cuts is not None and max_cuts < len(taps):
+        _limit_taps(cnf, taps, max_cuts)
 
     for sample in samples:
         if set(sample) != set(g1_pi) or any(

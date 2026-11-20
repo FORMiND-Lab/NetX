@@ -1390,6 +1390,19 @@ seven cases have a certified lower bound of two.
 python -m benchmarks.eco_unit_lower_bound --out eco-lower-bound-readback.json
 ~~~
 
+For ICCAD2021 A `test09`, cost four is minimal among patches that rectify
+at most two sites. The lower-bound audit considers all 251 original named
+bits as possible targets and donors. It checks signed copies and constants
+in one SAT query, and programs with an essential two-input root in another.
+Both queries are unsatisfiable on original-input assignments. The published
+patch rectifies two sites and passed a fresh G1/R2 equivalence check.
+Cost-three patches with more than two rectifications remain unresolved.
+[Assignments, source hashes and both solver results](eco-cut-cap-test09.json)
+
+~~~sh
+python -m benchmarks.eco_cut_cap --out eco-cut-cap-readback.json
+~~~
+
 ## Same-environment ECO runtime
 
 NetX at `400a373` and [FunctionalECO at `0210fde`](https://github.com/JerryFlyTiger/FunctionalECO/tree/0210fde0bf277e7a9aba882704d5f5be9a89803a)
