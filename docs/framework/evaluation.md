@@ -2224,3 +2224,34 @@ interface and reduction checks at total cost 491. Each of the 14 ECO
 outputs passed fresh raw G1/R2 equivalence at total cost 152. The sums
 of per-case command times were 1,514.232 and 773.438 seconds, respectively.
 [Full installed replay](installed-1137f8b-results.json)
+
+### Shared primitive addition in exact weighted proofs
+
+Weighted edges with the same primitive node add their coefficients in the
+output ring before projecting the shared node to the resulting precision.
+Projection uses an explicit stack and preserves canonical coefficients when a
+high edge disappears. The regression exercises 1,600 variables, nonzero
+even factors, and terms that vanish at the lower precision.
+
+The installed `8619fc9` wheel repeated all 44 original cases. All output bytes
+matched the previous release. The 30 PA-30 results passed the typed positional
+interface and reduction checks at total cost 491. All 14 ECO patches passed
+fresh raw G1/R2 equivalence at total cost 152. Summed command times were
+1,573.653 and 773.839 seconds in this release replay. The Linux suite passed
+1,615 tests with three skips.
+
+| PA-30 case | Logical CPU | Control | Shared primitive |
+| --- | ---: | ---: | ---: |
+| test04, two runs per arm | 80 | 12.956 s | 12.324 s |
+| test22, control first | 76 | 298.551 s | 294.504 s |
+| test22, candidate first | 77 | 292.190 s | 300.323 s |
+| test24, candidate first | 83 | 123.185 s | 123.824 s |
+
+The test04 row reports medians of the four interleaved runs. Every timing arm
+produced the exact proved RTL for its original input. The two test22 pairs
+moved in opposite directions. Separate source-polynomial runs matched every
+term, polynomial digest, certified relation digest and query count for test04
+and test22. The installed MCP server proved and exported both cases from the
+original netlists. A fresh invocation on the exported test04 RTL matched all
+three exact output polynomial digests.
+[Installed replay, paired timings and proof receipts](installed-8619fc9-results.json)
