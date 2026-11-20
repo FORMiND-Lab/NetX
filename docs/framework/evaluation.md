@@ -2533,3 +2533,38 @@ original test26 input, with the original-source proof bound to those bytes.
 | 212 | Native scheduling | 541.250 s | 447.391 s |
 
 [Source, artifact and installed CLI pair receipts](reverse-native-interpolation-cli-pairs.json)
+
+### Complete local proof reuse and packed assignments
+
+The actual-hierarchy verifier can now reuse a complete local proof made in
+the current verification. The two ordered outputs must have identical
+Boolean DAGs under a bijection between whole input words that preserves
+each bit position. The original-source bridge and universal connection
+checks still run for every component.
+
+The four test26 pairs cut6 through cut9 each have 25 independent input
+bits. The structural matcher linked cut7, cut8 and cut9 to cut6 in both
+fixed-CPU probes. For every pair, the old and new counter implementations
+each enumerated all 33,554,432 assignments with identical coverage digests.
+The packed counter took 16.518 and 15.308 seconds across the four pairs,
+compared with 16.773 and 16.794 seconds on the same respective CPUs.
+
+Direct CEC and a single native BDD miter were inconclusive on these four
+unpartitioned views. A separate cut10 pilot tried three exact output
+partitions and reverse output order on 24 control assignments per method.
+The deployed order proved all 24 in each comparison. The alternatives
+proved seven or eight and took longer under their respective bounds.
+
+The exact candidate wheel completed all 44 original contest cases within
+their respective deadlines. All 30 reverse artifacts matched the approved
+bytes at total RTL cost 491. All 14 ECO patches matched the approved bytes
+and passed fresh G1/R2 checks at total patch cost 152. The test26 run in
+this replay took 377.179 seconds and emitted the same cost-46 RTL.
+
+The installed stdio MCP replay took 398.799 seconds and exported the same
+proved RTL. Its original-source bridge, 14 local component proofs, 44 input
+connections and both public outputs all passed. The proof records cut6 as
+the live reference for cut7, cut8 and cut9. The Linux suite passed 1,630 tests
+with three skips.
+
+[Source-bound proof and timing receipts](reverse-live-pair-reuse-results.json)
