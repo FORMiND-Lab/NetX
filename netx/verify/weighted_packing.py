@@ -86,6 +86,9 @@ def _bind(text, module, signal):
             or not isinstance(symbol.syntax.parent, syntax.NetDeclarationSyntax)
             or not 2 <= symbol.type.bitWidth <= 128):
         raise UnsupportedPacking('select an initialized 2- to 128-bit wire')
+    owner = symbol.syntax.parent.parent
+    if owner is None or owner.sourceRange.start != instance.definition.syntax.sourceRange.start:
+        raise UnsupportedPacking('select a wire declared directly in the requested module')
     if _type(symbol.initializer) != _type(symbol):
         raise UnsupportedPacking('the initializer needs an exact-width arithmetic type')
     return compilation, instance, symbol
@@ -137,7 +140,8 @@ def _term(expr, inputs, word_type):
 
 def _plan(instance, initializer, lanes):
     inputs = {port.internalSymbol.lexicalPath for port in instance.body.portList
-              if port.direction == ast.ArgumentDirection.In and port.internalSymbol is not None}
+              if port.direction == ast.ArgumentDirection.In and port.internalSymbol is not None
+              and port.name == port.internalSymbol.name}
     word_type = _type(initializer)
     chain = []
     node = initializer
@@ -296,8 +300,10 @@ def pack(reference, module, signal, *, lanes=None, order_trials=1, deadline):
     # The shared bound prevents every lower carry into the retained dot product.
     return text, {
         'module': module, 'signal': signal, 'word_width': symbol.type.bitWidth,
-        'radix_bits': layout.radix, 'maximum_convolution_digit': layout.bound,
+        'radix_bits': layout.radix, 'packed_product_width': layout.width,
+        'maximum_convolution_digit': layout.bound,
         'ports': [term.port for term in layout.terms],
+        'input_widths': [term.width for term in layout.terms],
         'coefficients': [term.coefficient for term in layout.terms],
         'orders_measured': measured, 'aig_ands': nodes,
     }

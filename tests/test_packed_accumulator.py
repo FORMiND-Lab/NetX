@@ -83,6 +83,10 @@ endmodule
     assert packed['rtl_cost_audit']['candidate_cost'] < packed['baseline_cost']
     assert packed['artifact_proof']['digit_certificate']['orders_measured'] == 2
     assert app.ledger.get(sid)[2] == before
+    large = dict(packed, candidate_verilog=' ' * 128_001 + packed['candidate_verilog'])
+    compact = app.compact(dict(result, result=large))['result']
+    assert compact['artifact_sha256'] == packed['artifact_proof']['artifact_sha256']
+    assert compact['candidate_cost'] == packed['rtl_cost_audit']['candidate_cost']
     candidate = packed['candidate_verilog']
     assert invoke('check_artifact', {'verilog': candidate})['status'] == 'proved'
     assert invoke('check_rewrite', {'verilog': candidate, 'evidence_id': result['evidence_id'],

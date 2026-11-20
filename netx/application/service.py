@@ -263,6 +263,15 @@ class Investigation:
                 fields=('status','complete','start','count','requested_count','planned','bdd_calls',
                         'native_bdd_calls','native_bdd_proofs','identical_cofactors_reused','reason')
                 omitted.update({k:record['result'][k] for k in fields if k in record['result']})
+            if record.get('operation') == 'pack_weighted_sum':
+                source = record['result']
+                proof = source.get('artifact_proof', {})
+                omitted.update(artifact_status=source.get('artifact_status'),
+                               artifact_sha256=proof.get('artifact_sha256'),
+                               original_source_sha256=source.get('original_source_sha256'),
+                               digit_certificate=proof.get('digit_certificate'),
+                               baseline_cost=source.get('baseline_cost'),
+                               candidate_cost=source.get('rtl_cost_audit', {}).get('candidate_cost'))
             if record.get('operation') == 'prove_eco_bound':
                 omitted.update({k: v for k, v in record['result'].items() if k != 'samples'})
             record=dict(record,result=omitted)
