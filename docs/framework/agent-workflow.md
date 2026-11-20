@@ -42,11 +42,13 @@ that cannot fit the cap.
 Tightening the cost cap reduces the discovery budget proportionally. A
 cost-one follow-up uses at most the unit-cost stage's eight-second slot.
 
-After a whole-artifact proof with `check_artifact`, use `check_rewrite` to
-verify a revised RTL against the selected artifact. Supply the baseline's
-evidence ID and SHA-256 with the revised Verilog. The operation checks all
-public outputs in the same original input domain, links the proofs and
-reports the revised RTL's source cost.
+Use `check_rewrite` after an original-source, all-output proof from
+`check_artifact`, `recover_portfolio`, `recover_arithmetic` or a previous
+`check_rewrite`. Supply the baseline's evidence ID and SHA-256 with the
+revised Verilog. The operation checks all public outputs in the same
+original input domain, links the proofs and reports the revised RTL's
+source cost. When a recovery result only proves a derived view, first
+verify its exact RTL with `check_artifact`.
 
 Use `verify_ir` after an overlay is assembled. This checks the emitted hybrid
 artifact across all original output bits, rather than relying only on the

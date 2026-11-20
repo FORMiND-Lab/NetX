@@ -66,7 +66,7 @@ def operations(task):
             'description':'Read-only search for a word-level shifted multiply-add hierarchy in the original gate-level target. Returns sampled candidate Verilog, a physical decomposition, and an artifact-bound schedule for prove_component_chunk. Complete admission requires check_artifact with the actual_refined backend and all saved chunks.',
             'schema':{'type':'object','properties':{},'additionalProperties':False}}
         specs['check_rewrite'] = {
-            'description':'Verify revised RTL against a proved RTL artifact selected by its same-session evidence ID and SHA. Check every named output in the original input domain and link the original-source proof by transitivity. The result includes the new source RTL cost.',
+            'description':'Verify revised RTL against exact same-session evidence from check_artifact, check_rewrite, recover_arithmetic or recover_portfolio. The baseline must already have a complete original-source proof. Check every named output in the same input domain and link the original-source proof by transitivity. The result includes the new source RTL cost.',
             'schema':{'type':'object','properties':{
                 'evidence_id':{'type':'string','pattern':'^[0-9a-f]{64}$'},
                 'artifact_sha256':{'type':'string','pattern':'^[0-9a-f]{64}$','description':'SHA-256 of the already proved baseline RTL.'},

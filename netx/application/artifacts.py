@@ -162,12 +162,14 @@ def rewrite_input(ledger,session_id,evidence_id,artifact_sha256):
     result=record['result']
     proof=result.get('artifact_proof',{})
     source_sha=hashlib.sha256(base64.b64decode(target['files'][target['primary']])).hexdigest()
+    total = result.get('outputs_total')
     if (target['task']!='reverse'
-            or record['operation'] not in ('check_artifact','check_rewrite')
+            or record['operation'] not in ('check_artifact','check_rewrite','recover_arithmetic','recover_portfolio')
             or record['status']!='proved' or result.get('artifact_status')!='proved'
             or result.get('scope')!='combinational-all-original-outputs'
             or result.get('original_source_sha256')!=source_sha
             or 'legal_domain' not in result
+            or type(total) is not int or total<=0 or result.get('proved_outputs')!=total
             or proof.get('status')!='proved' or proof.get('artifact_sha256')!=artifact_sha256):
         raise ValueError('rewrite requires an authenticated complete original-source artifact proof')
     return revision,{'verilog':text,'artifact_sha256':artifact_sha256,'source_sha256':source_sha,

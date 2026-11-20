@@ -306,6 +306,7 @@ def recover_arithmetic(
         "status": "unknown",
         "artifact_status": "unknown",
         "scope": "combinational-all-original-outputs",
+        "legal_domain": dict(session.legal),
         "original_source_sha256": source_sha,
         "representation": "source-arithmetic-with-bit-graph-certificate",
         "polynomial_backend": polynomial_backend,

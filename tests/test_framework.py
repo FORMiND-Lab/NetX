@@ -147,6 +147,30 @@ def test_rewrite_links_only_the_same_session_exact_proved_artifact(target,tmp_pa
         invoke(app,second,'check_rewrite',verilog=new,**args)
 
 
+@pytest.mark.parametrize('operation', ['recover_arithmetic', 'recover_portfolio'])
+def test_rewrite_uses_complete_recovery_receipt(tmp_path, operation):
+    source = tmp_path/'target.v'
+    source.write_text('module top(a,b,y); input a,b; output y; xor g(y,a,b); endmodule\n')
+    app = Investigation(tmp_path/'db')
+    sid = app.open({'path':str(source)})['session_id']
+    recovered = invoke(app, sid, operation)
+    assert recovered['status'] == 'proved', recovered
+    original = app.ledger.evidence(recovered['evidence_id'])['result']
+    argument = {
+        'evidence_id':recovered['evidence_id'],
+        'artifact_sha256':sha256(original['candidate_verilog'].encode()).hexdigest(),
+    }
+    before = app.ledger.get(sid)[2]
+    candidate = 'module top(a,b,y); input a,b; output y; assign y=a^b; endmodule\n'
+    revised = invoke(app, sid, 'check_rewrite', verilog=candidate, **argument)
+    assert revised['status'] == 'proved', revised
+    assert revised['result']['artifact_proof']['baseline']['evidence_id'] == recovered['evidence_id']
+    assert revised['result']['original_source_sha256'] == sha256(source.read_bytes()).hexdigest()
+    assert app.ledger.get(sid)[2] == before
+    wrong = invoke(app, sid, 'check_rewrite', verilog=candidate.replace('a^b', 'a&b'), **argument)
+    assert wrong['status'] == 'refuted'
+
+
 def test_deadline_and_schema(target,tmp_path):
     app=Investigation(tmp_path/'db');sid=app.open({'path':str(target)})['session_id']
     before=app.ledger.get(sid)[2]

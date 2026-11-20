@@ -80,6 +80,7 @@ def _direct_recovery(session, engine, timeout, deadline_monotonic, shifted_proof
             'status': 'proved', 'outputs': rows, 'proved_outputs': len(rows), 'outputs_total': len(rows),
             'artifact_status': 'proved', 'artifact_proof': proof, 'candidate_verilog': candidate,
             'original_source_sha256': source_sha, 'recovery_method': method,
+            'scope': 'combinational-all-original-outputs', 'legal_domain': dict(session.legal),
             'candidate_cost': shared_cost(forms), 'cost_metric': 'NetX expression shared cost (not official RTL cost)',
             'stats': dict(engine.stats),
         }
