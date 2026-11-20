@@ -2296,3 +2296,39 @@ server proved and exported the same test04 and test22 RTL from the original
 netlists. A fresh proof of the test04 export matched all three exact
 polynomial digests.
 [Release wheel, original inputs, timing pairs and proof receipts](installed-4f9a7ff-results.json)
+
+### Closed word-level certificates for arithmetic RTL
+
+The arithmetic provider can evaluate the actual candidate directly from
+Yosys word cells. It checks the complete elaboration for closed two-state
+combinational logic and admits the direct path only for total operations
+supported by the exact interpreter. The bit-mapped check remains available
+for powers and other forms that need lowering. The independent original
+bit-graph bridge and the original-versus-actual output polynomial comparison
+still run.
+
+| PA-30 measurement | Logical CPU | Control | Direct word check |
+| --- | ---: | ---: | ---: |
+| test22 candidate validation, control first | 90 | 26.389 s | 0.039 s |
+| test22 candidate validation, candidate first | 91 | 26.432 s | 0.037 s |
+| test22 installed CLI, candidate first | 76 | 277.654 s | 260.242 s |
+| test22 installed CLI, control first | 77 | 281.425 s | 258.449 s |
+| test04 installed CLI, median of two per arm | 80 | 11.658 s | 10.984 s |
+| test24 installed CLI, candidate first | 83 | 117.295 s | 121.269 s |
+
+Both candidate-validation pairs have identical source, RTL and polynomial
+digests. Separate exhaustive checks of 123 small signed and unsigned RTL
+instances matched the independently bit-blasted result on every input.
+Nine forms fell outside both word checkers' exact interpretation scope.
+The installed MCP server proved and exported test04 and test22 from the
+original files. The test22 MCP invocation took 197.580 seconds.
+
+The installed wheel reproduced all 44 proved files byte for byte. The 30
+PA-30 artifacts passed the typed interface and reduction threshold at total
+cost 491. All 14 ECO patches passed fresh G1/R2 equivalence at total cost 152.
+Summed command times were 1,677.064 and 807.644 seconds. The full-run test26
+took 685.464 seconds after 536.802 seconds in the previous release replay.
+Both runs produced the same proved cost-46 RTL. These are individual
+full-replay timings at different times. Fixed-core test26 pairs are in
+progress. The Linux test suite passed 1,618 tests and skipped three.
+[Installed release, paired measurements and original-source proof receipts](installed-2950bf9-results.json)
