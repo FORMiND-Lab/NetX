@@ -306,17 +306,35 @@
     "seconds": 1107.1820237990469
   },
   "compact_partition_coverage": {
-    "proved_pair_count": 252,
+    "proved_pair_count": 378,
     "all_pair_count": 378,
     "groups": [
       {
-        "pi_pair_group": 1,
+        "pi_pair_group": 0,
+        "variables": 167812,
+        "clauses": 1473036,
+        "cnf_sha256": "18a618a4d3510ee171e7eb0b1c6f877023e2d131e073615f76e4a3cc93d0232c",
+        "pair_count": 63,
+        "first_pair": [
+          17,
+          18
+        ],
+        "last_pair": [
+          19,
+          29
+        ],
+        "pi_pairs_sha256": "dfa47da78d2f86a9f3448708dd63afd7bdd2cf29be97035846f4c82be034286c",
+        "initial_result_sha256": "384755cf93801c608dc856570f1722bc0e2c52894eb8c5ba81cf0bd5a3219816",
+        "terminal_result_sha256": "081157153ccdd9c3d864d566267f6a18e671657b97d57b376e04ed242f22c45f",
         "status": "sample_unsat",
         "iteration": 1,
+        "seconds": 2584.4626607939135
+      },
+      {
+        "pi_pair_group": 1,
         "variables": 167812,
         "clauses": 1471926,
         "cnf_sha256": "848e130b62eab9108ef0b3d89d585723ca142c7e16a753c3354ce566ae1d7037",
-        "seconds": 1353.2197622491512,
         "pair_count": 63,
         "first_pair": [
           19,
@@ -328,16 +346,16 @@
         ],
         "pi_pairs_sha256": "0c86ff2de1e1d21d2d49df63674839839ee3bc1e752beae00e65828a3dde396a",
         "initial_result_sha256": "0b9d3d768f1053a52868cf31f9f3b2e7603c7a7b81fb5133f35f193989edb68a",
-        "terminal_result_sha256": "3065d9805ea637ca48b4b37b328bc6c8ecae715598cbd50d14a6c8ea690cd0fe"
+        "terminal_result_sha256": "3065d9805ea637ca48b4b37b328bc6c8ecae715598cbd50d14a6c8ea690cd0fe",
+        "status": "sample_unsat",
+        "iteration": 1,
+        "seconds": 1353.2197622491512
       },
       {
         "pi_pair_group": 2,
-        "status": "sample_unsat",
-        "iteration": 1,
         "variables": 167812,
         "clauses": 1470261,
         "cnf_sha256": "8886dabc0c93f75134cb950ffd8e4c3de67678103d794ff36d880a6685290da2",
-        "seconds": 1273.6172138620168,
         "pair_count": 63,
         "first_pair": [
           22,
@@ -349,16 +367,16 @@
         ],
         "pi_pairs_sha256": "e599c8847b28684d56d3994c74dd679b2956a161caa5b905857c7e306df2ff3e",
         "initial_result_sha256": "99ee1a6fdd562e4aa8492d8aa783b23acf6c76ca0c90b71a92c68d518b4f8726",
-        "terminal_result_sha256": "872d7965487e56e48f3e185f7cc00ee352b0a3bcbecdceb801bcf9a074f503c6"
+        "terminal_result_sha256": "872d7965487e56e48f3e185f7cc00ee352b0a3bcbecdceb801bcf9a074f503c6",
+        "status": "sample_unsat",
+        "iteration": 1,
+        "seconds": 1273.6172138620168
       },
       {
         "pi_pair_group": 3,
-        "status": "sample_unsat",
-        "iteration": 1,
         "variables": 167812,
         "clauses": 1468596,
         "cnf_sha256": "63ea2fe044e75b63942b74468f20056764abf0be67043e95ca29d5144fc1b610",
-        "seconds": 1107.1820237990469,
         "pair_count": 63,
         "first_pair": [
           25,
@@ -370,16 +388,16 @@
         ],
         "pi_pairs_sha256": "37fa684a1d980154a4fa3763feb9581552e43e0d41f883ceeba0bf30986ee5f5",
         "initial_result_sha256": "149f6329d36e5fa6f3a3bd0c6e5b1ff1304e30ec7f2756ec8571f8094a2438ae",
-        "terminal_result_sha256": "be59cee9d4b3e8f258c24bd8be471dc888dcdb0185b3a2085f06cde30797291f"
+        "terminal_result_sha256": "be59cee9d4b3e8f258c24bd8be471dc888dcdb0185b3a2085f06cde30797291f",
+        "status": "sample_unsat",
+        "iteration": 1,
+        "seconds": 1107.1820237990469
       },
       {
         "pi_pair_group": 4,
-        "status": "sample_unsat",
-        "iteration": 1,
         "variables": 167812,
         "clauses": 1468041,
         "cnf_sha256": "2cffe5f5d9ad779627e013bcde3bbb51d9b5eefcb4e67bf1313a9fb83299ff54",
-        "seconds": 1533.345290804049,
         "pair_count": 63,
         "first_pair": [
           28,
@@ -391,7 +409,31 @@
         ],
         "pi_pairs_sha256": "7ecb25b5bff3897a267a15975975ecc0c774f70dbe52ab04621011ce7d26a96a",
         "initial_result_sha256": "c6ba0c0cf2243ca86bc0f97d809b30e8266b980c00800a24f30b209f4b792bda",
-        "terminal_result_sha256": "a4599738902d0252440ab61e1c14e86afcacf37c771303e9fabc39a736678571"
+        "terminal_result_sha256": "a4599738902d0252440ab61e1c14e86afcacf37c771303e9fabc39a736678571",
+        "status": "sample_unsat",
+        "iteration": 1,
+        "seconds": 1533.345290804049
+      },
+      {
+        "pi_pair_group": 5,
+        "variables": 167812,
+        "clauses": 1468041,
+        "cnf_sha256": "c158d741fd58cada822111adb7f3df745ec2afee0fd05b3508d2855a7dbc11c4",
+        "pair_count": 63,
+        "first_pair": [
+          33,
+          37
+        ],
+        "last_pair": [
+          43,
+          44
+        ],
+        "pi_pairs_sha256": "57f0525184aa7923ecdda99729634234fb15b516c24e1f287e3e0243c5235ad6",
+        "initial_result_sha256": "4b549b3fde028a96ac39cc635aa203ce8888413ffcf6ab997c2c8af4f905fd4e",
+        "terminal_result_sha256": "1591e48c6885662bec210b286ae49c739d0978b75275b71afb4882bc733743bf",
+        "status": "sample_unsat",
+        "iteration": 1,
+        "seconds": 2736.763377350988
       }
     ]
   },
@@ -443,6 +485,96 @@
       "seconds": 526.5207616528496,
       "status": "excluded",
       "terminal_result_sha256": "a444f65353ce4ad4a4520815084cccbf888b996e47385aa44369d1a58b2e4978"
+    }
+  ],
+  "compact_query_readback": {
+    "module": "benchmarks.eco_compact_pi_pair_bound",
+    "command_source_sha256": "2843a6e8ed4c33ef8ed22bfd60488383bf0dd0cb4aaff59ccd198104689fb163",
+    "report_sha256": "9562dba29f3d5dc4254577fdf3f53c5b08ae28071e03650b132a35cff882170f",
+    "matched_dimacs_groups": [
+      0,
+      1,
+      2,
+      3,
+      4,
+      5
+    ]
+  },
+  "additional_raw_source_solver_results": [
+    {
+      "case": "test09",
+      "source_sha256": {
+        "g1.v": "c98ac7599fde71f6b2b2e2c7a07e722ad7d991c7e77ea1d6563ccba88d4d1705",
+        "r2.v": "f33d326438eb22f91f149e8d68a44490e2f6293b180b0bd53265e494401325c3"
+      },
+      "witness_receipt_sha256": "5f635aa3b1ce5ba2517a0d50dd7c433183c6fa7bc76c00c321a0a2f153023536",
+      "named_repair_sites": 251,
+      "sample_count": 278,
+      "material_basis": [
+        "two distinct primary inputs",
+        "original internal old driver"
+      ],
+      "cut_cap": null,
+      "variables": 458231,
+      "clauses": 2291574,
+      "dimacs_sha256": "d166a1ebf21966e54c158fef05c4d3568ed3a116ff32c1fa7cc83c494b711622",
+      "solver": "Kissat404",
+      "pi_pair_group": 1,
+      "satisfiable": false,
+      "seconds": 866.2452882479411,
+      "status": "excluded",
+      "terminal_result_sha256": "8548c758a6d4834048500ece8eb917f0c4a6d27f7c5259a8f0725ac592c0a8b2",
+      "pi_pairs_sha256": "0c86ff2de1e1d21d2d49df63674839839ee3bc1e752beae00e65828a3dde396a"
+    },
+    {
+      "case": "test09",
+      "source_sha256": {
+        "g1.v": "c98ac7599fde71f6b2b2e2c7a07e722ad7d991c7e77ea1d6563ccba88d4d1705",
+        "r2.v": "f33d326438eb22f91f149e8d68a44490e2f6293b180b0bd53265e494401325c3"
+      },
+      "witness_receipt_sha256": "5f635aa3b1ce5ba2517a0d50dd7c433183c6fa7bc76c00c321a0a2f153023536",
+      "named_repair_sites": 251,
+      "sample_count": 278,
+      "material_basis": [
+        "two distinct primary inputs",
+        "original internal old driver"
+      ],
+      "cut_cap": null,
+      "variables": 458231,
+      "clauses": 2291565,
+      "dimacs_sha256": "10fa79ffd234c82dc3283af85025937005cd7347866cafe28a10e5a8c29f5064",
+      "solver": "Kissat404",
+      "pi_pair_group": 2,
+      "satisfiable": false,
+      "seconds": 744.0744275010657,
+      "status": "excluded",
+      "terminal_result_sha256": "687f604b39b711b4be3b43083e6a12e0b445882831206765833474984e4f49f5",
+      "pi_pairs_sha256": "e599c8847b28684d56d3994c74dd679b2956a161caa5b905857c7e306df2ff3e"
+    },
+    {
+      "case": "test09",
+      "source_sha256": {
+        "g1.v": "c98ac7599fde71f6b2b2e2c7a07e722ad7d991c7e77ea1d6563ccba88d4d1705",
+        "r2.v": "f33d326438eb22f91f149e8d68a44490e2f6293b180b0bd53265e494401325c3"
+      },
+      "witness_receipt_sha256": "5f635aa3b1ce5ba2517a0d50dd7c433183c6fa7bc76c00c321a0a2f153023536",
+      "named_repair_sites": 251,
+      "sample_count": 278,
+      "material_basis": [
+        "two distinct primary inputs",
+        "original internal old driver"
+      ],
+      "cut_cap": null,
+      "variables": 458231,
+      "clauses": 2291575,
+      "dimacs_sha256": "a7673c8489345cc7552ea5d7323437e909b10ae560d305945c4e4f976d0fdc2d",
+      "solver": "Kissat404",
+      "pi_pair_group": 4,
+      "satisfiable": false,
+      "seconds": 928.2292991180439,
+      "status": "excluded",
+      "terminal_result_sha256": "8115a67da4f8b50d69672356604d44e217d67963dbb3632c10e9746eb73ea678",
+      "pi_pairs_sha256": "7ecb25b5bff3897a267a15975975ecc0c774f70dbe52ab04621011ce7d26a96a"
     }
   ]
 }

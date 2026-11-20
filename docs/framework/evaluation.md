@@ -1679,13 +1679,21 @@ timeout 3600 python -m benchmarks.eco_internal_literal_bound --solver Cadical300
 
 For the signed-copy family with one internal old driver and two distinct
 PI donors, the 378 unordered pairs are divided into six groups of 63.
-Compact queries excluded groups 1 through 4, covering 252 of the
-378 pairs with 278 verified assignments, 251 named sites and no upper
-cut cap. For group 3, Kissat and CaDiCaL independently returned UNSAT
-on the same original G1/R2 DIMACS query in 526.521 and 710.426 seconds.
+All six compact queries returned UNSAT, covering all 378 pairs with 278
+verified assignments, 251 named sites, at least five cuts and no upper
+cut cap. The new replay rebuilt all six DIMACS streams byte for byte
+from the organizer netlists and the checked-in witness bank. It checks
+that compaction preserves each named driver when all named fanouts
+take independent values.
+
+Original G1/R2 queries without compaction also excluded groups 1, 2, 3
+and 4. Kissat solved the four queries, and CaDiCaL independently solved
+the identical group 3 query. These results cover configurations with
+exactly one internal donor and two distinct PI donors.
 [Source hashes, partition coverage, and solver receipts](eco-test09-pi-pair-group3-results.json)
 
 ~~~sh
+timeout 3600 python -m benchmarks.eco_compact_pi_pair_bound --group 3
 timeout 3600 python -m benchmarks.eco_internal_literal_bound \
   --pi-pair-group 3 --solver Kissat404
 ~~~
@@ -2566,5 +2574,15 @@ proved RTL. Its original-source bridge, 14 local component proofs, 44 input
 connections and both public outputs all passed. The proof records cut6 as
 the live reference for cut7, cut8 and cut9. The Linux suite passed 1,630 tests
 with three skips.
+
+The two installed test26 command pairs used opposite run orders on fixed
+Linux CPUs. All four runs emitted the same proved cost-46 RTL.
+
+| Logical CPU | First run | Control | Live proof reuse |
+| ---: | --- | ---: | ---: |
+| 247 | Control | 411.153 s | 309.173 s |
+| 248 | Live proof reuse | 334.392 s | 364.813 s |
+
+End-to-end time decreased on CPU 247 and increased on CPU 248.
 
 [Source-bound proof and timing receipts](reverse-live-pair-reuse-results.json)

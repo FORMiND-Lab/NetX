@@ -800,5 +800,209 @@
     "skipped": 3,
     "seconds": 406.76,
     "log_sha256": "636d0d30bf48d445e2d96c18154ad2224cacb78fd0d977f07bf50a97bd2bfbfe"
-  }
+  },
+  "installed_test26_cli_pairs": [
+    {
+      "plan": {
+        "case": "test26",
+        "cpu": 247,
+        "order": [
+          "before",
+          "after"
+        ],
+        "per_case_seconds": 28800,
+        "toolchain": {
+          "amulet": {
+            "configured": "amulet",
+            "path": null
+          },
+          "arisca": {
+            "configured": "/home/admin/NetX-benchmarks/eco-unit-floor-f7fff9d/arisca-ba259cd/target/release/arisca",
+            "mode": "single",
+            "path": "/home/admin/NetX-benchmarks/eco-unit-floor-f7fff9d/arisca-ba259cd/target/release/arisca",
+            "realpath": "/home/admin/NetX-benchmarks/eco-unit-floor-f7fff9d/arisca-ba259cd/target/release/arisca",
+            "sha256": "93b380ff5cf2ea589a6da3b4ec0290b0c391358477c6f55b27b0409fbee8a15b"
+          },
+          "sby": {
+            "configured": "sby",
+            "path": null
+          },
+          "yosys": {
+            "configured": "yosys",
+            "path": "/usr/local/bin/yosys",
+            "realpath": "/usr/local/bin/yosys",
+            "sha256": "dea08ffaa418e51d89708e5acb60c6223b060c7b749df8c74241be6bdaea5332"
+          },
+          "yosys-abc": {
+            "configured": "yosys-abc",
+            "path": "/usr/local/bin/yosys-abc",
+            "realpath": "/usr/local/bin/yosys-abc",
+            "sha256": "e61372837c755dc47f7888bcdd8389871327e86986c4a777349b4708dd96a90f"
+          }
+        }
+      },
+      "rows": [
+        {
+          "arm": "before",
+          "artifact_sha256": "0042cfd6382fda2ffe39c44d7ee576743a8b687d361a3ccfd454678519c5e0d2",
+          "case": "test26",
+          "command_seconds": 411.153260468971,
+          "cost": 46,
+          "cpu": 247,
+          "diagnostic_tail": "",
+          "exit_code": 0,
+          "expected_cost": 46,
+          "matches_proved_bytes": true,
+          "positional": true,
+          "proof": {
+            "method": "exact published source and artifact proof binding",
+            "status": "proved"
+          },
+          "reduction": {
+            "original_gate_count": 16098,
+            "passes_reduction_threshold": true,
+            "reduction": 0.9971425021741831,
+            "reduction_denominator": "input-primitive-gate-count"
+          },
+          "source_sha256": {
+            "top_primitive.v": "ca16bbf0af806304d8ff7e2c3a1a78656070ef402b9e247919042d9df513a115"
+          },
+          "status": "proved",
+          "suite": "reverse",
+          "timed_out": false
+        },
+        {
+          "arm": "after",
+          "artifact_sha256": "0042cfd6382fda2ffe39c44d7ee576743a8b687d361a3ccfd454678519c5e0d2",
+          "case": "test26",
+          "command_seconds": 309.1733267221134,
+          "cost": 46,
+          "cpu": 247,
+          "diagnostic_tail": "",
+          "exit_code": 0,
+          "expected_cost": 46,
+          "matches_proved_bytes": true,
+          "positional": true,
+          "proof": {
+            "method": "exact published source and artifact proof binding",
+            "status": "proved"
+          },
+          "reduction": {
+            "original_gate_count": 16098,
+            "passes_reduction_threshold": true,
+            "reduction": 0.9971425021741831,
+            "reduction_denominator": "input-primitive-gate-count"
+          },
+          "source_sha256": {
+            "top_primitive.v": "ca16bbf0af806304d8ff7e2c3a1a78656070ef402b9e247919042d9df513a115"
+          },
+          "status": "proved",
+          "suite": "reverse",
+          "timed_out": false
+        }
+      ],
+      "report_sha256": "6ffc47c360f4eb5fc90c6ac0f1c77cd6d9c8c63a1581345599d37672ae8145dc"
+    },
+    {
+      "plan": {
+        "case": "test26",
+        "cpu": 248,
+        "order": [
+          "after",
+          "before"
+        ],
+        "per_case_seconds": 28800,
+        "toolchain": {
+          "amulet": {
+            "configured": "amulet",
+            "path": null
+          },
+          "arisca": {
+            "configured": "/home/admin/NetX-benchmarks/eco-unit-floor-f7fff9d/arisca-ba259cd/target/release/arisca",
+            "mode": "single",
+            "path": "/home/admin/NetX-benchmarks/eco-unit-floor-f7fff9d/arisca-ba259cd/target/release/arisca",
+            "realpath": "/home/admin/NetX-benchmarks/eco-unit-floor-f7fff9d/arisca-ba259cd/target/release/arisca",
+            "sha256": "93b380ff5cf2ea589a6da3b4ec0290b0c391358477c6f55b27b0409fbee8a15b"
+          },
+          "sby": {
+            "configured": "sby",
+            "path": null
+          },
+          "yosys": {
+            "configured": "yosys",
+            "path": "/usr/local/bin/yosys",
+            "realpath": "/usr/local/bin/yosys",
+            "sha256": "dea08ffaa418e51d89708e5acb60c6223b060c7b749df8c74241be6bdaea5332"
+          },
+          "yosys-abc": {
+            "configured": "yosys-abc",
+            "path": "/usr/local/bin/yosys-abc",
+            "realpath": "/usr/local/bin/yosys-abc",
+            "sha256": "e61372837c755dc47f7888bcdd8389871327e86986c4a777349b4708dd96a90f"
+          }
+        }
+      },
+      "rows": [
+        {
+          "arm": "after",
+          "artifact_sha256": "0042cfd6382fda2ffe39c44d7ee576743a8b687d361a3ccfd454678519c5e0d2",
+          "case": "test26",
+          "command_seconds": 364.8134427990299,
+          "cost": 46,
+          "cpu": 248,
+          "diagnostic_tail": "",
+          "exit_code": 0,
+          "expected_cost": 46,
+          "matches_proved_bytes": true,
+          "positional": true,
+          "proof": {
+            "method": "exact published source and artifact proof binding",
+            "status": "proved"
+          },
+          "reduction": {
+            "original_gate_count": 16098,
+            "passes_reduction_threshold": true,
+            "reduction": 0.9971425021741831,
+            "reduction_denominator": "input-primitive-gate-count"
+          },
+          "source_sha256": {
+            "top_primitive.v": "ca16bbf0af806304d8ff7e2c3a1a78656070ef402b9e247919042d9df513a115"
+          },
+          "status": "proved",
+          "suite": "reverse",
+          "timed_out": false
+        },
+        {
+          "arm": "before",
+          "artifact_sha256": "0042cfd6382fda2ffe39c44d7ee576743a8b687d361a3ccfd454678519c5e0d2",
+          "case": "test26",
+          "command_seconds": 334.3922415000852,
+          "cost": 46,
+          "cpu": 248,
+          "diagnostic_tail": "",
+          "exit_code": 0,
+          "expected_cost": 46,
+          "matches_proved_bytes": true,
+          "positional": true,
+          "proof": {
+            "method": "exact published source and artifact proof binding",
+            "status": "proved"
+          },
+          "reduction": {
+            "original_gate_count": 16098,
+            "passes_reduction_threshold": true,
+            "reduction": 0.9971425021741831,
+            "reduction_denominator": "input-primitive-gate-count"
+          },
+          "source_sha256": {
+            "top_primitive.v": "ca16bbf0af806304d8ff7e2c3a1a78656070ef402b9e247919042d9df513a115"
+          },
+          "status": "proved",
+          "suite": "reverse",
+          "timed_out": false
+        }
+      ],
+      "report_sha256": "d26b48369d962f7bd72a142cf5b43a469f8b6f6d7675ca61164926d116bfd182"
+    }
+  ]
 }

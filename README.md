@@ -11,14 +11,17 @@ See [architecture and REA correspondence](docs/framework/architecture.md),
 [evaluation protocol](docs/framework/evaluation.md), and
 [executed validation/results](docs/framework/validation.md).
 
-On single-vCPU Debian, `776f6a3` proved all 30 ICCAD2022 A recovery outputs
-and `a7169a7` proved all 14 ICCAD2021 A patches. On the same public inputs,
-typed RTL cost was 492 versus RTLREX's 498 and patch cost was 152 versus
-FunctionalECO's 431.
-The [per-case results](docs/framework/public-contest-results.json) record costs,
-times and hashes for the published [recovered RTL](docs/framework/artifacts/iccad2022-a)
-and [functional ECO patches](docs/framework/artifacts/iccad2021-a). All 30
-recovered top modules retain the formal port order of the original source.
+The installed Linux commands at `159ff8d` passed all 44 original contest
+cases under their respective deadlines. On ICCAD2022 A, NetX recovered
+30 of 30 cases with total typed RTL cost **491** versus **498** for RTLREX.
+On ICCAD2021 A, NetX proved 14 of 14 patches with total cost **152** versus
+**431** for FunctionalECO.
+[Installed replay and proof receipts](docs/framework/reverse-live-pair-reuse-results.json)
+
+The published [recovered RTL](docs/framework/artifacts/iccad2022-a) and
+[functional ECO patches](docs/framework/artifacts/iccad2021-a) include
+source-bound proof records. All 30 recovered top modules retain the formal
+port order of the original source.
 The [evaluation](docs/framework/evaluation.md#source-verified-public-contest-results)
 records proof methods, deadlines and the matched Agent baseline. Run
 `python -m benchmarks.public_artifacts` from the checkout to re-score and
