@@ -2079,3 +2079,30 @@ and 75,466 records respectively. The selected local adder relations also
 matched exactly. These measurements cover cut enumeration.
 [Paired timings and exact cut receipt](artifacts/weighted-adder-cuts/paired.json) ·
 [Replay driver](artifacts/weighted-adder-cuts/paired_adder_cuts.py)
+
+### Weighted moment DAG proof costs
+
+The coefficient normalization and exact cancellation changes reuse the
+leading unit edge and cancel opposite factors of the same normalized node.
+Together with the three-leaf cut change, the installed CLI emitted byte-identical
+proved RTL on both paired cases. Each pair ran on one CPU from the original
+inputs at the contest deadline.
+
+| Case | Cost | Baseline CLI | Candidate CLI |
+| --- | ---: | ---: | ---: |
+| test22 | 25 | 331.648 s | 323.634 s |
+| test24 | 86 | 121.344 s | 123.223 s |
+
+The installed MCP server recovered, proved and exported the same test22 RTL.
+Its weighted invocation took 261.160 seconds and the complete MCP client run
+took 263.513 seconds. The runtime-paired Linux suite passed 1,605 tests with
+three skips.
+
+A second test22 pair varied collection of dead DAG nodes and the associated
+arithmetic caches. Keeping the caches longer reduced weighted expansion from
+113.856 to 106.009 seconds and collections from 781 to 361. Peak stored nodes
+increased from 65,013 to 96,537 within the existing 500,000-node bound. Both
+arms selected identical certified adder relations and recovered the identical
+13,248-term source polynomial. The MCP proof used that same polynomial.
+[Installed CLI, MCP and weighted expansion receipts](reverse-weighted-backend-results.json) ·
+[Replay drivers and test log](artifacts/weighted-backend)
