@@ -10,6 +10,7 @@ WEIGHTED_FALLBACK_SECONDS = 95.
 LARGE_WEIGHTED_FALLBACK_SECONDS = 360.
 LARGE_WEIGHTED_SOURCE_BYTES = 8 * 1024 * 1024
 WEIGHTED_REFINEMENT_MIN_COST = 32
+SPECIALIZED_WEIGHTED_REFINEMENT_SECONDS = 20.
 SHIFTED_PROOF_SECONDS = 300.
 EARLY_HIERARCHY_HEADROOM_SECONDS = 1800.
 
@@ -87,10 +88,16 @@ def run_portfolio(app, sid, *, deadline, remaining, proof_timeout, source_size):
                               'selected_strategy':'shifted-hierarchy'}
     left = min(reserved, deadline-time.monotonic())
     incumbent = result['result']
-    modular = incumbent.get('recovery_method') == 'modular-quadratic'
+    method = incumbent.get('recovery_method')
+    modular = method == 'modular-quadratic'
     old_cost = incumbent.get('rtl_cost_audit', {}).get('candidate_cost')
     refine = type(old_cost) is int and old_cost >= WEIGHTED_REFINEMENT_MIN_COST
     if (result['status'] != 'proved' or modular or refine) and left >= .01:
+        if result['status'] == incumbent.get('artifact_status') == 'proved' and method in (
+                'weighted-accumulator', 'priority-affine'):
+            # These providers already recover arithmetic at the word boundaries.
+            # Keep a refinement attempt after their complete artifact proof.
+            left = min(left, SPECIALIZED_WEIGHTED_REFINEMENT_SECONDS)
         weighted_budget = min(weighted_cap-5., .95*left)
         candidate = app.call(dict(session_id=sid, operation='recover_arithmetic',
             arguments={'polynomial_backend':'weighted', 'budget_s':weighted_budget}, timeout=left))

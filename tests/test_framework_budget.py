@@ -533,6 +533,41 @@ def test_long_reverse_budget_can_prove_hierarchy_before_weighted_fallback(monkey
     assert trace['selected_strategy'] == ('shifted-hierarchy' if proved else 'weighted')
 
 
+@pytest.mark.parametrize(('method', 'artifact_status', 'expected_timeout'), [
+    ('priority-affine', 'proved', 20.),
+    ('weighted-accumulator', 'proved', 20.),
+    ('weighted-accumulator', 'unknown', 95.),
+    ('modular-quadratic', 'proved', 95.),
+])
+def test_reverse_portfolio_shortens_only_proved_specialized_refinements(
+        monkeypatch, method, artifact_status, expected_timeout):
+    from netx.application import reverse_portfolio as portfolio
+
+    calls = []
+    incumbent = {'status': 'proved', 'evidence_id': 'initial', 'result': {
+        'recovery_method': method, 'artifact_status': artifact_status,
+        'rtl_cost_audit': {'candidate_cost': 48},
+    }}
+
+    class App:
+        def call(self, spec):
+            calls.append(spec)
+            if spec['operation'] == 'recover':
+                return incumbent
+            return {'status': 'unknown', 'evidence_id': 'weighted', 'result': {}}
+
+    monkeypatch.setattr(portfolio.time, 'monotonic', lambda: 0.)
+    result, trace = portfolio.run_portfolio(
+        App(), 's', deadline=28800., remaining=28800., proof_timeout=60., source_size=10000)
+    assert result is incumbent
+    assert trace['selected_strategy'] == 'netx'
+    recovery, weighted = calls
+    assert recovery['operation'] == 'recover'
+    assert weighted['operation'] == 'recover_arithmetic'
+    assert weighted['timeout'] == expected_timeout
+    assert weighted['arguments']['budget_s'] == min(90., .95 * expected_timeout)
+
+
 def test_reverse_portfolio_app_publishes_a_source_bound_artifact_and_preserves_state(tmp_path):
     from hashlib import sha256
     from netx.application.service import Investigation
