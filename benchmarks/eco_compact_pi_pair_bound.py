@@ -99,7 +99,7 @@ def _add_sample(cnf, zero, packed, sites, donors, taps, allowed, affected, input
     roots = [cnf.new_var() for _ in donors]
     for root, choices, candidates in zip(roots, donors, allowed, strict=True):
         for bit in candidates:
-            flag, value = choices[bit], old[bit]
+            flag, value = choices[bit], old[int(bit)]
             cnf.add([-flag, -root, value])
             cnf.add([-flag, root, -value])
     signed = [value for root in roots for value in (root, -root)]
@@ -116,10 +116,8 @@ def _add_sample(cnf, zero, packed, sites, donors, taps, allowed, affected, input
         cnf.set_const(live[bit], bool(value))
 
 
-def build(receipt_path, group):
-    """Build the compact test09 query and report its admitted donor partition."""
-    if type(group) is not int or not 0 <= group < 6:
-        raise ValueError('expected PI-pair group in 0..5')
+def build_signed_copy(receipt_path, configure):
+    """Build the compact original-source query with a supplied donor partition."""
     hashes, raw, samples, witness_sha = load_test09_samples(receipt_path)
     g1, r2 = raw['g1.v'], raw['r2.v']
     compaction = prove_compaction(g1)
@@ -152,27 +150,7 @@ def build(receipt_path, group):
     for a, b in combinations(donors, 2):
         for bit in a:
             cnf.add([-a[bit], -b[bit]])
-    for choices in donors:
-        cnf.set_const(choices['0'], False)
-    pairs = list(combinations(sorted(primary), 2))
-    admitted = pairs[group * 63:(group + 1) * 63]
-    allowed = (sorted({a for a, _ in admitted}), sorted({b for _, b in admitted}),
-               [bit for bit in donors[0] if type(bit) is int and bit not in primary])
-    permitted = set(admitted)
-    for a, b in pairs:
-        if (a, b) not in permitted:
-            cnf.add([-donors[0][a], -donors[1][b]])
-    for choices, candidates in zip(donors, allowed, strict=True):
-        eligible = set(candidates)
-        for bit, flag in choices.items():
-            if bit not in eligible:
-                cnf.set_const(flag, False)
-    # The two independent PI roots may precede the internal root. Order them
-    # deterministically while retaining the archived CNF's clause order.
-    external = [bit for bit in donors[0] if bit in primary or bit == '0']
-    for index, a in enumerate(external):
-        for b in external[:index + 1]:
-            cnf.add([-donors[0][a], -donors[1][b]])
+    allowed, partition = configure(cnf, zero, primary, lanes, bits, sites, donors, taps)
 
     affected = {out: cnf.new_var() for _, out, *_ in packed}
     touched = {bit: 1 << i for i, bit in enumerate(sites)}
@@ -203,13 +181,53 @@ def build(receipt_path, group):
         if bit in changed:
             mask = touched.get(bit, 0)
             cnf.add([flag for i, flag in enumerate(sites.values()) if mask & (1 << i)])
-    return cnf, implied, {
+    report = {
         'case': 'test09', 'source_sha256': hashes, 'witness_receipt_sha256': witness_sha,
-        'pi_pair_group': group, 'pi_pairs': admitted, 'sample_count': len(samples),
+        'sample_count': len(samples),
         'minimum_cuts': 5, 'maximum_cuts': None, 'named_repair_sites': len(named),
-        'material_basis': ['two distinct primary inputs', 'one original internal old driver'],
         'compaction': compaction,
+        **partition,
     }
+    return cnf, implied, report, donors, taps
+
+
+def restrict_donors(cnf, donors, allowed):
+    for choices, candidates in zip(donors, allowed, strict=True):
+        eligible = set(candidates)
+        for bit, flag in choices.items():
+            if bit not in eligible:
+                cnf.set_const(flag, False)
+
+
+def build(receipt_path, group):
+    """Build the compact test09 query and report its admitted PI-pair partition."""
+    if type(group) is not int or not 0 <= group < 6:
+        raise ValueError('expected PI-pair group in 0..5')
+
+    def configure(cnf, _zero, primary, _lanes, _bits, _sites, donors, _taps):
+        for choices in donors:
+            cnf.set_const(choices['0'], False)
+        pairs = list(combinations(sorted(primary), 2))
+        admitted = pairs[group * 63:(group + 1) * 63]
+        allowed = (sorted({a for a, _ in admitted}), sorted({b for _, b in admitted}),
+                   [bit for bit in donors[0] if type(bit) is int and bit not in primary])
+        permitted = set(admitted)
+        for a, b in pairs:
+            if (a, b) not in permitted:
+                cnf.add([-donors[0][a], -donors[1][b]])
+        restrict_donors(cnf, donors, allowed)
+        # Preserve the archived query's clause order.
+        external = [bit for bit in donors[0] if bit in primary or bit == '0']
+        for index, a in enumerate(external):
+            for b in external[:index + 1]:
+                cnf.add([-donors[0][a], -donors[1][b]])
+        return allowed, {
+            'pi_pair_group': group, 'pi_pairs': admitted,
+            'material_basis': ['two distinct primary inputs', 'one original internal old driver'],
+        }
+
+    cnf, implied, report, _, _ = build_signed_copy(receipt_path, configure)
+    return cnf, implied, report
 
 
 def fingerprint(cnf):

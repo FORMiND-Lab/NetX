@@ -1,0 +1,5339 @@
+{
+  "schema": "netx.eco-counterexamples.v1",
+  "case": "test10",
+  "source_sha256": {
+    "g1.v": "c98ac7599fde71f6b2b2e2c7a07e722ad7d991c7e77ea1d6563ccba88d4d1705",
+    "r2.v": "e1c6b9a4933b01bf724155efc1e7a73cd65ce752cdc18f9e284a645408e99a6d"
+  },
+  "incumbent": {
+    "cost": 7,
+    "artifact_sha256": "51dd4bd1a2c586abea4ab24a6406bf2f2b818f2e4f3d668a435aae82981871eb"
+  },
+  "provenance": {
+    "raw_replay_receipt_sha256": "89d7a6d03e427b0924f55d1ea5f6fb89584f1780896cec0c47523e7a921f385d"
+  },
+  "sample_bank_sha256": "3dd3acd62e8e654df125197dd9f9114beaaead8eaaa7ac7db8f4937285b1254e",
+  "initial_samples": [
+    {
+      "cur_state": 0,
+      "at_sendreg": 0,
+      "at_senddmaa": 0,
+      "at_sendpios": 0,
+      "at_senddmas": 0,
+      "at_sendbista": 0,
+      "at_senddata": 0,
+      "lk_txfsmidle": 0,
+      "lk_txerror": 0,
+      "r2t_waittxid": 0,
+      "r2t_rxempty": 0,
+      "txtimeout": 0,
+      "expire": 0,
+      "tptx_reset": 0
+    },
+    {
+      "cur_state": 32767,
+      "at_sendreg": 1,
+      "at_senddmaa": 1,
+      "at_sendpios": 1,
+      "at_senddmas": 1,
+      "at_sendbista": 1,
+      "at_senddata": 1,
+      "lk_txfsmidle": 1,
+      "lk_txerror": 1,
+      "r2t_waittxid": 1,
+      "r2t_rxempty": 1,
+      "txtimeout": 1,
+      "expire": 1,
+      "tptx_reset": 1
+    },
+    {
+      "cur_state": 1,
+      "at_sendreg": 0,
+      "at_senddmaa": 0,
+      "at_sendpios": 0,
+      "at_senddmas": 0,
+      "at_sendbista": 0,
+      "at_senddata": 0,
+      "lk_txfsmidle": 1,
+      "lk_txerror": 0,
+      "r2t_waittxid": 1,
+      "r2t_rxempty": 1,
+      "txtimeout": 0,
+      "expire": 1,
+      "tptx_reset": 0
+    },
+    {
+      "cur_state": 1024,
+      "at_sendreg": 0,
+      "at_senddmaa": 0,
+      "at_sendpios": 0,
+      "at_senddmas": 0,
+      "at_sendbista": 0,
+      "at_senddata": 0,
+      "lk_txfsmidle": 1,
+      "lk_txerror": 1,
+      "r2t_waittxid": 0,
+      "r2t_rxempty": 0,
+      "txtimeout": 0,
+      "expire": 1,
+      "tptx_reset": 0
+    },
+    {
+      "cur_state": 1,
+      "at_sendreg": 0,
+      "at_senddmaa": 0,
+      "at_sendpios": 0,
+      "at_senddmas": 0,
+      "at_sendbista": 0,
+      "at_senddata": 0,
+      "lk_txfsmidle": 1,
+      "lk_txerror": 1,
+      "r2t_waittxid": 1,
+      "r2t_rxempty": 1,
+      "txtimeout": 0,
+      "expire": 1,
+      "tptx_reset": 0
+    },
+    {
+      "cur_state": 1024,
+      "at_sendreg": 0,
+      "at_senddmaa": 0,
+      "at_sendpios": 0,
+      "at_senddmas": 0,
+      "at_sendbista": 0,
+      "at_senddata": 0,
+      "lk_txfsmidle": 0,
+      "lk_txerror": 1,
+      "r2t_waittxid": 1,
+      "r2t_rxempty": 1,
+      "txtimeout": 0,
+      "expire": 1,
+      "tptx_reset": 0
+    },
+    {
+      "cur_state": 64,
+      "at_sendreg": 0,
+      "at_senddmaa": 0,
+      "at_sendpios": 0,
+      "at_senddmas": 1,
+      "at_sendbista": 1,
+      "at_senddata": 1,
+      "lk_txfsmidle": 0,
+      "lk_txerror": 0,
+      "r2t_waittxid": 0,
+      "r2t_rxempty": 1,
+      "txtimeout": 0,
+      "expire": 1,
+      "tptx_reset": 0
+    },
+    {
+      "cur_state": 64,
+      "at_sendreg": 0,
+      "at_senddmaa": 0,
+      "at_sendpios": 0,
+      "at_senddmas": 1,
+      "at_sendbista": 1,
+      "at_senddata": 1,
+      "lk_txfsmidle": 0,
+      "lk_txerror": 0,
+      "r2t_waittxid": 0,
+      "r2t_rxempty": 1,
+      "txtimeout": 0,
+      "expire": 0,
+      "tptx_reset": 0
+    },
+    {
+      "cur_state": 64,
+      "at_sendreg": 0,
+      "at_senddmaa": 0,
+      "at_sendpios": 0,
+      "at_senddmas": 1,
+      "at_sendbista": 1,
+      "at_senddata": 1,
+      "lk_txfsmidle": 0,
+      "lk_txerror": 0,
+      "r2t_waittxid": 0,
+      "r2t_rxempty": 0,
+      "txtimeout": 0,
+      "expire": 0,
+      "tptx_reset": 0
+    },
+    {
+      "cur_state": 1176,
+      "at_sendreg": 0,
+      "at_senddmaa": 0,
+      "at_sendpios": 0,
+      "at_senddmas": 1,
+      "at_sendbista": 1,
+      "at_senddata": 1,
+      "lk_txfsmidle": 0,
+      "lk_txerror": 0,
+      "r2t_waittxid": 1,
+      "r2t_rxempty": 0,
+      "txtimeout": 0,
+      "expire": 0,
+      "tptx_reset": 0
+    },
+    {
+      "cur_state": 16,
+      "at_sendreg": 0,
+      "at_senddmaa": 0,
+      "at_sendpios": 0,
+      "at_senddmas": 1,
+      "at_sendbista": 1,
+      "at_senddata": 1,
+      "lk_txfsmidle": 0,
+      "lk_txerror": 0,
+      "r2t_waittxid": 1,
+      "r2t_rxempty": 0,
+      "txtimeout": 0,
+      "expire": 0,
+      "tptx_reset": 0
+    },
+    {
+      "cur_state": 20,
+      "at_sendreg": 0,
+      "at_senddmaa": 0,
+      "at_sendpios": 0,
+      "at_senddmas": 1,
+      "at_sendbista": 0,
+      "at_senddata": 1,
+      "lk_txfsmidle": 0,
+      "lk_txerror": 1,
+      "r2t_waittxid": 1,
+      "r2t_rxempty": 0,
+      "txtimeout": 0,
+      "expire": 1,
+      "tptx_reset": 0
+    },
+    {
+      "cur_state": 4,
+      "at_sendreg": 0,
+      "at_senddmaa": 0,
+      "at_sendpios": 0,
+      "at_senddmas": 1,
+      "at_sendbista": 0,
+      "at_senddata": 1,
+      "lk_txfsmidle": 0,
+      "lk_txerror": 1,
+      "r2t_waittxid": 1,
+      "r2t_rxempty": 0,
+      "txtimeout": 0,
+      "expire": 0,
+      "tptx_reset": 0
+    },
+    {
+      "cur_state": 1,
+      "at_sendreg": 0,
+      "at_senddmaa": 0,
+      "at_sendpios": 0,
+      "at_senddmas": 0,
+      "at_sendbista": 0,
+      "at_senddata": 1,
+      "lk_txfsmidle": 0,
+      "lk_txerror": 1,
+      "r2t_waittxid": 1,
+      "r2t_rxempty": 1,
+      "txtimeout": 0,
+      "expire": 0,
+      "tptx_reset": 0
+    },
+    {
+      "cur_state": 1,
+      "at_sendreg": 0,
+      "at_senddmaa": 0,
+      "at_sendpios": 1,
+      "at_senddmas": 0,
+      "at_sendbista": 0,
+      "at_senddata": 1,
+      "lk_txfsmidle": 1,
+      "lk_txerror": 0,
+      "r2t_waittxid": 1,
+      "r2t_rxempty": 1,
+      "txtimeout": 0,
+      "expire": 0,
+      "tptx_reset": 0
+    },
+    {
+      "cur_state": 16384,
+      "at_sendreg": 0,
+      "at_senddmaa": 0,
+      "at_sendpios": 1,
+      "at_senddmas": 1,
+      "at_sendbista": 0,
+      "at_senddata": 1,
+      "lk_txfsmidle": 1,
+      "lk_txerror": 0,
+      "r2t_waittxid": 1,
+      "r2t_rxempty": 1,
+      "txtimeout": 0,
+      "expire": 0,
+      "tptx_reset": 0
+    },
+    {
+      "cur_state": 16384,
+      "at_sendreg": 0,
+      "at_senddmaa": 0,
+      "at_sendpios": 1,
+      "at_senddmas": 1,
+      "at_sendbista": 0,
+      "at_senddata": 0,
+      "lk_txfsmidle": 1,
+      "lk_txerror": 0,
+      "r2t_waittxid": 1,
+      "r2t_rxempty": 1,
+      "txtimeout": 0,
+      "expire": 0,
+      "tptx_reset": 0
+    },
+    {
+      "cur_state": 16384,
+      "at_sendreg": 0,
+      "at_senddmaa": 0,
+      "at_sendpios": 0,
+      "at_senddmas": 1,
+      "at_sendbista": 0,
+      "at_senddata": 0,
+      "lk_txfsmidle": 1,
+      "lk_txerror": 0,
+      "r2t_waittxid": 1,
+      "r2t_rxempty": 1,
+      "txtimeout": 0,
+      "expire": 0,
+      "tptx_reset": 0
+    },
+    {
+      "cur_state": 16896,
+      "at_sendreg": 0,
+      "at_senddmaa": 0,
+      "at_sendpios": 0,
+      "at_senddmas": 1,
+      "at_sendbista": 0,
+      "at_senddata": 0,
+      "lk_txfsmidle": 1,
+      "lk_txerror": 0,
+      "r2t_waittxid": 1,
+      "r2t_rxempty": 1,
+      "txtimeout": 0,
+      "expire": 0,
+      "tptx_reset": 0
+    },
+    {
+      "cur_state": 3072,
+      "at_sendreg": 0,
+      "at_senddmaa": 0,
+      "at_sendpios": 0,
+      "at_senddmas": 1,
+      "at_sendbista": 0,
+      "at_senddata": 0,
+      "lk_txfsmidle": 1,
+      "lk_txerror": 0,
+      "r2t_waittxid": 1,
+      "r2t_rxempty": 1,
+      "txtimeout": 0,
+      "expire": 0,
+      "tptx_reset": 0
+    },
+    {
+      "cur_state": 2048,
+      "at_sendreg": 0,
+      "at_senddmaa": 0,
+      "at_sendpios": 0,
+      "at_senddmas": 1,
+      "at_sendbista": 0,
+      "at_senddata": 0,
+      "lk_txfsmidle": 1,
+      "lk_txerror": 0,
+      "r2t_waittxid": 1,
+      "r2t_rxempty": 1,
+      "txtimeout": 0,
+      "expire": 0,
+      "tptx_reset": 0
+    },
+    {
+      "cur_state": 8208,
+      "at_sendreg": 1,
+      "at_senddmaa": 0,
+      "at_sendpios": 0,
+      "at_senddmas": 1,
+      "at_sendbista": 0,
+      "at_senddata": 0,
+      "lk_txfsmidle": 1,
+      "lk_txerror": 0,
+      "r2t_waittxid": 0,
+      "r2t_rxempty": 1,
+      "txtimeout": 0,
+      "expire": 1,
+      "tptx_reset": 0
+    },
+    {
+      "cur_state": 16400,
+      "at_sendreg": 1,
+      "at_senddmaa": 0,
+      "at_sendpios": 0,
+      "at_senddmas": 1,
+      "at_sendbista": 0,
+      "at_senddata": 0,
+      "lk_txfsmidle": 1,
+      "lk_txerror": 0,
+      "r2t_waittxid": 0,
+      "r2t_rxempty": 1,
+      "txtimeout": 0,
+      "expire": 1,
+      "tptx_reset": 0
+    },
+    {
+      "cur_state": 2064,
+      "at_sendreg": 1,
+      "at_senddmaa": 0,
+      "at_sendpios": 0,
+      "at_senddmas": 1,
+      "at_sendbista": 0,
+      "at_senddata": 1,
+      "lk_txfsmidle": 1,
+      "lk_txerror": 0,
+      "r2t_waittxid": 0,
+      "r2t_rxempty": 1,
+      "txtimeout": 0,
+      "expire": 1,
+      "tptx_reset": 0
+    },
+    {
+      "cur_state": 1,
+      "at_sendreg": 0,
+      "at_senddmaa": 0,
+      "at_sendpios": 0,
+      "at_senddmas": 1,
+      "at_sendbista": 0,
+      "at_senddata": 0,
+      "lk_txfsmidle": 1,
+      "lk_txerror": 0,
+      "r2t_waittxid": 0,
+      "r2t_rxempty": 1,
+      "txtimeout": 0,
+      "expire": 1,
+      "tptx_reset": 0
+    },
+    {
+      "cur_state": 1,
+      "at_sendreg": 0,
+      "at_senddmaa": 1,
+      "at_sendpios": 0,
+      "at_senddmas": 0,
+      "at_sendbista": 1,
+      "at_senddata": 0,
+      "lk_txfsmidle": 1,
+      "lk_txerror": 0,
+      "r2t_waittxid": 1,
+      "r2t_rxempty": 1,
+      "txtimeout": 1,
+      "expire": 1,
+      "tptx_reset": 0
+    },
+    {
+      "cur_state": 1,
+      "at_sendreg": 0,
+      "at_senddmaa": 0,
+      "at_sendpios": 0,
+      "at_senddmas": 0,
+      "at_sendbista": 0,
+      "at_senddata": 1,
+      "lk_txfsmidle": 1,
+      "lk_txerror": 0,
+      "r2t_waittxid": 1,
+      "r2t_rxempty": 1,
+      "txtimeout": 1,
+      "expire": 1,
+      "tptx_reset": 0
+    },
+    {
+      "cur_state": 1024,
+      "at_sendreg": 1,
+      "at_senddmaa": 0,
+      "at_sendpios": 0,
+      "at_senddmas": 0,
+      "at_sendbista": 0,
+      "at_senddata": 0,
+      "lk_txfsmidle": 1,
+      "lk_txerror": 1,
+      "r2t_waittxid": 0,
+      "r2t_rxempty": 1,
+      "txtimeout": 0,
+      "expire": 1,
+      "tptx_reset": 0
+    },
+    {
+      "cur_state": 1024,
+      "at_sendreg": 0,
+      "at_senddmaa": 0,
+      "at_sendpios": 0,
+      "at_senddmas": 0,
+      "at_sendbista": 0,
+      "at_senddata": 0,
+      "lk_txfsmidle": 0,
+      "lk_txerror": 0,
+      "r2t_waittxid": 1,
+      "r2t_rxempty": 1,
+      "txtimeout": 0,
+      "expire": 1,
+      "tptx_reset": 0
+    },
+    {
+      "cur_state": 31236,
+      "at_sendreg": 0,
+      "at_senddmaa": 0,
+      "at_sendpios": 0,
+      "at_senddmas": 1,
+      "at_sendbista": 1,
+      "at_senddata": 1,
+      "lk_txfsmidle": 0,
+      "lk_txerror": 1,
+      "r2t_waittxid": 0,
+      "r2t_rxempty": 1,
+      "txtimeout": 1,
+      "expire": 1,
+      "tptx_reset": 1
+    },
+    {
+      "cur_state": 12719,
+      "at_sendreg": 1,
+      "at_senddmaa": 1,
+      "at_sendpios": 1,
+      "at_senddmas": 0,
+      "at_sendbista": 0,
+      "at_senddata": 1,
+      "lk_txfsmidle": 1,
+      "lk_txerror": 0,
+      "r2t_waittxid": 0,
+      "r2t_rxempty": 1,
+      "txtimeout": 1,
+      "expire": 1,
+      "tptx_reset": 0
+    },
+    {
+      "cur_state": 20614,
+      "at_sendreg": 1,
+      "at_senddmaa": 0,
+      "at_sendpios": 0,
+      "at_senddmas": 0,
+      "at_sendbista": 1,
+      "at_senddata": 0,
+      "lk_txfsmidle": 1,
+      "lk_txerror": 0,
+      "r2t_waittxid": 0,
+      "r2t_rxempty": 0,
+      "txtimeout": 1,
+      "expire": 1,
+      "tptx_reset": 1
+    },
+    {
+      "cur_state": 29764,
+      "at_sendreg": 0,
+      "at_senddmaa": 1,
+      "at_sendpios": 0,
+      "at_senddmas": 1,
+      "at_sendbista": 0,
+      "at_senddata": 1,
+      "lk_txfsmidle": 0,
+      "lk_txerror": 0,
+      "r2t_waittxid": 0,
+      "r2t_rxempty": 1,
+      "txtimeout": 1,
+      "expire": 0,
+      "tptx_reset": 0
+    },
+    {
+      "cur_state": 29494,
+      "at_sendreg": 0,
+      "at_senddmaa": 0,
+      "at_sendpios": 0,
+      "at_senddmas": 1,
+      "at_sendbista": 1,
+      "at_senddata": 0,
+      "lk_txfsmidle": 1,
+      "lk_txerror": 1,
+      "r2t_waittxid": 1,
+      "r2t_rxempty": 1,
+      "txtimeout": 0,
+      "expire": 0,
+      "tptx_reset": 1
+    },
+    {
+      "cur_state": 11212,
+      "at_sendreg": 0,
+      "at_senddmaa": 0,
+      "at_sendpios": 0,
+      "at_senddmas": 0,
+      "at_sendbista": 0,
+      "at_senddata": 1,
+      "lk_txfsmidle": 1,
+      "lk_txerror": 0,
+      "r2t_waittxid": 1,
+      "r2t_rxempty": 1,
+      "txtimeout": 1,
+      "expire": 0,
+      "tptx_reset": 0
+    },
+    {
+      "cur_state": 3701,
+      "at_sendreg": 1,
+      "at_senddmaa": 1,
+      "at_sendpios": 1,
+      "at_senddmas": 0,
+      "at_sendbista": 1,
+      "at_senddata": 1,
+      "lk_txfsmidle": 1,
+      "lk_txerror": 1,
+      "r2t_waittxid": 0,
+      "r2t_rxempty": 0,
+      "txtimeout": 0,
+      "expire": 0,
+      "tptx_reset": 0
+    },
+    {
+      "cur_state": 6416,
+      "at_sendreg": 0,
+      "at_senddmaa": 0,
+      "at_sendpios": 1,
+      "at_senddmas": 1,
+      "at_sendbista": 1,
+      "at_senddata": 1,
+      "lk_txfsmidle": 1,
+      "lk_txerror": 0,
+      "r2t_waittxid": 0,
+      "r2t_rxempty": 1,
+      "txtimeout": 0,
+      "expire": 1,
+      "tptx_reset": 1
+    },
+    {
+      "cur_state": 410,
+      "at_sendreg": 0,
+      "at_senddmaa": 0,
+      "at_sendpios": 0,
+      "at_senddmas": 0,
+      "at_sendbista": 0,
+      "at_senddata": 0,
+      "lk_txfsmidle": 1,
+      "lk_txerror": 0,
+      "r2t_waittxid": 1,
+      "r2t_rxempty": 0,
+      "txtimeout": 0,
+      "expire": 0,
+      "tptx_reset": 1
+    },
+    {
+      "cur_state": 8951,
+      "at_sendreg": 0,
+      "at_senddmaa": 0,
+      "at_sendpios": 0,
+      "at_senddmas": 1,
+      "at_sendbista": 1,
+      "at_senddata": 0,
+      "lk_txfsmidle": 0,
+      "lk_txerror": 1,
+      "r2t_waittxid": 1,
+      "r2t_rxempty": 1,
+      "txtimeout": 0,
+      "expire": 1,
+      "tptx_reset": 0
+    },
+    {
+      "cur_state": 27487,
+      "at_sendreg": 0,
+      "at_senddmaa": 0,
+      "at_sendpios": 1,
+      "at_senddmas": 1,
+      "at_sendbista": 0,
+      "at_senddata": 0,
+      "lk_txfsmidle": 0,
+      "lk_txerror": 1,
+      "r2t_waittxid": 0,
+      "r2t_rxempty": 0,
+      "txtimeout": 0,
+      "expire": 1,
+      "tptx_reset": 1
+    },
+    {
+      "cur_state": 10924,
+      "at_sendreg": 1,
+      "at_senddmaa": 0,
+      "at_sendpios": 0,
+      "at_senddmas": 0,
+      "at_sendbista": 0,
+      "at_senddata": 1,
+      "lk_txfsmidle": 1,
+      "lk_txerror": 1,
+      "r2t_waittxid": 1,
+      "r2t_rxempty": 0,
+      "txtimeout": 0,
+      "expire": 1,
+      "tptx_reset": 1
+    },
+    {
+      "cur_state": 103,
+      "at_sendreg": 0,
+      "at_senddmaa": 0,
+      "at_sendpios": 1,
+      "at_senddmas": 1,
+      "at_sendbista": 1,
+      "at_senddata": 0,
+      "lk_txfsmidle": 1,
+      "lk_txerror": 1,
+      "r2t_waittxid": 1,
+      "r2t_rxempty": 1,
+      "txtimeout": 0,
+      "expire": 1,
+      "tptx_reset": 0
+    },
+    {
+      "cur_state": 4883,
+      "at_sendreg": 0,
+      "at_senddmaa": 0,
+      "at_sendpios": 0,
+      "at_senddmas": 1,
+      "at_sendbista": 0,
+      "at_senddata": 1,
+      "lk_txfsmidle": 0,
+      "lk_txerror": 1,
+      "r2t_waittxid": 0,
+      "r2t_rxempty": 1,
+      "txtimeout": 0,
+      "expire": 0,
+      "tptx_reset": 0
+    },
+    {
+      "cur_state": 13975,
+      "at_sendreg": 0,
+      "at_senddmaa": 0,
+      "at_sendpios": 1,
+      "at_senddmas": 0,
+      "at_sendbista": 1,
+      "at_senddata": 1,
+      "lk_txfsmidle": 1,
+      "lk_txerror": 0,
+      "r2t_waittxid": 1,
+      "r2t_rxempty": 1,
+      "txtimeout": 0,
+      "expire": 1,
+      "tptx_reset": 1
+    },
+    {
+      "cur_state": 24012,
+      "at_sendreg": 1,
+      "at_senddmaa": 1,
+      "at_sendpios": 0,
+      "at_senddmas": 0,
+      "at_sendbista": 1,
+      "at_senddata": 0,
+      "lk_txfsmidle": 1,
+      "lk_txerror": 1,
+      "r2t_waittxid": 1,
+      "r2t_rxempty": 0,
+      "txtimeout": 0,
+      "expire": 0,
+      "tptx_reset": 0
+    },
+    {
+      "cur_state": 21956,
+      "at_sendreg": 0,
+      "at_senddmaa": 0,
+      "at_sendpios": 1,
+      "at_senddmas": 1,
+      "at_sendbista": 1,
+      "at_senddata": 0,
+      "lk_txfsmidle": 1,
+      "lk_txerror": 1,
+      "r2t_waittxid": 1,
+      "r2t_rxempty": 0,
+      "txtimeout": 0,
+      "expire": 1,
+      "tptx_reset": 1
+    },
+    {
+      "cur_state": 5586,
+      "at_sendreg": 0,
+      "at_senddmaa": 0,
+      "at_sendpios": 0,
+      "at_senddmas": 1,
+      "at_sendbista": 0,
+      "at_senddata": 1,
+      "lk_txfsmidle": 1,
+      "lk_txerror": 1,
+      "r2t_waittxid": 1,
+      "r2t_rxempty": 0,
+      "txtimeout": 0,
+      "expire": 1,
+      "tptx_reset": 0
+    },
+    {
+      "cur_state": 10938,
+      "at_sendreg": 0,
+      "at_senddmaa": 1,
+      "at_sendpios": 0,
+      "at_senddmas": 0,
+      "at_sendbista": 1,
+      "at_senddata": 1,
+      "lk_txfsmidle": 0,
+      "lk_txerror": 1,
+      "r2t_waittxid": 1,
+      "r2t_rxempty": 0,
+      "txtimeout": 1,
+      "expire": 1,
+      "tptx_reset": 1
+    },
+    {
+      "cur_state": 25830,
+      "at_sendreg": 1,
+      "at_senddmaa": 1,
+      "at_sendpios": 0,
+      "at_senddmas": 1,
+      "at_sendbista": 0,
+      "at_senddata": 0,
+      "lk_txfsmidle": 0,
+      "lk_txerror": 1,
+      "r2t_waittxid": 1,
+      "r2t_rxempty": 1,
+      "txtimeout": 1,
+      "expire": 0,
+      "tptx_reset": 1
+    },
+    {
+      "cur_state": 30483,
+      "at_sendreg": 0,
+      "at_senddmaa": 0,
+      "at_sendpios": 1,
+      "at_senddmas": 1,
+      "at_sendbista": 1,
+      "at_senddata": 0,
+      "lk_txfsmidle": 1,
+      "lk_txerror": 0,
+      "r2t_waittxid": 1,
+      "r2t_rxempty": 1,
+      "txtimeout": 0,
+      "expire": 1,
+      "tptx_reset": 1
+    },
+    {
+      "cur_state": 28392,
+      "at_sendreg": 1,
+      "at_senddmaa": 1,
+      "at_sendpios": 1,
+      "at_senddmas": 1,
+      "at_sendbista": 1,
+      "at_senddata": 0,
+      "lk_txfsmidle": 0,
+      "lk_txerror": 0,
+      "r2t_waittxid": 0,
+      "r2t_rxempty": 0,
+      "txtimeout": 1,
+      "expire": 1,
+      "tptx_reset": 1
+    },
+    {
+      "cur_state": 9060,
+      "at_sendreg": 0,
+      "at_senddmaa": 1,
+      "at_sendpios": 0,
+      "at_senddmas": 0,
+      "at_sendbista": 0,
+      "at_senddata": 1,
+      "lk_txfsmidle": 1,
+      "lk_txerror": 0,
+      "r2t_waittxid": 0,
+      "r2t_rxempty": 0,
+      "txtimeout": 0,
+      "expire": 1,
+      "tptx_reset": 0
+    },
+    {
+      "cur_state": 10970,
+      "at_sendreg": 0,
+      "at_senddmaa": 0,
+      "at_sendpios": 0,
+      "at_senddmas": 1,
+      "at_sendbista": 0,
+      "at_senddata": 0,
+      "lk_txfsmidle": 1,
+      "lk_txerror": 1,
+      "r2t_waittxid": 1,
+      "r2t_rxempty": 0,
+      "txtimeout": 1,
+      "expire": 0,
+      "tptx_reset": 1
+    },
+    {
+      "cur_state": 10118,
+      "at_sendreg": 1,
+      "at_senddmaa": 1,
+      "at_sendpios": 0,
+      "at_senddmas": 1,
+      "at_sendbista": 0,
+      "at_senddata": 0,
+      "lk_txfsmidle": 1,
+      "lk_txerror": 0,
+      "r2t_waittxid": 1,
+      "r2t_rxempty": 0,
+      "txtimeout": 1,
+      "expire": 0,
+      "tptx_reset": 0
+    },
+    {
+      "cur_state": 1215,
+      "at_sendreg": 1,
+      "at_senddmaa": 1,
+      "at_sendpios": 0,
+      "at_senddmas": 0,
+      "at_sendbista": 0,
+      "at_senddata": 1,
+      "lk_txfsmidle": 1,
+      "lk_txerror": 0,
+      "r2t_waittxid": 0,
+      "r2t_rxempty": 0,
+      "txtimeout": 0,
+      "expire": 1,
+      "tptx_reset": 1
+    },
+    {
+      "cur_state": 12957,
+      "at_sendreg": 1,
+      "at_senddmaa": 0,
+      "at_sendpios": 1,
+      "at_senddmas": 1,
+      "at_sendbista": 0,
+      "at_senddata": 0,
+      "lk_txfsmidle": 0,
+      "lk_txerror": 1,
+      "r2t_waittxid": 0,
+      "r2t_rxempty": 0,
+      "txtimeout": 0,
+      "expire": 0,
+      "tptx_reset": 1
+    },
+    {
+      "cur_state": 10140,
+      "at_sendreg": 1,
+      "at_senddmaa": 0,
+      "at_sendpios": 0,
+      "at_senddmas": 0,
+      "at_sendbista": 1,
+      "at_senddata": 1,
+      "lk_txfsmidle": 1,
+      "lk_txerror": 0,
+      "r2t_waittxid": 1,
+      "r2t_rxempty": 1,
+      "txtimeout": 1,
+      "expire": 1,
+      "tptx_reset": 1
+    },
+    {
+      "cur_state": 21075,
+      "at_sendreg": 1,
+      "at_senddmaa": 0,
+      "at_sendpios": 1,
+      "at_senddmas": 0,
+      "at_sendbista": 0,
+      "at_senddata": 0,
+      "lk_txfsmidle": 1,
+      "lk_txerror": 1,
+      "r2t_waittxid": 0,
+      "r2t_rxempty": 1,
+      "txtimeout": 1,
+      "expire": 1,
+      "tptx_reset": 0
+    },
+    {
+      "cur_state": 28288,
+      "at_sendreg": 0,
+      "at_senddmaa": 0,
+      "at_sendpios": 0,
+      "at_senddmas": 0,
+      "at_sendbista": 0,
+      "at_senddata": 0,
+      "lk_txfsmidle": 1,
+      "lk_txerror": 0,
+      "r2t_waittxid": 0,
+      "r2t_rxempty": 1,
+      "txtimeout": 1,
+      "expire": 1,
+      "tptx_reset": 0
+    },
+    {
+      "cur_state": 26292,
+      "at_sendreg": 1,
+      "at_senddmaa": 1,
+      "at_sendpios": 1,
+      "at_senddmas": 1,
+      "at_sendbista": 0,
+      "at_senddata": 0,
+      "lk_txfsmidle": 1,
+      "lk_txerror": 1,
+      "r2t_waittxid": 1,
+      "r2t_rxempty": 0,
+      "txtimeout": 0,
+      "expire": 1,
+      "tptx_reset": 0
+    },
+    {
+      "cur_state": 8517,
+      "at_sendreg": 0,
+      "at_senddmaa": 0,
+      "at_sendpios": 0,
+      "at_senddmas": 0,
+      "at_sendbista": 0,
+      "at_senddata": 0,
+      "lk_txfsmidle": 1,
+      "lk_txerror": 0,
+      "r2t_waittxid": 0,
+      "r2t_rxempty": 1,
+      "txtimeout": 1,
+      "expire": 0,
+      "tptx_reset": 0
+    },
+    {
+      "cur_state": 26856,
+      "at_sendreg": 0,
+      "at_senddmaa": 1,
+      "at_sendpios": 1,
+      "at_senddmas": 0,
+      "at_sendbista": 1,
+      "at_senddata": 1,
+      "lk_txfsmidle": 0,
+      "lk_txerror": 1,
+      "r2t_waittxid": 1,
+      "r2t_rxempty": 0,
+      "txtimeout": 1,
+      "expire": 0,
+      "tptx_reset": 1
+    },
+    {
+      "cur_state": 16122,
+      "at_sendreg": 1,
+      "at_senddmaa": 0,
+      "at_sendpios": 0,
+      "at_senddmas": 0,
+      "at_sendbista": 0,
+      "at_senddata": 1,
+      "lk_txfsmidle": 0,
+      "lk_txerror": 0,
+      "r2t_waittxid": 0,
+      "r2t_rxempty": 1,
+      "txtimeout": 1,
+      "expire": 0,
+      "tptx_reset": 1
+    },
+    {
+      "cur_state": 8451,
+      "at_sendreg": 0,
+      "at_senddmaa": 0,
+      "at_sendpios": 0,
+      "at_senddmas": 1,
+      "at_sendbista": 1,
+      "at_senddata": 0,
+      "lk_txfsmidle": 1,
+      "lk_txerror": 0,
+      "r2t_waittxid": 1,
+      "r2t_rxempty": 0,
+      "txtimeout": 0,
+      "expire": 0,
+      "tptx_reset": 0
+    },
+    {
+      "cur_state": 2577,
+      "at_sendreg": 0,
+      "at_senddmaa": 1,
+      "at_sendpios": 0,
+      "at_senddmas": 1,
+      "at_sendbista": 1,
+      "at_senddata": 0,
+      "lk_txfsmidle": 0,
+      "lk_txerror": 1,
+      "r2t_waittxid": 0,
+      "r2t_rxempty": 0,
+      "txtimeout": 0,
+      "expire": 1,
+      "tptx_reset": 1
+    },
+    {
+      "cur_state": 20104,
+      "at_sendreg": 0,
+      "at_senddmaa": 1,
+      "at_sendpios": 1,
+      "at_senddmas": 0,
+      "at_sendbista": 0,
+      "at_senddata": 0,
+      "lk_txfsmidle": 0,
+      "lk_txerror": 0,
+      "r2t_waittxid": 0,
+      "r2t_rxempty": 1,
+      "txtimeout": 0,
+      "expire": 1,
+      "tptx_reset": 0
+    },
+    {
+      "cur_state": 5170,
+      "at_sendreg": 1,
+      "at_senddmaa": 0,
+      "at_sendpios": 1,
+      "at_senddmas": 0,
+      "at_sendbista": 0,
+      "at_senddata": 0,
+      "lk_txfsmidle": 0,
+      "lk_txerror": 0,
+      "r2t_waittxid": 0,
+      "r2t_rxempty": 1,
+      "txtimeout": 1,
+      "expire": 0,
+      "tptx_reset": 1
+    },
+    {
+      "cur_state": 10288,
+      "at_sendreg": 1,
+      "at_senddmaa": 0,
+      "at_sendpios": 0,
+      "at_senddmas": 0,
+      "at_sendbista": 0,
+      "at_senddata": 1,
+      "lk_txfsmidle": 0,
+      "lk_txerror": 1,
+      "r2t_waittxid": 1,
+      "r2t_rxempty": 1,
+      "txtimeout": 0,
+      "expire": 0,
+      "tptx_reset": 0
+    },
+    {
+      "cur_state": 7585,
+      "at_sendreg": 1,
+      "at_senddmaa": 0,
+      "at_sendpios": 1,
+      "at_senddmas": 1,
+      "at_sendbista": 1,
+      "at_senddata": 0,
+      "lk_txfsmidle": 0,
+      "lk_txerror": 0,
+      "r2t_waittxid": 0,
+      "r2t_rxempty": 0,
+      "txtimeout": 1,
+      "expire": 0,
+      "tptx_reset": 0
+    },
+    {
+      "cur_state": 14510,
+      "at_sendreg": 0,
+      "at_senddmaa": 1,
+      "at_sendpios": 0,
+      "at_senddmas": 0,
+      "at_sendbista": 1,
+      "at_senddata": 1,
+      "lk_txfsmidle": 0,
+      "lk_txerror": 1,
+      "r2t_waittxid": 0,
+      "r2t_rxempty": 1,
+      "txtimeout": 0,
+      "expire": 0,
+      "tptx_reset": 1
+    },
+    {
+      "cur_state": 21562,
+      "at_sendreg": 0,
+      "at_senddmaa": 1,
+      "at_sendpios": 0,
+      "at_senddmas": 1,
+      "at_sendbista": 0,
+      "at_senddata": 0,
+      "lk_txfsmidle": 0,
+      "lk_txerror": 1,
+      "r2t_waittxid": 0,
+      "r2t_rxempty": 1,
+      "txtimeout": 1,
+      "expire": 0,
+      "tptx_reset": 1
+    },
+    {
+      "cur_state": 26853,
+      "at_sendreg": 1,
+      "at_senddmaa": 1,
+      "at_sendpios": 0,
+      "at_senddmas": 0,
+      "at_sendbista": 1,
+      "at_senddata": 1,
+      "lk_txfsmidle": 0,
+      "lk_txerror": 0,
+      "r2t_waittxid": 1,
+      "r2t_rxempty": 1,
+      "txtimeout": 1,
+      "expire": 1,
+      "tptx_reset": 1
+    },
+    {
+      "cur_state": 12232,
+      "at_sendreg": 0,
+      "at_senddmaa": 0,
+      "at_sendpios": 0,
+      "at_senddmas": 0,
+      "at_sendbista": 0,
+      "at_senddata": 1,
+      "lk_txfsmidle": 1,
+      "lk_txerror": 0,
+      "r2t_waittxid": 0,
+      "r2t_rxempty": 0,
+      "txtimeout": 1,
+      "expire": 0,
+      "tptx_reset": 0
+    },
+    {
+      "cur_state": 18450,
+      "at_sendreg": 0,
+      "at_senddmaa": 0,
+      "at_sendpios": 1,
+      "at_senddmas": 1,
+      "at_sendbista": 0,
+      "at_senddata": 0,
+      "lk_txfsmidle": 1,
+      "lk_txerror": 0,
+      "r2t_waittxid": 0,
+      "r2t_rxempty": 1,
+      "txtimeout": 1,
+      "expire": 1,
+      "tptx_reset": 0
+    },
+    {
+      "cur_state": 3802,
+      "at_sendreg": 1,
+      "at_senddmaa": 1,
+      "at_sendpios": 1,
+      "at_senddmas": 0,
+      "at_sendbista": 1,
+      "at_senddata": 0,
+      "lk_txfsmidle": 1,
+      "lk_txerror": 0,
+      "r2t_waittxid": 1,
+      "r2t_rxempty": 1,
+      "txtimeout": 0,
+      "expire": 1,
+      "tptx_reset": 0
+    },
+    {
+      "cur_state": 14303,
+      "at_sendreg": 0,
+      "at_senddmaa": 0,
+      "at_sendpios": 1,
+      "at_senddmas": 1,
+      "at_sendbista": 0,
+      "at_senddata": 1,
+      "lk_txfsmidle": 0,
+      "lk_txerror": 1,
+      "r2t_waittxid": 0,
+      "r2t_rxempty": 1,
+      "txtimeout": 1,
+      "expire": 0,
+      "tptx_reset": 0
+    },
+    {
+      "cur_state": 26404,
+      "at_sendreg": 1,
+      "at_senddmaa": 1,
+      "at_sendpios": 0,
+      "at_senddmas": 1,
+      "at_sendbista": 0,
+      "at_senddata": 0,
+      "lk_txfsmidle": 0,
+      "lk_txerror": 1,
+      "r2t_waittxid": 1,
+      "r2t_rxempty": 0,
+      "txtimeout": 0,
+      "expire": 0,
+      "tptx_reset": 1
+    },
+    {
+      "cur_state": 16204,
+      "at_sendreg": 1,
+      "at_senddmaa": 0,
+      "at_sendpios": 1,
+      "at_senddmas": 0,
+      "at_sendbista": 0,
+      "at_senddata": 0,
+      "lk_txfsmidle": 1,
+      "lk_txerror": 0,
+      "r2t_waittxid": 0,
+      "r2t_rxempty": 1,
+      "txtimeout": 1,
+      "expire": 1,
+      "tptx_reset": 0
+    },
+    {
+      "cur_state": 14541,
+      "at_sendreg": 0,
+      "at_senddmaa": 0,
+      "at_sendpios": 1,
+      "at_senddmas": 0,
+      "at_sendbista": 1,
+      "at_senddata": 0,
+      "lk_txfsmidle": 1,
+      "lk_txerror": 1,
+      "r2t_waittxid": 1,
+      "r2t_rxempty": 1,
+      "txtimeout": 0,
+      "expire": 0,
+      "tptx_reset": 0
+    },
+    {
+      "cur_state": 15889,
+      "at_sendreg": 1,
+      "at_senddmaa": 0,
+      "at_sendpios": 0,
+      "at_senddmas": 1,
+      "at_sendbista": 1,
+      "at_senddata": 1,
+      "lk_txfsmidle": 0,
+      "lk_txerror": 1,
+      "r2t_waittxid": 1,
+      "r2t_rxempty": 0,
+      "txtimeout": 0,
+      "expire": 0,
+      "tptx_reset": 0
+    },
+    {
+      "cur_state": 13555,
+      "at_sendreg": 1,
+      "at_senddmaa": 1,
+      "at_sendpios": 1,
+      "at_senddmas": 1,
+      "at_sendbista": 1,
+      "at_senddata": 1,
+      "lk_txfsmidle": 0,
+      "lk_txerror": 0,
+      "r2t_waittxid": 0,
+      "r2t_rxempty": 0,
+      "txtimeout": 1,
+      "expire": 1,
+      "tptx_reset": 0
+    },
+    {
+      "cur_state": 19640,
+      "at_sendreg": 1,
+      "at_senddmaa": 0,
+      "at_sendpios": 0,
+      "at_senddmas": 1,
+      "at_sendbista": 1,
+      "at_senddata": 0,
+      "lk_txfsmidle": 1,
+      "lk_txerror": 0,
+      "r2t_waittxid": 1,
+      "r2t_rxempty": 1,
+      "txtimeout": 1,
+      "expire": 1,
+      "tptx_reset": 1
+    },
+    {
+      "cur_state": 20753,
+      "at_sendreg": 0,
+      "at_senddmaa": 1,
+      "at_sendpios": 1,
+      "at_senddmas": 0,
+      "at_sendbista": 1,
+      "at_senddata": 0,
+      "lk_txfsmidle": 1,
+      "lk_txerror": 0,
+      "r2t_waittxid": 0,
+      "r2t_rxempty": 0,
+      "txtimeout": 0,
+      "expire": 0,
+      "tptx_reset": 0
+    },
+    {
+      "cur_state": 12535,
+      "at_sendreg": 0,
+      "at_senddmaa": 0,
+      "at_sendpios": 0,
+      "at_senddmas": 0,
+      "at_sendbista": 1,
+      "at_senddata": 1,
+      "lk_txfsmidle": 1,
+      "lk_txerror": 0,
+      "r2t_waittxid": 1,
+      "r2t_rxempty": 0,
+      "txtimeout": 1,
+      "expire": 1,
+      "tptx_reset": 1
+    },
+    {
+      "cur_state": 3604,
+      "at_sendreg": 0,
+      "at_senddmaa": 1,
+      "at_sendpios": 0,
+      "at_senddmas": 0,
+      "at_sendbista": 0,
+      "at_senddata": 1,
+      "lk_txfsmidle": 0,
+      "lk_txerror": 0,
+      "r2t_waittxid": 0,
+      "r2t_rxempty": 0,
+      "txtimeout": 0,
+      "expire": 0,
+      "tptx_reset": 1
+    },
+    {
+      "cur_state": 22619,
+      "at_sendreg": 1,
+      "at_senddmaa": 1,
+      "at_sendpios": 0,
+      "at_senddmas": 1,
+      "at_sendbista": 1,
+      "at_senddata": 0,
+      "lk_txfsmidle": 1,
+      "lk_txerror": 1,
+      "r2t_waittxid": 0,
+      "r2t_rxempty": 1,
+      "txtimeout": 0,
+      "expire": 0,
+      "tptx_reset": 0
+    },
+    {
+      "cur_state": 387,
+      "at_sendreg": 0,
+      "at_senddmaa": 1,
+      "at_sendpios": 1,
+      "at_senddmas": 1,
+      "at_sendbista": 1,
+      "at_senddata": 0,
+      "lk_txfsmidle": 1,
+      "lk_txerror": 1,
+      "r2t_waittxid": 1,
+      "r2t_rxempty": 0,
+      "txtimeout": 0,
+      "expire": 1,
+      "tptx_reset": 1
+    },
+    {
+      "cur_state": 28009,
+      "at_sendreg": 1,
+      "at_senddmaa": 0,
+      "at_sendpios": 0,
+      "at_senddmas": 0,
+      "at_sendbista": 1,
+      "at_senddata": 0,
+      "lk_txfsmidle": 1,
+      "lk_txerror": 0,
+      "r2t_waittxid": 0,
+      "r2t_rxempty": 0,
+      "txtimeout": 0,
+      "expire": 0,
+      "tptx_reset": 0
+    },
+    {
+      "cur_state": 22961,
+      "at_sendreg": 1,
+      "at_senddmaa": 0,
+      "at_sendpios": 0,
+      "at_senddmas": 0,
+      "at_sendbista": 0,
+      "at_senddata": 1,
+      "lk_txfsmidle": 1,
+      "lk_txerror": 1,
+      "r2t_waittxid": 1,
+      "r2t_rxempty": 0,
+      "txtimeout": 0,
+      "expire": 1,
+      "tptx_reset": 0
+    },
+    {
+      "cur_state": 24544,
+      "at_sendreg": 1,
+      "at_senddmaa": 0,
+      "at_sendpios": 1,
+      "at_senddmas": 0,
+      "at_sendbista": 0,
+      "at_senddata": 0,
+      "lk_txfsmidle": 0,
+      "lk_txerror": 0,
+      "r2t_waittxid": 1,
+      "r2t_rxempty": 0,
+      "txtimeout": 1,
+      "expire": 0,
+      "tptx_reset": 0
+    },
+    {
+      "cur_state": 31489,
+      "at_sendreg": 0,
+      "at_senddmaa": 1,
+      "at_sendpios": 0,
+      "at_senddmas": 0,
+      "at_sendbista": 1,
+      "at_senddata": 1,
+      "lk_txfsmidle": 1,
+      "lk_txerror": 1,
+      "r2t_waittxid": 1,
+      "r2t_rxempty": 1,
+      "txtimeout": 1,
+      "expire": 0,
+      "tptx_reset": 1
+    },
+    {
+      "cur_state": 9743,
+      "at_sendreg": 0,
+      "at_senddmaa": 1,
+      "at_sendpios": 0,
+      "at_senddmas": 0,
+      "at_sendbista": 0,
+      "at_senddata": 1,
+      "lk_txfsmidle": 0,
+      "lk_txerror": 1,
+      "r2t_waittxid": 0,
+      "r2t_rxempty": 1,
+      "txtimeout": 1,
+      "expire": 1,
+      "tptx_reset": 0
+    },
+    {
+      "cur_state": 16427,
+      "at_sendreg": 1,
+      "at_senddmaa": 1,
+      "at_sendpios": 0,
+      "at_senddmas": 0,
+      "at_sendbista": 1,
+      "at_senddata": 1,
+      "lk_txfsmidle": 1,
+      "lk_txerror": 0,
+      "r2t_waittxid": 0,
+      "r2t_rxempty": 1,
+      "txtimeout": 1,
+      "expire": 0,
+      "tptx_reset": 1
+    },
+    {
+      "cur_state": 1024,
+      "at_sendreg": 0,
+      "at_senddmaa": 0,
+      "at_sendpios": 0,
+      "at_senddmas": 0,
+      "at_sendbista": 0,
+      "at_senddata": 1,
+      "lk_txfsmidle": 0,
+      "lk_txerror": 1,
+      "r2t_waittxid": 0,
+      "r2t_rxempty": 1,
+      "txtimeout": 0,
+      "expire": 0,
+      "tptx_reset": 0
+    },
+    {
+      "cur_state": 1024,
+      "at_sendreg": 1,
+      "at_senddmaa": 0,
+      "at_sendpios": 0,
+      "at_senddmas": 0,
+      "at_sendbista": 0,
+      "at_senddata": 1,
+      "lk_txfsmidle": 1,
+      "lk_txerror": 1,
+      "r2t_waittxid": 0,
+      "r2t_rxempty": 0,
+      "txtimeout": 0,
+      "expire": 0,
+      "tptx_reset": 0
+    },
+    {
+      "cur_state": 256,
+      "at_sendreg": 0,
+      "at_senddmaa": 0,
+      "at_sendpios": 0,
+      "at_senddmas": 0,
+      "at_sendbista": 0,
+      "at_senddata": 0,
+      "lk_txfsmidle": 0,
+      "lk_txerror": 0,
+      "r2t_waittxid": 1,
+      "r2t_rxempty": 1,
+      "txtimeout": 0,
+      "expire": 1,
+      "tptx_reset": 0
+    },
+    {
+      "cur_state": 1024,
+      "at_sendreg": 0,
+      "at_senddmaa": 0,
+      "at_sendpios": 0,
+      "at_senddmas": 0,
+      "at_sendbista": 0,
+      "at_senddata": 0,
+      "lk_txfsmidle": 0,
+      "lk_txerror": 0,
+      "r2t_waittxid": 1,
+      "r2t_rxempty": 1,
+      "txtimeout": 0,
+      "expire": 0,
+      "tptx_reset": 0
+    }
+  ],
+  "candidates": [
+    {
+      "artifact_sha256": "0aedcf8e3aebc8e0d73e79b9b3558c84faf4c0f676b2817436a20c7fcef92596",
+      "cost": 6,
+      "cuts": 3,
+      "source_trials": [
+        "eco-test10-raw-neighbor-material-WM8yOTsJ/global-three/round-1.json"
+      ],
+      "patch_verilog": "module top_eco(\\cur_state[8] ,n_1752,n_840,\\cur_state[8]_in ,n_1676,n_794,n_1589);\noutput \\cur_state[8] ;\noutput n_1752;\noutput n_840;\ninput \\cur_state[8]_in ;\ninput n_1676;\ninput n_794;\ninput n_1589;\nwire netx_cut_0;\nwire netx_cut_1;\nwire netx_cut_2;\nwire netx_cut_3;\nxor(netx_cut_0,\\cur_state[8]_in ,n_1676);\nnot(netx_cut_1,n_1676);\nand(netx_cut_2,netx_cut_1,n_794);\nnot(netx_cut_3,n_1589);\nbuf(\\cur_state[8] ,netx_cut_2);\nbuf(n_1752,netx_cut_3);\nbuf(n_840,netx_cut_0);\nendmodule\n",
+      "counterexamples": [
+        {
+          "inputs": {
+            "cur_state": 512,
+            "at_sendreg": 0,
+            "at_senddmaa": 0,
+            "at_sendpios": 0,
+            "at_senddmas": 0,
+            "at_sendbista": 0,
+            "at_senddata": 0,
+            "lk_txfsmidle": 0,
+            "lk_txerror": 0,
+            "r2t_waittxid": 0,
+            "r2t_rxempty": 1,
+            "txtimeout": 0,
+            "expire": 0,
+            "tptx_reset": 0
+          },
+          "output_bit": [
+            "next_state",
+            0
+          ],
+          "observed_word": 512,
+          "required_word": 1
+        },
+        {
+          "inputs": {
+            "cur_state": 1,
+            "at_sendreg": 0,
+            "at_senddmaa": 0,
+            "at_sendpios": 0,
+            "at_senddmas": 0,
+            "at_sendbista": 0,
+            "at_senddata": 0,
+            "lk_txfsmidle": 0,
+            "lk_txerror": 0,
+            "r2t_waittxid": 0,
+            "r2t_rxempty": 0,
+            "txtimeout": 0,
+            "expire": 1,
+            "tptx_reset": 0
+          },
+          "output_bit": [
+            "next_state",
+            1
+          ],
+          "observed_word": 512,
+          "required_word": 2
+        },
+        {
+          "inputs": {
+            "cur_state": 260,
+            "at_sendreg": 0,
+            "at_senddmaa": 0,
+            "at_sendpios": 0,
+            "at_senddmas": 0,
+            "at_sendbista": 0,
+            "at_senddata": 0,
+            "lk_txfsmidle": 0,
+            "lk_txerror": 0,
+            "r2t_waittxid": 0,
+            "r2t_rxempty": 0,
+            "txtimeout": 0,
+            "expire": 0,
+            "tptx_reset": 0
+          },
+          "output_bit": [
+            "next_state",
+            2
+          ],
+          "observed_word": 4,
+          "required_word": 512
+        },
+        {
+          "inputs": {
+            "cur_state": 257,
+            "at_sendreg": 0,
+            "at_senddmaa": 0,
+            "at_sendpios": 1,
+            "at_senddmas": 0,
+            "at_sendbista": 0,
+            "at_senddata": 0,
+            "lk_txfsmidle": 1,
+            "lk_txerror": 1,
+            "r2t_waittxid": 0,
+            "r2t_rxempty": 1,
+            "txtimeout": 0,
+            "expire": 0,
+            "tptx_reset": 0
+          },
+          "output_bit": [
+            "next_state",
+            3
+          ],
+          "observed_word": 8,
+          "required_word": 512
+        },
+        {
+          "inputs": {
+            "cur_state": 257,
+            "at_sendreg": 0,
+            "at_senddmaa": 0,
+            "at_sendpios": 0,
+            "at_senddmas": 1,
+            "at_sendbista": 0,
+            "at_senddata": 0,
+            "lk_txfsmidle": 1,
+            "lk_txerror": 1,
+            "r2t_waittxid": 0,
+            "r2t_rxempty": 1,
+            "txtimeout": 0,
+            "expire": 0,
+            "tptx_reset": 0
+          },
+          "output_bit": [
+            "next_state",
+            4
+          ],
+          "observed_word": 16,
+          "required_word": 512
+        },
+        {
+          "inputs": {
+            "cur_state": 257,
+            "at_sendreg": 0,
+            "at_senddmaa": 1,
+            "at_sendpios": 0,
+            "at_senddmas": 0,
+            "at_sendbista": 0,
+            "at_senddata": 0,
+            "lk_txfsmidle": 1,
+            "lk_txerror": 1,
+            "r2t_waittxid": 0,
+            "r2t_rxempty": 1,
+            "txtimeout": 0,
+            "expire": 0,
+            "tptx_reset": 0
+          },
+          "output_bit": [
+            "next_state",
+            5
+          ],
+          "observed_word": 32,
+          "required_word": 512
+        },
+        {
+          "inputs": {
+            "cur_state": 257,
+            "at_sendreg": 0,
+            "at_senddmaa": 0,
+            "at_sendpios": 0,
+            "at_senddmas": 0,
+            "at_sendbista": 1,
+            "at_senddata": 0,
+            "lk_txfsmidle": 1,
+            "lk_txerror": 1,
+            "r2t_waittxid": 0,
+            "r2t_rxempty": 1,
+            "txtimeout": 0,
+            "expire": 0,
+            "tptx_reset": 0
+          },
+          "output_bit": [
+            "next_state",
+            6
+          ],
+          "observed_word": 64,
+          "required_word": 512
+        },
+        {
+          "inputs": {
+            "cur_state": 257,
+            "at_sendreg": 0,
+            "at_senddmaa": 0,
+            "at_sendpios": 0,
+            "at_senddmas": 0,
+            "at_sendbista": 0,
+            "at_senddata": 1,
+            "lk_txfsmidle": 1,
+            "lk_txerror": 1,
+            "r2t_waittxid": 0,
+            "r2t_rxempty": 1,
+            "txtimeout": 0,
+            "expire": 0,
+            "tptx_reset": 0
+          },
+          "output_bit": [
+            "next_state",
+            7
+          ],
+          "observed_word": 128,
+          "required_word": 512
+        },
+        {
+          "inputs": {
+            "cur_state": 256,
+            "at_sendreg": 0,
+            "at_senddmaa": 0,
+            "at_sendpios": 0,
+            "at_senddmas": 0,
+            "at_sendbista": 0,
+            "at_senddata": 1,
+            "lk_txfsmidle": 1,
+            "lk_txerror": 1,
+            "r2t_waittxid": 0,
+            "r2t_rxempty": 1,
+            "txtimeout": 0,
+            "expire": 0,
+            "tptx_reset": 0
+          },
+          "output_bit": [
+            "next_state",
+            0
+          ],
+          "observed_word": 1,
+          "required_word": 256
+        },
+        {
+          "inputs": {
+            "cur_state": 384,
+            "at_sendreg": 0,
+            "at_senddmaa": 0,
+            "at_sendpios": 0,
+            "at_senddmas": 1,
+            "at_sendbista": 0,
+            "at_senddata": 0,
+            "lk_txfsmidle": 1,
+            "lk_txerror": 1,
+            "r2t_waittxid": 0,
+            "r2t_rxempty": 1,
+            "txtimeout": 0,
+            "expire": 1,
+            "tptx_reset": 0
+          },
+          "output_bit": [
+            "next_state",
+            8
+          ],
+          "observed_word": 256,
+          "required_word": 512
+        },
+        {
+          "inputs": {
+            "cur_state": 260,
+            "at_sendreg": 0,
+            "at_senddmaa": 0,
+            "at_sendpios": 0,
+            "at_senddmas": 1,
+            "at_sendbista": 0,
+            "at_senddata": 0,
+            "lk_txfsmidle": 1,
+            "lk_txerror": 1,
+            "r2t_waittxid": 0,
+            "r2t_rxempty": 1,
+            "txtimeout": 0,
+            "expire": 1,
+            "tptx_reset": 0
+          },
+          "output_bit": [
+            "next_state",
+            9
+          ],
+          "observed_word": 1024,
+          "required_word": 512
+        },
+        {
+          "inputs": {
+            "cur_state": 8,
+            "at_sendreg": 1,
+            "at_senddmaa": 0,
+            "at_sendpios": 0,
+            "at_senddmas": 0,
+            "at_sendbista": 0,
+            "at_senddata": 0,
+            "lk_txfsmidle": 1,
+            "lk_txerror": 1,
+            "r2t_waittxid": 0,
+            "r2t_rxempty": 1,
+            "txtimeout": 0,
+            "expire": 1,
+            "tptx_reset": 0
+          },
+          "output_bit": [
+            "next_state",
+            9
+          ],
+          "observed_word": 512,
+          "required_word": 2048
+        },
+        {
+          "inputs": {
+            "cur_state": 272,
+            "at_sendreg": 1,
+            "at_senddmaa": 0,
+            "at_sendpios": 0,
+            "at_senddmas": 1,
+            "at_sendbista": 0,
+            "at_senddata": 0,
+            "lk_txfsmidle": 1,
+            "lk_txerror": 1,
+            "r2t_waittxid": 0,
+            "r2t_rxempty": 1,
+            "txtimeout": 0,
+            "expire": 1,
+            "tptx_reset": 0
+          },
+          "output_bit": [
+            "next_state",
+            9
+          ],
+          "observed_word": 4096,
+          "required_word": 512
+        },
+        {
+          "inputs": {
+            "cur_state": 32,
+            "at_sendreg": 1,
+            "at_senddmaa": 0,
+            "at_sendpios": 0,
+            "at_senddmas": 1,
+            "at_sendbista": 0,
+            "at_senddata": 0,
+            "lk_txfsmidle": 1,
+            "lk_txerror": 1,
+            "r2t_waittxid": 0,
+            "r2t_rxempty": 1,
+            "txtimeout": 0,
+            "expire": 1,
+            "tptx_reset": 0
+          },
+          "output_bit": [
+            "next_state",
+            13
+          ],
+          "observed_word": 0,
+          "required_word": 8192
+        },
+        {
+          "inputs": {
+            "cur_state": 320,
+            "at_sendreg": 1,
+            "at_senddmaa": 0,
+            "at_sendpios": 0,
+            "at_senddmas": 1,
+            "at_sendbista": 0,
+            "at_senddata": 0,
+            "lk_txfsmidle": 1,
+            "lk_txerror": 1,
+            "r2t_waittxid": 0,
+            "r2t_rxempty": 1,
+            "txtimeout": 0,
+            "expire": 1,
+            "tptx_reset": 0
+          },
+          "output_bit": [
+            "next_state",
+            9
+          ],
+          "observed_word": 16384,
+          "required_word": 512
+        }
+      ]
+    },
+    {
+      "artifact_sha256": "549e9a029392d924e6d9eb36b21ec9cbb117b16f83abfea2ed1b68909df3b90f",
+      "cost": 6,
+      "cuts": 3,
+      "source_trials": [
+        "eco-test10-raw-neighbor-material-WM8yOTsJ/global-three/round-2.json"
+      ],
+      "patch_verilog": "module top_eco(\\cur_state[1] ,lk_txerror,txtimeout,at_senddata,n_783,expire,n_826);\noutput \\cur_state[1] ;\noutput lk_txerror;\noutput txtimeout;\ninput at_senddata;\ninput n_783;\ninput expire;\ninput n_826;\nwire netx_cut_0;\nwire netx_cut_1;\nwire netx_cut_2;\nwire netx_cut_3;\nor(netx_cut_0,at_senddata,n_783);\nnot(netx_cut_1,netx_cut_0);\nxor(netx_cut_2,expire,n_826);\nnot(netx_cut_3,netx_cut_2);\nbuf(\\cur_state[1] ,netx_cut_1);\nbuf(lk_txerror,netx_cut_3);\nbuf(txtimeout,expire);\nendmodule\n",
+      "counterexamples": [
+        {
+          "inputs": {
+            "cur_state": 16384,
+            "at_sendreg": 0,
+            "at_senddmaa": 0,
+            "at_sendpios": 0,
+            "at_senddmas": 0,
+            "at_sendbista": 1,
+            "at_senddata": 0,
+            "lk_txfsmidle": 0,
+            "lk_txerror": 0,
+            "r2t_waittxid": 1,
+            "r2t_rxempty": 1,
+            "txtimeout": 1,
+            "expire": 0,
+            "tptx_reset": 0
+          },
+          "output_bit": [
+            "next_state",
+            0
+          ],
+          "observed_word": 16384,
+          "required_word": 1
+        },
+        {
+          "inputs": {
+            "cur_state": 3,
+            "at_sendreg": 1,
+            "at_senddmaa": 0,
+            "at_sendpios": 0,
+            "at_senddmas": 0,
+            "at_sendbista": 1,
+            "at_senddata": 0,
+            "lk_txfsmidle": 1,
+            "lk_txerror": 0,
+            "r2t_waittxid": 1,
+            "r2t_rxempty": 0,
+            "txtimeout": 1,
+            "expire": 0,
+            "tptx_reset": 0
+          },
+          "output_bit": [
+            "next_state",
+            1
+          ],
+          "observed_word": 2,
+          "required_word": 512
+        },
+        {
+          "inputs": {
+            "cur_state": 3,
+            "at_sendreg": 1,
+            "at_senddmaa": 0,
+            "at_sendpios": 0,
+            "at_senddmas": 0,
+            "at_sendbista": 1,
+            "at_senddata": 0,
+            "lk_txfsmidle": 1,
+            "lk_txerror": 0,
+            "r2t_waittxid": 1,
+            "r2t_rxempty": 1,
+            "txtimeout": 1,
+            "expire": 0,
+            "tptx_reset": 0
+          },
+          "output_bit": [
+            "next_state",
+            2
+          ],
+          "observed_word": 4,
+          "required_word": 512
+        },
+        {
+          "inputs": {
+            "cur_state": 3,
+            "at_sendreg": 0,
+            "at_senddmaa": 0,
+            "at_sendpios": 1,
+            "at_senddmas": 0,
+            "at_sendbista": 1,
+            "at_senddata": 0,
+            "lk_txfsmidle": 1,
+            "lk_txerror": 0,
+            "r2t_waittxid": 1,
+            "r2t_rxempty": 1,
+            "txtimeout": 1,
+            "expire": 0,
+            "tptx_reset": 0
+          },
+          "output_bit": [
+            "next_state",
+            3
+          ],
+          "observed_word": 8,
+          "required_word": 512
+        },
+        {
+          "inputs": {
+            "cur_state": 3,
+            "at_sendreg": 0,
+            "at_senddmaa": 1,
+            "at_sendpios": 0,
+            "at_senddmas": 1,
+            "at_sendbista": 1,
+            "at_senddata": 0,
+            "lk_txfsmidle": 1,
+            "lk_txerror": 0,
+            "r2t_waittxid": 1,
+            "r2t_rxempty": 1,
+            "txtimeout": 1,
+            "expire": 0,
+            "tptx_reset": 0
+          },
+          "output_bit": [
+            "next_state",
+            4
+          ],
+          "observed_word": 16,
+          "required_word": 512
+        },
+        {
+          "inputs": {
+            "cur_state": 3,
+            "at_sendreg": 0,
+            "at_senddmaa": 1,
+            "at_sendpios": 0,
+            "at_senddmas": 0,
+            "at_sendbista": 1,
+            "at_senddata": 0,
+            "lk_txfsmidle": 1,
+            "lk_txerror": 0,
+            "r2t_waittxid": 1,
+            "r2t_rxempty": 1,
+            "txtimeout": 1,
+            "expire": 0,
+            "tptx_reset": 0
+          },
+          "output_bit": [
+            "next_state",
+            5
+          ],
+          "observed_word": 32,
+          "required_word": 512
+        },
+        {
+          "inputs": {
+            "cur_state": 3,
+            "at_sendreg": 0,
+            "at_senddmaa": 0,
+            "at_sendpios": 0,
+            "at_senddmas": 0,
+            "at_sendbista": 1,
+            "at_senddata": 1,
+            "lk_txfsmidle": 1,
+            "lk_txerror": 0,
+            "r2t_waittxid": 1,
+            "r2t_rxempty": 1,
+            "txtimeout": 1,
+            "expire": 0,
+            "tptx_reset": 0
+          },
+          "output_bit": [
+            "next_state",
+            6
+          ],
+          "observed_word": 64,
+          "required_word": 512
+        },
+        {
+          "inputs": {
+            "cur_state": 3,
+            "at_sendreg": 0,
+            "at_senddmaa": 0,
+            "at_sendpios": 0,
+            "at_senddmas": 0,
+            "at_sendbista": 0,
+            "at_senddata": 1,
+            "lk_txfsmidle": 1,
+            "lk_txerror": 0,
+            "r2t_waittxid": 1,
+            "r2t_rxempty": 1,
+            "txtimeout": 1,
+            "expire": 0,
+            "tptx_reset": 0
+          },
+          "output_bit": [
+            "next_state",
+            7
+          ],
+          "observed_word": 128,
+          "required_word": 512
+        },
+        {
+          "inputs": {
+            "cur_state": 258,
+            "at_sendreg": 0,
+            "at_senddmaa": 0,
+            "at_sendpios": 0,
+            "at_senddmas": 0,
+            "at_sendbista": 0,
+            "at_senddata": 1,
+            "lk_txfsmidle": 1,
+            "lk_txerror": 0,
+            "r2t_waittxid": 1,
+            "r2t_rxempty": 1,
+            "txtimeout": 1,
+            "expire": 0,
+            "tptx_reset": 0
+          },
+          "output_bit": [
+            "next_state",
+            8
+          ],
+          "observed_word": 256,
+          "required_word": 512
+        },
+        {
+          "inputs": {
+            "cur_state": 1026,
+            "at_sendreg": 0,
+            "at_senddmaa": 0,
+            "at_sendpios": 0,
+            "at_senddmas": 0,
+            "at_sendbista": 0,
+            "at_senddata": 1,
+            "lk_txfsmidle": 0,
+            "lk_txerror": 0,
+            "r2t_waittxid": 1,
+            "r2t_rxempty": 1,
+            "txtimeout": 1,
+            "expire": 0,
+            "tptx_reset": 0
+          },
+          "output_bit": [
+            "next_state",
+            9
+          ],
+          "observed_word": 1024,
+          "required_word": 512
+        },
+        {
+          "inputs": {
+            "cur_state": 10,
+            "at_sendreg": 0,
+            "at_senddmaa": 0,
+            "at_sendpios": 0,
+            "at_senddmas": 0,
+            "at_sendbista": 0,
+            "at_senddata": 1,
+            "lk_txfsmidle": 0,
+            "lk_txerror": 0,
+            "r2t_waittxid": 1,
+            "r2t_rxempty": 1,
+            "txtimeout": 1,
+            "expire": 1,
+            "tptx_reset": 0
+          },
+          "output_bit": [
+            "next_state",
+            9
+          ],
+          "observed_word": 2048,
+          "required_word": 512
+        },
+        {
+          "inputs": {
+            "cur_state": 18,
+            "at_sendreg": 0,
+            "at_senddmaa": 0,
+            "at_sendpios": 0,
+            "at_senddmas": 0,
+            "at_sendbista": 1,
+            "at_senddata": 1,
+            "lk_txfsmidle": 1,
+            "lk_txerror": 0,
+            "r2t_waittxid": 1,
+            "r2t_rxempty": 1,
+            "txtimeout": 1,
+            "expire": 1,
+            "tptx_reset": 0
+          },
+          "output_bit": [
+            "next_state",
+            9
+          ],
+          "observed_word": 4096,
+          "required_word": 512
+        },
+        {
+          "inputs": {
+            "cur_state": 34,
+            "at_sendreg": 0,
+            "at_senddmaa": 0,
+            "at_sendpios": 0,
+            "at_senddmas": 0,
+            "at_sendbista": 1,
+            "at_senddata": 1,
+            "lk_txfsmidle": 1,
+            "lk_txerror": 0,
+            "r2t_waittxid": 1,
+            "r2t_rxempty": 1,
+            "txtimeout": 1,
+            "expire": 1,
+            "tptx_reset": 0
+          },
+          "output_bit": [
+            "next_state",
+            9
+          ],
+          "observed_word": 8192,
+          "required_word": 512
+        },
+        {
+          "inputs": {
+            "cur_state": 66,
+            "at_sendreg": 0,
+            "at_senddmaa": 0,
+            "at_sendpios": 0,
+            "at_senddmas": 0,
+            "at_sendbista": 1,
+            "at_senddata": 1,
+            "lk_txfsmidle": 1,
+            "lk_txerror": 0,
+            "r2t_waittxid": 1,
+            "r2t_rxempty": 1,
+            "txtimeout": 1,
+            "expire": 1,
+            "tptx_reset": 0
+          },
+          "output_bit": [
+            "next_state",
+            9
+          ],
+          "observed_word": 16384,
+          "required_word": 512
+        }
+      ]
+    },
+    {
+      "artifact_sha256": "a98533ef1d87bebf47d2e973933b10a95f0ab3b8743d245b3e9eb609b499fe8c",
+      "cost": 6,
+      "cuts": 3,
+      "source_trials": [
+        "eco-test10-raw-neighbor-material-WM8yOTsJ/global-three/round-3.json"
+      ],
+      "patch_verilog": "module top_eco(lk_txerror,txtimeout,n_1678,expire,n_1684,n_633,n_783);\noutput lk_txerror;\noutput txtimeout;\noutput n_1678;\ninput expire;\ninput n_1684;\ninput n_633;\ninput n_783;\nwire netx_cut_0;\nwire netx_cut_1;\nwire netx_cut_2;\nxor(netx_cut_0,expire,n_1684);\nxor(netx_cut_1,n_633,n_783);\nnot(netx_cut_2,netx_cut_0);\nbuf(lk_txerror,netx_cut_2);\nbuf(txtimeout,netx_cut_0);\nbuf(n_1678,netx_cut_1);\nendmodule\n",
+      "counterexamples": [
+        {
+          "inputs": {
+            "cur_state": 16384,
+            "at_sendreg": 0,
+            "at_senddmaa": 0,
+            "at_sendpios": 0,
+            "at_senddmas": 0,
+            "at_sendbista": 0,
+            "at_senddata": 1,
+            "lk_txfsmidle": 0,
+            "lk_txerror": 0,
+            "r2t_waittxid": 0,
+            "r2t_rxempty": 1,
+            "txtimeout": 1,
+            "expire": 1,
+            "tptx_reset": 0
+          },
+          "output_bit": [
+            "next_state",
+            0
+          ],
+          "observed_word": 16384,
+          "required_word": 1
+        },
+        {
+          "inputs": {
+            "cur_state": 4098,
+            "at_sendreg": 0,
+            "at_senddmaa": 0,
+            "at_sendpios": 0,
+            "at_senddmas": 0,
+            "at_sendbista": 0,
+            "at_senddata": 1,
+            "lk_txfsmidle": 0,
+            "lk_txerror": 0,
+            "r2t_waittxid": 0,
+            "r2t_rxempty": 1,
+            "txtimeout": 1,
+            "expire": 1,
+            "tptx_reset": 0
+          },
+          "output_bit": [
+            "next_state",
+            1
+          ],
+          "observed_word": 2,
+          "required_word": 512
+        },
+        {
+          "inputs": {
+            "cur_state": 4100,
+            "at_sendreg": 1,
+            "at_senddmaa": 0,
+            "at_sendpios": 0,
+            "at_senddmas": 0,
+            "at_sendbista": 0,
+            "at_senddata": 1,
+            "lk_txfsmidle": 1,
+            "lk_txerror": 0,
+            "r2t_waittxid": 0,
+            "r2t_rxempty": 0,
+            "txtimeout": 1,
+            "expire": 0,
+            "tptx_reset": 0
+          },
+          "output_bit": [
+            "next_state",
+            2
+          ],
+          "observed_word": 4,
+          "required_word": 512
+        },
+        {
+          "inputs": {
+            "cur_state": 4104,
+            "at_sendreg": 1,
+            "at_senddmaa": 0,
+            "at_sendpios": 0,
+            "at_senddmas": 0,
+            "at_sendbista": 0,
+            "at_senddata": 1,
+            "lk_txfsmidle": 1,
+            "lk_txerror": 0,
+            "r2t_waittxid": 0,
+            "r2t_rxempty": 0,
+            "txtimeout": 1,
+            "expire": 0,
+            "tptx_reset": 0
+          },
+          "output_bit": [
+            "next_state",
+            3
+          ],
+          "observed_word": 8,
+          "required_word": 512
+        },
+        {
+          "inputs": {
+            "cur_state": 4096,
+            "at_sendreg": 0,
+            "at_senddmaa": 0,
+            "at_sendpios": 0,
+            "at_senddmas": 0,
+            "at_sendbista": 1,
+            "at_senddata": 1,
+            "lk_txfsmidle": 1,
+            "lk_txerror": 0,
+            "r2t_waittxid": 0,
+            "r2t_rxempty": 1,
+            "txtimeout": 1,
+            "expire": 1,
+            "tptx_reset": 0
+          },
+          "output_bit": [
+            "next_state",
+            0
+          ],
+          "observed_word": 16,
+          "required_word": 1
+        },
+        {
+          "inputs": {
+            "cur_state": 4097,
+            "at_sendreg": 0,
+            "at_senddmaa": 1,
+            "at_sendpios": 0,
+            "at_senddmas": 0,
+            "at_sendbista": 1,
+            "at_senddata": 1,
+            "lk_txfsmidle": 1,
+            "lk_txerror": 0,
+            "r2t_waittxid": 0,
+            "r2t_rxempty": 1,
+            "txtimeout": 1,
+            "expire": 1,
+            "tptx_reset": 0
+          },
+          "output_bit": [
+            "next_state",
+            5
+          ],
+          "observed_word": 32,
+          "required_word": 512
+        },
+        {
+          "inputs": {
+            "cur_state": 1,
+            "at_sendreg": 0,
+            "at_senddmaa": 0,
+            "at_sendpios": 0,
+            "at_senddmas": 0,
+            "at_sendbista": 1,
+            "at_senddata": 1,
+            "lk_txfsmidle": 1,
+            "lk_txerror": 0,
+            "r2t_waittxid": 0,
+            "r2t_rxempty": 1,
+            "txtimeout": 1,
+            "expire": 1,
+            "tptx_reset": 0
+          },
+          "output_bit": [
+            "next_state",
+            6
+          ],
+          "observed_word": 512,
+          "required_word": 64
+        },
+        {
+          "inputs": {
+            "cur_state": 4097,
+            "at_sendreg": 0,
+            "at_senddmaa": 0,
+            "at_sendpios": 0,
+            "at_senddmas": 0,
+            "at_sendbista": 0,
+            "at_senddata": 1,
+            "lk_txfsmidle": 1,
+            "lk_txerror": 0,
+            "r2t_waittxid": 0,
+            "r2t_rxempty": 1,
+            "txtimeout": 1,
+            "expire": 1,
+            "tptx_reset": 0
+          },
+          "output_bit": [
+            "next_state",
+            7
+          ],
+          "observed_word": 128,
+          "required_word": 512
+        },
+        {
+          "inputs": {
+            "cur_state": 4352,
+            "at_sendreg": 0,
+            "at_senddmaa": 0,
+            "at_sendpios": 0,
+            "at_senddmas": 0,
+            "at_sendbista": 0,
+            "at_senddata": 1,
+            "lk_txfsmidle": 1,
+            "lk_txerror": 0,
+            "r2t_waittxid": 0,
+            "r2t_rxempty": 1,
+            "txtimeout": 1,
+            "expire": 0,
+            "tptx_reset": 0
+          },
+          "output_bit": [
+            "next_state",
+            8
+          ],
+          "observed_word": 256,
+          "required_word": 512
+        },
+        {
+          "inputs": {
+            "cur_state": 1024,
+            "at_sendreg": 0,
+            "at_senddmaa": 0,
+            "at_sendpios": 0,
+            "at_senddmas": 0,
+            "at_sendbista": 0,
+            "at_senddata": 1,
+            "lk_txfsmidle": 0,
+            "lk_txerror": 0,
+            "r2t_waittxid": 0,
+            "r2t_rxempty": 1,
+            "txtimeout": 1,
+            "expire": 0,
+            "tptx_reset": 0
+          },
+          "output_bit": [
+            "next_state",
+            0
+          ],
+          "observed_word": 1024,
+          "required_word": 1
+        },
+        {
+          "inputs": {
+            "cur_state": 4104,
+            "at_sendreg": 0,
+            "at_senddmaa": 0,
+            "at_sendpios": 0,
+            "at_senddmas": 0,
+            "at_sendbista": 0,
+            "at_senddata": 1,
+            "lk_txfsmidle": 0,
+            "lk_txerror": 0,
+            "r2t_waittxid": 0,
+            "r2t_rxempty": 1,
+            "txtimeout": 1,
+            "expire": 1,
+            "tptx_reset": 0
+          },
+          "output_bit": [
+            "next_state",
+            9
+          ],
+          "observed_word": 2048,
+          "required_word": 512
+        },
+        {
+          "inputs": {
+            "cur_state": 4096,
+            "at_sendreg": 0,
+            "at_senddmaa": 0,
+            "at_sendpios": 0,
+            "at_senddmas": 0,
+            "at_sendbista": 0,
+            "at_senddata": 1,
+            "lk_txfsmidle": 0,
+            "lk_txerror": 0,
+            "r2t_waittxid": 0,
+            "r2t_rxempty": 1,
+            "txtimeout": 0,
+            "expire": 0,
+            "tptx_reset": 0
+          },
+          "output_bit": [
+            "next_state",
+            0
+          ],
+          "observed_word": 1,
+          "required_word": 4096
+        },
+        {
+          "inputs": {
+            "cur_state": 8192,
+            "at_sendreg": 0,
+            "at_senddmaa": 0,
+            "at_sendpios": 0,
+            "at_senddmas": 0,
+            "at_sendbista": 0,
+            "at_senddata": 1,
+            "lk_txfsmidle": 0,
+            "lk_txerror": 0,
+            "r2t_waittxid": 0,
+            "r2t_rxempty": 1,
+            "txtimeout": 0,
+            "expire": 0,
+            "tptx_reset": 0
+          },
+          "output_bit": [
+            "next_state",
+            0
+          ],
+          "observed_word": 1,
+          "required_word": 8192
+        },
+        {
+          "inputs": {
+            "cur_state": 16384,
+            "at_sendreg": 0,
+            "at_senddmaa": 0,
+            "at_sendpios": 0,
+            "at_senddmas": 0,
+            "at_sendbista": 0,
+            "at_senddata": 1,
+            "lk_txfsmidle": 0,
+            "lk_txerror": 0,
+            "r2t_waittxid": 0,
+            "r2t_rxempty": 1,
+            "txtimeout": 0,
+            "expire": 0,
+            "tptx_reset": 0
+          },
+          "output_bit": [
+            "next_state",
+            0
+          ],
+          "observed_word": 1,
+          "required_word": 16384
+        }
+      ]
+    },
+    {
+      "artifact_sha256": "ce218a97a3d7ade2e09e8f34cf5ea53c5cd0acb4946e6a327c0b02d623b5be07",
+      "cost": 6,
+      "cuts": 3,
+      "source_trials": [
+        "eco-test10-cascaded-material-J9tg3ugb/global-three/round-1.json"
+      ],
+      "patch_verilog": "module top_eco(\\cur_state[1] ,\\cur_state[10] ,r2t_waittxid,expire,n_794,\\cur_state[10]_in );\noutput \\cur_state[1] ;\noutput \\cur_state[10] ;\noutput r2t_waittxid;\ninput expire;\ninput n_794;\ninput \\cur_state[10]_in ;\nwire netx_cut_0;\nwire netx_cut_2;\nwire netx_cut_4;\nwire netx_cut_5;\nand(netx_cut_0,expire,n_794);\nxor(netx_cut_2,netx_cut_0,\\cur_state[10]_in );\nxor(netx_cut_4,netx_cut_0,n_794);\nnot(netx_cut_5,netx_cut_4);\nbuf(\\cur_state[1] ,netx_cut_0);\nbuf(\\cur_state[10] ,netx_cut_2);\nbuf(r2t_waittxid,netx_cut_5);\nendmodule\n",
+      "counterexamples": [
+        {
+          "inputs": {
+            "cur_state": 2,
+            "at_sendreg": 0,
+            "at_senddmaa": 0,
+            "at_sendpios": 0,
+            "at_senddmas": 0,
+            "at_sendbista": 1,
+            "at_senddata": 0,
+            "lk_txfsmidle": 0,
+            "lk_txerror": 0,
+            "r2t_waittxid": 1,
+            "r2t_rxempty": 1,
+            "txtimeout": 0,
+            "expire": 1,
+            "tptx_reset": 0
+          },
+          "output_bit": [
+            "next_state",
+            0
+          ],
+          "observed_word": 512,
+          "required_word": 1
+        },
+        {
+          "inputs": {
+            "cur_state": 3,
+            "at_sendreg": 0,
+            "at_senddmaa": 0,
+            "at_sendpios": 0,
+            "at_senddmas": 0,
+            "at_sendbista": 1,
+            "at_senddata": 0,
+            "lk_txfsmidle": 1,
+            "lk_txerror": 1,
+            "r2t_waittxid": 0,
+            "r2t_rxempty": 0,
+            "txtimeout": 0,
+            "expire": 1,
+            "tptx_reset": 0
+          },
+          "output_bit": [
+            "next_state",
+            1
+          ],
+          "observed_word": 2,
+          "required_word": 512
+        },
+        {
+          "inputs": {
+            "cur_state": 6,
+            "at_sendreg": 0,
+            "at_senddmaa": 0,
+            "at_sendpios": 0,
+            "at_senddmas": 0,
+            "at_sendbista": 1,
+            "at_senddata": 0,
+            "lk_txfsmidle": 1,
+            "lk_txerror": 1,
+            "r2t_waittxid": 0,
+            "r2t_rxempty": 0,
+            "txtimeout": 0,
+            "expire": 0,
+            "tptx_reset": 0
+          },
+          "output_bit": [
+            "next_state",
+            2
+          ],
+          "observed_word": 4,
+          "required_word": 512
+        },
+        {
+          "inputs": {
+            "cur_state": 2050,
+            "at_sendreg": 0,
+            "at_senddmaa": 0,
+            "at_sendpios": 0,
+            "at_senddmas": 0,
+            "at_sendbista": 1,
+            "at_senddata": 0,
+            "lk_txfsmidle": 1,
+            "lk_txerror": 1,
+            "r2t_waittxid": 0,
+            "r2t_rxempty": 0,
+            "txtimeout": 0,
+            "expire": 0,
+            "tptx_reset": 0
+          },
+          "output_bit": [
+            "next_state",
+            3
+          ],
+          "observed_word": 8,
+          "required_word": 512
+        },
+        {
+          "inputs": {
+            "cur_state": 3,
+            "at_sendreg": 0,
+            "at_senddmaa": 0,
+            "at_sendpios": 0,
+            "at_senddmas": 1,
+            "at_sendbista": 0,
+            "at_senddata": 0,
+            "lk_txfsmidle": 1,
+            "lk_txerror": 1,
+            "r2t_waittxid": 0,
+            "r2t_rxempty": 1,
+            "txtimeout": 0,
+            "expire": 0,
+            "tptx_reset": 0
+          },
+          "output_bit": [
+            "next_state",
+            4
+          ],
+          "observed_word": 16,
+          "required_word": 512
+        },
+        {
+          "inputs": {
+            "cur_state": 8192,
+            "at_sendreg": 0,
+            "at_senddmaa": 0,
+            "at_sendpios": 0,
+            "at_senddmas": 0,
+            "at_sendbista": 0,
+            "at_senddata": 0,
+            "lk_txfsmidle": 1,
+            "lk_txerror": 1,
+            "r2t_waittxid": 0,
+            "r2t_rxempty": 1,
+            "txtimeout": 0,
+            "expire": 1,
+            "tptx_reset": 0
+          },
+          "output_bit": [
+            "next_state",
+            5
+          ],
+          "observed_word": 512,
+          "required_word": 32
+        },
+        {
+          "inputs": {
+            "cur_state": 66,
+            "at_sendreg": 0,
+            "at_senddmaa": 0,
+            "at_sendpios": 0,
+            "at_senddmas": 0,
+            "at_sendbista": 0,
+            "at_senddata": 0,
+            "lk_txfsmidle": 1,
+            "lk_txerror": 1,
+            "r2t_waittxid": 0,
+            "r2t_rxempty": 1,
+            "txtimeout": 0,
+            "expire": 0,
+            "tptx_reset": 0
+          },
+          "output_bit": [
+            "next_state",
+            6
+          ],
+          "observed_word": 64,
+          "required_word": 512
+        },
+        {
+          "inputs": {
+            "cur_state": 3,
+            "at_sendreg": 0,
+            "at_senddmaa": 0,
+            "at_sendpios": 0,
+            "at_senddmas": 0,
+            "at_sendbista": 0,
+            "at_senddata": 1,
+            "lk_txfsmidle": 1,
+            "lk_txerror": 1,
+            "r2t_waittxid": 0,
+            "r2t_rxempty": 1,
+            "txtimeout": 0,
+            "expire": 0,
+            "tptx_reset": 0
+          },
+          "output_bit": [
+            "next_state",
+            7
+          ],
+          "observed_word": 128,
+          "required_word": 512
+        },
+        {
+          "inputs": {
+            "cur_state": 128,
+            "at_sendreg": 0,
+            "at_senddmaa": 0,
+            "at_sendpios": 0,
+            "at_senddmas": 0,
+            "at_sendbista": 0,
+            "at_senddata": 0,
+            "lk_txfsmidle": 1,
+            "lk_txerror": 1,
+            "r2t_waittxid": 0,
+            "r2t_rxempty": 1,
+            "txtimeout": 0,
+            "expire": 1,
+            "tptx_reset": 0
+          },
+          "output_bit": [
+            "next_state",
+            8
+          ],
+          "observed_word": 512,
+          "required_word": 256
+        },
+        {
+          "inputs": {
+            "cur_state": 1024,
+            "at_sendreg": 0,
+            "at_senddmaa": 0,
+            "at_sendpios": 0,
+            "at_senddmas": 0,
+            "at_sendbista": 1,
+            "at_senddata": 0,
+            "lk_txfsmidle": 0,
+            "lk_txerror": 1,
+            "r2t_waittxid": 0,
+            "r2t_rxempty": 1,
+            "txtimeout": 0,
+            "expire": 1,
+            "tptx_reset": 0
+          },
+          "output_bit": [
+            "next_state",
+            0
+          ],
+          "observed_word": 1024,
+          "required_word": 1
+        },
+        {
+          "inputs": {
+            "cur_state": 8,
+            "at_sendreg": 0,
+            "at_senddmaa": 0,
+            "at_sendpios": 0,
+            "at_senddmas": 0,
+            "at_sendbista": 0,
+            "at_senddata": 0,
+            "lk_txfsmidle": 0,
+            "lk_txerror": 1,
+            "r2t_waittxid": 0,
+            "r2t_rxempty": 1,
+            "txtimeout": 0,
+            "expire": 1,
+            "tptx_reset": 0
+          },
+          "output_bit": [
+            "next_state",
+            9
+          ],
+          "observed_word": 512,
+          "required_word": 2048
+        },
+        {
+          "inputs": {
+            "cur_state": 16,
+            "at_sendreg": 0,
+            "at_senddmaa": 0,
+            "at_sendpios": 0,
+            "at_senddmas": 0,
+            "at_sendbista": 0,
+            "at_senddata": 0,
+            "lk_txfsmidle": 0,
+            "lk_txerror": 1,
+            "r2t_waittxid": 0,
+            "r2t_rxempty": 1,
+            "txtimeout": 0,
+            "expire": 1,
+            "tptx_reset": 0
+          },
+          "output_bit": [
+            "next_state",
+            9
+          ],
+          "observed_word": 512,
+          "required_word": 4096
+        },
+        {
+          "inputs": {
+            "cur_state": 32,
+            "at_sendreg": 0,
+            "at_senddmaa": 0,
+            "at_sendpios": 0,
+            "at_senddmas": 0,
+            "at_sendbista": 0,
+            "at_senddata": 0,
+            "lk_txfsmidle": 0,
+            "lk_txerror": 1,
+            "r2t_waittxid": 0,
+            "r2t_rxempty": 1,
+            "txtimeout": 0,
+            "expire": 1,
+            "tptx_reset": 0
+          },
+          "output_bit": [
+            "next_state",
+            9
+          ],
+          "observed_word": 512,
+          "required_word": 8192
+        },
+        {
+          "inputs": {
+            "cur_state": 64,
+            "at_sendreg": 0,
+            "at_senddmaa": 0,
+            "at_sendpios": 0,
+            "at_senddmas": 0,
+            "at_sendbista": 0,
+            "at_senddata": 0,
+            "lk_txfsmidle": 0,
+            "lk_txerror": 1,
+            "r2t_waittxid": 0,
+            "r2t_rxempty": 1,
+            "txtimeout": 0,
+            "expire": 1,
+            "tptx_reset": 0
+          },
+          "output_bit": [
+            "next_state",
+            9
+          ],
+          "observed_word": 512,
+          "required_word": 16384
+        }
+      ]
+    },
+    {
+      "artifact_sha256": "101ae6fa702502bf8a268f8d1e6e28c7cb94d338cdd471b39ed343658b855063",
+      "cost": 6,
+      "cuts": 3,
+      "source_trials": [
+        "eco-test10-cascaded-material-J9tg3ugb/global-three/round-2.json"
+      ],
+      "patch_verilog": "module top_eco(n_1769,n_684,n_1698,n_995,n_686,expire);\noutput n_1769;\noutput n_684;\noutput n_1698;\ninput n_995;\ninput n_686;\ninput expire;\nwire netx_cut_0;\nwire netx_cut_1;\nwire netx_cut_2;\nwire netx_cut_3;\nwire netx_cut_4;\nwire netx_cut_5;\nnot(netx_cut_0,n_995);\nand(netx_cut_1,netx_cut_0,n_686);\nand(netx_cut_2,n_686,expire);\nnot(netx_cut_3,netx_cut_2);\nxor(netx_cut_4,netx_cut_1,netx_cut_2);\nnot(netx_cut_5,netx_cut_4);\nbuf(n_1769,netx_cut_3);\nbuf(n_684,n_995);\nbuf(n_1698,netx_cut_5);\nendmodule\n",
+      "counterexamples": [
+        {
+          "inputs": {
+            "cur_state": 1,
+            "at_sendreg": 0,
+            "at_senddmaa": 0,
+            "at_sendpios": 0,
+            "at_senddmas": 0,
+            "at_sendbista": 0,
+            "at_senddata": 0,
+            "lk_txfsmidle": 1,
+            "lk_txerror": 1,
+            "r2t_waittxid": 0,
+            "r2t_rxempty": 1,
+            "txtimeout": 1,
+            "expire": 0,
+            "tptx_reset": 0
+          },
+          "output_bit": [
+            "next_state",
+            8
+          ],
+          "observed_word": 256,
+          "required_word": 512
+        }
+      ]
+    },
+    {
+      "artifact_sha256": "187447e3b12f186cf7ef023169543a3634526a41b7d3a7cfba3f80d998555716",
+      "cost": 6,
+      "cuts": 3,
+      "source_trials": [
+        "eco-test10-cascaded-material-J9tg3ugb/global-three/round-3.json"
+      ],
+      "patch_verilog": "module top_eco(n_1687,n_1682,n_840,n_1714,n_834,n_1684,expire);\noutput n_1687;\noutput n_1682;\noutput n_840;\ninput n_1714;\ninput n_834;\ninput n_1684;\ninput expire;\nwire netx_cut_0;\nwire netx_cut_1;\nwire netx_cut_2;\nwire netx_cut_3;\nwire netx_cut_4;\nwire netx_cut_5;\nnot(netx_cut_0,n_1714);\nand(netx_cut_1,netx_cut_0,n_834);\nnot(netx_cut_2,n_1684);\nand(netx_cut_3,netx_cut_2,expire);\nnot(netx_cut_4,netx_cut_1);\nnot(netx_cut_5,netx_cut_3);\nbuf(n_1687,netx_cut_4);\nbuf(n_1682,netx_cut_5);\nbuf(n_840,netx_cut_5);\nendmodule\n",
+      "counterexamples": [
+        {
+          "inputs": {
+            "cur_state": 1312,
+            "at_sendreg": 0,
+            "at_senddmaa": 0,
+            "at_sendpios": 0,
+            "at_senddmas": 0,
+            "at_sendbista": 0,
+            "at_senddata": 1,
+            "lk_txfsmidle": 0,
+            "lk_txerror": 0,
+            "r2t_waittxid": 0,
+            "r2t_rxempty": 1,
+            "txtimeout": 0,
+            "expire": 1,
+            "tptx_reset": 0
+          },
+          "output_bit": [
+            "next_state",
+            0
+          ],
+          "observed_word": 1,
+          "required_word": 512
+        },
+        {
+          "inputs": {
+            "cur_state": 258,
+            "at_sendreg": 1,
+            "at_senddmaa": 0,
+            "at_sendpios": 0,
+            "at_senddmas": 0,
+            "at_sendbista": 0,
+            "at_senddata": 1,
+            "lk_txfsmidle": 1,
+            "lk_txerror": 0,
+            "r2t_waittxid": 0,
+            "r2t_rxempty": 0,
+            "txtimeout": 0,
+            "expire": 1,
+            "tptx_reset": 0
+          },
+          "output_bit": [
+            "next_state",
+            1
+          ],
+          "observed_word": 2,
+          "required_word": 512
+        },
+        {
+          "inputs": {
+            "cur_state": 4,
+            "at_sendreg": 1,
+            "at_senddmaa": 0,
+            "at_sendpios": 0,
+            "at_senddmas": 0,
+            "at_sendbista": 0,
+            "at_senddata": 0,
+            "lk_txfsmidle": 1,
+            "lk_txerror": 0,
+            "r2t_waittxid": 0,
+            "r2t_rxempty": 0,
+            "txtimeout": 0,
+            "expire": 0,
+            "tptx_reset": 0
+          },
+          "output_bit": [
+            "next_state",
+            2
+          ],
+          "observed_word": 512,
+          "required_word": 4
+        },
+        {
+          "inputs": {
+            "cur_state": 257,
+            "at_sendreg": 0,
+            "at_senddmaa": 0,
+            "at_sendpios": 1,
+            "at_senddmas": 0,
+            "at_sendbista": 1,
+            "at_senddata": 0,
+            "lk_txfsmidle": 1,
+            "lk_txerror": 1,
+            "r2t_waittxid": 0,
+            "r2t_rxempty": 1,
+            "txtimeout": 0,
+            "expire": 0,
+            "tptx_reset": 0
+          },
+          "output_bit": [
+            "next_state",
+            3
+          ],
+          "observed_word": 8,
+          "required_word": 512
+        },
+        {
+          "inputs": {
+            "cur_state": 304,
+            "at_sendreg": 0,
+            "at_senddmaa": 0,
+            "at_sendpios": 1,
+            "at_senddmas": 0,
+            "at_sendbista": 1,
+            "at_senddata": 0,
+            "lk_txfsmidle": 1,
+            "lk_txerror": 1,
+            "r2t_waittxid": 0,
+            "r2t_rxempty": 1,
+            "txtimeout": 0,
+            "expire": 0,
+            "tptx_reset": 0
+          },
+          "output_bit": [
+            "next_state",
+            4
+          ],
+          "observed_word": 16,
+          "required_word": 512
+        },
+        {
+          "inputs": {
+            "cur_state": 8448,
+            "at_sendreg": 0,
+            "at_senddmaa": 0,
+            "at_sendpios": 1,
+            "at_senddmas": 0,
+            "at_sendbista": 1,
+            "at_senddata": 0,
+            "lk_txfsmidle": 1,
+            "lk_txerror": 1,
+            "r2t_waittxid": 0,
+            "r2t_rxempty": 1,
+            "txtimeout": 0,
+            "expire": 0,
+            "tptx_reset": 0
+          },
+          "output_bit": [
+            "next_state",
+            5
+          ],
+          "observed_word": 32,
+          "required_word": 512
+        },
+        {
+          "inputs": {
+            "cur_state": 16640,
+            "at_sendreg": 0,
+            "at_senddmaa": 0,
+            "at_sendpios": 1,
+            "at_senddmas": 0,
+            "at_sendbista": 1,
+            "at_senddata": 0,
+            "lk_txfsmidle": 1,
+            "lk_txerror": 1,
+            "r2t_waittxid": 0,
+            "r2t_rxempty": 1,
+            "txtimeout": 0,
+            "expire": 0,
+            "tptx_reset": 0
+          },
+          "output_bit": [
+            "next_state",
+            6
+          ],
+          "observed_word": 64,
+          "required_word": 512
+        },
+        {
+          "inputs": {
+            "cur_state": 33,
+            "at_sendreg": 0,
+            "at_senddmaa": 0,
+            "at_sendpios": 0,
+            "at_senddmas": 0,
+            "at_sendbista": 0,
+            "at_senddata": 1,
+            "lk_txfsmidle": 1,
+            "lk_txerror": 1,
+            "r2t_waittxid": 0,
+            "r2t_rxempty": 1,
+            "txtimeout": 0,
+            "expire": 0,
+            "tptx_reset": 0
+          },
+          "output_bit": [
+            "next_state",
+            7
+          ],
+          "observed_word": 128,
+          "required_word": 512
+        },
+        {
+          "inputs": {
+            "cur_state": 384,
+            "at_sendreg": 0,
+            "at_senddmaa": 0,
+            "at_sendpios": 0,
+            "at_senddmas": 0,
+            "at_sendbista": 0,
+            "at_senddata": 1,
+            "lk_txfsmidle": 1,
+            "lk_txerror": 1,
+            "r2t_waittxid": 0,
+            "r2t_rxempty": 1,
+            "txtimeout": 0,
+            "expire": 0,
+            "tptx_reset": 0
+          },
+          "output_bit": [
+            "next_state",
+            8
+          ],
+          "observed_word": 256,
+          "required_word": 512
+        },
+        {
+          "inputs": {
+            "cur_state": 1280,
+            "at_sendreg": 0,
+            "at_senddmaa": 0,
+            "at_sendpios": 0,
+            "at_senddmas": 0,
+            "at_sendbista": 0,
+            "at_senddata": 1,
+            "lk_txfsmidle": 0,
+            "lk_txerror": 1,
+            "r2t_waittxid": 0,
+            "r2t_rxempty": 1,
+            "txtimeout": 0,
+            "expire": 0,
+            "tptx_reset": 0
+          },
+          "output_bit": [
+            "next_state",
+            9
+          ],
+          "observed_word": 1024,
+          "required_word": 512
+        },
+        {
+          "inputs": {
+            "cur_state": 2080,
+            "at_sendreg": 0,
+            "at_senddmaa": 0,
+            "at_sendpios": 0,
+            "at_senddmas": 0,
+            "at_sendbista": 0,
+            "at_senddata": 1,
+            "lk_txfsmidle": 0,
+            "lk_txerror": 1,
+            "r2t_waittxid": 0,
+            "r2t_rxempty": 1,
+            "txtimeout": 0,
+            "expire": 1,
+            "tptx_reset": 0
+          },
+          "output_bit": [
+            "next_state",
+            9
+          ],
+          "observed_word": 2048,
+          "required_word": 512
+        },
+        {
+          "inputs": {
+            "cur_state": 304,
+            "at_sendreg": 0,
+            "at_senddmaa": 0,
+            "at_sendpios": 0,
+            "at_senddmas": 0,
+            "at_sendbista": 0,
+            "at_senddata": 1,
+            "lk_txfsmidle": 0,
+            "lk_txerror": 1,
+            "r2t_waittxid": 0,
+            "r2t_rxempty": 1,
+            "txtimeout": 0,
+            "expire": 1,
+            "tptx_reset": 0
+          },
+          "output_bit": [
+            "next_state",
+            9
+          ],
+          "observed_word": 4096,
+          "required_word": 512
+        },
+        {
+          "inputs": {
+            "cur_state": 288,
+            "at_sendreg": 0,
+            "at_senddmaa": 0,
+            "at_sendpios": 0,
+            "at_senddmas": 0,
+            "at_sendbista": 0,
+            "at_senddata": 1,
+            "lk_txfsmidle": 0,
+            "lk_txerror": 1,
+            "r2t_waittxid": 0,
+            "r2t_rxempty": 1,
+            "txtimeout": 0,
+            "expire": 0,
+            "tptx_reset": 0
+          },
+          "output_bit": [
+            "next_state",
+            8
+          ],
+          "observed_word": 8448,
+          "required_word": 512
+        },
+        {
+          "inputs": {
+            "cur_state": 16672,
+            "at_sendreg": 0,
+            "at_senddmaa": 0,
+            "at_sendpios": 0,
+            "at_senddmas": 0,
+            "at_sendbista": 0,
+            "at_senddata": 1,
+            "lk_txfsmidle": 0,
+            "lk_txerror": 1,
+            "r2t_waittxid": 0,
+            "r2t_rxempty": 1,
+            "txtimeout": 0,
+            "expire": 0,
+            "tptx_reset": 0
+          },
+          "output_bit": [
+            "next_state",
+            9
+          ],
+          "observed_word": 16384,
+          "required_word": 512
+        }
+      ]
+    },
+    {
+      "artifact_sha256": "e8989a08f4779cc5a8d1e8ebbe2770e5808c8de41ce65b4800df06f7badd9654",
+      "cost": 3,
+      "cuts": 34,
+      "source_trials": [
+        "eco-test10-cascaded-path-constraints-TVcI3hWS/global-all-Cadical300/round-1.json"
+      ],
+      "patch_verilog": "module top_eco(\\next_state[11] ,\\next_state[13] ,\\cur_state[8] ,at_sendbista,r2t_waittxid,r2t_rxempty,txtimeout,n_1685,n_1689,n_1678,n_1682,n_1693,n_1721,n_1717,n_1733,n_1742,n_1761,n_1749,n_1762,n_1767,n_681,n_679,n_987,n_1607,n_783,n_1706,n_1696,n_1738,n_1672,n_1704,n_1673,n_1714,n_840,n_838,n_1714_in,n_1597);\noutput \\next_state[11] ;\noutput \\next_state[13] ;\noutput \\cur_state[8] ;\noutput at_sendbista;\noutput r2t_waittxid;\noutput r2t_rxempty;\noutput txtimeout;\noutput n_1685;\noutput n_1689;\noutput n_1678;\noutput n_1682;\noutput n_1693;\noutput n_1721;\noutput n_1717;\noutput n_1733;\noutput n_1742;\noutput n_1761;\noutput n_1749;\noutput n_1762;\noutput n_1767;\noutput n_681;\noutput n_679;\noutput n_987;\noutput n_1607;\noutput n_783;\noutput n_1706;\noutput n_1696;\noutput n_1738;\noutput n_1672;\noutput n_1704;\noutput n_1673;\noutput n_1714;\noutput n_840;\noutput n_838;\ninput n_1714_in;\ninput n_1597;\nwire netx_cut_0;\nwire netx_cut_1;\nwire netx_cut_2;\nnot(netx_cut_0,n_1714_in);\nnot(netx_cut_1,n_1597);\nnot(netx_cut_2,\\next_state[11] );\nbuf(\\next_state[11] ,1'b0);\nbuf(\\next_state[13] ,1'b0);\nbuf(\\cur_state[8] ,netx_cut_0);\nbuf(at_sendbista,netx_cut_1);\nbuf(r2t_waittxid,1'b0);\nbuf(r2t_rxempty,n_1714_in);\nbuf(txtimeout,netx_cut_0);\nbuf(n_1685,netx_cut_2);\nbuf(n_1689,netx_cut_2);\nbuf(n_1678,netx_cut_2);\nbuf(n_1682,netx_cut_2);\nbuf(n_1693,n_1597);\nbuf(n_1721,netx_cut_2);\nbuf(n_1717,n_1714_in);\nbuf(n_1733,netx_cut_2);\nbuf(n_1742,netx_cut_2);\nbuf(n_1761,netx_cut_2);\nbuf(n_1749,netx_cut_2);\nbuf(n_1762,netx_cut_2);\nbuf(n_1767,netx_cut_2);\nbuf(n_681,1'b0);\nbuf(n_679,1'b0);\nbuf(n_987,1'b0);\nbuf(n_1607,1'b0);\nbuf(n_783,netx_cut_1);\nbuf(n_1706,1'b0);\nbuf(n_1696,netx_cut_2);\nbuf(n_1738,1'b0);\nbuf(n_1672,n_1597);\nbuf(n_1704,netx_cut_2);\nbuf(n_1673,1'b0);\nbuf(n_1714,netx_cut_0);\nbuf(n_840,netx_cut_2);\nbuf(n_838,netx_cut_2);\nendmodule\n",
+      "counterexamples": [
+        {
+          "inputs": {
+            "cur_state": 16384,
+            "at_sendreg": 0,
+            "at_senddmaa": 0,
+            "at_sendpios": 0,
+            "at_senddmas": 0,
+            "at_sendbista": 1,
+            "at_senddata": 0,
+            "lk_txfsmidle": 0,
+            "lk_txerror": 0,
+            "r2t_waittxid": 0,
+            "r2t_rxempty": 1,
+            "txtimeout": 0,
+            "expire": 1,
+            "tptx_reset": 0
+          },
+          "output_bit": [
+            "next_state",
+            0
+          ],
+          "observed_word": 1,
+          "required_word": 16384
+        },
+        {
+          "inputs": {
+            "cur_state": 1,
+            "at_sendreg": 0,
+            "at_senddmaa": 0,
+            "at_sendpios": 0,
+            "at_senddmas": 0,
+            "at_sendbista": 1,
+            "at_senddata": 0,
+            "lk_txfsmidle": 0,
+            "lk_txerror": 0,
+            "r2t_waittxid": 0,
+            "r2t_rxempty": 0,
+            "txtimeout": 0,
+            "expire": 0,
+            "tptx_reset": 0
+          },
+          "output_bit": [
+            "next_state",
+            0
+          ],
+          "observed_word": 1,
+          "required_word": 2
+        },
+        {
+          "inputs": {
+            "cur_state": 1,
+            "at_sendreg": 1,
+            "at_senddmaa": 0,
+            "at_sendpios": 0,
+            "at_senddmas": 0,
+            "at_sendbista": 1,
+            "at_senddata": 0,
+            "lk_txfsmidle": 1,
+            "lk_txerror": 1,
+            "r2t_waittxid": 0,
+            "r2t_rxempty": 1,
+            "txtimeout": 0,
+            "expire": 0,
+            "tptx_reset": 0
+          },
+          "output_bit": [
+            "next_state",
+            2
+          ],
+          "observed_word": 0,
+          "required_word": 4
+        },
+        {
+          "inputs": {
+            "cur_state": 1,
+            "at_sendreg": 0,
+            "at_senddmaa": 0,
+            "at_sendpios": 1,
+            "at_senddmas": 0,
+            "at_sendbista": 1,
+            "at_senddata": 0,
+            "lk_txfsmidle": 1,
+            "lk_txerror": 1,
+            "r2t_waittxid": 0,
+            "r2t_rxempty": 1,
+            "txtimeout": 0,
+            "expire": 1,
+            "tptx_reset": 0
+          },
+          "output_bit": [
+            "next_state",
+            3
+          ],
+          "observed_word": 512,
+          "required_word": 8
+        },
+        {
+          "inputs": {
+            "cur_state": 4353,
+            "at_sendreg": 0,
+            "at_senddmaa": 0,
+            "at_sendpios": 1,
+            "at_senddmas": 0,
+            "at_sendbista": 1,
+            "at_senddata": 0,
+            "lk_txfsmidle": 1,
+            "lk_txerror": 1,
+            "r2t_waittxid": 0,
+            "r2t_rxempty": 1,
+            "txtimeout": 0,
+            "expire": 0,
+            "tptx_reset": 0
+          },
+          "output_bit": [
+            "next_state",
+            3
+          ],
+          "observed_word": 24,
+          "required_word": 512
+        },
+        {
+          "inputs": {
+            "cur_state": 4353,
+            "at_sendreg": 0,
+            "at_senddmaa": 1,
+            "at_sendpios": 0,
+            "at_senddmas": 0,
+            "at_sendbista": 1,
+            "at_senddata": 0,
+            "lk_txfsmidle": 1,
+            "lk_txerror": 1,
+            "r2t_waittxid": 0,
+            "r2t_rxempty": 1,
+            "txtimeout": 0,
+            "expire": 1,
+            "tptx_reset": 0
+          },
+          "output_bit": [
+            "next_state",
+            5
+          ],
+          "observed_word": 32,
+          "required_word": 512
+        },
+        {
+          "inputs": {
+            "cur_state": 4417,
+            "at_sendreg": 1,
+            "at_senddmaa": 1,
+            "at_sendpios": 0,
+            "at_senddmas": 0,
+            "at_sendbista": 1,
+            "at_senddata": 0,
+            "lk_txfsmidle": 0,
+            "lk_txerror": 1,
+            "r2t_waittxid": 0,
+            "r2t_rxempty": 1,
+            "txtimeout": 1,
+            "expire": 0,
+            "tptx_reset": 0
+          },
+          "output_bit": [
+            "next_state",
+            6
+          ],
+          "observed_word": 64,
+          "required_word": 512
+        },
+        {
+          "inputs": {
+            "cur_state": 1,
+            "at_sendreg": 0,
+            "at_senddmaa": 0,
+            "at_sendpios": 0,
+            "at_senddmas": 0,
+            "at_sendbista": 0,
+            "at_senddata": 1,
+            "lk_txfsmidle": 1,
+            "lk_txerror": 0,
+            "r2t_waittxid": 0,
+            "r2t_rxempty": 1,
+            "txtimeout": 1,
+            "expire": 0,
+            "tptx_reset": 0
+          },
+          "output_bit": [
+            "next_state",
+            0
+          ],
+          "observed_word": 1,
+          "required_word": 128
+        },
+        {
+          "inputs": {
+            "cur_state": 256,
+            "at_sendreg": 0,
+            "at_senddmaa": 0,
+            "at_sendpios": 0,
+            "at_senddmas": 0,
+            "at_sendbista": 0,
+            "at_senddata": 1,
+            "lk_txfsmidle": 1,
+            "lk_txerror": 0,
+            "r2t_waittxid": 0,
+            "r2t_rxempty": 1,
+            "txtimeout": 1,
+            "expire": 0,
+            "tptx_reset": 0
+          },
+          "output_bit": [
+            "next_state",
+            8
+          ],
+          "observed_word": 512,
+          "required_word": 256
+        },
+        {
+          "inputs": {
+            "cur_state": 1024,
+            "at_sendreg": 0,
+            "at_senddmaa": 0,
+            "at_sendpios": 0,
+            "at_senddmas": 1,
+            "at_sendbista": 0,
+            "at_senddata": 0,
+            "lk_txfsmidle": 0,
+            "lk_txerror": 0,
+            "r2t_waittxid": 0,
+            "r2t_rxempty": 1,
+            "txtimeout": 0,
+            "expire": 1,
+            "tptx_reset": 0
+          },
+          "output_bit": [
+            "next_state",
+            0
+          ],
+          "observed_word": 1024,
+          "required_word": 1
+        },
+        {
+          "inputs": {
+            "cur_state": 8,
+            "at_sendreg": 0,
+            "at_senddmaa": 0,
+            "at_sendpios": 0,
+            "at_senddmas": 1,
+            "at_sendbista": 0,
+            "at_senddata": 0,
+            "lk_txfsmidle": 0,
+            "lk_txerror": 0,
+            "r2t_waittxid": 0,
+            "r2t_rxempty": 1,
+            "txtimeout": 0,
+            "expire": 1,
+            "tptx_reset": 0
+          },
+          "output_bit": [
+            "next_state",
+            9
+          ],
+          "observed_word": 512,
+          "required_word": 2048
+        },
+        {
+          "inputs": {
+            "cur_state": 24,
+            "at_sendreg": 0,
+            "at_senddmaa": 0,
+            "at_sendpios": 0,
+            "at_senddmas": 1,
+            "at_sendbista": 0,
+            "at_senddata": 0,
+            "lk_txfsmidle": 0,
+            "lk_txerror": 0,
+            "r2t_waittxid": 0,
+            "r2t_rxempty": 1,
+            "txtimeout": 0,
+            "expire": 1,
+            "tptx_reset": 0
+          },
+          "output_bit": [
+            "next_state",
+            9
+          ],
+          "observed_word": 4096,
+          "required_word": 512
+        },
+        {
+          "inputs": {
+            "cur_state": 32,
+            "at_sendreg": 0,
+            "at_senddmaa": 0,
+            "at_sendpios": 0,
+            "at_senddmas": 1,
+            "at_sendbista": 0,
+            "at_senddata": 0,
+            "lk_txfsmidle": 0,
+            "lk_txerror": 0,
+            "r2t_waittxid": 0,
+            "r2t_rxempty": 1,
+            "txtimeout": 0,
+            "expire": 1,
+            "tptx_reset": 0
+          },
+          "output_bit": [
+            "next_state",
+            9
+          ],
+          "observed_word": 512,
+          "required_word": 8192
+        },
+        {
+          "inputs": {
+            "cur_state": 65,
+            "at_sendreg": 0,
+            "at_senddmaa": 0,
+            "at_sendpios": 0,
+            "at_senddmas": 1,
+            "at_sendbista": 0,
+            "at_senddata": 0,
+            "lk_txfsmidle": 0,
+            "lk_txerror": 0,
+            "r2t_waittxid": 0,
+            "r2t_rxempty": 1,
+            "txtimeout": 0,
+            "expire": 1,
+            "tptx_reset": 0
+          },
+          "output_bit": [
+            "next_state",
+            9
+          ],
+          "observed_word": 16384,
+          "required_word": 512
+        }
+      ]
+    },
+    {
+      "artifact_sha256": "f01106b087ebef46c1220bd132c2854628116056f7832223e33e50b9eb4efd16",
+      "cost": 6,
+      "cuts": 2,
+      "source_trials": [
+        "eco-test10-cascaded-path-constraints-TVcI3hWS/global-three-Cadical300/round-1.json"
+      ],
+      "patch_verilog": "module top_eco(n_1690,n_685,expire,n_841,n_1714);\noutput n_1690;\noutput n_685;\ninput expire;\ninput n_841;\ninput n_1714;\nwire netx_cut_0;\nwire netx_cut_1;\nwire netx_cut_2;\nwire netx_cut_3;\nwire netx_cut_5;\nxor(netx_cut_0,expire,n_841);\nnot(netx_cut_1,n_1714);\nand(netx_cut_2,netx_cut_1,expire);\nand(netx_cut_3,netx_cut_0,expire);\nnot(netx_cut_5,netx_cut_2);\nbuf(n_1690,netx_cut_5);\nbuf(n_685,netx_cut_3);\nendmodule\n",
+      "counterexamples": [
+        {
+          "inputs": {
+            "cur_state": 1090,
+            "at_sendreg": 0,
+            "at_senddmaa": 0,
+            "at_sendpios": 0,
+            "at_senddmas": 0,
+            "at_sendbista": 1,
+            "at_senddata": 0,
+            "lk_txfsmidle": 0,
+            "lk_txerror": 0,
+            "r2t_waittxid": 0,
+            "r2t_rxempty": 1,
+            "txtimeout": 0,
+            "expire": 1,
+            "tptx_reset": 0
+          },
+          "output_bit": [
+            "next_state",
+            0
+          ],
+          "observed_word": 1,
+          "required_word": 512
+        },
+        {
+          "inputs": {
+            "cur_state": 3,
+            "at_sendreg": 1,
+            "at_senddmaa": 0,
+            "at_sendpios": 0,
+            "at_senddmas": 0,
+            "at_sendbista": 1,
+            "at_senddata": 0,
+            "lk_txfsmidle": 1,
+            "lk_txerror": 1,
+            "r2t_waittxid": 1,
+            "r2t_rxempty": 0,
+            "txtimeout": 0,
+            "expire": 1,
+            "tptx_reset": 0
+          },
+          "output_bit": [
+            "next_state",
+            1
+          ],
+          "observed_word": 2,
+          "required_word": 512
+        },
+        {
+          "inputs": {
+            "cur_state": 3,
+            "at_sendreg": 1,
+            "at_senddmaa": 0,
+            "at_sendpios": 0,
+            "at_senddmas": 0,
+            "at_sendbista": 1,
+            "at_senddata": 0,
+            "lk_txfsmidle": 1,
+            "lk_txerror": 1,
+            "r2t_waittxid": 1,
+            "r2t_rxempty": 1,
+            "txtimeout": 0,
+            "expire": 1,
+            "tptx_reset": 0
+          },
+          "output_bit": [
+            "next_state",
+            2
+          ],
+          "observed_word": 4,
+          "required_word": 512
+        },
+        {
+          "inputs": {
+            "cur_state": 3,
+            "at_sendreg": 0,
+            "at_senddmaa": 0,
+            "at_sendpios": 1,
+            "at_senddmas": 0,
+            "at_sendbista": 1,
+            "at_senddata": 0,
+            "lk_txfsmidle": 1,
+            "lk_txerror": 1,
+            "r2t_waittxid": 1,
+            "r2t_rxempty": 1,
+            "txtimeout": 0,
+            "expire": 1,
+            "tptx_reset": 0
+          },
+          "output_bit": [
+            "next_state",
+            3
+          ],
+          "observed_word": 8,
+          "required_word": 512
+        },
+        {
+          "inputs": {
+            "cur_state": 3,
+            "at_sendreg": 0,
+            "at_senddmaa": 0,
+            "at_sendpios": 0,
+            "at_senddmas": 1,
+            "at_sendbista": 1,
+            "at_senddata": 0,
+            "lk_txfsmidle": 1,
+            "lk_txerror": 1,
+            "r2t_waittxid": 1,
+            "r2t_rxempty": 1,
+            "txtimeout": 0,
+            "expire": 1,
+            "tptx_reset": 0
+          },
+          "output_bit": [
+            "next_state",
+            4
+          ],
+          "observed_word": 16,
+          "required_word": 512
+        },
+        {
+          "inputs": {
+            "cur_state": 3,
+            "at_sendreg": 0,
+            "at_senddmaa": 1,
+            "at_sendpios": 0,
+            "at_senddmas": 0,
+            "at_sendbista": 1,
+            "at_senddata": 0,
+            "lk_txfsmidle": 1,
+            "lk_txerror": 1,
+            "r2t_waittxid": 1,
+            "r2t_rxempty": 1,
+            "txtimeout": 0,
+            "expire": 1,
+            "tptx_reset": 0
+          },
+          "output_bit": [
+            "next_state",
+            5
+          ],
+          "observed_word": 32,
+          "required_word": 512
+        },
+        {
+          "inputs": {
+            "cur_state": 3,
+            "at_sendreg": 0,
+            "at_senddmaa": 0,
+            "at_sendpios": 0,
+            "at_senddmas": 0,
+            "at_sendbista": 1,
+            "at_senddata": 0,
+            "lk_txfsmidle": 1,
+            "lk_txerror": 1,
+            "r2t_waittxid": 1,
+            "r2t_rxempty": 1,
+            "txtimeout": 0,
+            "expire": 1,
+            "tptx_reset": 0
+          },
+          "output_bit": [
+            "next_state",
+            6
+          ],
+          "observed_word": 64,
+          "required_word": 512
+        },
+        {
+          "inputs": {
+            "cur_state": 3,
+            "at_sendreg": 0,
+            "at_senddmaa": 0,
+            "at_sendpios": 0,
+            "at_senddmas": 0,
+            "at_sendbista": 0,
+            "at_senddata": 1,
+            "lk_txfsmidle": 1,
+            "lk_txerror": 1,
+            "r2t_waittxid": 1,
+            "r2t_rxempty": 1,
+            "txtimeout": 0,
+            "expire": 1,
+            "tptx_reset": 0
+          },
+          "output_bit": [
+            "next_state",
+            7
+          ],
+          "observed_word": 128,
+          "required_word": 512
+        },
+        {
+          "inputs": {
+            "cur_state": 128,
+            "at_sendreg": 1,
+            "at_senddmaa": 0,
+            "at_sendpios": 0,
+            "at_senddmas": 0,
+            "at_sendbista": 0,
+            "at_senddata": 0,
+            "lk_txfsmidle": 1,
+            "lk_txerror": 1,
+            "r2t_waittxid": 1,
+            "r2t_rxempty": 1,
+            "txtimeout": 0,
+            "expire": 1,
+            "tptx_reset": 0
+          },
+          "output_bit": [
+            "next_state",
+            8
+          ],
+          "observed_word": 512,
+          "required_word": 256
+        },
+        {
+          "inputs": {
+            "cur_state": 6,
+            "at_sendreg": 1,
+            "at_senddmaa": 0,
+            "at_sendpios": 0,
+            "at_senddmas": 0,
+            "at_sendbista": 0,
+            "at_senddata": 1,
+            "lk_txfsmidle": 1,
+            "lk_txerror": 1,
+            "r2t_waittxid": 1,
+            "r2t_rxempty": 1,
+            "txtimeout": 0,
+            "expire": 1,
+            "tptx_reset": 0
+          },
+          "output_bit": [
+            "next_state",
+            9
+          ],
+          "observed_word": 1024,
+          "required_word": 512
+        },
+        {
+          "inputs": {
+            "cur_state": 10,
+            "at_sendreg": 1,
+            "at_senddmaa": 0,
+            "at_sendpios": 0,
+            "at_senddmas": 0,
+            "at_sendbista": 0,
+            "at_senddata": 1,
+            "lk_txfsmidle": 1,
+            "lk_txerror": 1,
+            "r2t_waittxid": 1,
+            "r2t_rxempty": 1,
+            "txtimeout": 0,
+            "expire": 1,
+            "tptx_reset": 0
+          },
+          "output_bit": [
+            "next_state",
+            9
+          ],
+          "observed_word": 2048,
+          "required_word": 512
+        },
+        {
+          "inputs": {
+            "cur_state": 18,
+            "at_sendreg": 1,
+            "at_senddmaa": 0,
+            "at_sendpios": 0,
+            "at_senddmas": 0,
+            "at_sendbista": 0,
+            "at_senddata": 1,
+            "lk_txfsmidle": 1,
+            "lk_txerror": 1,
+            "r2t_waittxid": 1,
+            "r2t_rxempty": 1,
+            "txtimeout": 0,
+            "expire": 1,
+            "tptx_reset": 0
+          },
+          "output_bit": [
+            "next_state",
+            9
+          ],
+          "observed_word": 4096,
+          "required_word": 512
+        },
+        {
+          "inputs": {
+            "cur_state": 32,
+            "at_sendreg": 1,
+            "at_senddmaa": 0,
+            "at_sendpios": 0,
+            "at_senddmas": 0,
+            "at_sendbista": 0,
+            "at_senddata": 0,
+            "lk_txfsmidle": 1,
+            "lk_txerror": 1,
+            "r2t_waittxid": 1,
+            "r2t_rxempty": 1,
+            "txtimeout": 0,
+            "expire": 1,
+            "tptx_reset": 0
+          },
+          "output_bit": [
+            "next_state",
+            9
+          ],
+          "observed_word": 512,
+          "required_word": 8192
+        },
+        {
+          "inputs": {
+            "cur_state": 66,
+            "at_sendreg": 1,
+            "at_senddmaa": 0,
+            "at_sendpios": 0,
+            "at_senddmas": 0,
+            "at_sendbista": 0,
+            "at_senddata": 1,
+            "lk_txfsmidle": 0,
+            "lk_txerror": 1,
+            "r2t_waittxid": 1,
+            "r2t_rxempty": 1,
+            "txtimeout": 0,
+            "expire": 1,
+            "tptx_reset": 0
+          },
+          "output_bit": [
+            "next_state",
+            9
+          ],
+          "observed_word": 16384,
+          "required_word": 512
+        }
+      ]
+    },
+    {
+      "artifact_sha256": "f109fe083c0789e939206b68066f2453cf655d8e299b909c516d30e3a03a790d",
+      "cost": 6,
+      "cuts": 3,
+      "source_trials": [
+        "eco-test10-cascaded-path-constraints-TVcI3hWS/global-three-Cadical300/round-2.json"
+      ],
+      "patch_verilog": "module top_eco(n_1726,n_1769,n_684,n_848,n_1676,n_686,n_1769_in);\noutput n_1726;\noutput n_1769;\noutput n_684;\ninput n_848;\ninput n_1676;\ninput n_686;\ninput n_1769_in;\nwire netx_cut_0;\nwire netx_cut_1;\nwire netx_cut_2;\nwire netx_cut_3;\nwire netx_cut_4;\nwire netx_cut_5;\nnot(netx_cut_0,n_848);\nand(netx_cut_1,netx_cut_0,n_1676);\nnot(netx_cut_2,netx_cut_1);\nand(netx_cut_3,netx_cut_2,n_686);\nnot(netx_cut_4,netx_cut_3);\nnot(netx_cut_5,n_1769_in);\nbuf(n_1726,netx_cut_2);\nbuf(n_1769,netx_cut_4);\nbuf(n_684,netx_cut_5);\nendmodule\n",
+      "counterexamples": [
+        {
+          "inputs": {
+            "cur_state": 1,
+            "at_sendreg": 0,
+            "at_senddmaa": 0,
+            "at_sendpios": 0,
+            "at_senddmas": 0,
+            "at_sendbista": 0,
+            "at_senddata": 0,
+            "lk_txfsmidle": 1,
+            "lk_txerror": 0,
+            "r2t_waittxid": 1,
+            "r2t_rxempty": 1,
+            "txtimeout": 1,
+            "expire": 0,
+            "tptx_reset": 0
+          },
+          "output_bit": [
+            "next_state",
+            0
+          ],
+          "observed_word": 257,
+          "required_word": 512
+        },
+        {
+          "inputs": {
+            "cur_state": 2048,
+            "at_sendreg": 0,
+            "at_senddmaa": 0,
+            "at_sendpios": 0,
+            "at_senddmas": 0,
+            "at_sendbista": 0,
+            "at_senddata": 0,
+            "lk_txfsmidle": 1,
+            "lk_txerror": 1,
+            "r2t_waittxid": 0,
+            "r2t_rxempty": 0,
+            "txtimeout": 1,
+            "expire": 0,
+            "tptx_reset": 0
+          },
+          "output_bit": [
+            "next_state",
+            2
+          ],
+          "observed_word": 12,
+          "required_word": 8
+        },
+        {
+          "inputs": {
+            "cur_state": 256,
+            "at_sendreg": 0,
+            "at_senddmaa": 0,
+            "at_sendpios": 0,
+            "at_senddmas": 0,
+            "at_sendbista": 0,
+            "at_senddata": 1,
+            "lk_txfsmidle": 1,
+            "lk_txerror": 1,
+            "r2t_waittxid": 0,
+            "r2t_rxempty": 1,
+            "txtimeout": 1,
+            "expire": 0,
+            "tptx_reset": 0
+          },
+          "output_bit": [
+            "next_state",
+            8
+          ],
+          "observed_word": 512,
+          "required_word": 256
+        },
+        {
+          "inputs": {
+            "cur_state": 1024,
+            "at_sendreg": 0,
+            "at_senddmaa": 0,
+            "at_sendpios": 0,
+            "at_senddmas": 0,
+            "at_sendbista": 0,
+            "at_senddata": 1,
+            "lk_txfsmidle": 0,
+            "lk_txerror": 1,
+            "r2t_waittxid": 0,
+            "r2t_rxempty": 1,
+            "txtimeout": 0,
+            "expire": 0,
+            "tptx_reset": 1
+          },
+          "output_bit": [
+            "next_state",
+            10
+          ],
+          "observed_word": 1025,
+          "required_word": 1
+        }
+      ]
+    },
+    {
+      "artifact_sha256": "91d347f028bb35b2e304c3974f2f7ac1de789c9567802ce8b50434536fd6d3f6",
+      "cost": 6,
+      "cuts": 3,
+      "source_trials": [
+        "eco-test10-cascaded-path-constraints-TVcI3hWS/global-three-Cadical300/round-3.json"
+      ],
+      "patch_verilog": "module top_eco(n_1682,n_840,n_829,n_1676,n_1684,n_794,n_829_in);\noutput n_1682;\noutput n_840;\noutput n_829;\ninput n_1676;\ninput n_1684;\ninput n_794;\ninput n_829_in;\nwire netx_cut_0;\nwire netx_cut_2;\nor(netx_cut_0,n_1676,n_1684);\nor(netx_cut_2,n_794,n_829_in);\nbuf(n_1682,netx_cut_0);\nbuf(n_840,netx_cut_0);\nbuf(n_829,netx_cut_2);\nendmodule\n",
+      "counterexamples": [
+        {
+          "inputs": {
+            "cur_state": 512,
+            "at_sendreg": 1,
+            "at_senddmaa": 0,
+            "at_sendpios": 0,
+            "at_senddmas": 0,
+            "at_sendbista": 0,
+            "at_senddata": 1,
+            "lk_txfsmidle": 1,
+            "lk_txerror": 1,
+            "r2t_waittxid": 0,
+            "r2t_rxempty": 1,
+            "txtimeout": 0,
+            "expire": 1,
+            "tptx_reset": 0
+          },
+          "output_bit": [
+            "next_state",
+            0
+          ],
+          "observed_word": 512,
+          "required_word": 1
+        },
+        {
+          "inputs": {
+            "cur_state": 258,
+            "at_sendreg": 1,
+            "at_senddmaa": 0,
+            "at_sendpios": 0,
+            "at_senddmas": 0,
+            "at_sendbista": 0,
+            "at_senddata": 1,
+            "lk_txfsmidle": 1,
+            "lk_txerror": 1,
+            "r2t_waittxid": 0,
+            "r2t_rxempty": 1,
+            "txtimeout": 0,
+            "expire": 1,
+            "tptx_reset": 0
+          },
+          "output_bit": [
+            "next_state",
+            1
+          ],
+          "observed_word": 2,
+          "required_word": 512
+        },
+        {
+          "inputs": {
+            "cur_state": 260,
+            "at_sendreg": 1,
+            "at_senddmaa": 0,
+            "at_sendpios": 0,
+            "at_senddmas": 0,
+            "at_sendbista": 0,
+            "at_senddata": 1,
+            "lk_txfsmidle": 1,
+            "lk_txerror": 1,
+            "r2t_waittxid": 0,
+            "r2t_rxempty": 1,
+            "txtimeout": 0,
+            "expire": 0,
+            "tptx_reset": 0
+          },
+          "output_bit": [
+            "next_state",
+            2
+          ],
+          "observed_word": 4,
+          "required_word": 512
+        },
+        {
+          "inputs": {
+            "cur_state": 1,
+            "at_sendreg": 0,
+            "at_senddmaa": 0,
+            "at_sendpios": 1,
+            "at_senddmas": 0,
+            "at_sendbista": 0,
+            "at_senddata": 0,
+            "lk_txfsmidle": 1,
+            "lk_txerror": 1,
+            "r2t_waittxid": 0,
+            "r2t_rxempty": 1,
+            "txtimeout": 0,
+            "expire": 0,
+            "tptx_reset": 0
+          },
+          "output_bit": [
+            "next_state",
+            3
+          ],
+          "observed_word": 512,
+          "required_word": 8
+        },
+        {
+          "inputs": {
+            "cur_state": 4352,
+            "at_sendreg": 0,
+            "at_senddmaa": 0,
+            "at_sendpios": 1,
+            "at_senddmas": 0,
+            "at_sendbista": 0,
+            "at_senddata": 0,
+            "lk_txfsmidle": 1,
+            "lk_txerror": 1,
+            "r2t_waittxid": 0,
+            "r2t_rxempty": 1,
+            "txtimeout": 0,
+            "expire": 0,
+            "tptx_reset": 0
+          },
+          "output_bit": [
+            "next_state",
+            4
+          ],
+          "observed_word": 16,
+          "required_word": 512
+        },
+        {
+          "inputs": {
+            "cur_state": 8448,
+            "at_sendreg": 0,
+            "at_senddmaa": 0,
+            "at_sendpios": 1,
+            "at_senddmas": 0,
+            "at_sendbista": 0,
+            "at_senddata": 0,
+            "lk_txfsmidle": 1,
+            "lk_txerror": 1,
+            "r2t_waittxid": 0,
+            "r2t_rxempty": 1,
+            "txtimeout": 0,
+            "expire": 0,
+            "tptx_reset": 0
+          },
+          "output_bit": [
+            "next_state",
+            5
+          ],
+          "observed_word": 32,
+          "required_word": 512
+        },
+        {
+          "inputs": {
+            "cur_state": 16640,
+            "at_sendreg": 0,
+            "at_senddmaa": 0,
+            "at_sendpios": 1,
+            "at_senddmas": 0,
+            "at_sendbista": 0,
+            "at_senddata": 0,
+            "lk_txfsmidle": 1,
+            "lk_txerror": 1,
+            "r2t_waittxid": 0,
+            "r2t_rxempty": 1,
+            "txtimeout": 0,
+            "expire": 0,
+            "tptx_reset": 0
+          },
+          "output_bit": [
+            "next_state",
+            6
+          ],
+          "observed_word": 64,
+          "required_word": 512
+        },
+        {
+          "inputs": {
+            "cur_state": 264,
+            "at_sendreg": 0,
+            "at_senddmaa": 0,
+            "at_sendpios": 0,
+            "at_senddmas": 0,
+            "at_sendbista": 0,
+            "at_senddata": 1,
+            "lk_txfsmidle": 0,
+            "lk_txerror": 1,
+            "r2t_waittxid": 0,
+            "r2t_rxempty": 1,
+            "txtimeout": 0,
+            "expire": 1,
+            "tptx_reset": 0
+          },
+          "output_bit": [
+            "next_state",
+            9
+          ],
+          "observed_word": 2048,
+          "required_word": 512
+        },
+        {
+          "inputs": {
+            "cur_state": 272,
+            "at_sendreg": 0,
+            "at_senddmaa": 0,
+            "at_sendpios": 0,
+            "at_senddmas": 0,
+            "at_sendbista": 0,
+            "at_senddata": 1,
+            "lk_txfsmidle": 0,
+            "lk_txerror": 1,
+            "r2t_waittxid": 0,
+            "r2t_rxempty": 1,
+            "txtimeout": 0,
+            "expire": 1,
+            "tptx_reset": 0
+          },
+          "output_bit": [
+            "next_state",
+            9
+          ],
+          "observed_word": 4096,
+          "required_word": 512
+        },
+        {
+          "inputs": {
+            "cur_state": 288,
+            "at_sendreg": 0,
+            "at_senddmaa": 0,
+            "at_sendpios": 0,
+            "at_senddmas": 0,
+            "at_sendbista": 0,
+            "at_senddata": 1,
+            "lk_txfsmidle": 0,
+            "lk_txerror": 1,
+            "r2t_waittxid": 0,
+            "r2t_rxempty": 1,
+            "txtimeout": 0,
+            "expire": 1,
+            "tptx_reset": 0
+          },
+          "output_bit": [
+            "next_state",
+            9
+          ],
+          "observed_word": 8192,
+          "required_word": 512
+        },
+        {
+          "inputs": {
+            "cur_state": 320,
+            "at_sendreg": 0,
+            "at_senddmaa": 0,
+            "at_sendpios": 0,
+            "at_senddmas": 0,
+            "at_sendbista": 0,
+            "at_senddata": 1,
+            "lk_txfsmidle": 0,
+            "lk_txerror": 1,
+            "r2t_waittxid": 0,
+            "r2t_rxempty": 1,
+            "txtimeout": 0,
+            "expire": 1,
+            "tptx_reset": 0
+          },
+          "output_bit": [
+            "next_state",
+            9
+          ],
+          "observed_word": 16384,
+          "required_word": 512
+        }
+      ]
+    },
+    {
+      "artifact_sha256": "88e4e5b3990fd8eeaf122b7afe537e332e16ce566bcfdc6265d4d44ab3d7b00b",
+      "cost": 4,
+      "cuts": 3,
+      "source_trials": [
+        "eco-test10-cascaded-path-constraints-TVcI3hWS/global-three-Kissat404/round-1.json"
+      ],
+      "patch_verilog": "module top_eco(\\cur_state[8] ,at_sendbista,n_840,\\cur_state[8]_in ,n_1676,n_1714);\noutput \\cur_state[8] ;\noutput at_sendbista;\noutput n_840;\ninput \\cur_state[8]_in ;\ninput n_1676;\ninput n_1714;\nwire netx_cut_0;\nwire netx_cut_2;\nor(netx_cut_0,\\cur_state[8]_in ,n_1676);\nnot(netx_cut_2,n_1714);\nbuf(\\cur_state[8] ,netx_cut_2);\nbuf(at_sendbista,n_1676);\nbuf(n_840,netx_cut_0);\nendmodule\n",
+      "counterexamples": [
+        {
+          "inputs": {
+            "cur_state": 1,
+            "at_sendreg": 0,
+            "at_senddmaa": 0,
+            "at_sendpios": 0,
+            "at_senddmas": 0,
+            "at_sendbista": 1,
+            "at_senddata": 0,
+            "lk_txfsmidle": 0,
+            "lk_txerror": 0,
+            "r2t_waittxid": 0,
+            "r2t_rxempty": 1,
+            "txtimeout": 0,
+            "expire": 1,
+            "tptx_reset": 0
+          },
+          "output_bit": [
+            "next_state",
+            0
+          ],
+          "observed_word": 512,
+          "required_word": 1
+        },
+        {
+          "inputs": {
+            "cur_state": 257,
+            "at_sendreg": 0,
+            "at_senddmaa": 0,
+            "at_sendpios": 0,
+            "at_senddmas": 0,
+            "at_sendbista": 1,
+            "at_senddata": 0,
+            "lk_txfsmidle": 0,
+            "lk_txerror": 0,
+            "r2t_waittxid": 0,
+            "r2t_rxempty": 0,
+            "txtimeout": 0,
+            "expire": 0,
+            "tptx_reset": 0
+          },
+          "output_bit": [
+            "next_state",
+            1
+          ],
+          "observed_word": 2,
+          "required_word": 512
+        },
+        {
+          "inputs": {
+            "cur_state": 257,
+            "at_sendreg": 1,
+            "at_senddmaa": 0,
+            "at_sendpios": 0,
+            "at_senddmas": 0,
+            "at_sendbista": 1,
+            "at_senddata": 0,
+            "lk_txfsmidle": 1,
+            "lk_txerror": 1,
+            "r2t_waittxid": 0,
+            "r2t_rxempty": 1,
+            "txtimeout": 0,
+            "expire": 0,
+            "tptx_reset": 0
+          },
+          "output_bit": [
+            "next_state",
+            2
+          ],
+          "observed_word": 4,
+          "required_word": 512
+        },
+        {
+          "inputs": {
+            "cur_state": 4352,
+            "at_sendreg": 0,
+            "at_senddmaa": 1,
+            "at_sendpios": 0,
+            "at_senddmas": 1,
+            "at_sendbista": 1,
+            "at_senddata": 0,
+            "lk_txfsmidle": 1,
+            "lk_txerror": 1,
+            "r2t_waittxid": 0,
+            "r2t_rxempty": 1,
+            "txtimeout": 0,
+            "expire": 0,
+            "tptx_reset": 0
+          },
+          "output_bit": [
+            "next_state",
+            4
+          ],
+          "observed_word": 16,
+          "required_word": 512
+        },
+        {
+          "inputs": {
+            "cur_state": 257,
+            "at_sendreg": 0,
+            "at_senddmaa": 1,
+            "at_sendpios": 0,
+            "at_senddmas": 0,
+            "at_sendbista": 1,
+            "at_senddata": 0,
+            "lk_txfsmidle": 1,
+            "lk_txerror": 1,
+            "r2t_waittxid": 0,
+            "r2t_rxempty": 1,
+            "txtimeout": 0,
+            "expire": 0,
+            "tptx_reset": 0
+          },
+          "output_bit": [
+            "next_state",
+            5
+          ],
+          "observed_word": 32,
+          "required_word": 512
+        },
+        {
+          "inputs": {
+            "cur_state": 1,
+            "at_sendreg": 0,
+            "at_senddmaa": 0,
+            "at_sendpios": 0,
+            "at_senddmas": 0,
+            "at_sendbista": 0,
+            "at_senddata": 1,
+            "lk_txfsmidle": 1,
+            "lk_txerror": 1,
+            "r2t_waittxid": 0,
+            "r2t_rxempty": 1,
+            "txtimeout": 0,
+            "expire": 0,
+            "tptx_reset": 0
+          },
+          "output_bit": [
+            "next_state",
+            6
+          ],
+          "observed_word": 64,
+          "required_word": 128
+        },
+        {
+          "inputs": {
+            "cur_state": 260,
+            "at_sendreg": 0,
+            "at_senddmaa": 0,
+            "at_sendpios": 0,
+            "at_senddmas": 0,
+            "at_sendbista": 0,
+            "at_senddata": 1,
+            "lk_txfsmidle": 1,
+            "lk_txerror": 1,
+            "r2t_waittxid": 0,
+            "r2t_rxempty": 1,
+            "txtimeout": 0,
+            "expire": 1,
+            "tptx_reset": 0
+          },
+          "output_bit": [
+            "next_state",
+            9
+          ],
+          "observed_word": 1024,
+          "required_word": 512
+        },
+        {
+          "inputs": {
+            "cur_state": 264,
+            "at_sendreg": 0,
+            "at_senddmaa": 0,
+            "at_sendpios": 0,
+            "at_senddmas": 0,
+            "at_sendbista": 0,
+            "at_senddata": 1,
+            "lk_txfsmidle": 1,
+            "lk_txerror": 1,
+            "r2t_waittxid": 0,
+            "r2t_rxempty": 1,
+            "txtimeout": 0,
+            "expire": 1,
+            "tptx_reset": 0
+          },
+          "output_bit": [
+            "next_state",
+            9
+          ],
+          "observed_word": 2048,
+          "required_word": 512
+        },
+        {
+          "inputs": {
+            "cur_state": 272,
+            "at_sendreg": 0,
+            "at_senddmaa": 0,
+            "at_sendpios": 0,
+            "at_senddmas": 0,
+            "at_sendbista": 0,
+            "at_senddata": 1,
+            "lk_txfsmidle": 1,
+            "lk_txerror": 1,
+            "r2t_waittxid": 0,
+            "r2t_rxempty": 1,
+            "txtimeout": 0,
+            "expire": 1,
+            "tptx_reset": 0
+          },
+          "output_bit": [
+            "next_state",
+            9
+          ],
+          "observed_word": 4096,
+          "required_word": 512
+        },
+        {
+          "inputs": {
+            "cur_state": 288,
+            "at_sendreg": 0,
+            "at_senddmaa": 0,
+            "at_sendpios": 0,
+            "at_senddmas": 0,
+            "at_sendbista": 0,
+            "at_senddata": 1,
+            "lk_txfsmidle": 1,
+            "lk_txerror": 1,
+            "r2t_waittxid": 0,
+            "r2t_rxempty": 1,
+            "txtimeout": 0,
+            "expire": 1,
+            "tptx_reset": 0
+          },
+          "output_bit": [
+            "next_state",
+            9
+          ],
+          "observed_word": 8192,
+          "required_word": 512
+        },
+        {
+          "inputs": {
+            "cur_state": 320,
+            "at_sendreg": 0,
+            "at_senddmaa": 0,
+            "at_sendpios": 0,
+            "at_senddmas": 0,
+            "at_sendbista": 0,
+            "at_senddata": 1,
+            "lk_txfsmidle": 1,
+            "lk_txerror": 1,
+            "r2t_waittxid": 0,
+            "r2t_rxempty": 1,
+            "txtimeout": 0,
+            "expire": 1,
+            "tptx_reset": 0
+          },
+          "output_bit": [
+            "next_state",
+            9
+          ],
+          "observed_word": 16384,
+          "required_word": 512
+        }
+      ]
+    },
+    {
+      "artifact_sha256": "3fdc82b65731a3477cc81423ae15a8778a423433f1746a314fbbf6e4b98b294e",
+      "cost": 6,
+      "cuts": 3,
+      "source_trials": [
+        "eco-test10-cascaded-path-constraints-TVcI3hWS/global-three-Kissat404/round-2.json"
+      ],
+      "patch_verilog": "module top_eco(lk_txerror,txtimeout,n_1684,n_794,n_1684_in,n_1676);\noutput lk_txerror;\noutput txtimeout;\noutput n_1684;\ninput n_794;\ninput n_1684_in;\ninput n_1676;\nwire netx_cut_0;\nwire netx_cut_1;\nwire netx_cut_2;\nwire netx_cut_3;\nwire netx_cut_4;\nwire netx_cut_5;\nxor(netx_cut_0,n_794,n_1684_in);\nnot(netx_cut_1,n_1676);\nand(netx_cut_2,netx_cut_1,netx_cut_0);\nnot(netx_cut_3,n_794);\nand(netx_cut_4,netx_cut_3,netx_cut_0);\nnot(netx_cut_5,netx_cut_0);\nbuf(lk_txerror,netx_cut_5);\nbuf(txtimeout,netx_cut_2);\nbuf(n_1684,netx_cut_4);\nendmodule\n",
+      "counterexamples": [
+        {
+          "inputs": {
+            "cur_state": 16384,
+            "at_sendreg": 0,
+            "at_senddmaa": 0,
+            "at_sendpios": 0,
+            "at_senddmas": 0,
+            "at_sendbista": 0,
+            "at_senddata": 1,
+            "lk_txfsmidle": 0,
+            "lk_txerror": 1,
+            "r2t_waittxid": 0,
+            "r2t_rxempty": 1,
+            "txtimeout": 0,
+            "expire": 1,
+            "tptx_reset": 0
+          },
+          "output_bit": [
+            "next_state",
+            0
+          ],
+          "observed_word": 1,
+          "required_word": 16384
+        },
+        {
+          "inputs": {
+            "cur_state": 2,
+            "at_sendreg": 0,
+            "at_senddmaa": 0,
+            "at_sendpios": 0,
+            "at_senddmas": 0,
+            "at_sendbista": 0,
+            "at_senddata": 0,
+            "lk_txfsmidle": 0,
+            "lk_txerror": 1,
+            "r2t_waittxid": 0,
+            "r2t_rxempty": 1,
+            "txtimeout": 0,
+            "expire": 1,
+            "tptx_reset": 0
+          },
+          "output_bit": [
+            "next_state",
+            1
+          ],
+          "observed_word": 512,
+          "required_word": 2
+        },
+        {
+          "inputs": {
+            "cur_state": 4,
+            "at_sendreg": 0,
+            "at_senddmaa": 0,
+            "at_sendpios": 0,
+            "at_senddmas": 0,
+            "at_sendbista": 0,
+            "at_senddata": 0,
+            "lk_txfsmidle": 0,
+            "lk_txerror": 1,
+            "r2t_waittxid": 0,
+            "r2t_rxempty": 1,
+            "txtimeout": 0,
+            "expire": 0,
+            "tptx_reset": 0
+          },
+          "output_bit": [
+            "next_state",
+            2
+          ],
+          "observed_word": 512,
+          "required_word": 4
+        },
+        {
+          "inputs": {
+            "cur_state": 8,
+            "at_sendreg": 1,
+            "at_senddmaa": 0,
+            "at_sendpios": 0,
+            "at_senddmas": 0,
+            "at_sendbista": 0,
+            "at_senddata": 0,
+            "lk_txfsmidle": 1,
+            "lk_txerror": 1,
+            "r2t_waittxid": 0,
+            "r2t_rxempty": 0,
+            "txtimeout": 0,
+            "expire": 0,
+            "tptx_reset": 0
+          },
+          "output_bit": [
+            "next_state",
+            3
+          ],
+          "observed_word": 512,
+          "required_word": 8
+        },
+        {
+          "inputs": {
+            "cur_state": 16,
+            "at_sendreg": 1,
+            "at_senddmaa": 0,
+            "at_sendpios": 0,
+            "at_senddmas": 0,
+            "at_sendbista": 0,
+            "at_senddata": 0,
+            "lk_txfsmidle": 1,
+            "lk_txerror": 1,
+            "r2t_waittxid": 0,
+            "r2t_rxempty": 0,
+            "txtimeout": 0,
+            "expire": 0,
+            "tptx_reset": 0
+          },
+          "output_bit": [
+            "next_state",
+            4
+          ],
+          "observed_word": 512,
+          "required_word": 16
+        },
+        {
+          "inputs": {
+            "cur_state": 8192,
+            "at_sendreg": 1,
+            "at_senddmaa": 0,
+            "at_sendpios": 0,
+            "at_senddmas": 0,
+            "at_sendbista": 1,
+            "at_senddata": 0,
+            "lk_txfsmidle": 1,
+            "lk_txerror": 1,
+            "r2t_waittxid": 0,
+            "r2t_rxempty": 0,
+            "txtimeout": 0,
+            "expire": 0,
+            "tptx_reset": 0
+          },
+          "output_bit": [
+            "next_state",
+            0
+          ],
+          "observed_word": 1,
+          "required_word": 32
+        },
+        {
+          "inputs": {
+            "cur_state": 16384,
+            "at_sendreg": 1,
+            "at_senddmaa": 0,
+            "at_sendpios": 0,
+            "at_senddmas": 0,
+            "at_sendbista": 1,
+            "at_senddata": 0,
+            "lk_txfsmidle": 1,
+            "lk_txerror": 1,
+            "r2t_waittxid": 0,
+            "r2t_rxempty": 0,
+            "txtimeout": 0,
+            "expire": 0,
+            "tptx_reset": 0
+          },
+          "output_bit": [
+            "next_state",
+            0
+          ],
+          "observed_word": 1,
+          "required_word": 64
+        },
+        {
+          "inputs": {
+            "cur_state": 128,
+            "at_sendreg": 0,
+            "at_senddmaa": 0,
+            "at_sendpios": 0,
+            "at_senddmas": 0,
+            "at_sendbista": 0,
+            "at_senddata": 0,
+            "lk_txfsmidle": 1,
+            "lk_txerror": 1,
+            "r2t_waittxid": 0,
+            "r2t_rxempty": 1,
+            "txtimeout": 0,
+            "expire": 0,
+            "tptx_reset": 0
+          },
+          "output_bit": [
+            "next_state",
+            8
+          ],
+          "observed_word": 512,
+          "required_word": 256
+        },
+        {
+          "inputs": {
+            "cur_state": 4,
+            "at_sendreg": 0,
+            "at_senddmaa": 0,
+            "at_sendpios": 0,
+            "at_senddmas": 0,
+            "at_sendbista": 0,
+            "at_senddata": 0,
+            "lk_txfsmidle": 1,
+            "lk_txerror": 1,
+            "r2t_waittxid": 0,
+            "r2t_rxempty": 1,
+            "txtimeout": 0,
+            "expire": 1,
+            "tptx_reset": 0
+          },
+          "output_bit": [
+            "next_state",
+            9
+          ],
+          "observed_word": 512,
+          "required_word": 1024
+        },
+        {
+          "inputs": {
+            "cur_state": 2048,
+            "at_sendreg": 0,
+            "at_senddmaa": 0,
+            "at_sendpios": 0,
+            "at_senddmas": 0,
+            "at_sendbista": 0,
+            "at_senddata": 0,
+            "lk_txfsmidle": 0,
+            "lk_txerror": 1,
+            "r2t_waittxid": 0,
+            "r2t_rxempty": 1,
+            "txtimeout": 0,
+            "expire": 1,
+            "tptx_reset": 0
+          },
+          "output_bit": [
+            "next_state",
+            9
+          ],
+          "observed_word": 512,
+          "required_word": 2048
+        },
+        {
+          "inputs": {
+            "cur_state": 4096,
+            "at_sendreg": 0,
+            "at_senddmaa": 0,
+            "at_sendpios": 0,
+            "at_senddmas": 1,
+            "at_sendbista": 0,
+            "at_senddata": 0,
+            "lk_txfsmidle": 0,
+            "lk_txerror": 1,
+            "r2t_waittxid": 0,
+            "r2t_rxempty": 1,
+            "txtimeout": 1,
+            "expire": 0,
+            "tptx_reset": 0
+          },
+          "output_bit": [
+            "next_state",
+            0
+          ],
+          "observed_word": 4096,
+          "required_word": 1
+        },
+        {
+          "inputs": {
+            "cur_state": 32,
+            "at_sendreg": 0,
+            "at_senddmaa": 0,
+            "at_sendpios": 0,
+            "at_senddmas": 0,
+            "at_sendbista": 0,
+            "at_senddata": 0,
+            "lk_txfsmidle": 0,
+            "lk_txerror": 1,
+            "r2t_waittxid": 0,
+            "r2t_rxempty": 1,
+            "txtimeout": 1,
+            "expire": 0,
+            "tptx_reset": 0
+          },
+          "output_bit": [
+            "next_state",
+            9
+          ],
+          "observed_word": 512,
+          "required_word": 8192
+        },
+        {
+          "inputs": {
+            "cur_state": 64,
+            "at_sendreg": 0,
+            "at_senddmaa": 0,
+            "at_sendpios": 0,
+            "at_senddmas": 0,
+            "at_sendbista": 0,
+            "at_senddata": 0,
+            "lk_txfsmidle": 0,
+            "lk_txerror": 1,
+            "r2t_waittxid": 0,
+            "r2t_rxempty": 1,
+            "txtimeout": 1,
+            "expire": 1,
+            "tptx_reset": 0
+          },
+          "output_bit": [
+            "next_state",
+            9
+          ],
+          "observed_word": 512,
+          "required_word": 16384
+        }
+      ]
+    },
+    {
+      "artifact_sha256": "4edc1be8f682ca92fda9ac5a17a1045ed03783c183a21590b499562140795b9c",
+      "cost": 6,
+      "cuts": 3,
+      "source_trials": [
+        "eco-test10-cascaded-path-constraints-TVcI3hWS/global-three-Kissat404/round-3.json"
+      ],
+      "patch_verilog": "module top_eco(n_1681,n_840,n_829,\\cur_state[2] ,n_794,n_1676,\\cur_state[10] );\noutput n_1681;\noutput n_840;\noutput n_829;\ninput \\cur_state[2] ;\ninput n_794;\ninput n_1676;\ninput \\cur_state[10] ;\nwire netx_cut_0;\nwire netx_cut_2;\nwire netx_cut_3;\nwire netx_cut_4;\nor(netx_cut_0,\\cur_state[2] ,n_794);\nnot(netx_cut_2,n_1676);\nand(netx_cut_3,netx_cut_2,\\cur_state[10] );\nnot(netx_cut_4,netx_cut_3);\nbuf(n_1681,netx_cut_4);\nbuf(n_840,netx_cut_4);\nbuf(n_829,netx_cut_0);\nendmodule\n",
+      "counterexamples": [
+        {
+          "inputs": {
+            "cur_state": 512,
+            "at_sendreg": 0,
+            "at_senddmaa": 0,
+            "at_sendpios": 0,
+            "at_senddmas": 0,
+            "at_sendbista": 0,
+            "at_senddata": 0,
+            "lk_txfsmidle": 0,
+            "lk_txerror": 1,
+            "r2t_waittxid": 0,
+            "r2t_rxempty": 1,
+            "txtimeout": 0,
+            "expire": 0,
+            "tptx_reset": 0
+          },
+          "output_bit": [
+            "next_state",
+            0
+          ],
+          "observed_word": 512,
+          "required_word": 1
+        },
+        {
+          "inputs": {
+            "cur_state": 130,
+            "at_sendreg": 0,
+            "at_senddmaa": 0,
+            "at_sendpios": 0,
+            "at_senddmas": 0,
+            "at_sendbista": 0,
+            "at_senddata": 0,
+            "lk_txfsmidle": 0,
+            "lk_txerror": 1,
+            "r2t_waittxid": 0,
+            "r2t_rxempty": 1,
+            "txtimeout": 0,
+            "expire": 0,
+            "tptx_reset": 0
+          },
+          "output_bit": [
+            "next_state",
+            1
+          ],
+          "observed_word": 2,
+          "required_word": 512
+        },
+        {
+          "inputs": {
+            "cur_state": 132,
+            "at_sendreg": 0,
+            "at_senddmaa": 0,
+            "at_sendpios": 0,
+            "at_senddmas": 0,
+            "at_sendbista": 0,
+            "at_senddata": 0,
+            "lk_txfsmidle": 0,
+            "lk_txerror": 1,
+            "r2t_waittxid": 0,
+            "r2t_rxempty": 1,
+            "txtimeout": 0,
+            "expire": 0,
+            "tptx_reset": 0
+          },
+          "output_bit": [
+            "next_state",
+            2
+          ],
+          "observed_word": 4,
+          "required_word": 512
+        },
+        {
+          "inputs": {
+            "cur_state": 136,
+            "at_sendreg": 1,
+            "at_senddmaa": 0,
+            "at_sendpios": 0,
+            "at_senddmas": 0,
+            "at_sendbista": 0,
+            "at_senddata": 0,
+            "lk_txfsmidle": 1,
+            "lk_txerror": 1,
+            "r2t_waittxid": 0,
+            "r2t_rxempty": 0,
+            "txtimeout": 0,
+            "expire": 0,
+            "tptx_reset": 0
+          },
+          "output_bit": [
+            "next_state",
+            3
+          ],
+          "observed_word": 8,
+          "required_word": 512
+        },
+        {
+          "inputs": {
+            "cur_state": 144,
+            "at_sendreg": 1,
+            "at_senddmaa": 0,
+            "at_sendpios": 0,
+            "at_senddmas": 0,
+            "at_sendbista": 0,
+            "at_senddata": 0,
+            "lk_txfsmidle": 1,
+            "lk_txerror": 1,
+            "r2t_waittxid": 0,
+            "r2t_rxempty": 0,
+            "txtimeout": 0,
+            "expire": 0,
+            "tptx_reset": 0
+          },
+          "output_bit": [
+            "next_state",
+            4
+          ],
+          "observed_word": 16,
+          "required_word": 512
+        },
+        {
+          "inputs": {
+            "cur_state": 8320,
+            "at_sendreg": 1,
+            "at_senddmaa": 0,
+            "at_sendpios": 0,
+            "at_senddmas": 0,
+            "at_sendbista": 0,
+            "at_senddata": 0,
+            "lk_txfsmidle": 1,
+            "lk_txerror": 1,
+            "r2t_waittxid": 0,
+            "r2t_rxempty": 0,
+            "txtimeout": 0,
+            "expire": 0,
+            "tptx_reset": 0
+          },
+          "output_bit": [
+            "next_state",
+            5
+          ],
+          "observed_word": 32,
+          "required_word": 512
+        },
+        {
+          "inputs": {
+            "cur_state": 16512,
+            "at_sendreg": 1,
+            "at_senddmaa": 0,
+            "at_sendpios": 0,
+            "at_senddmas": 0,
+            "at_sendbista": 0,
+            "at_senddata": 0,
+            "lk_txfsmidle": 1,
+            "lk_txerror": 1,
+            "r2t_waittxid": 0,
+            "r2t_rxempty": 0,
+            "txtimeout": 0,
+            "expire": 0,
+            "tptx_reset": 0
+          },
+          "output_bit": [
+            "next_state",
+            6
+          ],
+          "observed_word": 64,
+          "required_word": 512
+        },
+        {
+          "inputs": {
+            "cur_state": 1152,
+            "at_sendreg": 0,
+            "at_senddmaa": 0,
+            "at_sendpios": 0,
+            "at_senddmas": 0,
+            "at_sendbista": 0,
+            "at_senddata": 1,
+            "lk_txfsmidle": 0,
+            "lk_txerror": 1,
+            "r2t_waittxid": 0,
+            "r2t_rxempty": 1,
+            "txtimeout": 0,
+            "expire": 0,
+            "tptx_reset": 0
+          },
+          "output_bit": [
+            "next_state",
+            9
+          ],
+          "observed_word": 1024,
+          "required_word": 512
+        },
+        {
+          "inputs": {
+            "cur_state": 136,
+            "at_sendreg": 0,
+            "at_senddmaa": 0,
+            "at_sendpios": 0,
+            "at_senddmas": 0,
+            "at_sendbista": 0,
+            "at_senddata": 0,
+            "lk_txfsmidle": 0,
+            "lk_txerror": 1,
+            "r2t_waittxid": 0,
+            "r2t_rxempty": 1,
+            "txtimeout": 0,
+            "expire": 1,
+            "tptx_reset": 0
+          },
+          "output_bit": [
+            "next_state",
+            9
+          ],
+          "observed_word": 2048,
+          "required_word": 512
+        },
+        {
+          "inputs": {
+            "cur_state": 4224,
+            "at_sendreg": 0,
+            "at_senddmaa": 0,
+            "at_sendpios": 0,
+            "at_senddmas": 0,
+            "at_sendbista": 0,
+            "at_senddata": 0,
+            "lk_txfsmidle": 0,
+            "lk_txerror": 1,
+            "r2t_waittxid": 0,
+            "r2t_rxempty": 1,
+            "txtimeout": 0,
+            "expire": 1,
+            "tptx_reset": 0
+          },
+          "output_bit": [
+            "next_state",
+            9
+          ],
+          "observed_word": 4096,
+          "required_word": 512
+        },
+        {
+          "inputs": {
+            "cur_state": 8320,
+            "at_sendreg": 0,
+            "at_senddmaa": 0,
+            "at_sendpios": 0,
+            "at_senddmas": 0,
+            "at_sendbista": 0,
+            "at_senddata": 0,
+            "lk_txfsmidle": 0,
+            "lk_txerror": 1,
+            "r2t_waittxid": 0,
+            "r2t_rxempty": 1,
+            "txtimeout": 0,
+            "expire": 1,
+            "tptx_reset": 0
+          },
+          "output_bit": [
+            "next_state",
+            9
+          ],
+          "observed_word": 8192,
+          "required_word": 512
+        },
+        {
+          "inputs": {
+            "cur_state": 16512,
+            "at_sendreg": 0,
+            "at_senddmaa": 0,
+            "at_sendpios": 0,
+            "at_senddmas": 0,
+            "at_sendbista": 0,
+            "at_senddata": 0,
+            "lk_txfsmidle": 0,
+            "lk_txerror": 1,
+            "r2t_waittxid": 0,
+            "r2t_rxempty": 1,
+            "txtimeout": 0,
+            "expire": 1,
+            "tptx_reset": 0
+          },
+          "output_bit": [
+            "next_state",
+            9
+          ],
+          "observed_word": 16384,
+          "required_word": 512
+        }
+      ]
+    }
+  ]
+}

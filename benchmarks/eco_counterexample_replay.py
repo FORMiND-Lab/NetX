@@ -1,4 +1,4 @@
-"""Check released original-source counterexamples to cheaper test09 patches."""
+"""Check released original-source counterexamples to cheaper ECO patches."""
 
 from __future__ import annotations
 
@@ -21,8 +21,8 @@ from netx.verify.source_patch import _binary_combinational, _compose, verify
 PUBLISHED = FRAMEWORK / 'eco-test09-observable-counterexamples.json'
 
 
-def _previous_receipt(checksum):
-    for path in [PUBLISHED, *sorted(FRAMEWORK.glob('eco-test09-witnesses-*.json'))]:
+def _previous_receipt(checksum, case):
+    for path in [PUBLISHED, *sorted(FRAMEWORK.glob(f'eco-{case}-witnesses-*.json'))]:
         data = path.read_bytes()
         if sha256(data).hexdigest() == checksum:
             return json.loads(data)
@@ -42,14 +42,16 @@ def _patched(raw, text):
 
 
 def replay(receipt):
-    if receipt['schema'] != 'netx.eco-counterexamples.v1' or receipt['case'] != 'test09':
+    case = receipt['case']
+    if receipt['schema'] != 'netx.eco-counterexamples.v1' or case not in ('test09', 'test10'):
         raise ValueError('unsupported ECO counterexample receipt')
-    corpus, sources, raw = load_originals(receipt['case'])
+    corpus, sources, raw = load_originals(case)
     if receipt['source_sha256'] != sources:
         raise ValueError('receipt uses different original sources')
     inputs, outputs = (port_bits(raw['r2.v'], direction) for direction in ('input', 'output'))
     goal = scalar_graph(raw['r2.v'])[0]
     seen = set()
+    bank = []
 
     def add_input(row):
         _validate_sample(row, inputs)
@@ -57,11 +59,12 @@ def replay(receipt):
         if key in seen:
             raise ValueError('duplicate counterexample input assignment')
         seen.add(key)
+        bank.append(row)
 
     initial = receipt['initial_samples']
     artifacts = set()
     if 'previous_receipt_sha256' in receipt:
-        previous = _previous_receipt(receipt['previous_receipt_sha256'])
+        previous = _previous_receipt(receipt['previous_receipt_sha256'], case)
         carried = list(previous['initial_samples'])
         for candidate in previous['candidates']:
             artifacts.add(candidate['artifact_sha256'])
@@ -73,7 +76,7 @@ def replay(receipt):
         add_input(sample)
 
     incumbent = receipt['incumbent']
-    text = read_exact(FRAMEWORK / 'artifacts/iccad2021-a/test09.v', incumbent['artifact_sha256'])
+    text = read_exact(FRAMEWORK / f'artifacts/iccad2021-a/{case}.v', incumbent['artifact_sha256'])
     proof = verify(corpus/'g1.v', corpus/'r2.v', text, 120.)
     if (proof['status'] != 'proved' or proof['source_sha256'] != sources
             or proof['artifact_sha256'] != incumbent['artifact_sha256']
@@ -109,9 +112,13 @@ def replay(receipt):
                 raise ValueError('counterexample failed independent original-source simulation')
         results.append({'artifact_sha256': checksum, 'status': 'refuted', 'cost': row['cost'],
                         'cuts': cuts, 'checked_counterexamples': len(witnesses)})
-    return {'case': receipt['case'], 'source_sha256': sources, 'incumbent': incumbent,
+    bank_sha256 = sha256((json.dumps(bank, indent=2) + '\n').encode()).hexdigest()
+    if 'sample_bank_sha256' in receipt and receipt['sample_bank_sha256'] != bank_sha256:
+        raise ValueError('ordered witness bank digest differs')
+    return {'case': case, 'source_sha256': sources, 'incumbent': incumbent,
             'prior_samples': len(initial), 'new_samples': len(seen) - len(initial),
-            'total_distinct_inputs': len(seen), 'candidates': results}
+            'total_distinct_inputs': len(seen), 'sample_bank_sha256': bank_sha256,
+            'candidates': results}
 
 
 def main():

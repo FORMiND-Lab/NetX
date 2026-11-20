@@ -1797,6 +1797,31 @@ to resolve.
 python -m benchmarks.eco_remaining_cuts --out eco-remaining-cut-readback.json
 ~~~
 
+The remaining signed-copy search partitions by the first internal donor.
+A literal or PI root can precede the internal roots because it has no
+repair dependencies. Adjacent internal roots with no repaired-graph
+dependency can swap places. Ordering those roots by original bit ID
+removes duplicate programs while retaining an acyclic order for each
+patch. The query allows all 251 named cut sites and uses the 278 verified
+assignments. Its compaction miter proves each named driver under
+independent values at the original named fanouts.
+
+The earlier CaDiCaL search excluded groups 0 and 1 of the literal
+family, covering 55 possible first internal donors. Its other six
+literal groups and eight three-internal groups hit the 3,600-second
+limit. With the canonical order, Kissat also excluded eight individual
+first donors in the three-internal family and one in the literal family.
+These exclusions leave other donor partitions open. All six prior
+PI-pair queries reproduced the archived DIMACS digests after sharing
+the query builder.
+
+[Partition scope, original-source hashes and exact query digests](eco-test09-internal-donor-results.json)
+
+~~~sh
+timeout 3600 python -m benchmarks.eco_compact_internal_bound \
+  --family internal --group 0 --groups 223 --solver Kissat404
+~~~
+
 The unary search now also tests a repaired-output-cone constraint. A
 minimum-cut acyclic solution has every selected live signal in a public
 output cone. An unreachable live cut can be removed because the reachable
@@ -2620,6 +2645,21 @@ paired searches reached their respective search deadlines.
 CaDiCaL and Kissat independently excluded the identical 97-assignment
 DIMACS queries for the fixed three-site flat and cascaded libraries and
 for the cascaded library with 26 possible sites.
+
+The wider test10 experiments generated 13 distinct proposals at costs
+three, four and six. The original-source checker refuted every patch.
+Independent simulation of the actual patch bytes on G1/R2 reproduced
+151 distinct new counterexamples. Together with the original 97 inputs,
+they form a 248-input witness bank. The original-source equivalence
+check also proved the cost-seven incumbent. The wider cost-six
+feasibility question remains open.
+
+[Candidate patch bytes, counterexample inputs and witness bank digest](eco-test10-witnesses-248.json)
+
+~~~sh
+python -m benchmarks.eco_counterexample_replay \
+  --receipt docs/framework/eco-test10-witnesses-248.json
+~~~
 
 The release's installed contest commands passed all 44 original cases
 within their respective time limits. All emitted artifacts matched the
