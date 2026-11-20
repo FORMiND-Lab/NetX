@@ -578,6 +578,12 @@ input identities and independently validate the cost convention; the thesis
 implementation has not been reproduced. This reference identifies remaining
 cost gaps rather than establishing a new ranking for NetX.
 
+The catalog for Li-Ying Chen's 2022 ECO thesis names a comparison with the
+ICCAD 2021 beta results. It lists August 4, 2027 for public full-text release.
+The cited repository and the organizer's beta PDF both returned HTTP 404.
+The table and patch files remain unavailable for replay.
+[Catalog and checked artifact links](literature/cycu2022-eco.json)
+
 Constant powers retain native Verilog `**` in the submitted artifact instead
 of expanding into repeated source multiplications. Exponents zero and one
 simplify to a width-qualified one or the base. Verification lowers constant
@@ -1377,6 +1383,14 @@ released RTLREX artifacts. NetX had lower cost on four cases and tied on
 26. Every output retained the original ordered, typed port contract and
 passed the contest reduction threshold.
 [PA-30 installed-command readback](installed-pa30-low-slice-results.json)
+
+The same `830c451` wheel passed all 14 ICCAD2021 A cases in 797.037
+cumulative command seconds. Every emitted patch passed a fresh independent
+equivalence check against original G1/R2. Four patch hashes changed from
+the preceding release, on `test02`, `test08`, `test09`, and `test10`.
+All per-case costs matched the preceding release. NetX totaled **152**
+against **431** for the published FunctionalECO outputs, with 10 lower-cost
+cases and four ties. [ECO installed-command readback](installed-eco-cone-pruning-results.json)
 
 Run either installed command against the archived cases from the repository
 checkout. The auditor stages only the original inputs, checks the emitted

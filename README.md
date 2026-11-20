@@ -186,9 +186,10 @@ The installed ICCAD 2022 A command passed all 30 PA-30 cases with a total RTL
 source cost of **491**, compared with **498** for the published RTLREX outputs.
 [Installed-command results](docs/framework/installed-pa30-low-slice-results.json)
 
-In the same-environment ICCAD 2021 A comparison, NetX and FunctionalECO each
-passed all 14 cases. The total patch costs were **152** and **431**.
-[Paired ECO results](docs/framework/eco-paired-native-results.json)
+The installed ICCAD 2021 A command passed all 14 cases. NetX's total patch
+cost was **152**, compared with **431** for the published FunctionalECO outputs.
+[Installed ECO results](docs/framework/installed-eco-cone-pruning-results.json)
+and [paired runtime comparison](docs/framework/eco-paired-native-results.json)
 
 The [Agent-without-NetX baseline](docs/framework/agent-only-baseline.md) gives
 the same model anonymous raw inputs and generic sandboxed file/program tools.
