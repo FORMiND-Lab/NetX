@@ -32,6 +32,7 @@ def test_complete_actual_hierarchy_proves_without_admitting_expression_claims(tm
     proposal['entries'][1]['expr']='0'
     r=verify(s,RTL,proposal,raw,10)
     assert r['status']=='proved' and r['original_bridge']['status']=='proved',r
+    assert r['original_bridge']['encoding']=='ordered AIGER'
     assert r['composition']['status']=='equiv' and r['composition']['observed_component_input_buses']==4
     assert all(c['status']=='proved' and c['enumeration']['complete'] for c in r['components'])
     assert not r['proposed_expression_semantics_certified'] and not r['overlay_admission']
@@ -78,7 +79,7 @@ def test_bad_body_cuts_or_universal_input_wiring_never_prove_artifact(tmp_path,m
 def test_raw_whole_output_bridge_is_mandatory(tmp_path,monkeypatch):
     from netx.verify import actual_hierarchy as adapter
     _,s,raw=target(tmp_path)
-    monkeypatch.setattr(adapter,'original_bridge',lambda *a:{'status':'unknown'})
+    monkeypatch.setattr(adapter,'original_bridge',lambda *a,**kw:{'status':'unknown'})
     r=verify(s,RTL,PROPOSAL,raw,10)
     assert r['status']=='unknown' and not r['components']
 

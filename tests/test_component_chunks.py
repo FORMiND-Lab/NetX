@@ -44,6 +44,19 @@ def test_complete_component_chunks_survive_worker_and_host_restart(tmp_path):
     assert app.ledger.get(sid)[2]==before
 
 
+def test_word_interface_check_leaves_component_proof_on_actual_bit_graph(tmp_path, monkeypatch):
+    from netx.verify import component_chunks
+
+    _, session, _ = target(tmp_path)
+    # One-bit addition has the same truth table as XOR.
+    text = RTL.replace('result=u^v', 'result=u+v')
+    monkeypatch.setattr(component_chunks, 'lower_text',
+                        lambda *args: pytest.fail('closed candidate interface used full bit lowering'))
+    result = prove(session, text, PROPOSAL, 'p', ['a'], 0, 2, 10.)
+    assert result['complete'] and all(leaf['accepted'] for leaf in result['leaves'])
+    assert result['artifact_status'] == 'not_checked'
+
+
 def test_hole_remains_unknown_without_hidden_missing_range_solve(tmp_path):
     app,sid,_=opened(tmp_path);a=chunk(app,sid)
     r=check(app,sid,[a['evidence_id']]);assert r['status']=='unknown'

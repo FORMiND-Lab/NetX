@@ -79,7 +79,8 @@ def verify(session,text,proposal,raw_original,timeout=30.,*,partition=False,refi
             interface=lambda n:{(w.name,w.width,w.is_input) for w in n.in_words+n.out_words}
             if interface(candidate)!=interface(raw_original):
                 return dict(report,status='refuted',reason='actual candidate public interface mismatch')
-            bridge=original_bridge(base,raw_original,root,remaining());report['original_bridge']=bridge
+            bridge=original_bridge(base,raw_original,root,remaining(),direct_aig=True)
+            report['original_bridge']=bridge
             remaining()
             if bridge['status']!='proved':raise ValueError('complete original source bridge did not prove')
             front=Components(text,proposal['entries'],remaining());components=[];owned=set()

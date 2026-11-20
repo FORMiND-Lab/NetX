@@ -10,7 +10,7 @@ from netx.verify import affine_rtl as affine
 from netx.expr import ast
 from netx.verify.power import CONSTANT_POWER_MAP
 from netx.verify.cec import YOSYS
-from netx.verify.rtl_text import _COMBINATIONAL, _binary, lower_text, validate_text
+from netx.verify.rtl_text import WordClosureUnsupported, closed_word_module, lower_text, validate_text
 from pathlib import Path
 import json
 import subprocess
@@ -18,14 +18,6 @@ import tempfile
 import hashlib
 import re
 import time
-
-
-# These fixed-width operations are total over two-state inputs. Cells that
-# may introduce undef, or need word lowering such as powers, use the AIG guard.
-_TOTAL_WORD_CELLS = {
-    "$pos", "$neg", "$not", "$add", "$sub", "$mul",
-    "$shl", "$shr", "$sshr", "$and", "$mux",
-}
 
 
 class PolynomialRTL(affine._RTL):
@@ -522,20 +514,14 @@ def from_native(poly, in_words):
     return {frozenset(names[n] for n in k) if k else None: v % mod for k, v in poly.t.items()}
 
 
-def _lower_polynomial_module(text, timeout, *, direct=False):
+def _lower_polynomial_module(text, timeout):
     # Keep arithmetic word cells while mapping only the already verified
     # constant nonnegative power primitive. Dynamic/negative powers stay
     # unsupported. Fixed relative names avoid caller path/script injection.
     with tempfile.TemporaryDirectory(prefix="netx-polynomial-rtl-") as directory:
         root = Path(directory)
         (root / "actual.v").write_text(text)
-        passes = "check -assert; scc -expect 0; write_json actual.json"
-        if not direct:
-            (root / "power.v").write_text(CONSTANT_POWER_MAP)
-            passes = (
-                "opt_expr; opt_clean; techmap -autoproc -map power.v; opt_expr; opt_clean; "
-                + passes
-            )
+        (root / "power.v").write_text(CONSTANT_POWER_MAP)
         subprocess.run(
             [
                 YOSYS,
@@ -543,27 +529,18 @@ def _lower_polynomial_module(text, timeout, *, direct=False):
                 "-q",
                 "-p",
                 "read_verilog -sv actual.v; hierarchy -check -top top; proc; flatten -noscopeinfo; "
-                + passes,
+                "opt_expr; opt_clean; techmap -autoproc -map power.v; opt_expr; opt_clean; "
+                "check -assert; scc -expect 0; write_json actual.json",
             ],
             cwd=root,
             capture_output=True,
             check=True,
             timeout=timeout,
         )
-        design = json.loads((root / "actual.json").read_text())
-        if direct:
-            _binary(design, _COMBINATIONAL)
-            for module in design["modules"].values():
-                if any(int(module.get("attributes", {}).get(key, "0"), 2)
-                       for key in ("blackbox", "whitebox")):
-                    raise affine.Unsupported("opaque arithmetic artifact")
-                if any(cell["type"] not in _TOTAL_WORD_CELLS for cell in module["cells"].values()):
-                    raise affine.Unsupported("arithmetic artifact needs mapped closure check")
-        return design["modules"]["top"]
+        return json.loads((root / "actual.json").read_text())["modules"]["top"]
 
 
-def _checked_polynomial_module(text, in_words, out_words, timeout, *, direct=False):
-    rtl = _lower_polynomial_module(text, timeout, direct=direct)
+def _check_ports(rtl, in_words, out_words):
     expected = {w.name: ("input", w.width) for w in in_words} | {
         w.name: ("output", w.width) for w in out_words
     }
@@ -571,6 +548,11 @@ def _checked_polynomial_module(text, in_words, out_words, timeout, *, direct=Fal
         raise affine.Unsupported("actual arithmetic artifact interface mismatch")
     if any(p.get("offset", 0) != 0 or p.get("upto", 0) != 0 for p in rtl["ports"].values()):
         raise affine.Unsupported("noncanonical public range")
+
+
+def _checked_polynomial_module(text, in_words, out_words, timeout):
+    rtl = _lower_polynomial_module(text, timeout)
+    _check_ports(rtl, in_words, out_words)
     return rtl
 
 
@@ -600,9 +582,10 @@ def closed_actual_outputs(text, in_words, out_words, timeout, cap=200000):
         return left
 
     try:
-        rtl = _checked_polynomial_module(text, in_words, out_words, remaining(), direct=True)
+        rtl = closed_word_module(text, remaining())
+        _check_ports(rtl, in_words, out_words)
         return _outputs(rtl, in_words, out_words, cap)
-    except (affine.Unsupported, subprocess.CalledProcessError):
+    except (affine.Unsupported, WordClosureUnsupported, subprocess.CalledProcessError):
         # Word optimization can remove otherwise unsupported intermediate
         # forms. Preserve the mapped proof path for those artifacts.
         with tempfile.TemporaryDirectory(prefix="netx-checked-arithmetic-") as directory:

@@ -16,6 +16,14 @@ MAX_SOURCE_BYTES = 2_000_000
 _SAFE_FUNCTIONS = {'$signed', '$unsigned', '$clog2', '$bits', '$size', '$left', '$right', '$low', '$high'}
 _COMBINATIONAL = {'$pos','$not','$neg','$and','$or','$xor','$xnor','$reduce_and','$reduce_or','$reduce_xor','$reduce_xnor','$reduce_bool','$logic_not','$logic_and','$logic_or','$shl','$shr','$sshl','$sshr','$shift','$shiftx','$lt','$le','$eq','$ne','$eqx','$nex','$ge','$gt','$add','$sub','$mul','$div','$mod','$divfloor','$modfloor','$pow','$mux','$pmux','$bmux','$demux','$bwmux','$lut','$sop','$concat','$slice','$fa','$lcu','$alu','$macc','$macc_v2'}
 _PRIMITIVES = {'$_AND_', '$_OR_', '$_XOR_', '$_XNOR_', '$_NOT_', '$_BUF_', '$_NAND_', '$_NOR_', '$_MUX_', '$_NMUX_', '$_ANDNOT_', '$_ORNOT_'}
+_TOTAL_WORD_CELLS = {
+    '$pos', '$neg', '$not', '$add', '$sub', '$mul',
+    '$shl', '$shr', '$sshr', '$and', '$mux',
+}
+
+
+class WordClosureUnsupported(ValueError):
+    """The design needs the full mapped closure check."""
 
 
 def validate_text(text,max_bytes=MAX_SOURCE_BYTES,*,allow_processes=True):
@@ -48,6 +56,34 @@ def _binary(design,allowed):
             raise ValueError('four-state or undefined RTL values are unsupported')
         if any(p['direction'] not in ('input','output') for p in module['ports'].values()):
             raise ValueError('bidirectional ports are unsupported')
+
+
+def closed_word_module(text, timeout):
+    """Elaborate a closed top whose word cells are total over two-state inputs."""
+    deadline = time.monotonic() + timeout
+    validate_text(text)
+    with tempfile.TemporaryDirectory(prefix='netx-closed-word-') as directory:
+        root = Path(directory)
+        (root / 'actual.v').write_text(text)
+        left = deadline - time.monotonic()
+        if left <= 0:
+            raise TimeoutError('closed word frontend deadline')
+        subprocess.run(
+            [YOSYS, '-Q', '-q', '-p',
+             'read_verilog -sv actual.v; hierarchy -check -top top; proc; flatten -noscopeinfo; '
+             'check -assert; scc -expect 0; write_json actual.json'],
+            cwd=root, check=True, capture_output=True, timeout=left,
+        )
+        design = json.loads((root / 'actual.json').read_bytes())
+    _binary(design, _COMBINATIONAL)
+    for module in design['modules'].values():
+        if any(int(module.get('attributes', {}).get(key, '0'), 2) for key in ('blackbox', 'whitebox')):
+            raise WordClosureUnsupported('opaque RTL module')
+        if any(cell['type'] not in _TOTAL_WORD_CELLS for cell in module['cells'].values()):
+            raise WordClosureUnsupported('RTL needs mapped closure check')
+    if time.monotonic() >= deadline:
+        raise TimeoutError('closed word frontend deadline')
+    return design['modules']['top']
 
 
 def lower_text(text,aig_path,timeout,top='top',*,max_source_bytes=MAX_SOURCE_BYTES):

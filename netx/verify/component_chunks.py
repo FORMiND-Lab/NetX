@@ -6,7 +6,7 @@ No expression semantics, IR admissions or whole-artifact claim are made here.
 """
 from __future__ import annotations
 from collections import Counter
-import hashlib, math, time, tempfile
+import hashlib, math, re, subprocess, time, tempfile
 from pathlib import Path
 from netx.api.session import Session
 from netx.circuit.aiger import parse_aiger
@@ -18,7 +18,7 @@ from netx.verify.component_graphs import ComponentStructure, join_actual_module
 from netx.verify.cofactor import circuit
 from netx.verify.control_transfer import transfer_signatures
 from netx.verify.decomposition import Components
-from netx.verify.rtl_text import lower_text, validate_text
+from netx.verify.rtl_text import WordClosureUnsupported, closed_word_module, lower_text, validate_text
 from netx.verify.bit_refine import prove_pair
 from netx.verify.native_bdd import prove_pair as native_bdd
 
@@ -98,6 +98,21 @@ def prepare(session,text,proposal,word,remaining):
     return prepare_pairs(session, text, proposal, {word}, remaining)[word]
 
 
+def _candidate_interface(text, root, remaining):
+    try:
+        ports = closed_word_module(text, remaining())['ports']
+        inputs = [bit for p in ports.values() if p['direction'] == 'input' for bit in p['bits']]
+        if (all(re.fullmatch(r'[A-Za-z_][\w$]*', name) and not p.get('offset') and not p.get('upto')
+                for name, p in ports.items()) and len(set(inputs)) == len(inputs)
+                and all(type(bit) is int for bit in inputs)):
+            return {(name, len(p['bits']), p['direction'] == 'input') for name, p in ports.items()}
+    except (WordClosureUnsupported, subprocess.CalledProcessError):
+        pass
+    # The mapped frontend also handles noncanonical public names and ranges.
+    candidate = lower_text(text, root / 'candidate.aig', remaining())
+    return {(w.name, w.width, w.is_input) for w in candidate.in_words + candidate.out_words}
+
+
 def prepare_pairs(session,text,proposal,words,remaining):
     validate(proposal);validate_text(text)
     pending=set(words);pairs={}
@@ -107,9 +122,9 @@ def prepare_pairs(session,text,proposal,words,remaining):
     if fresh.states:raise ValueError('requires original combinational source')
     fresh.words={};fresh.entries={};fresh.solved={};fresh.proof_links={};base=_snapshot(fresh.base)
     with tempfile.TemporaryDirectory(prefix='netx-component-chunk-') as directory:
-        root=Path(directory);candidate=lower_text(text,root/'candidate.aig',remaining())
-        interface=lambda n:{(w.name,w.width,w.is_input) for w in n.in_words+n.out_words}
-        if interface(candidate)!=interface(base):raise ValueError('actual candidate public interface mismatch')
+        root=Path(directory)
+        expected={(w.name,w.width,w.is_input) for w in base.in_words+base.out_words}
+        if _candidate_interface(text,root,remaining)!=expected:raise ValueError('actual candidate public interface mismatch')
         front=Components(text,proposal['entries'],remaining());owned=set()
         for entry in proposal['entries']:
             remaining();name=entry['name']
