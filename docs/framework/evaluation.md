@@ -1551,6 +1551,31 @@ covers all 32 shift amounts across its 43 original-input assignments.
 python -m benchmarks.eco_unit_lower_bound --out eco-lower-bound-readback.json
 ~~~
 
+### Removing repair points from the released ECO patches
+
+Across all 14 original ICCAD2021 A cases, no nonempty subset of the released
+repair points yielded a cheaper equivalent patch when the retained cuts kept
+their existing patch functions. The audit keeps old source drivers distinct
+from rewritten fanouts, including at primary inputs and directed aliases.
+It drops unused patch logic and charges the surviving imports, constants and
+gate fanins according to the published patch cost formula. All 14 full
+projections first passed fresh raw-source equivalence at their original cost.
+
+CaDiCaL left 64 cheaper subsets after simulation constraints on 1,736
+case-input assignments. Raw G1/R2 composition and ABC CEC refuted all 64
+subsets, with 56 on `test08`, two on `test09`, and six on `test10`. Kissat
+independently confirmed that the blocked queries have no further models.
+The source, artifact, CNF, and candidate fingerprints matched on macOS and
+Linux. This bound covers concurrent changes to any number of existing cuts.
+Changing a retained cut's logic or introducing another original cut point
+opens a different search. [Original-source receipt](eco-cut-projection-results.json)
+
+~~~sh
+python -m benchmarks.eco_cut_projection --check-published --out eco-projection-readback
+~~~
+
+### Cost-three search for test09
+
 For ICCAD2021 A `test09`, cost four is minimal among patches that rectify
 at most three sites. The audit considers all 251 original named bits as
 possible targets and donors. Both cost-three families are unsatisfiable at
