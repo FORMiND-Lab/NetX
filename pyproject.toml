@@ -19,6 +19,8 @@ agent = ["anthropic"]
 
 [project.scripts]
 netx = "netx.cli:main"
+eco = "benchmarks.contest_submission:eco_main"
+netx-iccad22 = "benchmarks.contest_submission:reverse_main"
 netx-mcp = "netx.server.mcp:main"
 netx-legacy-mcp = "netx.mcp_server:mcp.run"
 netx-ops = "netx.api.cli:main"

@@ -43,6 +43,25 @@ executables. Optional arithmetic proof backends use `NETX_ARISCA` and
 `NETX_AMULET`. Missing backends do not count as proofs. The bounded worker
 currently requires POSIX process groups (Linux/macOS).
 
+## ICCAD command-line entry points
+
+Install the scoring and solver extras and use a Linux toolchain. The installed
+executables accept the contest argument order and write a single Verilog
+output file.
+
+```sh
+.venv/bin/eco R1.v R2.v G1.v patch.v
+.venv/bin/netx-iccad22 -input netlist.v -output recovered.v
+```
+
+The adapters use the same proved guided ECO and arithmetic portfolio operations
+as the interactive application. Each sets the contest wall-time limit and uses
+one logical CPU on Linux. The reverse adapter reads only the specified netlist
+and checks the original top-level port order, types and 70% gate-count
+reduction rule. Both require a full source-bound proof before publishing output
+and replace the destination atomically. Install Yosys, ABC and the arithmetic
+proof backend as described above.
+
 ## Shared CLI and MCP
 
 ```sh

@@ -35,13 +35,13 @@ def proof_inputs(path, artifact_sha):
     return document
 
 
-def port_contract(text):
+def port_contract(text, *, top="top"):
     """Read the ordered typed public interface from the independently compiled RTL."""
     from pyslang import ast, syntax
 
     compilation = ast.Compilation()
     compilation.addSyntaxTree(syntax.SyntaxTree.fromText(text))
-    roots = [root for root in compilation.getRoot().topInstances if root.name == 'top']
+    roots = [root for root in compilation.getRoot().topInstances if root.name == top]
     if len(roots) != 1 or any(d.isError() for d in compilation.getAllDiagnostics()):
         raise ValueError('cannot read the typed top-level interface')
     return [(p.name, p.direction.name, p.type.bitWidth, p.type.isSigned, str(p.type.fixedRange))
