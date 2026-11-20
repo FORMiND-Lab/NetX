@@ -1,4 +1,5 @@
 import copy
+import numpy as np
 import pytest
 from netx.circuit.netlist import Netlist,Gate,Word
 from netx.circuit.sim import sim_words
@@ -18,6 +19,21 @@ def xor_pair():
 def test_independent_xor_and_sop_all_inputs_and_chunk_boundaries(chunk):
     r=enum.prove_pair(xor_pair(),chunk_patterns=chunk)
     assert r['status']=='proved' and r['complete'] and r['covered_patterns']==r['planned_patterns']==4
+
+
+@pytest.mark.parametrize(('start', 'count'), [
+    ((1 << 25) - (1 << 16), 1 << 16),
+    ((1 << 24) - 64, 128),
+    ((1 << 24) - 5, 69),
+])
+def test_packed_counters_preserve_every_pi_lane_and_padding(start, count):
+    pis = list(reversed(range(25)))
+    index = np.arange(start, start + count, dtype=np.uint64)
+    lanes = (count + 63) // 64
+    packed = enum._counter_inputs(pis, start, count)
+    for bit, net in enumerate(pis):
+        expected = enum._pack((index >> np.uint64(bit)) & np.uint64(1), lanes)
+        assert packed[net].tobytes() == expected.tobytes()
 
 
 def test_last_input_only_mismatch_prevents_prefix_proof():

@@ -23,6 +23,9 @@ from netx.verify.cec import _to_aig,_abc_cec,netlist_to_verilog
 from netx.verify.rtl_text import lower_text
 
 
+_REUSE_LIVE_PROOF_INPUT_BITS = 20
+
+
 def _direct(pair,root,timeout):
     """Both actual Boolean graphs, explicitly identical complete public order."""
     deadline=time.monotonic()+timeout
@@ -60,7 +63,7 @@ def verify(session,text,proposal,raw_original,timeout=30.,*,partition=False,refi
     deadline=started+timeout
     component_proofs=[] if component_proofs is None else component_proofs
     used_chunks=set()
-    structure = ComponentStructure() if component_proofs else None
+    structure = ComponentStructure()
     proved_structures = {}
     if component_proofs and original_source_sha256!=hashlib.sha256(Path(session.path).read_bytes()).hexdigest():
         raise ValueError('component proof original source mismatch')
@@ -116,13 +119,15 @@ def verify(session,text,proposal,raw_original,timeout=30.,*,partition=False,refi
                     saved=reuse(pair,identity(original_source_sha256,report['artifact_sha256'],proposal,row),component_proofs,remaining)
                 if saved is not None:
                     row['chunk_proofs']=saved;row['status']=saved['status'];used_chunks.update(saved['evidence_ids'])
-                if structure is not None and (saved is None or saved['status'] == 'proved'):
+                match = None
+                # Intern large pairs even when this verification started
+                # without receipts. Prove the first occurrence in this run.
+                reuse_live = len(pair.pis) >= _REUSE_LIVE_PROOF_INPUT_BITS
+                if (component_proofs or reuse_live) and (saved is None or saved['status'] == 'proved'):
                     match = structure.match_key(pair, remaining)
-                    if match is not None:
+                    if match is not None and saved is None:
                         key, order = match
-                        if saved is not None:
-                            proved_structures.setdefault(key, (name, row['view_digest'], order))
-                        elif key in proved_structures:
+                        if key in proved_structures:
                             peer, peer_view, peer_order = proved_structures[key]
                             row['status'] = 'proved'
                             row['structural_reuse'] = {
@@ -151,6 +156,9 @@ def verify(session,text,proposal,raw_original,timeout=30.,*,partition=False,refi
                             **({'refinement_depth':refinement_depth,'leaf_seconds':120.} if refinement_depth else {}))
                         row['partition']=attempt
                         if attempt['status']=='proved':row['status']='proved'
+                if match is not None and row['status'] == 'proved' and (saved is not None or reuse_live):
+                    key, order = match
+                    proved_structures.setdefault(key, (name, row['view_digest'], order))
                 report['components'].append(row);remaining()
                 # A local, non-persisted CUT declaration for later obligations.
                 # Unknown words have NO assumed function: every bit is free.

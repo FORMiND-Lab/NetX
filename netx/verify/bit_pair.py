@@ -11,6 +11,32 @@ from netx.circuit.sim import simulate
 from netx.verify.cec import _pack
 
 
+_FULL_LANE = np.uint64(0xffffffffffffffff)
+# Bit 0 of each lane corresponds to the first binary-counter assignment.
+_LOW_COUNTER_MASKS = (
+    0xaaaaaaaaaaaaaaaa, 0xcccccccccccccccc, 0xf0f0f0f0f0f0f0f0,
+    0xff00ff00ff00ff00, 0xffff0000ffff0000, 0xffffffff00000000,
+)
+
+
+def _counter_inputs(pis, start, count):
+    lanes = (count + 63) // 64
+    if start % 64 == 0 and count % 64 == 0:
+        # The first six counter bits repeat within each lane. Higher bits are
+        # constant within a lane and become the bits of the lane index.
+        lane_index = np.arange(start // 64, start // 64 + lanes, dtype=np.uint64)
+        inputs = {net: np.full(lanes, mask, dtype=np.uint64)
+                  for net, mask in zip(pis, _LOW_COUNTER_MASKS)}
+        for bit, net in enumerate(pis[6:]):
+            inputs[net] = ((lane_index >> np.uint64(bit)) & np.uint64(1)) * _FULL_LANE
+        return inputs
+
+    # Keep arbitrary chunk boundaries and the existing zero-filled padding.
+    index = np.arange(start, start + count, dtype=np.uint64)
+    return {net: _pack((index >> np.uint64(bit)) & np.uint64(1), lanes)
+            for bit, net in enumerate(pis)}
+
+
 def prove_pair(nl,timeout=180,*,max_patterns=1<<25,chunk_patterns=1<<16,progress=None):
     start_time=time.monotonic();report={'status':'unknown','complete':False,
         'method':'exhaustive-actual-boolean-graph-word-pair','covered_patterns':0,
@@ -39,8 +65,7 @@ def prove_pair(nl,timeout=180,*,max_patterns=1<<25,chunk_patterns=1<<16,progress
         lhs,rhs=n.out_words;topo=len(n.topo_gates())
         for start in range(0,total,chunk_patterns):
             remaining();count=min(chunk_patterns,total-start);lanes=(count+63)//64
-            index=np.arange(start,start+count,dtype=np.uint64)
-            inputs={b:_pack((index>>np.uint64(j))&np.uint64(1),lanes) for j,b in enumerate(n.pis)}
+            inputs=_counter_inputs(n.pis,start,count)
             values=simulate(n,inputs,lanes);remaining()
             difference=np.zeros(lanes,dtype=np.uint64);out_hash=hashlib.sha256()
             for a,b in zip(lhs.bits,rhs.bits):

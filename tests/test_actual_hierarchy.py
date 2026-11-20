@@ -132,6 +132,23 @@ def test_saved_chunks_share_only_exact_component_pairs(tmp_path, mode):
             assert 'structural_reuse' not in peer
 
 
+@pytest.mark.parametrize('wrong_binding',[False,True])
+def test_live_pair_proof_reuse_still_checks_universal_wiring(tmp_path,monkeypatch,wrong_binding):
+    from netx.verify import actual_hierarchy as adapter
+    _,s,raw=target(tmp_path)
+    proposal=copy.deepcopy(PROPOSAL)
+    if wrong_binding:
+        proposal['entries'][1]['component']['inputs']={'p':'v','c':'u'}
+    monkeypatch.setattr(adapter,'_REUSE_LIVE_PROOF_INPUT_BITS',2)
+    r=verify(s,RTL,proposal,raw,10)
+    first,peer=r['components']
+    assert first['enumeration']['complete'] and first['status']==peer['status']=='proved'
+    assert peer['enumeration']['status']=='skipped'
+    assert peer['structural_reuse']['reference_view_digest']==first['view_digest']
+    assert (r['composition']['status']=='equiv') == (not wrong_binding)
+    assert r['status']==('unknown' if wrong_binding else 'proved')
+
+
 def test_local_unknown_does_not_hide_later_independent_obligations(tmp_path,monkeypatch):
     from netx.verify import actual_hierarchy as adapter
     _,s,raw=target(tmp_path);original=adapter.prove_pair;calls=[]
@@ -140,6 +157,7 @@ def test_local_unknown_does_not_hide_later_independent_obligations(tmp_path,monk
         return {'status':'unknown','reason':'bounded test'} if len(calls)==1 else original(*a,**k)
     monkeypatch.setattr(adapter,'prove_pair',first_unknown)
     monkeypatch.setattr(adapter,'_direct',lambda *a,**k:{'status':'unknown'})
+    monkeypatch.setattr(adapter,'_REUSE_LIVE_PROOF_INPUT_BITS',2)
     r=verify(s,RTL,PROPOSAL,raw,10)
     assert len(calls)==2 and [c['status'] for c in r['components']]==['unknown','proved']
     assert r['status']=='unknown' and r['composition']['status']=='equiv'
