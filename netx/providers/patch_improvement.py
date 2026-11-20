@@ -16,13 +16,14 @@ from .eco_proof import prove
 
 
 def improve(directory,baseline,search_runner,*,budget_s=60.,abc_timeout=30.,pool_cap=64,
-            support_cap=8,max_targets=8,max_iterations=128,family='binary',local_resubstitution=True,component_resynthesis=False,component_targets=None,source_sharing=False,sharing_pool_cap=512,shared_material=False,deadline_monotonic=None):
+            support_cap=8,max_targets=8,max_iterations=128,family='binary',local_resubstitution=True,component_resynthesis=False,component_targets=None,source_sharing=False,sharing_pool_cap=512,shared_material=False,relocate_cuts=False,deadline_monotonic=None):
     if any(type(v) not in (int,float) or not math.isfinite(v) or not 0<v<=1800 for v in (budget_s,abc_timeout)):
         raise ValueError('finite positive budget_s/abc_timeout up to1800 required')
     if type(local_resubstitution) is not bool:raise ValueError('local_resubstitution must be boolean')
     if type(component_resynthesis) is not bool:raise ValueError('component_resynthesis must be boolean')
     if type(source_sharing) is not bool:raise ValueError('source_sharing must be boolean')
     if type(shared_material) is not bool:raise ValueError('shared_material must be boolean')
+    if type(relocate_cuts) is not bool:raise ValueError('relocate_cuts must be boolean')
     if type(sharing_pool_cap) is not int or not 1<=sharing_pool_cap<=512:raise ValueError('sharing_pool_cap must be an integer1..512')
     if component_targets is not None and not component_resynthesis:raise ValueError('component_targets requires component_resynthesis=true')
     directory=Path(directory)
@@ -37,8 +38,9 @@ def improve(directory,baseline,search_runner,*,budget_s=60.,abc_timeout=30.,pool
                 'improved':cost<original_cost,'selected_source':selected_source,'attempts':attempts,
                 'source_sharing':{'requested':source_sharing,'eligible':1<=original_cost-1<=2,'pool_cap':sharing_pool_cap,'target_limit':'all considered points; max_targets applies to other joint-library modes'},
                 'shared_material':{'requested':shared_material,'max_search_cost':8,'pool_cap':pool_cap},
+                'relocate_cuts':{'requested':relocate_cuts,'site_cap_per_subset':pool_cap,'max_drops':min(3,max_targets),'sat_query_cap':max_iterations},
                 'reason':reason,'seconds':time.monotonic()-start,
-                'scope':'bounded incumbent-cone, opt-in full-output component/source-sharing/shared material resynthesis and selected-point/automatic unary or binary-library search; no global optimum or infeasibility claim'}
+                'scope':'bounded incumbent-cone, component, source-sharing, shared material and cut-relocation resynthesis; no global optimum or infeasibility claim'}
         return {'status':'proved','cec':'equiv','patch_v':text,'patch_cost_audit':eco_patch_cost(text),
                 'artifact_application':proof,'improvement':report,'staged':False,
                 'baseline_reference':{k:baseline[k] for k in ('source_evidence_id','source_revision','artifact_sha256')},
@@ -53,9 +55,11 @@ def improve(directory,baseline,search_runner,*,budget_s=60.,abc_timeout=30.,pool
         modes=[('selected-points',points),('automatic',None)] if 1<=len(points)<=8 else [('automatic',None)]
         if local_resubstitution:modes.insert(0,('incumbent-local',None))
         if component_resynthesis:modes.insert(0,('incumbent-component',None))
+        if relocate_cuts:modes.insert(0,('incumbent-relocate',None))
         if shared_material:modes.insert(0,('incumbent-material',None))
         if source_sharing and 1<=cost-1<=2:modes.insert(0,('incumbent-sharing',None))
-        search_fractions = {'incumbent-sharing': .6, 'incumbent-component': .4, 'incumbent-material': .4}
+        search_fractions = {'incumbent-sharing': .6, 'incumbent-component': .4, 'incumbent-material': .4,
+                            'incumbent-relocate': .4}
         for index,(mode,targets) in enumerate(modes):
             left=deadline-time.monotonic()
             if cost<=1 or left<.25:break
@@ -64,9 +68,9 @@ def improve(directory,baseline,search_runner,*,budget_s=60.,abc_timeout=30.,pool
             fraction = search_fractions.get(mode, .6/(len(modes)-index))
             search_seconds = max(.001,left*fraction)
             settings={'target_bits':targets,'pool_cap':pool_cap,'support_cap':support_cap,
-                      'max_targets':max_targets,'max_cost':cost-1 if mode=='incumbent-component' else min(32,cost-1),'family':family,
+                      'max_targets':max_targets,'max_cost':cost-1 if mode in ('incumbent-component','incumbent-relocate') else min(32,cost-1),'family':family,
                       'max_iterations':max_iterations,'budget_s':search_seconds}
-            if mode in ('incumbent-local','incumbent-component'):settings.update(strategy=mode,incumbent_patch_v=text)
+            if mode in ('incumbent-local','incumbent-component','incumbent-relocate'):settings.update(strategy=mode,incumbent_patch_v=text)
             if mode=='incumbent-component':settings['component_target_names']=component_targets
             if mode=='incumbent-sharing':settings={'strategy':mode,'incumbent_patch_v':text,'pool_cap':sharing_pool_cap,'max_cost':cost-1,'max_iterations':max_iterations,'budget_s':search_seconds}
             if mode=='incumbent-material':

@@ -42,6 +42,16 @@ that cannot fit the cap.
 Tightening the cost cap reduces the discovery budget proportionally. A
 cost-one follow-up uses at most the unit-cost stage's eight-second slot.
 
+For a proved ECO result, call `improve_patch` with its evidence ID, artifact
+SHA-256 and `relocate_cuts: true` to try moving repairs upstream or downstream
+in the original circuit. NetX can drop a group of existing cuts and substitute
+one original site driven by a constant, signed wire or binary function of old
+wires. The SAT check keeps the old driver separate from the rewritten fanouts
+and reuses counterexamples across candidate functions for each site. Selection
+requires a strictly cheaper patch and fresh whole-output proofs on the parsed
+graph and raw original G1/R2. Export the returned evidence and matching SHA-256
+to select the result.
+
 Use `check_rewrite` after an original-source, all-output proof from
 `check_artifact`, `recover_portfolio`, `recover_arithmetic` or a previous
 `check_rewrite`. Supply the baseline's evidence ID and SHA-256 with the

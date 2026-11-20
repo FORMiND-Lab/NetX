@@ -20,7 +20,7 @@ def main():
         if request.get('internal_job') == 'eco-unit-cost-bound' and target['task']=='eco2021':
             from netx.eco.unit_bound import prove
             result = prove(inputs, args['budget_s'], request['worker_deadline_monotonic'])
-        elif request.get('internal_job') in ('eco-improvement-search','eco-incumbent-resub','eco-incumbent-component','eco-incumbent-sharing','eco-incumbent-material') and target['task']=='eco2021':
+        elif request.get('internal_job') in ('eco-improvement-search','eco-incumbent-resub','eco-incumbent-component','eco-incumbent-sharing','eco-incumbent-material','eco-incumbent-relocate') and target['task']=='eco2021':
             from netx.eco.iccad21 import Case2021
             if request['internal_job']=='eco-incumbent-resub':
                 from netx.eco.incumbent_resubstitution import propose
@@ -33,6 +33,9 @@ def main():
                 result=propose_from_incumbent(Case2021(str(inputs)),request['selected_artifact']['patch_v'],**args)
             elif request['internal_job']=='eco-incumbent-component':
                 from netx.eco.incumbent_resynthesis import propose
+                result=propose(Case2021(str(inputs)),request['selected_artifact']['patch_v'],**args)
+            elif request['internal_job']=='eco-incumbent-relocate':
+                from netx.eco.relocate_cut import propose
                 result=propose(Case2021(str(inputs)),request['selected_artifact']['patch_v'],**args)
             else:
                 from netx.eco.joint_resubstitution import search
@@ -71,6 +74,10 @@ def main():
                                    'max_groups':8,'max_iterations':settings['max_iterations'],'target_names':settings.get('component_target_names'),
                                    'budget_s':settings['budget_s'],'family':settings['family']}
                         job='eco-incumbent-component';selected={'patch_v':settings['incumbent_patch_v']}
+                    elif settings.get('strategy')=='incumbent-relocate':
+                        arguments={k:settings[k] for k in ('pool_cap','max_iterations','budget_s','family')}
+                        arguments['max_drops']=min(3,settings['max_targets'])
+                        job='eco-incumbent-relocate';selected={'patch_v':settings['incumbent_patch_v']}
                     else:
                         arguments={k:v for k,v in settings.items() if k!='strategy'}
                         job='eco-improvement-search';selected=None

@@ -1574,6 +1574,18 @@ opens a different search. [Original-source receipt](eco-cut-projection-results.j
 python -m benchmarks.eco_cut_projection --check-published --out eco-projection-readback
 ~~~
 
+An opt-in `improve_patch` tactic now tries one replacement site after
+dropping incumbent cuts. In its stdio MCP regression it moved a seven-cost
+output rewrite three gates upstream and exported the one-cost patch. The
+unchanged second public output prevented moving the cut onto the primary
+input. Both the graph proof and the independent raw G1/R2 proof matched the
+exported bytes.
+
+A bounded original-case pilot on `test03` and `test08` through `test14`
+kept the incumbent costs. It scanned up to 128 sites per removed subset with
+256 SAT queries and 20 seconds per case. The `test09` run consumed its SAT
+query cap. The other seven exhausted their configured subsets and sites.
+
 ### Cost-three search for test09
 
 For ICCAD2021 A `test09`, cost four is minimal among patches that rectify

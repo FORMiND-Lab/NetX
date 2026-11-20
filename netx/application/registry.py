@@ -142,6 +142,8 @@ def operations(task):
             'sharing_pool_cap':{'type':'integer','minimum':1,'maximum':512},
             'shared_material':{'type':'boolean','default':False,
                 'description':'Run shared old-source and two-input Boolean resynthesis around the authenticated incumbent cuts and imports. Uses pool_cap and searches strictly below the measured incumbent cost, up to 8.'},
+            'relocate_cuts':{'type':'boolean','default':False,
+                'description':'Replace selected incumbent cuts with one original site driven by a constant, signed old wire, or binary function of old wires. Checks every public output. Uses pool_cap sites per subset and max_iterations SAT queries. Uses at most min(max_targets, 3) drops, with combinations drawn from up to eight ranked cuts.'},
             'component_targets':{'type':'array','minItems':1,'maxItems':8,'uniqueItems':True,'items':{'type':'string','minLength':1,'maxLength':4096}},
             'budget_s':{'type':'number','minimum':0.001,'maximum':1800},
             'abc_timeout':{'type':'number','minimum':0.001,'maximum':1800}},
