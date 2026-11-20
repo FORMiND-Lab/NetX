@@ -1393,7 +1393,8 @@ CaDiCaL and Glucose independently found the queries unsatisfiable.
 The unrestricted lower bound on `test09` is three. Its cost-two query used
 88 input assignments and allowed rectification at all 251 original named
 bits. The unrestricted bounds are five on `test11` and `test12`, four on
-`test13` and `test14`, and two on `test03` and `test10`. The `test14` query
+`test13` and `test14`, three on `test03`, and two on `test10`. The `test03`
+query covers every `clk`, `oe`, and `op` combination. The `test14` query
 covers all 32 shift amounts across its 43 original-input assignments.
 [Input samples, solver results and CNF hashes](eco-unit-cost-lower-bounds.json)
 
