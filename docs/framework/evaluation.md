@@ -2198,3 +2198,22 @@ suite passed 1,611 tests with three skips. Verified per-case costs against
 RTLREX and FunctionalECO remain those of the previous replay.
 [Release wheel, input and output identities](installed-4c422a0-results.json) ·
 [Linux test log](artifacts/weighted-backend/full-release-tests.log)
+
+### Early weighted proof for mixed-width arithmetic
+
+The reverse portfolio tries a short exact weighted proof when wide data
+inputs feed both narrow and wide outputs, and modular probes fit every
+output with at least one cross-word product. The weighted provider checks
+the original-source bridge and the actual emitted RTL. Its result must pass
+the typed cost threshold and bind every output to the exported bytes.
+The other recovery tactics handle inconclusive trials.
+
+The exact installed `1137f8b` wheel reproduced the original PA-30 test04
+cost-six RTL. Two repetitions per arm ran on one Linux CPU with identical
+tool and input hashes and the 28,800-second contest limit. Median command
+time fell from 142.548 to 10.203 seconds, a 13.97-fold speedup. All four
+output files matched the published proof byte for byte. The stdio MCP
+invocation took 11.195 seconds and exported the same file. A separate
+invocation verified the exported bytes against the original source and
+matched all three exact polynomial digests.
+[Paired wheel, source and proof receipts](reverse-early-weighted-results.json)
