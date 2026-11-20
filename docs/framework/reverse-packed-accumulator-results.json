@@ -762,5 +762,124 @@
       "AND_depth": 128
     },
     "macos_identity_readbacks": 5
+  },
+  "entrypoint_replay": {
+    "source_sha256": "fc4dfc4f4d8710c1e6d3ce02d9dbc58f1c8b717deedf0be22c7850b20fa63545",
+    "baseline_sha256": "fd2abacc5f2635d46a1f25447f763531f690db704e9e79757588ee6afc3ceafc",
+    "baseline_strategy": "netx",
+    "baseline_proof": "external-decomposition-compositional-certificate",
+    "baseline_seconds": 46.0308,
+    "baseline_source_cost": 86,
+    "candidate_source_cost": 79,
+    "mcp": {
+      "evidence_id": "a7ac7904f14254f4253a0946e5444868dc08099c3e1c987f8edf135859db6838",
+      "candidate_sha256": "37acf72a965fc093820c2754bb4ac600b0f61ed37de65062e38dd7372bbe6203",
+      "digit_certificate": {
+        "aig_ands": 62201,
+        "coefficients": [
+          378,
+          250,
+          373,
+          203,
+          355,
+          109,
+          156,
+          292,
+          328,
+          65
+        ],
+        "input_widths": [
+          16,
+          17,
+          17,
+          17,
+          17,
+          17,
+          17,
+          17,
+          17,
+          17
+        ],
+        "maximum_convolution_digit": 328857139,
+        "module": "wordblock27",
+        "orders_measured": 24,
+        "packed_product_width": 290,
+        "ports": [
+          "in55",
+          "cut12",
+          "cut16",
+          "cut11",
+          "cut15",
+          "cut9",
+          "cut10",
+          "cut13",
+          "cut14",
+          "cut8"
+        ],
+        "radix_bits": 29,
+        "signal": "value$full",
+        "word_width": 30
+      },
+      "seconds": 289.69,
+      "receipt_sha256": "a215e669f07ec675dcff743b100b4d49d5b4ba339904111ed59b7fe529ec1871"
+    },
+    "cli": {
+      "evidence_id": "fb09aba8d8d5ad457b37f5f53843eaf5961d50d9736903325f3334f17565aa35",
+      "candidate_sha256": "8b1a5d2adeecc3d1f397117f5fe0eea176f61fc57fb1c2c60203e53ac9c08c02",
+      "digit_certificate": {
+        "aig_ands": null,
+        "coefficients": [
+          378,
+          250,
+          373,
+          109,
+          203,
+          355,
+          156,
+          292,
+          328,
+          65
+        ],
+        "input_widths": [
+          16,
+          17,
+          17,
+          17,
+          17,
+          17,
+          17,
+          17,
+          17,
+          17
+        ],
+        "maximum_convolution_digit": 328857139,
+        "module": "wordblock27",
+        "orders_measured": 0,
+        "packed_product_width": 290,
+        "ports": [
+          "in55",
+          "cut12",
+          "cut16",
+          "cut9",
+          "cut11",
+          "cut15",
+          "cut10",
+          "cut13",
+          "cut14",
+          "cut8"
+        ],
+        "radix_bits": 29,
+        "signal": "value$full",
+        "word_width": 30
+      },
+      "seconds": 1.0751,
+      "receipt_sha256": "03dfcba2c89d44144c0d8ad35a48e1ff1e8612d28eeb8b1fab8d385fe2f4ccf5"
+    },
+    "solver_revision": "f9306f0742cbff844e68fb5c54291a7501537a01",
+    "recovery_outputs_proved": 2,
+    "optimized_outputs_proved": 2,
+    "receipt_sha256": "ad21fdeaabb6fb3bc8c79be60f093302a74355278f21452b313766965cdece30",
+    "targeted_linux_tests": "47 passed in 22.19s",
+    "exported_matches_mcp": true
   }
 }

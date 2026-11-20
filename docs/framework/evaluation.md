@@ -1649,6 +1649,10 @@ cost six using the same 30 inputs and all 130 original named sites without a
 cut-count cap. Their six SAT times summed to 3,110.311 and 2,921.972 seconds,
 respectively. macOS rebuilt all six exact DIMACS queries and rechecked the
 cost-16 incumbent against raw G1/R2.
+The complete CLI replay with CaDiCaL 1.9.5 rebuilt the six exact queries,
+excluded five partitions and reached its SAT refinement limit on the
+six-import partition after 1,978.572 seconds overall. Its recorded result
+is `unknown`. The two standalone solver runs establish the lower bound.
 [Input banks, source hashes and replay results](eco-material-bound-entrypoint-results.json)
 
 ~~~sh
@@ -2877,3 +2881,22 @@ ten-term AND depth. [Packing orders and source-bound receipts](reverse-packed-ac
 NETX_ARISCA=/path/to/arisca python -m benchmarks.pa30_packed_accumulator \
   --optimize-order --out results/pa30-packed-ordered
 ~~~
+
+### Proof-bound packing through CLI and MCP
+
+`pack_weighted_sum` uses an existing complete original-source proof in
+the same session. It selects a typed run of constant products in a
+parameter-free module. The verifier re-elaborates the retained expression
+and checks that its type and the retained operands agree. Yosys
+independently checks the unsigned ports, zero-extended aliases, exact
+product operands and retained digit. The universal local identity composes
+with the baseline proof for all original outputs, including every use of
+the rewritten module.
+
+On the original PA-30 `test24` netlist, stdio MCP recovered the exact
+cost-86 reference in 46.031 seconds. A second MCP call measured 24 lane
+orders in 289.690 seconds and proved a cost-79 artifact with 62,201 AIG AND
+nodes. Its exported RTL matched the evidence SHA-256. The CLI used the same
+ledger, chose one layout in 1.075 seconds and proved a cost-79 artifact.
+Both proofs cover both original outputs.
+[Original-source, transport and export receipts](reverse-packed-accumulator-results.json)

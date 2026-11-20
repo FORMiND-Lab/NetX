@@ -850,6 +850,66 @@
         }
       }
     ],
-    "independent_linux_sat_seconds_total": 2921.971602052916
+    "independent_linux_sat_seconds_total": 2921.971602052916,
+    "cli_replay": {
+      "solver_revision": "bcd48553b157928d9d2c34ab13a1994d4b108e30",
+      "status": "unknown",
+      "solver": "CaDiCaL 1.9.5",
+      "seconds": 1978.5715,
+      "budget_seconds": 3600.0,
+      "partitions": [
+        {
+          "imports": [
+            0,
+            1
+          ],
+          "status": "excluded",
+          "seconds": 0.07255072193220258,
+          "dimacs_sha256": "5ec466eab9e541c11c1cb1aa1e6c8ad9138772352714266b503e83703115682b"
+        },
+        {
+          "imports": [
+            2
+          ],
+          "status": "excluded",
+          "seconds": 0.4276607600040734,
+          "dimacs_sha256": "f8f7d36796a965982d0e8e81f0c05f348a93d10e995baca6cbe49f7fc84a7db3"
+        },
+        {
+          "imports": [
+            3
+          ],
+          "status": "excluded",
+          "seconds": 22.85498757008463,
+          "dimacs_sha256": "40b07a8b56e4273396c07a6349c96ee963551f15e7649c3dac54253a8c8946ff"
+        },
+        {
+          "imports": [
+            4
+          ],
+          "status": "excluded",
+          "seconds": 114.30597427603789,
+          "dimacs_sha256": "d7580c02e61b16bef3d00edfbb7dee411d33089a29f766828f719e60a86af9ca"
+        },
+        {
+          "imports": [
+            5
+          ],
+          "status": "excluded",
+          "seconds": 647.5542062290478,
+          "dimacs_sha256": "2c44f3203d1ad93bf3fb68035ad2ff8fa714d3f65a5e21d1d3a7928046881794"
+        },
+        {
+          "imports": [
+            6
+          ],
+          "status": "unknown",
+          "seconds": 1193.0959400970023,
+          "dimacs_sha256": "4f23dcbfcf04c999783f6a06aa555480a46ff6eeae07037f1681ddf5e52779e9",
+          "reason": "SAT refinement limit"
+        }
+      ],
+      "receipt_sha256": "6e3d63b0e4b3e0cc3b987b54a870c9304959cd2171198723086e4977497f63c9"
+    }
   }
 }
