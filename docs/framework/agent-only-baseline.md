@@ -152,6 +152,16 @@ witnesses against the original gates and the submitted RTL. Both arms can use
 this profile under the same 7,200-second external cap. Record its grades
 separately when replaying artifacts from a frozen `partitioned` run.
 
+On PA-30 `test09`, the frozen NetX-assisted trial produced cost-3 RTL in
+370.648 seconds. Its 120-second backend cap left the original circuit's
+equivalence to the output witness unknown. The same submission and witnesses
+passed the extended grade in 150.765 seconds on one Debian ARM64 vCPU with
+identical solver binaries. Both output proof obligations passed using
+shifted-polynomial proof with Arisca, and the RTL preserved the positional
+interface. The replay used zero additional model calls. The exact submitted
+bytes and both grades are recorded in the
+[test09 replay manifest](agent-reverse-test09-witness-replay.json).
+
 ### Frozen reverse test26 follow-up
 
 Both arms used NetX source snapshot `4de5770`, GPT-6 Astra with high reasoning,
