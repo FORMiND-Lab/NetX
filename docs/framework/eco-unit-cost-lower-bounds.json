@@ -3664,7 +3664,7 @@
     },
     {
       "case": "test13",
-      "max_cost": 2,
+      "max_cost": 3,
       "sources_sha256": {
         "g1.v": "cbb79a187df5fbbca9158d045c3b0b36dc1dd5795e2499c9d99cb83a8a6f8472",
         "r2.v": "ca69364ef5927034916fab5a1d4ba7222348ca12fa1e0ae25d0e77cd62cac2b4"
@@ -3724,24 +3724,24 @@
         }
       ],
       "modeled_original_bits": 134,
-      "variables": 13693,
-      "clauses": 55631,
-      "dimacs_sha256": "39cbbd7d5569486ba9d57d287c0cfe963ea00b0ad5566c309d6144b6ddfb3ac6",
+      "variables": 14552,
+      "clauses": 71700,
+      "dimacs_sha256": "ffb06af96117ca2e4bf3a1daa92e61fc26e3d0bb9aae7f9ba3f0ce8127ec892e",
       "sat_results": {
         "Cadical195": {
           "satisfiable": false,
-          "seconds": 1.102355125010945
+          "seconds": 129.138017167
         },
         "Glucose4": {
           "satisfiable": false,
-          "seconds": 1.203794665983878
+          "seconds": 87.477414958
         }
       },
       "status": "cost_excluded",
-      "verified_incumbent_cost": 37,
+      "certified_lower_bound": 4,
+      "optimal": false,
       "verified_incumbent_sha256": "1b8ce998545b4cf572ca62051b97bea013eb2fbe0b6a7984826243e93e659107",
-      "certified_lower_bound": 3,
-      "optimal": false
+      "verified_incumbent_cost": 37
     },
     {
       "case": "test14",
