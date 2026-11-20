@@ -1470,6 +1470,20 @@ unprivileged user with a fresh writable `/case-tests`, with `NETX_YOSYS`
 and `NETX_ABC` set to the two recorded guest executables and with numeric
 libraries limited to one thread.
 
+### ECO cone-pruning experiment readback
+
+The paired [guest driver](../../benchmarks/reproduction/eco_cut_cones_guest.py)
+checks both frozen implementations and all original input hashes before
+calling the guided workflow. The audit requires every case in both arms at
+the contest deadline, checks the alternating order and emitted patch bytes,
+and independently replays original-source equivalence after the guest
+finishes. During the run the command reports the validated prefix.
+
+~~~sh
+python -m benchmarks.eco_cone_comparison --log guest.log --plan paired-plan.json \
+  --out eco-cone-comparison.json
+~~~
+
 ## Complete matched Agent cohort at b317f01
 
 For ICCAD2022 A, the pure Agent and Agent with NetX each passed 28 of 30, with
