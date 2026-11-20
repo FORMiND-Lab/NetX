@@ -90,11 +90,18 @@ class Cnf(_GateBuilder):
         self.clauses.append(clause)
 
 
+def dimacs_lines(cnf: Cnf):
+    """Serialize the variable count and ordered clauses for reproducible replay."""
+    yield f'p cnf {cnf.nvars} {len(cnf.clauses)}\n'.encode('ascii')
+    for clause in cnf.clauses:
+        yield (' '.join(map(str, clause)) + ' 0\n').encode('ascii')
+
+
 def dimacs_sha256(cnf: Cnf) -> str:
     """Fingerprint the exact DIMACS variables and ordered clauses."""
-    digest = sha256(f'p cnf {cnf.nvars} {len(cnf.clauses)}\n'.encode())
-    for clause in cnf.clauses:
-        digest.update((' '.join(map(str, clause)) + ' 0\n').encode())
+    digest = sha256()
+    for line in dimacs_lines(cnf):
+        digest.update(line)
     return digest.hexdigest()
 
 

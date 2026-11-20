@@ -150,11 +150,14 @@ def operations(task):
             'Omit imports to check all normalized old-driver partitions. Supply imports=1 for the 0/1 group, '
             'or imports>=2 for that exact count. Only all groups excluded establish a global lower bound. '
             'Optional samples give an ordered bank of complete unsigned original input-word assignments. '
-            'The solver may extend this bank with symbolic counterexamples. Read-only; no patch is admitted.'
+            'The default CEGIS solver may extend this bank with symbolic counterexamples. '
+            'Kissat404 and Cadical300 replay the fixed bank under the call deadline. A satisfiable fixed bank '
+            'returns unknown for that partition. Read-only; no patch is admitted.'
         ),
         'schema': {'type': 'object', 'properties': {
             'max_cost': {'type': 'integer', 'minimum': 1, 'maximum': 6},
             'imports': {'type': 'integer', 'minimum': 1, 'maximum': 6},
+            'solver': {'enum': ['cegis', 'Kissat404', 'Cadical300'], 'default': 'cegis'},
             'samples': {'type': 'array', 'minItems': 1, 'maxItems': 256, 'uniqueItems': True,
                         'items': {'type': 'object', 'additionalProperties': {'type': 'integer', 'minimum': 0}}},
         }, 'required': ['max_cost'], 'additionalProperties': False},

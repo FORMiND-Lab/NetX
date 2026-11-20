@@ -174,6 +174,9 @@ Use `imports` to request one partition and `samples` to replay a bank of
 complete input-word assignments. The proof receipt binds the original source
 hashes and reports each partition's SAT dimensions and DIMACS hash. Each
 partition uses the first `sample_count` assignments from the recorded bank.
+Set `solver` to `Kissat404` or `Cadical300` to solve a fixed bank under
+the call deadline. The default CEGIS solver can extend the bank with
+counterexamples. A satisfiable fixed bank records an unknown partition.
 
 The ECO2021 provider also exposes `rectify`, `rectify_all`, `combine`, `status`
 and `overview`. ECO2017 resource-aware support search is available through

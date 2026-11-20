@@ -246,6 +246,55 @@ def test_material_bound_proof_scope_and_symbolic_refinement(tmp_path):
     assert app.ledger.get(sid)[1:] == (target, state)
 
 
+@pytest.mark.parametrize('solver', ['Kissat404', 'Cadical300'])
+def test_fixed_bank_material_replay(tmp_path, solver):
+    from itertools import product
+    from netx.sat.dimacs_replay import available
+
+    if not available(solver):
+        pytest.skip(f'{solver} is unavailable')
+    root = Path(__file__).parents[1] / 'benchmarks/iccad21/test01'
+    app = Investigation(tmp_path / 'db')
+    sid = app.open({'path': str(root/'g1.v'), 'task': 'eco2021',
+                    'golden': str(root/'r2.v'), 'old_spec': str(root/'r1.v')})['session_id']
+    before = app.ledger.get(sid)[1:]
+    bank = [dict(zip('abc', values, strict=True)) for values in product((0, 1), repeat=3)]
+    fixed = invoke(app, sid, 'prove_eco_bound', max_cost=2, solver=solver, samples=bank)
+    default = invoke(app, sid, 'prove_eco_bound', max_cost=2, samples=bank)
+    assert fixed['status'] == 'proved' and fixed['result']['lower_bound'] == 3, fixed
+    assert fixed['result']['solver'] == solver and fixed['result']['sample_policy'] == 'fixed'
+    assert fixed['result']['samples'] == bank
+    key = 'dimacs_sha256'
+    assert [p[key] for p in fixed['result']['partitions']] == [p[key] for p in default['result']['partitions']]
+    weak = invoke(app, sid, 'prove_eco_bound', max_cost=2, solver=solver, samples=bank[:1])
+    assert weak['status'] == 'unknown' and 'lower_bound' not in weak['result']
+    assert any(p.get('reason') == 'the fixed sample bank admits a modeled program'
+               for p in weak['result']['partitions'])
+    assert weak['result']['samples'] == bank[:1]
+    assert app.ledger.get(sid)[1:] == before
+
+
+def test_fixed_bank_replay_times_out_without_a_verdict(monkeypatch):
+    from subprocess import TimeoutExpired
+    from netx.sat import dimacs_replay
+    from netx.sat.engine import Cnf, dimacs_sha256
+
+    paths = []
+
+    def timeout(argv, **kwargs):
+        path = Path(argv[-1])
+        assert path.is_file()
+        paths.append(path)
+        raise TimeoutExpired(argv, kwargs['timeout'])
+
+    monkeypatch.setattr(dimacs_replay.subprocess, 'run', timeout)
+    query = Cnf()
+    query.set_const(query.new_var(), True)
+    verdict, stamp, reason = dimacs_replay.replay(query, 'Kissat404', lambda: 1.)
+    assert verdict is None and stamp == dimacs_sha256(query) and reason == 'fixed-bank SAT deadline'
+    assert paths and not paths[0].exists()
+
+
 def test_mcp_stdio_contract(target,tmp_path):
     from mcp import ClientSession,StdioServerParameters
     from mcp.client.stdio import stdio_client

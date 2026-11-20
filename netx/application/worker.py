@@ -22,7 +22,9 @@ def main():
             result = prove(inputs, args['budget_s'], request['worker_deadline_monotonic'])
         elif op == 'prove_eco_bound' and target['task'] == 'eco2021':
             from netx.eco.material_bound import prove
-            result = prove(inputs, request['worker_deadline_monotonic'] - .15, **args)
+            # Leave time to collect a timed-out solver and return completed partitions.
+            margin = .15 if args.get('solver', 'cegis') == 'cegis' else .5
+            result = prove(inputs, request['worker_deadline_monotonic'] - margin, **args)
         elif request.get('internal_job') in ('eco-improvement-search','eco-incumbent-resub','eco-incumbent-component','eco-incumbent-sharing','eco-incumbent-material','eco-incumbent-relocate') and target['task']=='eco2021':
             from netx.eco.iccad21 import Case2021
             if request['internal_job']=='eco-incumbent-resub':

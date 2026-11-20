@@ -12,6 +12,7 @@ from time import monotonic
 
 from netx.circuit.sim import pack_word_values, simulate, sim_words
 from netx.eco.shared_program import encode, selectors
+from netx.sat import dimacs_replay
 from netx.sat.engine import Cnf, SatSolver, Tseitin, dimacs_sha256
 from netx.sat.equiv import _shared_pi
 from netx.verify.raw_eco import named_scalar_graph, port_bits, raw_module, scalar_graph
@@ -202,18 +203,18 @@ def _seed(source):
         yield {word.name: rng.getrandbits(word.width) for word in source.in_words}
 
 
-def _replay_fields(query):
+def _replay_fields(query, fingerprint=None):
     samples = json.dumps(query.rows, sort_keys=True, separators=(',', ':')).encode()
     return {
         'sample_count': len(query.rows),
         'samples_sha256': sha256(samples).hexdigest(),
-        'dimacs_sha256': dimacs_sha256(query.cnf),
+        'dimacs_sha256': dimacs_sha256(query.cnf) if fingerprint is None else fingerprint,
         'variables': query.cnf.nvars,
         'clauses': len(query.cnf.clauses),
     }
 
 
-def prove(folder: Path, deadline: float, *, max_cost: int, imports=None, samples=None):
+def prove(folder: Path, deadline: float, *, max_cost: int, imports=None, samples=None, solver='cegis'):
     """Exclude normalized scalar repairs from the exact original G1/R2 snapshots."""
     material_family(max_cost, 1 if imports is None else imports)
     groups = list(range(1, max_cost + 1)) if imports is None else [imports]
@@ -225,9 +226,14 @@ def prove(folder: Path, deadline: float, *, max_cost: int, imports=None, samples
         'maximum_cost': max_cost,
         'partitions': [],
     }
-    if not SatSolver.supports_conflict_budget():
-        return dict(report, reason='bounded SAT solver unavailable; install netx[sat]')
-    report['solver'] = 'CaDiCaL 1.9.5'
+    if solver == 'cegis':
+        if not SatSolver.supports_conflict_budget():
+            return dict(report, reason='bounded SAT solver unavailable; install netx[sat]')
+        report['solver'] = 'CaDiCaL 1.9.5'
+    else:
+        report.update(solver=solver, sample_policy='fixed')
+        if not dimacs_replay.available(solver):
+            return dict(report, reason=f'{solver} is unavailable in the installed python-sat package')
 
     def time_left(stop=deadline):
         remaining = stop - monotonic()
@@ -277,9 +283,16 @@ def prove(folder: Path, deadline: float, *, max_cost: int, imports=None, samples
                                       check=lambda: time_left(stop))
                 for row in bank:
                     query.add(row)
-                verdict, reason = _exclude(query, max_cost, group)
+                fingerprint = None
+                if solver == 'cegis':
+                    verdict, reason = _exclude(query, max_cost, group)
+                else:
+                    satisfiable, fingerprint, reason = dimacs_replay.replay(query.cnf, solver, query.check)
+                    verdict = 'excluded' if satisfiable is False else 'unknown'
+                    if satisfiable is True:
+                        reason = 'the fixed sample bank admits a modeled program'
                 bank = query.rows
-                part.update(_replay_fields(query), status=verdict)
+                part.update(_replay_fields(query, fingerprint), status=verdict)
                 if reason is not None:
                     part['reason'] = reason
             except TimeoutError as error:
