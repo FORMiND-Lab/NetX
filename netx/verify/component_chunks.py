@@ -215,9 +215,9 @@ def prove(session,verilog,decomposition,word,controls,start,count,budget_s=120.,
             if view is None:
                 view = pair_at(pair, cs, index)
             native = None
-            if len(view.pis) >= 48 and len(view.gates) >= 512 and left >= 0.5:
-                # Use a short native attempt on high-dimensional leaves.
-                # Smaller leaves avoid per-cofactor process startup.
+            if len(view.pis) > 25 and len(view.gates) >= 512 and left >= 0.5:
+                # Larger residual gate graphs amortize native startup even
+                # when a raw control partition leaves only a few data words.
                 native = native_bdd(view, min(2., left/4.))
                 out['native_bdd_calls'] += 1
             if native is not None and native['status'] == 'proved':

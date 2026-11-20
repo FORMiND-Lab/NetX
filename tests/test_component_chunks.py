@@ -374,3 +374,37 @@ def test_saved_chunks_must_use_one_exact_control_schema(tmp_path):
     pair,row=prepare(s,RTL,PROPOSAL,'p',lambda:10.)
     with pytest.raises(ValueError,match='different control schemas'):
         reuse(pair,a['identity'],[{'evidence_id':'a'*64,'result':a},{'evidence_id':'b'*64,'result':b}],lambda:10.)
+
+
+@pytest.mark.parametrize('invert_rhs', [False, True])
+def test_native_bdd_checks_dense_interpolation_sized_residuals(tmp_path, monkeypatch, invert_rhs):
+    from netx.circuit.verilog import parse_verilog_netlist
+    from netx.verify import component_chunks
+    from netx.poly.adders import view_digest
+
+    _, session, _ = target(tmp_path)
+    nets = [f'w{i}' for i in range(540)]
+    lines = [
+        'module top(control,data,lhs,rhs); input control; input [25:0] data; output lhs,rhs;',
+        'wire ' + ','.join(nets) + ';',
+        'xor(w0,control,data[0]);',
+    ]
+    for i, (previous, current) in enumerate(zip(nets, nets[1:]), 1):
+        kind = ('xor', 'and', 'or')[i % 3]
+        lines.append(f'{kind}({current},{previous},data[{i % 26}]);')
+    lines.extend([f'buf(lhs,{nets[-1]});',
+                  f'{"not" if invert_rhs else "buf"}(rhs,{nets[-1]});', 'endmodule'])
+    pair = parse_verilog_netlist('\n'.join(lines))
+    row = {'word':'p', 'module':'m', 'instance_path':['u'], 'source_target_bits':list(pair.out_words[0].bits),
+           'source_input_binding':{w.name:w.bits for w in pair.in_words},
+           'view_digest':view_digest(pair), 'actual_aig_sha256':'fixture'}
+    monkeypatch.setattr(component_chunks, 'prepare', lambda *args: (pair, row))
+
+    leaf = component_chunks.pair_at(pair, schema(pair, ['control']), 1)
+    assert len(leaf.pis) == 26 and len(leaf.gates) >= 512
+    result = prove(session, RTL, PROPOSAL, 'p', ['control'], 1, 1, 10.)
+    assert result['native_bdd_calls'] == 1
+    if not invert_rhs:
+        assert result['complete'] and result['native_bdd_proofs'] == 1 and result['bdd_calls'] == 0
+    else:
+        assert not result['complete'] and result['native_bdd_proofs'] == 0 and result['bdd_calls'] == 1
