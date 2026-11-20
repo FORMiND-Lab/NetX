@@ -1382,8 +1382,11 @@ directed aliases as separate cut points. Every original named bit is
 available. An old donor reads repaired fanins and can depend on earlier roots
 in a topological order. The SAT query requires every public output to match
 R2 on fixed original-input samples. Any correct patch must pass those samples.
-CaDiCaL and Glucose independently found the queries unsatisfiable. The other
-seven cases have a certified lower bound of two.
+CaDiCaL and Glucose independently found the queries unsatisfiable.
+The unrestricted lower bound on `test09` is three. Its cost-two query used
+88 input assignments and allowed rectification at all 251 original named
+bits. The other six cases without an exact optimum have a certified lower
+bound of two.
 [Input samples, solver results and CNF hashes](eco-unit-cost-lower-bounds.json)
 
 ~~~sh
