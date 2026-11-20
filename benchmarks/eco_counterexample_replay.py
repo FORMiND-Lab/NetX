@@ -21,6 +21,14 @@ from netx.verify.source_patch import _binary_combinational, _compose, verify
 PUBLISHED = FRAMEWORK / 'eco-test09-observable-counterexamples.json'
 
 
+def _previous_receipt(checksum):
+    for path in [PUBLISHED, *sorted(FRAMEWORK.glob('eco-test09-witnesses-*.json'))]:
+        data = path.read_bytes()
+        if sha256(data).hexdigest() == checksum:
+            return json.loads(data)
+    raise ValueError('previous witness receipt checksum is absent from the framework')
+
+
 def _patched(raw, text):
     with TemporaryDirectory(prefix='netx-eco-cex-replay-') as directory:
         root = Path(directory)
@@ -53,12 +61,13 @@ def replay(receipt):
     initial = receipt['initial_samples']
     artifacts = set()
     if 'previous_receipt_sha256' in receipt:
-        previous = json.loads(read_exact(PUBLISHED, receipt['previous_receipt_sha256']))
+        previous = _previous_receipt(receipt['previous_receipt_sha256'])
         carried = list(previous['initial_samples'])
         for candidate in previous['candidates']:
             artifacts.add(candidate['artifact_sha256'])
             carried.extend(w['inputs'] for w in candidate['counterexamples'])
-        if initial != carried or previous['source_sha256'] != sources:
+        if (initial != carried or previous['source_sha256'] != sources
+                or previous['schema'] != receipt['schema'] or previous['case'] != receipt['case']):
             raise ValueError('previous witness bank does not match the carried assignments')
     for sample in initial:
         add_input(sample)

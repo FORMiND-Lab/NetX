@@ -1600,6 +1600,18 @@ new distinct original-input counterexamples, extending the bank from 152 to
 python -m benchmarks.eco_counterexample_replay --receipt docs/framework/eco-test09-witnesses-208.json
 ~~~
 
+Six later cost-three programs used 11 to 30 cuts. Both the constant-root and
+signal-root partitions contributed three programs. Fresh equivalence checks
+refuted all six on original G1/R2. Seventy additional distinct original-input
+assignments reproduce the mismatches and extend the bank to 278. The same
+replay independently proved the cost-four incumbent. The unrestricted
+cost-three lower-bound search remains open.
+[Six exact candidates and their witnesses](eco-test09-witnesses-278.json)
+
+~~~sh
+python -m benchmarks.eco_counterexample_replay --receipt docs/framework/eco-test09-witnesses-278.json
+~~~
+
 For ICCAD2021 A `test09`, cost four is minimal among patches that rectify
 at most three sites. The audit considers all 251 original named bits as
 possible targets and donors. Both cost-three families are unsatisfiable at
