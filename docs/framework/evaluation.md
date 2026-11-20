@@ -1328,6 +1328,18 @@ retaining an RTLIL copy. The fixed wheel reproduced the published cost-25
 `test22` RTL in 199.289 seconds on the original single-vCPU guest
 configuration. [Installed-wheel repair and proof binding](contest-entry-test22-repair.json)
 
+The corrected wheel at `f4813db` reproduced all 30
+published reverse artifacts on one Debian ARM64 vCPU in
+1,402.157 cumulative command seconds. The outputs keep the original
+ordered port contracts, satisfy the contest reduction threshold, and total
+cost 492. At this checkpoint, 10 of 14 ECO outputs had independently passed
+the raw G1/R2 check. The remaining ECO cases were still running.
+The receipt records source and artifact hashes, per-case wall times and the
+wheel and toolchain fingerprints. Command time excludes the guest's separate
+proof and scoring steps.
+[Installed command results](installed-iccad-results.json),
+[guest runner](../../benchmarks/reproduction/installed_iccad_guest.py)
+
 Run either installed command against the archived cases from the repository
 checkout. The auditor stages only the original inputs, checks the emitted
 Verilog and records command time before verification. It checks ECO patches
