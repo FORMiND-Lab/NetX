@@ -1,0 +1,39 @@
+{
+  "hybrid_date": {
+    "source": "https://arxiv.org/html/2611.10798v1#S4.T5",
+    "column": "Hybrid-DATE cost in RTLREX Table V",
+    "costs": {
+      "test01": 2,
+      "test02": 2,
+      "test03": 3,
+      "test04": 6,
+      "test05": 6,
+      "test06": 3,
+      "test07": 9,
+      "test08": 4,
+      "test09": 3,
+      "test10": 4,
+      "test11": 2,
+      "test12": 23,
+      "test13": 18,
+      "test14": 2,
+      "test15": 12,
+      "test16": 5,
+      "test17": 7,
+      "test18": 12,
+      "test19": 91,
+      "test20": 18,
+      "test21": 59,
+      "test29": 53,
+      "test30": 24
+    }
+  },
+  "wolfex_default": {
+    "source": "https://wwfug.github.io/files/ICCAD23_WolFex.pdf#page=8",
+    "column": "W-d cost, WolFEx Table II"
+  },
+  "reported_contest_best": {
+    "source": "https://wwfug.github.io/files/ICCAD23_WolFex.pdf#page=8",
+    "column": "Ct Best cost, WolFEx Table II"
+  }
+}

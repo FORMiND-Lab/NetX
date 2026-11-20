@@ -1392,6 +1392,24 @@ or improved the RTLREX cost on every case, so any common positive
 per-case minimum preserves their ordering.
 [ICCAD 2022 Problem A, §4](https://drive.google.com/file/d/1ekiGoxdkFOyd_NDKRZKdj99foT7Q7aUt/view)
 
+The same replay can be compared with earlier published cost tables on
+their available cases. The audit aligns these tables by the published case
+labels and scores each row with the two-entry minimum for that row.
+
+| Published comparison | Available cases | NetX lower-cost cases | NetX points | Reference points |
+| --- | ---: | ---: | ---: | ---: |
+| Hybrid-DATE | 23 | 8 | 2300 | 1971.692510 |
+| WolFEx default | 26 | 7 | 2600 | 2413.004741 |
+| Reported best contest costs | 16 | 8 | 1600 | 1241.069329 |
+
+All other available costs tied. The original tables report the Hybrid-DATE
+costs, WolFEx default costs and the available best contest costs.
+[RTLREX Table V](https://arxiv.org/html/2611.10798v1#S4.T5) · [WolFEx Table II](https://wwfug.github.io/files/ICCAD23_WolFex.pdf#page=8)
+
+~~~sh
+python -m benchmarks.pa30_published_scores installed-readback.json
+~~~
+
 The same `830c451` wheel passed all 14 ICCAD2021 A cases in 797.037
 cumulative command seconds. Every emitted patch passed a fresh independent
 equivalence check against original G1/R2. Four patch hashes changed from
