@@ -1734,3 +1734,33 @@ python -m benchmarks.eco_cone_comparison \
   --runner docs/framework/artifacts/eco-word-rewire-paired/runner.py \
   --out eco-word-rewire-paired-readback.json
 ```
+
+### Binary AIGER in the test26 proof workflow
+
+The native ABC/CUDD checker now serializes the ordered miter directly as
+binary AIGER, with reachable AND gates emitted in output-rooted,
+fanin-first order. An earlier serialization in construction order proved
+493 of 512 raw contexts. ABC reported a BDD collapse failure on the
+remaining 19. The output-rooted ordering closed all 512 contexts under
+the same per-context proof limit.
+
+| Scope | Control | Direct binary AIGER |
+| --- | ---: | ---: |
+| Proved native BDD contexts of cut10 | 512 | 512 |
+| Summed native BDD time on macOS | 198.021 s | 182.176 s |
+| Installed test26 command time on one-vCPU Debian ARM64 | 477.212 s | 455.267 s |
+| Proved emitted RTL cost | 46 | 46 |
+
+The installed command emitted the same bytes in both arms. Independent
+readback checked the original port order and reduction threshold and bound
+the exact bytes to the existing original-source equivalence proof. The
+native times measure the complete nine-bit in16 partition for cut10.
+The installed times are one matched comparison on test26.
+
+The [frozen transcript and cofactor trace](artifacts/reverse-test26-binary-aiger)
+can be audited from the repository root.
+
+```sh
+PYTHONPATH=. python docs/framework/artifacts/reverse-test26-binary-aiger/audit.py \
+  --out reverse-test26-binary-aiger-readback.json
+```

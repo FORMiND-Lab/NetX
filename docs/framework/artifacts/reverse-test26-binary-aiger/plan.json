@@ -1,0 +1,22 @@
+{
+  "case": "test26",
+  "source_sha256": "ca16bbf0af806304d8ff7e2c3a1a78656070ef402b9e247919042d9df513a115",
+  "published_artifact_sha256": "0042cfd6382fda2ffe39c44d7ee576743a8b687d361a3ccfd454678519c5e0d2",
+  "published_artifact_cost": 46,
+  "implementations": {
+    "control": {
+      "revision": "39b54458afefe6d8814ab8b58032d1f451e265ba",
+      "wheel_sha256": "22feba072922eb3a5f83abb59ee2d5df94d40704510a463499a1d0ae1e58fd8e",
+      "implementation_id": "43a197ec4c3e4d781ec345fbb623bfcac778848a9562458cbd2f2b0f57ab1f54"
+    },
+    "direct": {
+      "revision": "3a1f9296d2f06e04d53a3ddbd4683357a9ecdc72",
+      "wheel_sha256": "168edffaf517a5e2f365df5189ab1d5537411ade936834e6852e8976c07c9496",
+      "implementation_id": "8bb1b448e5b32834c65acbb19b7913acbd33c5a8538a56e224545fdd4bfbe956"
+    }
+  },
+  "seconds": 28800,
+  "runner_sha256": "785ae5cdf6d8bd29d72a0e1060b25610c7912d1cf2bdbafa9770012b988e42c9",
+  "guest_init_sha256": "8d871b8e42c80924095e81ddf7b6c3cf936932430fbe0ecac4bed7b0bfd55ad2",
+  "installer_sha256": "382ff9f685ee3bc25864f820aa50505825f10f5458ffff07e30a6d96e5715cab"
+}

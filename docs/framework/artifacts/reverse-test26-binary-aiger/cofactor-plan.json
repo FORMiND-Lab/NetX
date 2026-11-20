@@ -1,0 +1,28 @@
+{
+  "scope": "ICCAD2022 A test26 cut10 all original assignments to the nine-bit in16 control",
+  "implementations": {
+    "control": {
+      "artifact_sha256": "0042cfd6382fda2ffe39c44d7ee576743a8b687d361a3ccfd454678519c5e0d2",
+      "source_sha256": "ca16bbf0af806304d8ff7e2c3a1a78656070ef402b9e247919042d9df513a115",
+      "implementation_id": "43a197ec4c3e4d781ec345fbb623bfcac778848a9562458cbd2f2b0f57ab1f54",
+      "controls": [
+        {
+          "name": "in16",
+          "width": 9
+        }
+      ]
+    },
+    "direct": {
+      "artifact_sha256": "0042cfd6382fda2ffe39c44d7ee576743a8b687d361a3ccfd454678519c5e0d2",
+      "source_sha256": "ca16bbf0af806304d8ff7e2c3a1a78656070ef402b9e247919042d9df513a115",
+      "implementation_id": "8bb1b448e5b32834c65acbb19b7913acbd33c5a8538a56e224545fdd4bfbe956",
+      "controls": [
+        {
+          "name": "in16",
+          "width": 9
+        }
+      ]
+    }
+  },
+  "trace_sha256": "5130542586837e9cfa5e74edf4cb1a13dd176967eb99d6fe26fc1484da23bef3"
+}
