@@ -1790,3 +1790,24 @@ can be audited from the repository root.
 PYTHONPATH=. python docs/framework/artifacts/reverse-test26-binary-aiger/audit.py \
   --out reverse-test26-binary-aiger-readback.json
 ```
+
+
+### Latest complete installed-wheel readback at d0418da
+
+The installed commands passed all 44 original cases on the same single-vCPU
+Debian ARM64 guest. All reverse outputs kept the original ordered, typed
+interfaces and met the reduction threshold. Every ECO patch passed a fresh
+independent check against the original G1 and R2.
+
+| Track | Verified cases | NetX cost | Reference cost | NetX points | Reference points | Summed command time |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| PA-30 vs RTLREX | 30 | 491 | 498 | 3000.000000 | 2951.880752 | 1374.456 s |
+| Functional ECO vs FunctionalECO | 14 | 152 | 431 | 14.000000 | 8.377761 | 768.372 s |
+
+The point denominator is the smaller verified cost in each case for the two
+named entries. The separate published-table comparisons retain the available
+case counts and input-alignment assumptions. Stdio MCP also produced a
+verified cost-5 reverse result on test07 and a verified cost-51 ECO patch on
+test14 through the same application service.
+
+[Per-case results](installed-d0418da-results.json) · [Guest transcript](artifacts/installed-d0418da/guest.log.gz) · [Frozen plan](artifacts/installed-d0418da/plan.json)
