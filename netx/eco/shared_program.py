@@ -33,7 +33,7 @@ def _order_slots(c, rows):
                 earlier = prefix
 
 
-def selectors(c,a,sources,targets,source_slots=4,gate_slots=3,max_cost=8,check=lambda:None,*,max_repairs=512):
+def selectors(c,a,sources,targets,source_slots=4,gate_slots=3,max_cost=8,check=lambda:None,*,max_repairs=512,cascade=False):
     if type(source_slots) is not int or not 1<=source_slots<=4 or type(gate_slots) is not int or not 0<=gate_slots<=3:raise ValueError('source/gate slot bound')
     if type(max_repairs) is not int or not 1<=max_repairs<=512:
         raise ValueError('rectified site bound must be in [1, 512]')
@@ -46,17 +46,40 @@ def selectors(c,a,sources,targets,source_slots=4,gate_slots=3,max_cost=8,check=l
         c.add([-se[i],se[i-1]])
     _order_slots(c,ss)
     descriptors=[(i,j,t) for i,j in combinations(range(source_slots),2) for t in TRUTHS]
-    gs=[[c.new_var() for _ in descriptors] for _ in range(gate_slots)];ge=[];uses=[]
-    for row in gs:
+    gate_descriptors = [
+        [(i, j, table) for i, j in combinations(range(source_slots + index), 2) for table in TRUTHS]
+        if cascade else descriptors
+        for index in range(gate_slots)
+    ]
+    gs=[[c.new_var() for _ in options] for options in gate_descriptors];ge=[];uses=[];earlier_uses=[]
+    for index, (row, options) in enumerate(zip(gs, gate_descriptors, strict=True)):
         check();_atmost(c,row,1);v=c.new_var();c.gate_or(v,row);ge.append(v)
+        upstream = {}
+        if cascade:
+            for prior in range(index):
+                operand = source_slots + prior
+                via = c.new_var()
+                c.gate_or(via, [flag for flag, (i, j, _) in zip(row, options) if operand in (i, j)])
+                c.add([-via, ge[prior]])
+                upstream[prior] = via
+        earlier_uses.append(upstream)
         touched=[]
         for j in range(source_slots):
-            z=c.new_var();c.gate_or(z,[flag for flag,(x,y,_) in zip(row,descriptors) if j in (x,y)]);touched.append(z)
+            routes = [flag for flag, (x, y, _) in zip(row, options) if j in (x, y)]
+            for prior, via in upstream.items():
+                inherited = c.new_var()
+                c.gate_and(inherited, [via, uses[prior][j]])
+                routes.append(inherited)
+            z=c.new_var();c.gate_or(z,routes);touched.append(z)
         uses.append(touched)
-        for flag,(i,j,_) in zip(row,descriptors):c.add([-flag,se[i]]);c.add([-flag,se[j]])
+        for flag, (i, j, _) in zip(row, options):
+            for operand in (i, j):
+                if operand < source_slots:
+                    c.add([-flag, se[operand]])
     for i in range(1,gate_slots):
         c.add([-ge[i],ge[i-1]])
-    _order_slots(c,gs)
+    if not cascade:
+        _order_slots(c,gs)
     labels=[('const',0),('const',1)]+[('source',i,phase) for i in range(source_slots) for phase in (0,1)]+[('gate',i,phase) for i in range(gate_slots) for phase in (0,1)]
     local={t:[c.new_var() for _ in labels] for t in targets};selected={}
     for t,row in local.items():
@@ -69,6 +92,7 @@ def selectors(c,a,sources,targets,source_slots=4,gate_slots=3,max_cost=8,check=l
         c.add([-se[j]]+touched)
     for j in range(gate_slots):
         touched=[row[i] for row in local.values() for i,label in enumerate(labels) if label[0]=='gate' and label[1]==j]
+        touched.extend(reads[j] for reads in earlier_uses if j in reads)
         c.add([-ge[j]]+touched)
     constant=c.new_var();c.gate_or(constant,[v for row in local.values() for v in row[:2]])
     features=se+ge+[constant];rhs=totalizer(c,features,max_cost+1,check=check)
@@ -95,6 +119,7 @@ def selectors(c,a,sources,targets,source_slots=4,gate_slots=3,max_cost=8,check=l
         cardinality=totalizer(c,list(selected.values()),max_repairs+1,check=check)
         c.add([-cardinality[max_repairs]])
     return {'sources':ss,'source_enabled':se,'gates':gs,'gate_enabled':ge,'descriptors':descriptors,'gate_uses':uses,
+        'gate_descriptors':gate_descriptors,'cascade':cascade,
         'labels':labels,'local':local,'selected':selected,'features':features,'bounds':bounds,'dependencies':dep,
         'cycle_clauses':cycles,'choices':[v for row in ss+gs+list(local.values()) for v in row]}
 
@@ -111,10 +136,11 @@ def encode(c,p,inputs,a,sources,targets,check=lambda:None):
     for row,value in zip(p['sources'],values):
         for n,flag in zip(sources,row):c.add([-flag,-value,old[n]]);c.add([-flag,value,-old[n]])
     gates=[c.new_var() for _ in p['gates']]
-    for row,value in zip(p['gates'],gates):
+    operands = values + gates
+    for row,value,options in zip(p['gates'],gates,p['gate_descriptors'],strict=True):
         check()
-        for flag,(i,j,table) in zip(row,p['descriptors']):
-            for state in range(4):c.add([-flag,-values[i] if state&1 else values[i],-values[j] if state&2 else values[j],value if table>>state&1 else -value])
+        for flag,(i,j,table) in zip(row,options):
+            for state in range(4):c.add([-flag,-operands[i] if state&1 else operands[i],-operands[j] if state&2 else operands[j],value if table>>state&1 else -value])
     for t,row in p['local'].items():
         check();out=actual[t];selected=p['selected'][t];c.add([selected,-out,old[t]]);c.add([selected,out,-old[t]])
         for flag,label in zip(row,p['labels']):
@@ -126,16 +152,30 @@ def encode(c,p,inputs,a,sources,targets,check=lambda:None):
 
 def decode(p,solver,sources):
     imported=[next((n for n,v in zip(sources,row) if solver.value(v)),None) for row in p['sources']]
-    gates=[next((tuple(d) for d,v in zip(p['descriptors'],row) if solver.value(v)),None) for row in p['gates']]
+    gates=[next((tuple(d) for d,v in zip(options,row) if solver.value(v)),None)
+           for row,options in zip(p['gates'],p['gate_descriptors'],strict=True)]
+    if p['cascade']:
+        count = len(imported)
+        def operand(index):
+            return index if index < count else ('gate', index - count)
+        gates = [None if gate is None else (operand(gate[0]), operand(gate[1]), gate[2])
+                 for gate in gates]
     repairs=[{'target':t,'label':label} for t,row in p['local'].items() for label,v in zip(p['labels'],row) if solver.value(v)]
     return {'imports':imported,'gates':gates,'repairs':repairs}
 
 
 def materialize(a,program):
     lib=Library();imports=program['imports'];roots=[]
+    def operand(key):
+        if type(key) is int:
+            return ('old', imports[key])
+        kind, index = key
+        if kind != 'gate' or not 0 <= index < len(roots) or roots[index] is None:
+            raise ValueError('binary material requires an earlier active gate')
+        return roots[index]
     for gate in program['gates']:
         if gate is None:roots.append(None);continue
-        i,j,table=gate;roots.append(lib.instantiate(truth_template(table,2),[('old',imports[i]),('old',imports[j])]))
+        i,j,table=gate;roots.append(lib.instantiate(truth_template(table,2),[operand(i),operand(j)]))
     repairs=[];constant_target=None;constant_value=None
     for row in program['repairs']:
         t=row['target'];label=row['label']

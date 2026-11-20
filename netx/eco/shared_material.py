@@ -35,10 +35,12 @@ def _output_cut_masks(circuit, targets, check):
 
 def propose(case,*,budget_s=120.,target_cap=512,source_cap=256,source_slots=4,gate_slots=3,
             max_cost=8,max_iterations=256,conflicts=50000,seed_checks=32,raw_only=False,
-            source_bits=None,target_bits=None,start_at_cap=False,max_repairs=512,unary_boundaries=False):
+            source_bits=None,target_bits=None,start_at_cap=False,max_repairs=512,unary_boundaries=False,
+            cascade=False):
     validate_limits('propose_shared_material', locals())
     if type(raw_only) is not bool:raise ValueError('raw_only must be Boolean')
     if type(unary_boundaries) is not bool:raise ValueError('unary_boundaries must be Boolean')
+    if type(cascade) is not bool:raise ValueError('cascade must be Boolean')
     if unary_boundaries and (source_bits is not None or target_bits is not None):
         raise ValueError('unary_boundaries and explicit source_bits or target_bits are mutually exclusive')
     for name,values,cap in [('source_bits',source_bits,source_cap),('target_bits',target_bits,target_cap)]:
@@ -53,7 +55,7 @@ def propose(case,*,budget_s=120.,target_cap=512,source_cap=256,source_slots=4,ga
     active_sources = min(source_slots, max_cost)
     active_gates = min(gate_slots, max(0, max_cost - 2)) if active_sources >= 2 else 0
     limits={'target_cap':target_cap,'max_repairs':max_repairs,'source_cap':source_cap,'source_slots':source_slots,'gate_slots':gate_slots,'max_cost':max_cost,'max_iterations':max_iterations,'conflicts':conflicts,'verifier_conflicts':min(2000000,conflicts*4),'seed_checks':seed_checks,'raw_only':raw_only,'cnf_clauses':2000000,'source_cycle_clause_count':len(simple_cycles(active_sources)),
-            'active_source_slots':active_sources,'active_gate_slots':active_gates}
+            'active_source_slots':active_sources,'active_gate_slots':active_gates,'cascade':cascade}
     def check():
         if time.monotonic()>=deadline:raise TimeoutError('shared-material deadline')
         for solver in (learn,verify):
@@ -96,12 +98,14 @@ def propose(case,*,budget_s=120.,target_cap=512,source_cap=256,source_slots=4,ga
             check()
             if len(c.clauses)>limits['cnf_clauses']:raise ValueError('shared-material CNF clause bound')
         base=Cnf()
-        lp=selectors(base,a,sources,targets,active_sources,active_gates,max_cost,lambda:sink(base),max_repairs=max_repairs)
+        lp=selectors(base,a,sources,targets,active_sources,active_gates,max_cost,lambda:sink(base),
+                     max_repairs=max_repairs,cascade=cascade)
         cut_masks = _output_cut_masks(a, targets, check)
         cut_choices = tuple(lp['selected'][net] for net in targets)
         learn=SatSolver(base)
         enc=Tseitin();names,ap,bp=_shared_pi(enc,a,b)
-        vp=selectors(enc.cnf,a,sources,targets,active_sources,active_gates,max_cost,lambda:sink(enc.cnf),max_repairs=max_repairs)
+        vp=selectors(enc.cnf,a,sources,targets,active_sources,active_gates,max_cost,lambda:sink(enc.cnf),
+                     max_repairs=max_repairs,cascade=cascade)
         actual=encode(enc.cnf,vp,ap,a,sources,targets,lambda:sink(enc.cnf));gold=enc.encode(b,bp);byname={w.name:w for w in b.out_words};diff=[]
         for w in a.out_words:
             for x,y in zip(w.bits,byname[w.name].bits):
@@ -162,7 +166,9 @@ def propose(case,*,budget_s=120.,target_cap=512,source_cap=256,source_slots=4,ga
             row.update(program=program,programmed_cost=programmed_cost)
             if program['repairs']:text,composed,cost,repairs,nodes=materialize(a,program)
             else:text,composed,cost,repairs,nodes=None,a,0,[],{}
-            if cost!=programmed_cost or cost>bound:raise ValueError('shared-material programmed/material cost mismatch')
+            if cost>programmed_cost or (not cascade and cost!=programmed_cost) or cost>bound:
+                raise ValueError('shared-material programmed/material cost mismatch')
+            row['emitted_cost'] = cost
             row['artifact_sha256']=hashlib.sha256(text.encode()).hexdigest() if text else None
             verification_assumptions=[v if on else -v for v,on in zip(vp['choices'],mask)]+[different]
             row['verifier_attempts']=[]

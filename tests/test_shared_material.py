@@ -52,6 +52,37 @@ def test_explicit_import_and_target_hypotheses_reduce_search_without_admission(t
     assert not wrong['candidates'] and 'outside allowed original' in wrong['reason']
 
 
+def test_application_can_propose_and_prove_a_cascaded_patch(tmp_path):
+    old='module top(a,b,c,y,z);input a,b,c;output y,z;buf(y,a);and(z,b,c);endmodule'
+    target=case(tmp_path,old,old.replace('buf(y,a);','xor(y,a,b,c);'))
+    from tests.test_shared_program import bit
+    imports=[bit(target.g1,name) for name in ('a','b','c')]
+    cuts=[bit(target.g1,'y')]
+    options={'source_bits':imports,'target_bits':cuts,'source_slots':3,
+             'gate_slots':2,'max_cost':5,'budget_s':10.}
+    assert not propose(target,**options)['candidates']
+
+    app=Investigation(tmp_path/'cascade')
+    opened=app.open({'path':str(tmp_path/'g1.v'),'task':'eco2021',
+                     'golden':str(tmp_path/'r2.v'),'old_spec':str(tmp_path/'r1.v')})
+    sid=opened['session_id']
+    result=app.call({'session_id':sid,'operation':'propose_shared_material',
+                     'arguments':dict(options,cascade=True),'timeout':15.})
+    assert result['status']=='candidate',result
+    evidence=app.ledger.evidence(result['evidence_id'])['result']
+    assert evidence['limits']['cascade'] and not evidence['proof_admission']
+    patch=evidence['candidates'][0]
+    assert patch['cost']==5
+    assert any(['gate',0] in gate[:2] for gate in patch['program']['gates'] if gate is not None)
+    staged=app.call({'session_id':sid,'operation':'propose_patch',
+                     'arguments':{'verilog':patch['patch_v']},'timeout':10.})
+    assert staged['status']=='candidate'
+    checked=app.call({'session_id':sid,'operation':'combine','arguments':{'abc_timeout':5.},'timeout':10.})
+    assert checked['status']=='proved'
+    artifact=app.ledger.evidence(checked['evidence_id'])['result']['artifact_application']
+    assert artifact['raw_source']['status']=='proved' and artifact['artifact_sha256']==patch['artifact_sha256']
+
+
 def test_rectified_sites_and_shared_material_have_independent_bounds(tmp_path):
     from tests.test_shared_program import bit
 

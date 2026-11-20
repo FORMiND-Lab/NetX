@@ -110,7 +110,7 @@ def propose_shared_material(st,budget_s:float=120.,target_cap:int=512,source_cap
                             source_slots:int=4,gate_slots:int=3,max_cost:int=8,
                             max_iterations:int=256,conflicts:int=50000,seed_checks:int=32,
                             raw_only:bool=False,source_bits=None,target_bits=None,max_repairs:int=512,
-                            unary_boundaries:bool=False) -> dict:
+                            unary_boundaries:bool=False,cascade:bool=False) -> dict:
     """Propose globally shared old-driver imports and two-input Boolean roots.
     Up to4 original PI/internal imports and3 binary roots may feed many cuts.
     Optional source_bits/target_bits are explicit unique original G1 IDs that
@@ -120,6 +120,8 @@ def propose_shared_material(st,budget_s:float=120.,target_cap:int=512,source_cap
     unary_boundaries derives targets from original buffers/inverters and sources
     from their original fanins and public inputs. It starts at max_cost and
     is mutually exclusive with explicit source_bits/target_bits.
+    cascade allows a two-input gate to read earlier patch gates as well as old
+    original drivers. The existing gate-slot and cost limits still apply.
     Every public output remains constrained, including initially equal ones.
     Exact shared source/gate/literal cost; bounded incremental CEGIS retries
     unknown queries without calling them UNSAT. max_repairs bounds the number
@@ -133,7 +135,7 @@ def propose_shared_material(st,budget_s:float=120.,target_cap:int=512,source_cap
                    source_slots=source_slots,gate_slots=gate_slots,max_cost=max_cost,
                    max_iterations=max_iterations,conflicts=conflicts,seed_checks=seed_checks,
                    raw_only=raw_only,source_bits=source_bits,target_bits=target_bits,max_repairs=max_repairs,
-                   unary_boundaries=unary_boundaries)
+                   unary_boundaries=unary_boundaries,cascade=cascade)
 
 
 def propose_pi_sharing(st,budget_s:float=120.,target_cap:int=512,source_cap:int=128,

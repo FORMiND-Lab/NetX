@@ -13,8 +13,8 @@ def bit(a,name):return next(n for n,v in a.net_names.items() if v==name)
 def force(c,p,sources,program):
     for row,n in zip(p['sources'],program['imports']):
         for v,x in zip(row,sources):c.set_const(v,n==x)
-    for row,desc in zip(p['gates'],program['gates']):
-        for v,d in zip(row,p['descriptors']):c.set_const(v,desc is not None and tuple(d)==tuple(desc))
+    for row,options,desc in zip(p['gates'],p['gate_descriptors'],program['gates'],strict=True):
+        for v,d in zip(row,options):c.set_const(v,desc is not None and tuple(d)==tuple(desc))
     chosen={r['target']:tuple(r['label']) for r in program['repairs']}
     for t,row in p['local'].items():
         for v,label in zip(row,p['labels']):c.set_const(v,chosen.get(t)==tuple(label))
@@ -88,6 +88,27 @@ def test_gate_dependencies_are_included_in_source_cycle_checks(tmp_path):
     cnf=Cnf();p=selectors(cnf,a,sources,[t],2,1,3);force(cnf,p,sources,program);s=SatSolver(cnf)
     try:assert s.solve() is False
     finally:s.close()
+
+
+def test_cascade_dependencies_reject_cycles_through_intermediate_gates(tmp_path):
+    old='module top(x,u,v,y);input x,u,v;output y;and(y,x,u);endmodule'
+    target=case(tmp_path,old,old)
+    a=target.g1
+    sources=[bit(a,name) for name in ('u','y','v')]
+    cut=bit(a,'x')
+    repairs=[{'target':cut,'label':('gate',1,0)}]
+    encoded={'imports':sources,'gates':[(0,1,6),(2,3,6)],'repairs':repairs}
+    cnf=Cnf()
+    program=selectors(cnf,a,sources,[cut],3,2,5,cascade=True)
+    force(cnf,program,sources,encoded)
+    solver=SatSolver(cnf)
+    try:
+        assert solver.solve() is False
+    finally:
+        solver.close()
+    decoded=dict(encoded,gates=[(0,1,6),(2,('gate',0),6)])
+    with pytest.raises(ValueError,match='cyclic'):
+        materialize(a,decoded)
 
 
 def test_cross_target_old_drivers_and_actual_repaired_fanins_match_program(tmp_path):
