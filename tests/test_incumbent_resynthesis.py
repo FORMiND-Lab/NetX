@@ -1,3 +1,4 @@
+from contextlib import closing
 import itertools
 from pathlib import Path
 import pytest
@@ -56,6 +57,38 @@ def test_component_cycle_check_matches_actual_all_fanout_reconnection(tmp_path):
     chosen=[{'target':a,'kind':'buf','inputs':[o],'inverted':[False]}]
     assert program.cyclic([a],chosen)
     with pytest.raises(ValueError,match='cyclic'):program.emit([a],chosen)
+
+
+def test_component_cycle_constraints_match_the_full_typed_graph(tmp_path):
+    from netx.eco.incumbent_resynthesis import _constrain_acyclic_choices
+
+    source = ('module top(a,b,c,s,z);input a,b,c;output s,z;wire x,y,p,q,h;'
+              'and gx(x,a,b);xor gy(y,b,c);buf gp(p,x);buf gq(q,y);'
+              'buf gz(z,y);buf gh(h,z);xor gs(s,q,h);endmodule')
+    patch = ('module top_eco(x,y,z,a,b,p);output x,y,z;input a,b,p;wire carried;'
+             'buf gx(x,a);buf gy(y,b);not gt(carried,p);buf gz(z,carried);endmodule')
+    for name in ('g1.v', 'r1.v', 'r2.v'):
+        (tmp_path / name).write_text(source)
+    case = Case2021(str(tmp_path))
+    program = Program(case, patch)
+    names = {logical(name): bit for bit, name in case.g1.net_names.items()}
+    selected = [names['x'], names['y']]
+    options = [
+        {'target': target, 'kind': 'buf', 'inputs': [names[donor]], 'inverted': [False]}
+        for target in selected for donor in ('a', 'x', 'y', 'p', 'q', 'h')
+    ]
+    _, imports, constants, _ = program.fixed(selected)
+    cnf = Cnf()
+    choices, _ = settings(cnf, selected, options, imports, constants)
+    assert _constrain_acyclic_choices(cnf, program, selected, options, choices) == 4
+    # x <- q sees new y, and y <- h sees new x through the retained z patch.
+    assert program.cyclic(selected, [options[4], options[-1]])
+    # Old x and old y retain their native drivers. Both are legal donors.
+    assert not program.cyclic(selected, [options[1], options[8]])
+    with closing(SatSolver(cnf)) as solver:
+        for first, second in itertools.product(range(6), range(6, 12)):
+            acyclic = not program.cyclic(selected, [options[first], options[second]])
+            assert solver.solve([choices[first], choices[second]]) is acyclic
 
 
 def test_exact_full_cost_bounds_include_fixed_shared_imports_constants_and_binary_inversions(tmp_path):

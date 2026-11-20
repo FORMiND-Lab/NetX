@@ -6,6 +6,7 @@ fresh independent graph and raw-source equivalence in the parent provider.
 """
 from __future__ import annotations
 from dataclasses import dataclass
+from graphlib import TopologicalSorter
 import hashlib
 import itertools
 import math
@@ -17,6 +18,7 @@ from netx.eco.patch_artifact import apply,logical
 from netx.eco.iccad21 import vid
 from netx.eco.joint_resubstitution import _gate,_prefix,_FAMILY
 from netx.eco.constant_repair import _atmost,_values
+from netx.eco.cut_cycles import new_orders
 from netx.sat.engine import Cnf,Tseitin,SatSolver
 from netx.sat.equiv import _shared_pi
 
@@ -108,6 +110,19 @@ class Program:
                 if color.get(child)==1:return True
                 color[child]=1;pending.append((child,iter(nodes[child].inputs)))
         return False
+    def cut_dependencies(self, selected, options):
+        """Project each donor's fixed dependency cone onto the selected roots."""
+        fixed, _, _, _ = self.fixed(selected)
+        graph = {ref: node.inputs for ref, node in itertools.chain(self.nodes.items(), fixed.items())}
+        cuts = {Ref('new', target): {target} for target in selected}
+        reached = {}
+        for ref in TopologicalSorter(graph).static_order():
+            reached[ref] = cuts.get(ref, set()).union(*(reached[parent] for parent in graph.get(ref, ())))
+        return [
+            {'target': option['target'],
+             'new_inputs': sorted(set().union(*(reached.get(self.old(n), ()) for n in option['inputs'])))}
+            for option in options
+        ]
     def emit(self,selected,chosen):
         if {o['target'] for o in chosen}!=set(selected):raise ValueError('component must replace every selected root')
         fixed,_,_,_=self.fixed(selected);nodes=dict(fixed)
@@ -163,6 +178,18 @@ def settings(sink,selected,options,fixed_imports,fixed_constants,max_extra=None)
     if max_extra is not None:
         counts=_prefix(sink,flags,max_extra+1);bounds={k:(-counts[k] if k<len(counts) else None) for k in range(max_extra+1)}
     return choices,bounds
+
+
+def _constrain_acyclic_choices(cnf, program, selected, options, choices):
+    # The retained graph is acyclic with selected roots disconnected. Every
+    # remaining cycle must traverse one or more of the projected edges.
+    projected = program.cut_dependencies(selected, options)
+    enabled = cnf.new_var()
+    cnf.set_const(enabled, True)
+    result = new_orders(cnf, selected, projected, choices, dict.fromkeys(selected, enabled))
+    if result['edges_encoded'] != result['edges_total']:
+        raise ValueError('component cycle projection exceeded the order bound')
+    return result['edges_encoded']
 
 
 def pools(program,selected,support_cap,family):
@@ -222,7 +249,9 @@ def propose(case,text,*,pool_cap=32,support_cap=8,max_groups=8,max_iterations=12
         if extra<0:row['status']='fixed cost already too high';continue
         options=pools(program,selected,support_cap,family)
         extra=min(extra,len({n for o in options for n in o['inputs']})+2+len(selected))
-        cnf=Cnf();lc,bounds=settings(cnf,selected,options,imports,constants,extra);learn=SatSolver(cnf)
+        cnf=Cnf();lc,bounds=settings(cnf,selected,options,imports,constants,extra)
+        row['cycle_dependency_edges'] = _constrain_acyclic_choices(cnf, program, selected, options, lc)
+        learn=SatSolver(cnf)
         enc=Tseitin();names,ap,bp=_shared_pi(enc,case.g1,case.r2);vc,_=settings(enc.cnf,selected,options,imports,constants);output=program.encode(enc.cnf,selected,options,vc,ap);gold=enc.encode(case.r2,bp);bm={w.name:w for w in case.r2.out_words};diffs=[]
         for w in case.g1.out_words:
             for x,y in zip(w.bits,bm[w.name].bits):d=enc.cnf.new_var();enc.cnf.gate_xor2(d,output[x],gold[y]);diffs.append(d)
@@ -249,7 +278,8 @@ def propose(case,text,*,pool_cap=32,support_cap=8,max_groups=8,max_iterations=12
             if ok is None:return finish(reason='component learner unknown')
             mask=[learn.value(v) for v in lc];chosen=[o for o,on in zip(options,mask) if on];attempt={'query':queries,'full_cost_bound':base+bound,'repairs':chosen};row['history'].append(attempt)
             block=[-v if on else v for v,on in zip(lc,mask)]
-            if program.cyclic(selected,chosen):attempt['invalid']='combinational cycle';learn.add_clause(block);continue
+            if program.cyclic(selected,chosen):
+                raise ValueError('component cycle projection disagrees with the full typed graph')
             try:candidate,composed=program.emit(selected,chosen);cost=eco_patch_cost(candidate)['cost']
             except ValueError as exc:attempt['invalid']=str(exc)[:300];learn.add_clause(block);continue
             if cost>base+bound or cost>=old_cost:raise ValueError('component full cost encoding mismatch')

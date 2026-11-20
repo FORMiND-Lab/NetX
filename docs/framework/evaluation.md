@@ -815,6 +815,16 @@ For this finite constant/unary/binary library, the SAT cost bound includes the r
 
 Automatic component selection includes a coordinated group for small incumbent cut sets even when their internal target names share no original port word. Support pools prioritize existing incumbent imports before structural neighbors; these are untrusted candidate signals, checked through the full-output miter and final raw-source proof. This avoids treating three mutually dependent constant-to-signal substitutions as independent single-root problems.
 
+The component learner now projects the retained dependency graph onto its
+selected roots and constrains their order in SAT. This captures paths through
+old original drivers and retained patch nodes. In a focused macOS comparison
+with a 192-query cap, the previous learner rejected 187 cyclic selections on
+`test14` and 179 on `test12`. The constrained learner exhausted both bounded
+requests in 24 and 80 queries, respectively, with no cyclic selections.
+`test10` and `test11` used the same query counts in both arms. Neither arm
+found a cheaper verified patch in these four requests.
+[Per-case requests and results](eco-component-cycle-pilot.json)
+
 
 ## Boundary recovery comparison audit (2026-11-01)
 
