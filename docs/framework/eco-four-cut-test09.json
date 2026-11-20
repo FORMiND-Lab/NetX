@@ -154,6 +154,84 @@
           "Cadical300"
         ]
       }
-    ]
+    ],
+    "refinement": {
+      "sample_document_sha256": "a31d12f62515bf73549f9ade32fc11b463b53e27d0e2e4f1cea4369125ef9c95",
+      "sample_count": 94,
+      "excluded_table_subsets": [
+        {
+          "region": "00",
+          "truth_code": 1,
+          "cnf_sha256": "53c6fa426d483263f44793f74d1370a20660b0bdd238b2427391317cd6893660",
+          "variables": 160538,
+          "clauses": 789818,
+          "unsat_solvers": [
+            "Kissat404"
+          ],
+          "solver_seconds": 383.90931919706054,
+          "compact_observation": {
+            "solver": "Cadical300",
+            "satisfiable": false,
+            "variables": 61180,
+            "clauses": 527278,
+            "seconds": 515.5118399020284
+          }
+        },
+        {
+          "region": "00",
+          "truth_code": 2,
+          "cnf_sha256": "08e5cbcbe92fe17ef9c5883a8a5b50dc2d1db42cfb897ea93e67ddcb02075fb0",
+          "variables": 160538,
+          "clauses": 789818,
+          "unsat_solvers": [
+            "Kissat404"
+          ],
+          "solver_seconds": 426.4136494200211,
+          "compact_observation": {
+            "solver": "Cadical300",
+            "satisfiable": false,
+            "variables": 61180,
+            "clauses": 527278,
+            "seconds": 544.4311719059478
+          }
+        },
+        {
+          "region": "00",
+          "truth_code": 4,
+          "cnf_sha256": "4a5bcfab1265f8af11784ac6abc6406a7a3ddf22458e64a7d456eed86158f8e2",
+          "variables": 160538,
+          "clauses": 789818,
+          "unsat_solvers": [
+            "Kissat404"
+          ],
+          "solver_seconds": 491.9958878918551,
+          "compact_observation": {
+            "solver": "Cadical300",
+            "satisfiable": false,
+            "variables": 61180,
+            "clauses": 527278,
+            "seconds": 463.65365303191356
+          }
+        },
+        {
+          "region": "00",
+          "truth_code": 7,
+          "cnf_sha256": "646c168505c9e836190c9a421638fa47d820d0b445ed0ed87f186a3f42949916",
+          "variables": 160538,
+          "clauses": 789818,
+          "unsat_solvers": [
+            "Kissat404"
+          ],
+          "solver_seconds": 461.97481764596887,
+          "compact_observation": {
+            "solver": "Cadical300",
+            "satisfiable": false,
+            "variables": 61180,
+            "clauses": 527278,
+            "seconds": 512.6119190291502
+          }
+        }
+      ]
+    }
   }
 }

@@ -1580,10 +1580,16 @@ the patch retains at least one of `n_1769` and `n_1716`, the two sites used
 by the verified cost-four patch. A positive copy of its site's own old
 driver is a removable tap, so a four-site cost-three repair cannot contain
 one given the three-site lower bound. In the region that moves both
-incumbent sites, CaDiCaL also excludes the XOR/XNOR root. Any four-site
-cost-three repair must therefore move both incumbent cut points and use
-a two-input AND with suitable input and output polarities.
-[Counts, query hashes and bounded scope](eco-four-cut-test09.json)
+incumbent sites, CaDiCaL also excludes the XOR/XNOR root. The remaining
+four signed two-input AND truth tables were checked on 94 distinct original
+input assignments. CaDiCaL excluded each table on the compact circuit.
+Kissat independently excluded each one on the uncompacted original circuit.
+The four raw queries each contain 160,538 variables and 789,818 clauses.
+With both cost-three families excluded, the verified cost-four patch is
+optimal among repairs using at most four cuts. The unrestricted lower
+bound remains three because repairs using five or more cuts remain open.
+[Counts, query hashes and bounded scope](eco-four-cut-test09.json) ·
+[Refinement assignments](eco-four-cut-test09-refinement-samples.json)
 
 ~~~sh
 python -m benchmarks.eco_four_cut_bound --jobs 6 --out eco-four-cut-readback.json

@@ -2,7 +2,7 @@
 from __future__ import annotations
 
 import argparse
-from concurrent.futures import ThreadPoolExecutor
+from concurrent.futures import ProcessPoolExecutor, ThreadPoolExecutor
 from functools import partial
 from hashlib import sha256
 import json
@@ -70,8 +70,11 @@ def binary_replay(raw, samples, anchors, region, expected, table_code=None):
     query, digest = binary_query(raw, samples, anchors, region, table_code)
     if digest != expected['cnf_sha256']:
         raise ValueError(f'binary region {region} query SHA-256 differs')
+    solvers = expected['unsat_solvers']
+    if not solvers or len(set(solvers)) != len(solvers) or set(solvers) - SOLVERS.keys():
+        raise ValueError(f'invalid solver list for binary region {region}')
     trials = {}
-    for name in expected['unsat_solvers']:
+    for name in solvers:
         start = monotonic()
         with SOLVERS[name](bootstrap_with=query.clauses) as solver:
             satisfiable = solver.solve()
@@ -79,6 +82,30 @@ def binary_replay(raw, samples, anchors, region, expected, table_code=None):
             raise ValueError(f'binary region {region} was not excluded by {name}')
         trials[name] = {'satisfiable': satisfiable, 'seconds': monotonic() - start}
     return {'cnf_sha256': digest, 'trials': trials}
+
+
+def binary_checks(data, hashes):
+    """Bind each published binary query to its recorded original input bank."""
+    initial = read_exact(FRAMEWORK / 'eco-cut-cap-test09.json', data['sample_document_sha256'])
+    initial = json.loads(initial)
+    if initial['source_sha256'] != hashes:
+        raise ValueError('initial binary samples use different original sources')
+    samples = initial['three_cut_binary']['samples']
+    checks = [(region, None, row, samples) for region, row in data['excluded_regions'].items()]
+    checks.extend((row['region'], row['truth_code'], row, samples)
+                  for row in data['excluded_table_subsets'])
+    refinement = data.get('refinement')
+    if refinement:
+        document = read_exact(FRAMEWORK / 'eco-four-cut-test09-refinement-samples.json',
+                              refinement['sample_document_sha256'])
+        refined = json.loads(document)
+        samples = refined['samples']
+        if (refined['source_sha256'] != hashes or len(samples) != refinement['sample_count']
+                or len({tuple(sorted(sample.items())) for sample in samples}) != len(samples)):
+            raise ValueError('refined binary samples differ from the published source or coverage')
+        checks.extend((row['region'], row['truth_code'], row, samples)
+                      for row in refinement['excluded_table_subsets'])
+    return checks
 
 
 def signed_partition(binary, payload, expected):
@@ -238,7 +265,7 @@ def verified_incumbent(corpus, evidence, hashes):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--cxx', default='c++')
-    parser.add_argument('--jobs', type=int, default=4, help='concurrent native enumeration ranges')
+    parser.add_argument('--jobs', type=int, default=4, help='concurrent native ranges or binary queries')
     parser.add_argument('--section', choices=('all', 'signed', 'binary'), default='all')
     parser.add_argument('--out', type=Path)
     args = parser.parse_args()
@@ -268,24 +295,28 @@ def main():
         report['signed'] = signed_replay(raw, json.loads(sample_doc)['samples'],
                                          anchors, data, args.cxx, args.jobs)
     if args.section != 'signed':
-        data = evidence['binary']
-        sample_doc = read_exact(FRAMEWORK / 'eco-cut-cap-test09.json',
-                                data['sample_document_sha256'])
-        samples = json.loads(sample_doc)['three_cut_binary']['samples']
+        checks = binary_checks(evidence['binary'], hashes)
+        if not checks:
+            raise ValueError('binary replay needs at least one recorded solver query')
+        # The binary solver bindings may hold the Python GIL through solve.
+        # Each process rebuilds and replays one exact query independently.
+        with ProcessPoolExecutor(max_workers=min(args.jobs, len(checks))) as pool:
+            futures = [pool.submit(binary_replay, raw, samples, anchors, region, row, code)
+                       for region, code, row, samples in checks]
+            answers = [future.result() for future in futures]
         report['binary'] = {
-            region: binary_replay(raw, samples, anchors, region, row)
-            for region, row in data['excluded_regions'].items()
+            region: answer for (region, code, _, _), answer in zip(checks, answers, strict=True)
+            if code is None
         }
         remaining = {
             region: set(TRUTHS)
             for region in sorted({'00', '01', '10', '11'} - report['binary'].keys())
         }
         subsets = []
-        for row in data['excluded_table_subsets']:
-            region, code = row['region'], row['truth_code']
-            subset = binary_replay(raw, samples, anchors, region, row, code)
-            subsets.append(dict(subset, region=region, truth_code=code))
-            remaining[region].remove(code)
+        for (region, code, _, _), answer in zip(checks, answers, strict=True):
+            if code is not None:
+                subsets.append(dict(answer, region=region, truth_code=code))
+                remaining[region].remove(code)
         report['binary_table_subsets'] = subsets
         report['binary_remaining_truth_codes'] = {
             region: sorted(codes) for region, codes in remaining.items() if codes
