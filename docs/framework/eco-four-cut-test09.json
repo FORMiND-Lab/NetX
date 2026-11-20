@@ -144,6 +144,16 @@
           "Kissat404"
         ]
       }
-    }
+    },
+    "excluded_table_subsets": [
+      {
+        "region": "00",
+        "truth_code": 6,
+        "cnf_sha256": "5819ebbf80fa5b769433e818514433c4c011e5ca8e0b828358f3b6a303259c9d",
+        "unsat_solvers": [
+          "Cadical300"
+        ]
+      }
+    ]
   }
 }

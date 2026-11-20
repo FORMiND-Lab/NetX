@@ -21,6 +21,7 @@ from benchmarks.eco_unit_lower_bound import build_query, encode, gate_lanes, por
 from benchmarks.public_artifacts import FRAMEWORK, read_exact
 from netx.circuit.verilog import parse_verilog_netlist
 from netx.domain.patch_cost import eco_patch_cost
+from netx.eco.shared_program import TRUTHS
 from netx.sat.engine import Cnf
 from netx.verify.source_patch import verify
 
@@ -63,22 +64,21 @@ def binary_query(raw, samples, anchors, region, table_code=None):
     return query, digest.hexdigest()
 
 
-def binary_replay(raw, samples, anchors, entries):
-    outcomes = {}
-    for region, expected in entries.items():
-        query, digest = binary_query(raw, samples, anchors, region)
-        if digest != expected['cnf_sha256']:
-            raise ValueError(f'binary region {region} query SHA-256 differs')
-        trials = {}
-        for name in expected['unsat_solvers']:
-            start = monotonic()
-            with SOLVERS[name](bootstrap_with=query.clauses) as solver:
-                satisfiable = solver.solve()
-            if satisfiable is not False:
-                raise ValueError(f'binary region {region} was not excluded by {name}')
-            trials[name] = {'satisfiable': satisfiable, 'seconds': monotonic() - start}
-        outcomes[region] = {'cnf_sha256': digest, 'trials': trials}
-    return outcomes
+def binary_replay(raw, samples, anchors, region, expected, table_code=None):
+    if region not in ('00', '01', '10', '11') or table_code is not None and table_code not in TRUTHS:
+        raise ValueError('invalid binary region or truth-table subset')
+    query, digest = binary_query(raw, samples, anchors, region, table_code)
+    if digest != expected['cnf_sha256']:
+        raise ValueError(f'binary region {region} query SHA-256 differs')
+    trials = {}
+    for name in expected['unsat_solvers']:
+        start = monotonic()
+        with SOLVERS[name](bootstrap_with=query.clauses) as solver:
+            satisfiable = solver.solve()
+        if satisfiable is not False:
+            raise ValueError(f'binary region {region} was not excluded by {name}')
+        trials[name] = {'satisfiable': satisfiable, 'seconds': monotonic() - start}
+    return {'cnf_sha256': digest, 'trials': trials}
 
 
 def signed_partition(binary, payload, expected):
@@ -272,9 +272,24 @@ def main():
         sample_doc = read_exact(FRAMEWORK / 'eco-cut-cap-test09.json',
                                 data['sample_document_sha256'])
         samples = json.loads(sample_doc)['three_cut_binary']['samples']
-        report['binary'] = binary_replay(raw, samples, anchors, data['excluded_regions'])
-        report['binary_unresolved_regions'] = sorted(
-            {'00', '01', '10', '11'} - data['excluded_regions'].keys())
+        report['binary'] = {
+            region: binary_replay(raw, samples, anchors, region, row)
+            for region, row in data['excluded_regions'].items()
+        }
+        remaining = {
+            region: set(TRUTHS)
+            for region in sorted({'00', '01', '10', '11'} - report['binary'].keys())
+        }
+        subsets = []
+        for row in data['excluded_table_subsets']:
+            region, code = row['region'], row['truth_code']
+            subset = binary_replay(raw, samples, anchors, region, row, code)
+            subsets.append(dict(subset, region=region, truth_code=code))
+            remaining[region].remove(code)
+        report['binary_table_subsets'] = subsets
+        report['binary_remaining_truth_codes'] = {
+            region: sorted(codes) for region, codes in remaining.items() if codes
+        }
     output = json.dumps(report, indent=2) + '\n'
     if args.out:
         args.out.write_text(output)

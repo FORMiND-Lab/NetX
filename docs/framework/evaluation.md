@@ -1570,8 +1570,10 @@ Separate SAT queries exclude the essential binary family at four cuts if
 the patch retains at least one of `n_1769` and `n_1716`, the two sites used
 by the verified cost-four patch. A positive copy of its site's own old
 driver is a removable tap, so a four-site cost-three repair cannot contain
-one given the three-site lower bound. Any four-site cost-three repair must
-therefore use an essential binary root and move both incumbent cut points.
+one given the three-site lower bound. In the region that moves both
+incumbent sites, CaDiCaL also excludes the XOR/XNOR root. Any four-site
+cost-three repair must therefore move both incumbent cut points and use
+a two-input AND with suitable input and output polarities.
 [Counts, query hashes and bounded scope](eco-four-cut-test09.json)
 
 ~~~sh
