@@ -65,7 +65,7 @@ def lower_text(text,aig_path,timeout,top='top',*,max_source_bytes=MAX_SOURCE_BYT
         try:subprocess.run([YOSYS,'-Q','-q','-p',script],cwd=cwd,check=True,capture_output=True,timeout=left)
         except subprocess.CalledProcessError as exc:
             raise ValueError('RTL frontend: '+exc.stderr.decode(errors='replace')[-2000:]) from exc
-    def validate_json(path, allowed):
+    def validate_json(path, allowed, stage):
         try:
             with path.open() as stream:
                 _binary(json.load(stream), allowed)
@@ -73,7 +73,7 @@ def lower_text(text,aig_path,timeout,top='top',*,max_source_bytes=MAX_SOURCE_BYT
             size = path.stat().st_size
             available = shutil.disk_usage(path.parent).free
             raise ValueError(
-                f'RTL frontend produced invalid {path.name} at character {exc.pos} '
+                f'RTL frontend produced invalid {stage} {path.name} at character {exc.pos} '
                 f'({size} bytes written, {available} bytes of scratch space free)'
             ) from exc
 
@@ -83,22 +83,23 @@ def lower_text(text,aig_path,timeout,top='top',*,max_source_bytes=MAX_SOURCE_BYT
     )
     with tempfile.TemporaryDirectory(prefix='netx-rtl-text-') as directory:
         root = Path(directory)
+        design = root / 'design.json'
         (root / 'candidate.v').write_text(text)
         (root / 'power.v').write_text(CONSTANT_POWER_MAP)
         # Source coordinates are irrelevant to the closed-design checks.
         # Retain semantic attributes such as init for the pre-lowering guard.
-        execute(frontend + '; setattr -unset src; write_json -compat-int pre.json', root)
-        validate_json(root / 'pre.json', _COMBINATIONAL)
-        (root / 'pre.json').unlink()
+        # The second pass will reload these exact, width-preserving parameters.
+        execute(frontend + '; setattr -unset src; write_json design.json', root)
+        validate_json(design, _COMBINATIONAL, 'elaborated')
 
-        # Re-elaborate the same closed input. Keeping an RTLIL copy alongside
-        # both JSON files can exhaust scratch space on large structural inputs.
+        # Map the validated design in memory, then reuse its scratch file for
+        # the mapped-design check so only one JSON netlist occupies disk space.
         execute(
-            frontend + '; opt_expr; opt_clean; techmap -autoproc -map power.v; '
+            'read_json design.json; opt_expr; opt_clean; techmap -autoproc -map power.v; '
             'opt_expr; opt_clean; techmap; opt; check -assert; setattr -unset src; '
-            'write_json -compat-int mapped.json; aigmap; check -assert; write_aiger -symbols candidate.aig',
+            'write_json -compat-int design.json; aigmap; check -assert; write_aiger -symbols candidate.aig',
             root,
         )
-        validate_json(root / 'mapped.json', _PRIMITIVES)
+        validate_json(design, _PRIMITIVES, 'mapped')
         Path(aig_path).write_bytes((root / 'candidate.aig').read_bytes())
     return parse_aiger(str(aig_path))

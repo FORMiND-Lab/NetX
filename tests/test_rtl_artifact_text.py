@@ -80,19 +80,24 @@ def test_state_undefined_external_files_and_loops_are_never_lowered(text,tmp_pat
         lower_text(text,tmp_path/'candidate.aig',5)
 
 
-def test_lower_text_releases_checked_scratch_before_mapping(tmp_path, monkeypatch):
+def test_lower_text_reuses_the_checked_design_and_one_scratch_file(tmp_path, monkeypatch):
     real_run = subprocess.run
     stages = []
 
     def inspect(command, *, cwd, **options):
         script = command[-1]
-        if 'pre.json' in script:
+        if 'read_verilog' in script:
             stages.append('check')
-        if 'mapped.json' in script:
+            assert not list(cwd.glob('*.json'))
+            assert 'write_json design.json' in script
+        else:
             stages.append('map')
-            assert not (cwd / 'pre.json').exists()
-            assert not (cwd / 'pre.il').exists()
-        return real_run(command, cwd=cwd, **options)
+            assert script.startswith('read_json design.json;')
+            assert 'write_json -compat-int design.json' in script
+            assert list(cwd.glob('*.json')) == [cwd / 'design.json']
+        result = real_run(command, cwd=cwd, **options)
+        assert list(cwd.glob('*.json')) == [cwd / 'design.json']
+        return result
 
     monkeypatch.setattr(subprocess, 'run', inspect)
     graph = lower_text(RTL, tmp_path / 'candidate.aig', 5)
@@ -100,21 +105,25 @@ def test_lower_text_releases_checked_scratch_before_mapping(tmp_path, monkeypatc
     assert [word.name for word in graph.out_words] == ['y', 'z']
 
 
-@pytest.mark.parametrize('artifact', ['pre.json', 'mapped.json'])
-def test_lower_text_rejects_a_truncated_frontend_file(tmp_path, monkeypatch, artifact):
+@pytest.mark.parametrize('stage', ['elaborated', 'mapped'])
+def test_lower_text_rejects_a_truncated_frontend_file(tmp_path, monkeypatch, stage):
     real_run = subprocess.run
+    visited = []
 
     def truncate(command, *, cwd, **options):
         result = real_run(command, cwd=cwd, **options)
-        if artifact in command[-1]:
-            (cwd / artifact).write_text('{"modules":')
+        current_stage = 'elaborated' if command[-1].startswith('read_verilog') else 'mapped'
+        visited.append(current_stage)
+        if current_stage == stage:
+            (cwd / 'design.json').write_text('{"modules":')
         return result
 
     monkeypatch.setattr(subprocess, 'run', truncate)
     destination = tmp_path / 'candidate.aig'
     destination.write_bytes(b'existing artifact')
-    with pytest.raises(ValueError, match=rf'invalid {artifact}.*bytes of scratch space free'):
+    with pytest.raises(ValueError, match=rf'invalid {stage} design.json.*bytes of scratch space free'):
         lower_text(RTL, destination, 5)
+    assert visited == (['elaborated'] if stage == 'elaborated' else ['elaborated', 'mapped'])
     assert destination.read_bytes() == b'existing artifact'
 
 
