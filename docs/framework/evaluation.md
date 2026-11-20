@@ -1368,6 +1368,16 @@ proof and scoring steps.
 [Installed command results](installed-iccad-results.json),
 [guest runner](../../benchmarks/reproduction/installed_iccad_guest.py)
 
+The successor wheel at `830c451` passed all 30 PA-30 cases on the same
+single-vCPU Debian platform and toolchain in 1,372.803 cumulative command
+seconds. Twenty-nine files matched the preceding verified wheel. The
+remaining output, `test07`, matched the independently proved cost-five RTL.
+The total typed source cost was **491**, compared with **498** for the
+released RTLREX artifacts. NetX had lower cost on four cases and tied on
+26. Every output retained the original ordered, typed port contract and
+passed the contest reduction threshold.
+[PA-30 installed-command readback](installed-pa30-low-slice-results.json)
+
 Run either installed command against the archived cases from the repository
 checkout. The auditor stages only the original inputs, checks the emitted
 Verilog and records command time before verification. It checks ECO patches
@@ -1384,10 +1394,11 @@ python -m benchmarks.installed_contest --suite eco2021 \
 Omit `--case` to run the complete selected track.
 
 The installed-wheel guest emits an ordered preflight, case events and terminal
-summary. Audit that log against its frozen plan with the host grader. It
-checks the original input hashes, rejects incomplete or reordered runs, binds
-byte-identical reverse outputs to their published proofs, independently
-checks changed RTL, and replays raw-source equivalence for every ECO patch.
+summary. The host grader checks the log against its frozen plan and reports a
+track comparison after every case in that track passes. It checks the input
+hashes and case order, binds byte-identical reverse outputs to their published
+proofs, checks changed RTL independently, and replays raw-source equivalence
+for every ECO patch. A full report requires the successful guest terminator.
 
 ~~~sh
 python -m benchmarks.installed_contest_audit --log guest.log --plan plan.json \

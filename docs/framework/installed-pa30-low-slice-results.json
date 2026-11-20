@@ -1,0 +1,735 @@
+{
+  "schema": "netx.installed-pa30-readback.v1",
+  "scope": "Complete ICCAD2022-A installed-command track, with independent typed scoring and exact source/artifact bindings to released equivalence proofs.",
+  "netx_revision": "830c45130c8965e95b4a24f0dda6b92e04f1255e",
+  "netx_implementation": "ab28dfebd47eb2384ae911ac198d8c65b2173a4a6c211cb011f9f15cdef22c09",
+  "wheel_sha256": "338e40f46368572260c4ee7d35fa6e01b422370cc61f57e395f1cb7a41bb7a08",
+  "installed_command_sha256": "0dc6069c431853fdf853288b59827968fa4c28d00e955636ca3f20a654740183",
+  "runner_sha256": "330b906ca189ad90abe93174738a512b9ffc076066ca8e4a6770b821168127d9",
+  "bootstrap_plan_sha256": "ae033d7e9fb03e5e72f9f4a020cbd9d826f30f0e006ba2e889afc3496a80e141",
+  "guest_log_prefix_sha256": "051df13c13ac7c586bf9ba21cb03e686238ab6dd343bdb0ea33f81dbc8d41237",
+  "reference_manifest_sha256": "7eafcbbbcbadffd6bd143943958da4b4c1c1ca2c66d9a444140fb44923da9d0d",
+  "platform": "Linux-6.12.115-0-virt-aarch64-with-glibc2.41",
+  "cpu_affinity": [
+    0
+  ],
+  "toolchain": {
+    "yosys": {
+      "configured": "/usr/bin/yosys",
+      "path": "/usr/bin/yosys",
+      "realpath": "/usr/bin/yosys",
+      "sha256": "c31c4d3b78db431a8d94b4b5b7d1f70673354da37157e80bc7e688b25b41fb3c"
+    },
+    "yosys-abc": {
+      "configured": "/usr/bin/yosys-abc",
+      "path": "/usr/bin/yosys-abc",
+      "realpath": "/usr/bin/yosys-abc",
+      "sha256": "e1f9d6c6c49678082a10ce4a80f89536cb3134123574d349f33721ff4d079182"
+    },
+    "sby": {
+      "configured": "sby",
+      "path": null
+    },
+    "arisca": {
+      "configured": "/check/arisca",
+      "path": "/check/arisca",
+      "mode": "single",
+      "realpath": "/check/arisca",
+      "sha256": "e1e41da72abe76d6a9f8f92c2d4fd890aafc9f66396ef9f522836512483f349d"
+    },
+    "amulet": {
+      "configured": "amulet",
+      "path": null
+    }
+  },
+  "case_deadline_seconds": 28800,
+  "summary": {
+    "planned": 30,
+    "finished": 30,
+    "guest_status_counts": {
+      "published_proved_bytes": 30
+    },
+    "independently_accepted": 30,
+    "proved_cost": 491,
+    "command_wall_seconds": 1372.8029713199996
+  },
+  "comparison": {
+    "reference": "RTLREX",
+    "reference_revision": "1f167a5b57e0d6c111f31ea0dfa5d0ebe40729ce",
+    "metric": "Typed Verilog source cost and the 70 percent original gate-count reduction threshold",
+    "matched_proved_cases": 30,
+    "netx_cost": 491,
+    "reference_cost": 498,
+    "lower_cost_cases": [
+      "test07",
+      "test13",
+      "test27",
+      "test29"
+    ],
+    "higher_cost_cases": [],
+    "ties": 26
+  },
+  "test07_prior_proof_manifest_sha256": "82aa0d390a685aed1082ff783e6e139e749e7c964c8c5f4caa235d7fdae7ca60",
+  "rows": [
+    {
+      "case": "test22",
+      "source_sha256": "97d52a6c5e77704d339ef34d0797440bb84e8ed5679e80d93dc26ef0ffeb6268",
+      "netx_artifact_sha256": "0a182b6de65d9dfe2d9b18ee38d852e66f7656766417ff45341439da8558de90",
+      "cost": 25,
+      "command_wall_seconds": 205.458301473,
+      "grade": {
+        "cost": 25,
+        "positional": true,
+        "reduction": {
+          "original_gate_count": 91584,
+          "reduction_denominator": "input-primitive-gate-count",
+          "reduction": 0.9997270265548568,
+          "passes_reduction_threshold": true
+        },
+        "status": "proved",
+        "proof": {
+          "status": "proved",
+          "method": "exact published source and artifact proof binding"
+        }
+      }
+    },
+    {
+      "case": "test01",
+      "source_sha256": "d54cc90acb43ea306dd94776114dcbceb0751ba55016af4389fc40e4b7fe9302",
+      "netx_artifact_sha256": "6c1f6f9938ae3233471bd67e2c8c4eb84947c6e5e3d1443cfac2f2293d172889",
+      "cost": 2,
+      "command_wall_seconds": 1.6133587930000033,
+      "grade": {
+        "cost": 2,
+        "positional": true,
+        "reduction": {
+          "original_gate_count": 35,
+          "reduction_denominator": "input-primitive-gate-count",
+          "reduction": 0.9428571428571428,
+          "passes_reduction_threshold": true
+        },
+        "status": "proved",
+        "proof": {
+          "status": "proved",
+          "method": "exact published source and artifact proof binding"
+        }
+      }
+    },
+    {
+      "case": "test26",
+      "source_sha256": "ca16bbf0af806304d8ff7e2c3a1a78656070ef402b9e247919042d9df513a115",
+      "netx_artifact_sha256": "0042cfd6382fda2ffe39c44d7ee576743a8b687d361a3ccfd454678519c5e0d2",
+      "cost": 46,
+      "command_wall_seconds": 471.2877968490001,
+      "grade": {
+        "cost": 46,
+        "positional": true,
+        "reduction": {
+          "original_gate_count": 16098,
+          "reduction_denominator": "input-primitive-gate-count",
+          "reduction": 0.9971425021741831,
+          "passes_reduction_threshold": true
+        },
+        "status": "proved",
+        "proof": {
+          "status": "proved",
+          "method": "exact published source and artifact proof binding"
+        }
+      }
+    },
+    {
+      "case": "test02",
+      "source_sha256": "a9f812b40559e183c41334e9392337f0384c0cca976c74117a2f8c12cf2e7753",
+      "netx_artifact_sha256": "50a74782cef153feb57d6507248d6b719418687c01136387413551fa4b3492dd",
+      "cost": 2,
+      "command_wall_seconds": 1.600724166999953,
+      "grade": {
+        "cost": 2,
+        "positional": true,
+        "reduction": {
+          "original_gate_count": 58,
+          "reduction_denominator": "input-primitive-gate-count",
+          "reduction": 0.9655172413793104,
+          "passes_reduction_threshold": true
+        },
+        "status": "proved",
+        "proof": {
+          "status": "proved",
+          "method": "exact published source and artifact proof binding"
+        }
+      }
+    },
+    {
+      "case": "test03",
+      "source_sha256": "6f03995e7efc7a0eed90820b7b0b8214355e082f8b6561aebc66c696570b53e0",
+      "netx_artifact_sha256": "4f8aa87da49c44973d512bc592c75d9ca4c52a54d2bcfb2dc07bfc1d450d79c9",
+      "cost": 3,
+      "command_wall_seconds": 2.0728870010000264,
+      "grade": {
+        "cost": 3,
+        "positional": true,
+        "reduction": {
+          "original_gate_count": 313,
+          "reduction_denominator": "input-primitive-gate-count",
+          "reduction": 0.9904153354632588,
+          "passes_reduction_threshold": true
+        },
+        "status": "proved",
+        "proof": {
+          "status": "proved",
+          "method": "exact published source and artifact proof binding"
+        }
+      }
+    },
+    {
+      "case": "test04",
+      "source_sha256": "a7a02287319857ced29a12cced070ca4cba5cd3b5387e5a5d8f5d7fffb19d0ec",
+      "netx_artifact_sha256": "56d625562052bb07629fcd748d5ff83cb9495dfc662d3febf7da1bf0cdbd4d1a",
+      "cost": 6,
+      "command_wall_seconds": 138.17842531600002,
+      "grade": {
+        "cost": 6,
+        "positional": true,
+        "reduction": {
+          "original_gate_count": 7416,
+          "reduction_denominator": "input-primitive-gate-count",
+          "reduction": 0.9991909385113269,
+          "passes_reduction_threshold": true
+        },
+        "status": "proved",
+        "proof": {
+          "status": "proved",
+          "method": "exact published source and artifact proof binding"
+        }
+      }
+    },
+    {
+      "case": "test05",
+      "source_sha256": "72e7786d2d1089bf87bac67f53d40a10e124222b4c60b5b5bde2f2e664754337",
+      "netx_artifact_sha256": "1a47cb9c298361d068f6513f896c3156d231f3b07288c1ae9fb6744ef7fef7da",
+      "cost": 6,
+      "command_wall_seconds": 9.932186421000097,
+      "grade": {
+        "cost": 6,
+        "positional": true,
+        "reduction": {
+          "original_gate_count": 1290,
+          "reduction_denominator": "input-primitive-gate-count",
+          "reduction": 0.9953488372093023,
+          "passes_reduction_threshold": true
+        },
+        "status": "proved",
+        "proof": {
+          "status": "proved",
+          "method": "exact published source and artifact proof binding"
+        }
+      }
+    },
+    {
+      "case": "test06",
+      "source_sha256": "7507325141015d8d8674ecbf3870bf71af9d25c0f0d1c889a14ae8f52cf247cb",
+      "netx_artifact_sha256": "9d8b4914014076e5c76b4d3853f94b6ff683d9c47c2506594d8b12627f163e96",
+      "cost": 3,
+      "command_wall_seconds": 3.1034115850000035,
+      "grade": {
+        "cost": 3,
+        "positional": true,
+        "reduction": {
+          "original_gate_count": 4959,
+          "reduction_denominator": "input-primitive-gate-count",
+          "reduction": 0.999395039322444,
+          "passes_reduction_threshold": true
+        },
+        "status": "proved",
+        "proof": {
+          "status": "proved",
+          "method": "exact published source and artifact proof binding"
+        }
+      }
+    },
+    {
+      "case": "test07",
+      "source_sha256": "52fc439bce0e112e7a82ab0bdfe2c6399eeedcd7681bb7a4ae4c2c034de0bc55",
+      "netx_artifact_sha256": "5466d54df13f975d48c7b54fc3c734710ac6fe9d9301a6c53d7452144336a3b7",
+      "cost": 5,
+      "command_wall_seconds": 60.448066154,
+      "grade": {
+        "cost": 5,
+        "positional": true,
+        "reduction": {
+          "original_gate_count": 2845,
+          "reduction_denominator": "input-primitive-gate-count",
+          "reduction": 0.9982425307557118,
+          "passes_reduction_threshold": true
+        },
+        "status": "proved",
+        "proof": {
+          "status": "proved",
+          "method": "exact published source and artifact proof binding"
+        }
+      }
+    },
+    {
+      "case": "test08",
+      "source_sha256": "1511053916c3a33fadcfb5835c61ece478514e878326defd596cf2d33835bf3f",
+      "netx_artifact_sha256": "9383438b5f6c1aaee8b61585e6c635e33fc43dccbd162464c18697ad38bf255e",
+      "cost": 4,
+      "command_wall_seconds": 5.070750668999949,
+      "grade": {
+        "cost": 4,
+        "positional": true,
+        "reduction": {
+          "original_gate_count": 2696,
+          "reduction_denominator": "input-primitive-gate-count",
+          "reduction": 0.9985163204747775,
+          "passes_reduction_threshold": true
+        },
+        "status": "proved",
+        "proof": {
+          "status": "proved",
+          "method": "exact published source and artifact proof binding"
+        }
+      }
+    },
+    {
+      "case": "test09",
+      "source_sha256": "a38bf40bf1a2518dbff5f7be481a8ff33e86d3871542d763bffc04a6e2d0b7c6",
+      "netx_artifact_sha256": "134e6736e5ea7c63d3d63bd63fe1bf90e42882afc76fcb9a87029ca1631d2362",
+      "cost": 3,
+      "command_wall_seconds": 19.346612676000063,
+      "grade": {
+        "cost": 3,
+        "positional": true,
+        "reduction": {
+          "original_gate_count": 7250,
+          "reduction_denominator": "input-primitive-gate-count",
+          "reduction": 0.9995862068965518,
+          "passes_reduction_threshold": true
+        },
+        "status": "proved",
+        "proof": {
+          "status": "proved",
+          "method": "exact published source and artifact proof binding"
+        }
+      }
+    },
+    {
+      "case": "test10",
+      "source_sha256": "287e2b7d0b4bb1ae8da02e19f8b5fdbbdadeb6ab72dd44ba44fc9fb43ccc74ae",
+      "netx_artifact_sha256": "c0dabf3d2d213b7a4d3d448995278230ff456064b24f93c714336b25950f4681",
+      "cost": 4,
+      "command_wall_seconds": 38.76553239300006,
+      "grade": {
+        "cost": 4,
+        "positional": true,
+        "reduction": {
+          "original_gate_count": 2658,
+          "reduction_denominator": "input-primitive-gate-count",
+          "reduction": 0.9984951091045899,
+          "passes_reduction_threshold": true
+        },
+        "status": "proved",
+        "proof": {
+          "status": "proved",
+          "method": "exact published source and artifact proof binding"
+        }
+      }
+    },
+    {
+      "case": "test11",
+      "source_sha256": "6646d703e0b355ff90d972b7fd6647c278a634ae10bbe63bbc5889a3cc1c4520",
+      "netx_artifact_sha256": "6b06d4faf231a2b2c1e16b46a8a8d15f0c7b4926b1fed308d98877428df429cb",
+      "cost": 2,
+      "command_wall_seconds": 10.759425504999854,
+      "grade": {
+        "cost": 2,
+        "positional": true,
+        "reduction": {
+          "original_gate_count": 1795,
+          "reduction_denominator": "input-primitive-gate-count",
+          "reduction": 0.9988857938718663,
+          "passes_reduction_threshold": true
+        },
+        "status": "proved",
+        "proof": {
+          "status": "proved",
+          "method": "exact published source and artifact proof binding"
+        }
+      }
+    },
+    {
+      "case": "test12",
+      "source_sha256": "247fe70bd80b638b659cef17236bac899806edf5894e61a095c67b8111cc5eb0",
+      "netx_artifact_sha256": "aedffd859c53650b7f8bbdcb5632e7ec3725a39007c5f9f55d23ac82b369a2ff",
+      "cost": 23,
+      "command_wall_seconds": 23.24347805299999,
+      "grade": {
+        "cost": 23,
+        "positional": true,
+        "reduction": {
+          "original_gate_count": 11227,
+          "reduction_denominator": "input-primitive-gate-count",
+          "reduction": 0.99795136723969,
+          "passes_reduction_threshold": true
+        },
+        "status": "proved",
+        "proof": {
+          "status": "proved",
+          "method": "exact published source and artifact proof binding"
+        }
+      }
+    },
+    {
+      "case": "test13",
+      "source_sha256": "bc803fd2c92932c4b3944886229f035cb6870564d5961070fa6124fe767a76fe",
+      "netx_artifact_sha256": "8915d84b1734f0c3b862282ba13c6fb5651d1256d7d1c2f4f31e7f1a3955a1df",
+      "cost": 15,
+      "command_wall_seconds": 2.6417026680001072,
+      "grade": {
+        "cost": 15,
+        "positional": true,
+        "reduction": {
+          "original_gate_count": 931,
+          "reduction_denominator": "input-primitive-gate-count",
+          "reduction": 0.9838882921589689,
+          "passes_reduction_threshold": true
+        },
+        "status": "proved",
+        "proof": {
+          "status": "proved",
+          "method": "exact published source and artifact proof binding"
+        }
+      }
+    },
+    {
+      "case": "test14",
+      "source_sha256": "8f0b08307e02e37fee8757060c5657a303681453d0b446b0a5c7b190a7f4e1f5",
+      "netx_artifact_sha256": "5abd2d52e69c66f7b8209461ca32402018b6be64fc72d757314f7f57151eacda",
+      "cost": 2,
+      "command_wall_seconds": 1.7434294170000157,
+      "grade": {
+        "cost": 2,
+        "positional": true,
+        "reduction": {
+          "original_gate_count": 66,
+          "reduction_denominator": "input-primitive-gate-count",
+          "reduction": 0.9696969696969697,
+          "passes_reduction_threshold": true
+        },
+        "status": "proved",
+        "proof": {
+          "status": "proved",
+          "method": "exact published source and artifact proof binding"
+        }
+      }
+    },
+    {
+      "case": "test15",
+      "source_sha256": "2e01c3142a14d9efc5fb38e75fc1614ab6cc9bd61166666f912fea122cac253b",
+      "netx_artifact_sha256": "d964c489e696f729148afb180025b92e608cbc71e2bff12b9bb51f87fd90fe75",
+      "cost": 9,
+      "command_wall_seconds": 16.477859882999837,
+      "grade": {
+        "cost": 9,
+        "positional": true,
+        "reduction": {
+          "original_gate_count": 3468,
+          "reduction_denominator": "input-primitive-gate-count",
+          "reduction": 0.9974048442906575,
+          "passes_reduction_threshold": true
+        },
+        "status": "proved",
+        "proof": {
+          "status": "proved",
+          "method": "exact published source and artifact proof binding"
+        }
+      }
+    },
+    {
+      "case": "test16",
+      "source_sha256": "6debe79a4246c3f2110fe9cf9d192517da456708dbbaf445bc8bb7de64fa3af4",
+      "netx_artifact_sha256": "42854005938eb121911477b3bd24d9eae6d829142f71a00ad210933d69401248",
+      "cost": 5,
+      "command_wall_seconds": 1.8366863339999782,
+      "grade": {
+        "cost": 5,
+        "positional": true,
+        "reduction": {
+          "original_gate_count": 721,
+          "reduction_denominator": "input-primitive-gate-count",
+          "reduction": 0.9930651872399445,
+          "passes_reduction_threshold": true
+        },
+        "status": "proved",
+        "proof": {
+          "status": "proved",
+          "method": "exact published source and artifact proof binding"
+        }
+      }
+    },
+    {
+      "case": "test17",
+      "source_sha256": "3be78a7fd21d4df739203abdf067be162222499597b01199b260945c18f96b8e",
+      "netx_artifact_sha256": "de5d6ecef4bd78c51e50aedc050d9186383796aa696f18ba44550ee995bf1dfe",
+      "cost": 7,
+      "command_wall_seconds": 2.1600487509999766,
+      "grade": {
+        "cost": 7,
+        "positional": true,
+        "reduction": {
+          "original_gate_count": 938,
+          "reduction_denominator": "input-primitive-gate-count",
+          "reduction": 0.9925373134328358,
+          "passes_reduction_threshold": true
+        },
+        "status": "proved",
+        "proof": {
+          "status": "proved",
+          "method": "exact published source and artifact proof binding"
+        }
+      }
+    },
+    {
+      "case": "test18",
+      "source_sha256": "46a24c5b34048beeeb085af936600a859f4d62db7eac0dcc7caad04794821254",
+      "netx_artifact_sha256": "992fefca331495e7ef0f33623d48e816f245ff28db479be4f067fd79bafcd3f0",
+      "cost": 6,
+      "command_wall_seconds": 6.438088003000075,
+      "grade": {
+        "cost": 6,
+        "positional": true,
+        "reduction": {
+          "original_gate_count": 96,
+          "reduction_denominator": "input-primitive-gate-count",
+          "reduction": 0.9375,
+          "passes_reduction_threshold": true
+        },
+        "status": "proved",
+        "proof": {
+          "status": "proved",
+          "method": "exact published source and artifact proof binding"
+        }
+      }
+    },
+    {
+      "case": "test19",
+      "source_sha256": "73aaa36e699eaa848b5c89d91eeec19c442e4a5c8d6224e49b59c23057350907",
+      "netx_artifact_sha256": "3d1f54e71d5abf51f12f01c367dccb446e96dd44e5fc26610fafe6c5e45ff6ae",
+      "cost": 49,
+      "command_wall_seconds": 4.33748879399991,
+      "grade": {
+        "cost": 49,
+        "positional": true,
+        "reduction": {
+          "original_gate_count": 1981,
+          "reduction_denominator": "input-primitive-gate-count",
+          "reduction": 0.9752650176678446,
+          "passes_reduction_threshold": true
+        },
+        "status": "proved",
+        "proof": {
+          "status": "proved",
+          "method": "exact published source and artifact proof binding"
+        }
+      }
+    },
+    {
+      "case": "test20",
+      "source_sha256": "22186adcc341817339aea9458ef3a1121b815aac4c560629e954f8829c1c6ae6",
+      "netx_artifact_sha256": "8a9cc6f6c571da514246edad1534a7cac7626a11b1272b771a89f53cd5b99b36",
+      "cost": 18,
+      "command_wall_seconds": 32.361215723999976,
+      "grade": {
+        "cost": 18,
+        "positional": true,
+        "reduction": {
+          "original_gate_count": 4836,
+          "reduction_denominator": "input-primitive-gate-count",
+          "reduction": 0.9962779156327544,
+          "passes_reduction_threshold": true
+        },
+        "status": "proved",
+        "proof": {
+          "status": "proved",
+          "method": "exact published source and artifact proof binding"
+        }
+      }
+    },
+    {
+      "case": "test21",
+      "source_sha256": "4b13b72b75145f08549e5c5d9519fde496133d121136c4f2f8529b298e211ef3",
+      "netx_artifact_sha256": "a3fa887bd9855d8c4185621d54391478f100aa65c023a971fd076fa069c3b486",
+      "cost": 31,
+      "command_wall_seconds": 17.440787966000016,
+      "grade": {
+        "cost": 31,
+        "positional": true,
+        "reduction": {
+          "original_gate_count": 1620,
+          "reduction_denominator": "input-primitive-gate-count",
+          "reduction": 0.9808641975308642,
+          "passes_reduction_threshold": true
+        },
+        "status": "proved",
+        "proof": {
+          "status": "proved",
+          "method": "exact published source and artifact proof binding"
+        }
+      }
+    },
+    {
+      "case": "test23",
+      "source_sha256": "7c0608f1a7d7955b221ce9d9e3cd5306b6d1bf9ab5a7da907df909b4063f205d",
+      "netx_artifact_sha256": "8284c2d373e44f92e5d9466edf6b4e30a5ad4c72210b64524c7f20ec2fb1bd15",
+      "cost": 3,
+      "command_wall_seconds": 2.806547584999862,
+      "grade": {
+        "cost": 3,
+        "positional": true,
+        "reduction": {
+          "original_gate_count": 299,
+          "reduction_denominator": "input-primitive-gate-count",
+          "reduction": 0.9899665551839465,
+          "passes_reduction_threshold": true
+        },
+        "status": "proved",
+        "proof": {
+          "status": "proved",
+          "method": "exact published source and artifact proof binding"
+        }
+      }
+    },
+    {
+      "case": "test24",
+      "source_sha256": "fc4dfc4f4d8710c1e6d3ce02d9dbc58f1c8b717deedf0be22c7850b20fa63545",
+      "netx_artifact_sha256": "fd2abacc5f2635d46a1f25447f763531f690db704e9e79757588ee6afc3ceafc",
+      "cost": 86,
+      "command_wall_seconds": 114.24333501299998,
+      "grade": {
+        "cost": 86,
+        "positional": true,
+        "reduction": {
+          "original_gate_count": 15245,
+          "reduction_denominator": "input-primitive-gate-count",
+          "reduction": 0.9943588061659561,
+          "passes_reduction_threshold": true
+        },
+        "status": "proved",
+        "proof": {
+          "status": "proved",
+          "method": "exact published source and artifact proof binding"
+        }
+      }
+    },
+    {
+      "case": "test25",
+      "source_sha256": "15de2b06e7595fd034b9e75a0709d04abb5e81dc3f85d9a45f97533332499f3f",
+      "netx_artifact_sha256": "168834dfccb47990afc809b6765419ff11b7e92fa99ac9535967db866be31d52",
+      "cost": 19,
+      "command_wall_seconds": 1.5033772089998365,
+      "grade": {
+        "cost": 19,
+        "positional": true,
+        "reduction": {
+          "original_gate_count": 215,
+          "reduction_denominator": "input-primitive-gate-count",
+          "reduction": 0.9116279069767442,
+          "passes_reduction_threshold": true
+        },
+        "status": "proved",
+        "proof": {
+          "status": "proved",
+          "method": "exact published source and artifact proof binding"
+        }
+      }
+    },
+    {
+      "case": "test27",
+      "source_sha256": "fd7bf0cad9ec6319085da78eb7b474aa9bb201b34470745c332e19347fd23889",
+      "netx_artifact_sha256": "137e5a4637c3a29d4b920cb522c9028953a94a3970d04fccc5fbddd6c347d93b",
+      "cost": 48,
+      "command_wall_seconds": 88.57877229199994,
+      "grade": {
+        "cost": 48,
+        "positional": true,
+        "reduction": {
+          "original_gate_count": 3160,
+          "reduction_denominator": "input-primitive-gate-count",
+          "reduction": 0.9848101265822785,
+          "passes_reduction_threshold": true
+        },
+        "status": "proved",
+        "proof": {
+          "status": "proved",
+          "method": "exact published source and artifact proof binding"
+        }
+      }
+    },
+    {
+      "case": "test28",
+      "source_sha256": "23c0eba7dc6bb6ce137bc3162252c083c60443628cacbd8ff9bbd18b44110b8f",
+      "netx_artifact_sha256": "8470e90ac4471c4f88c7e3f1598304aa9425aaddcc0ca0a630118d26867363a2",
+      "cost": 27,
+      "command_wall_seconds": 27.64589055500005,
+      "grade": {
+        "cost": 27,
+        "positional": true,
+        "reduction": {
+          "original_gate_count": 8538,
+          "reduction_denominator": "input-primitive-gate-count",
+          "reduction": 0.9968376669009136,
+          "passes_reduction_threshold": true
+        },
+        "status": "proved",
+        "proof": {
+          "status": "proved",
+          "method": "exact published source and artifact proof binding"
+        }
+      }
+    },
+    {
+      "case": "test29",
+      "source_sha256": "51f9192fd3c79edac2027499a1e0f29afb21d7330e6e4a70e6861779f10c69fe",
+      "netx_artifact_sha256": "e90f70090623d2c2dc702ffe832fe6cb66d980b45c88cd016e78db3a31192ab1",
+      "cost": 14,
+      "command_wall_seconds": 23.12086459399984,
+      "grade": {
+        "cost": 14,
+        "positional": true,
+        "reduction": {
+          "original_gate_count": 688,
+          "reduction_denominator": "input-primitive-gate-count",
+          "reduction": 0.9796511627906976,
+          "passes_reduction_threshold": true
+        },
+        "status": "proved",
+        "proof": {
+          "status": "proved",
+          "method": "exact published source and artifact proof binding"
+        }
+      }
+    },
+    {
+      "case": "test30",
+      "source_sha256": "218b78e49fbb409af87277da67789253d3bcca87e1b4eec4ae77068fda005312",
+      "netx_artifact_sha256": "63a844e65fa0aeed55566b104aa3425e80dc68f7adc117f99201e3d2d119a711",
+      "cost": 18,
+      "command_wall_seconds": 38.58591947700006,
+      "grade": {
+        "cost": 18,
+        "positional": true,
+        "reduction": {
+          "original_gate_count": 14371,
+          "reduction_denominator": "input-primitive-gate-count",
+          "reduction": 0.998747477558973,
+          "passes_reduction_threshold": true
+        },
+        "status": "proved",
+        "proof": {
+          "status": "proved",
+          "method": "exact published source and artifact proof binding"
+        }
+      }
+    }
+  ]
+}

@@ -182,10 +182,20 @@ diagnostics. The [evaluation](docs/framework/evaluation.md) records the full
 contest-time runs and controlled Agent comparisons. Benchmark input provenance
 is documented under [benchmarks](benchmarks/README.md).
 
+The installed ICCAD 2022 A command passed all 30 PA-30 cases with a total RTL
+source cost of **491**, compared with **498** for the published RTLREX outputs.
+[Installed-command results](docs/framework/installed-pa30-low-slice-results.json)
+
+In the same-environment ICCAD 2021 A comparison, NetX and FunctionalECO each
+passed all 14 cases. The total patch costs were **152** and **431**.
+[Paired ECO results](docs/framework/eco-paired-native-results.json)
+
 The [Agent-without-NetX baseline](docs/framework/agent-only-baseline.md) gives
 the same model anonymous raw inputs and generic sandboxed file/program tools.
 It records actual artifact quality, whole-run time, cached/uncached usage and
-a separate common final check. Its four-case pilot is not a corpus ranking.
+a separate common final check. The
+[full matched cohorts](docs/framework/evaluation.md#complete-matched-agent-cohort-at-b317f01)
+report both tracks.
 
 ## Layout
 

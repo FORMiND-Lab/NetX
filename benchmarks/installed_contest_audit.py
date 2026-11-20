@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import argparse
 from collections import Counter
+from fractions import Fraction
 from hashlib import sha256
 import json
 import math
@@ -19,6 +20,7 @@ from netx.verify.source_patch import verify
 RUNNER = ROOT / 'benchmarks' / 'reproduction' / 'installed_iccad_guest.py'
 PREFIX = b'NETX_CONTEST_ENTRY_'
 SGR_PREFIX = re.compile(rb'^(?:\x1b\[[0-9;]*m)+')
+PUBLISHED_MANIFEST = FRAMEWORK / 'public-contest-results.json'
 
 
 def _events(contents):
@@ -41,9 +43,10 @@ def _events(contents):
     return events, terminal
 
 
-def _references(frozen):
+def _references(frozen, manifest=None):
     """Bind expected outputs to published source/RTL pairs in the repository."""
-    manifest = json.loads((FRAMEWORK / 'public-contest-results.json').read_bytes())
+    if manifest is None:
+        manifest = json.loads(PUBLISHED_MANIFEST.read_bytes())
     references = {}
     for suite, contest in CONTEST.items():
         for row in manifest[contest]['rows']:
@@ -139,12 +142,39 @@ def _grade(row, reference):
     return {'status': replay['status'], 'cost': row['cost'], 'proof': replay}
 
 
+def _compare_reference(suite, proved, baseline):
+    """Compare costs on the exact published corpus after a full track passes."""
+    published = {row['case']: row for row in baseline['rows']}
+    if len(proved) != baseline['proved_cases_each'] or {r['case'] for r in proved} != published.keys():
+        raise ValueError(f'incomplete reference comparison for {suite}')
+    cost_key = 'rtlrex_typed_source_cost' if suite == 'reverse' else 'functionaleco_cost'
+    measured = [(row['case'], row['host_grade']['cost'], published[row['case']][cost_key])
+                for row in proved]
+    result = {
+        'reference': baseline['reference'], 'reference_revision': baseline['reference_revision'],
+        'metric': baseline['metric'], 'matched_proved_cases': len(proved),
+        'netx_cost': sum(netx for _, netx, _ in measured),
+        'reference_cost': sum(reference for _, _, reference in measured),
+        'lower_cost_cases': [case for case, netx, reference in measured if netx < reference],
+        'higher_cost_cases': [case for case, netx, reference in measured if netx > reference],
+        'ties': sum(netx == reference for _, netx, reference in measured),
+    }
+    if suite == 'eco2021':
+        result['pair_normalized_score'] = {
+            'netx': str(sum(Fraction(min(a, b), a) for _, a, b in measured)),
+            'reference': str(sum(Fraction(min(a, b), b) for _, a, b in measured)),
+        }
+    return result
+
+
 def audit(contents, frozen):
     events, terminal = _events(contents)
     if not events or events[0][0] != b'PLAN':
         raise ValueError('no installed-command preflight in the guest log')
     plan = events[0][1]
-    references = _references(frozen)
+    manifest_bytes = PUBLISHED_MANIFEST.read_bytes()
+    manifest = json.loads(manifest_bytes)
+    references = _references(frozen, manifest)
     order = _validate_plan(plan, frozen, references)
     rows = []
     open_case = None
@@ -169,24 +199,30 @@ def audit(contents, frozen):
     if complete and set(summary) != set(CONTEST):
         raise ValueError('guest summary does not cover both contests')
     totals = {}
+    comparisons = {}
     for suite in CONTEST:
         finished = [row for row in rows if row['suite'] == suite]
+        planned = len(plan['cases'][suite])
+        track_complete = len(finished) == planned
         states = Counter(row['status'] for row in finished)
         if complete and summary[suite] != states:
             raise ValueError(f'guest summary differs from the emitted {suite} rows')
         proved = []
-        if complete:
+        if track_complete:
             for row in finished:
                 key = suite, row['case']
                 row['host_grade'] = _grade(row, references[key])
                 if row['host_grade']['status'] == 'proved':
                     proved.append(row)
-        totals[suite] = {'planned': len(plan['cases'][suite]), 'finished': len(finished),
+        if len(proved) == planned:
+            comparisons[suite] = _compare_reference(suite, proved, manifest[CONTEST[suite]])
+        totals[suite] = {'planned': planned, 'finished': len(finished),
                          'guest_status_counts': dict(states), 'independently_accepted': len(proved),
                          'proved_cost': sum(row['host_grade']['cost'] for row in proved),
                          'command_wall_seconds': sum(row['seconds'] for row in finished)}
     return {'schema': 'netx.installed-contest-readback.v1', 'complete': complete, 'plan': plan,
-            'guest_log_sha256': sha256(contents).hexdigest(), 'summary': totals, 'rows': rows}
+            'guest_log_sha256': sha256(contents).hexdigest(), 'summary': totals, 'rows': rows,
+            'reference_manifest_sha256': sha256(manifest_bytes).hexdigest(), 'comparisons': comparisons}
 
 
 def main():
@@ -196,7 +232,7 @@ def main():
     parser.add_argument('--out', type=Path)
     args = parser.parse_args()
     report = audit(args.log.read_bytes(), json.loads(args.plan.read_bytes()))
-    print(json.dumps({'complete': report['complete'], 'summary': report['summary']}, indent=2))
+    print(json.dumps({key: report[key] for key in ('complete', 'summary', 'comparisons')}, indent=2))
     if args.out and report['complete']:
         args.out.write_text(json.dumps(report, indent=2) + '\n')
     return int(report['complete'] and any(row['planned'] != row['independently_accepted']
