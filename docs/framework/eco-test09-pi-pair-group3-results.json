@@ -1,0 +1,308 @@
+{
+  "schema": "netx.eco.internal-and-two-pis-partition.v1",
+  "case": "test09",
+  "scope": {
+    "minimum_cuts": 5,
+    "maximum_cuts": null,
+    "maximum_patch_cost": 3,
+    "named_repair_sites": 251,
+    "material_basis": [
+      "two distinct primary inputs",
+      "one original internal old driver"
+    ]
+  },
+  "witness_receipt_sha256": "5f635aa3b1ce5ba2517a0d50dd7c433183c6fa7bc76c00c321a0a2f153023536",
+  "sample_pack_sha256": "9a89f3ba7d317c1329367ac385af4324944aa929759b9ad93322c15350a01068",
+  "compact_driver_sha256": "a0e8a3d4284f35a997204013b6df55c0dfcf43a4bfb614ff6aba807c57ce4332",
+  "terminal_result_sha256": "be59cee9d4b3e8f258c24bd8be471dc888dcdb0185b3a2085f06cde30797291f",
+  "compact_result": {
+    "mode": "unbounded",
+    "partition": "signals",
+    "pi_pair_group": 3,
+    "pi_pairs": [
+      [
+        25,
+        27
+      ],
+      [
+        25,
+        28
+      ],
+      [
+        25,
+        29
+      ],
+      [
+        25,
+        30
+      ],
+      [
+        25,
+        31
+      ],
+      [
+        25,
+        32
+      ],
+      [
+        25,
+        33
+      ],
+      [
+        25,
+        34
+      ],
+      [
+        25,
+        35
+      ],
+      [
+        25,
+        36
+      ],
+      [
+        25,
+        37
+      ],
+      [
+        25,
+        38
+      ],
+      [
+        25,
+        39
+      ],
+      [
+        25,
+        40
+      ],
+      [
+        25,
+        41
+      ],
+      [
+        25,
+        42
+      ],
+      [
+        25,
+        43
+      ],
+      [
+        25,
+        44
+      ],
+      [
+        26,
+        27
+      ],
+      [
+        26,
+        28
+      ],
+      [
+        26,
+        29
+      ],
+      [
+        26,
+        30
+      ],
+      [
+        26,
+        31
+      ],
+      [
+        26,
+        32
+      ],
+      [
+        26,
+        33
+      ],
+      [
+        26,
+        34
+      ],
+      [
+        26,
+        35
+      ],
+      [
+        26,
+        36
+      ],
+      [
+        26,
+        37
+      ],
+      [
+        26,
+        38
+      ],
+      [
+        26,
+        39
+      ],
+      [
+        26,
+        40
+      ],
+      [
+        26,
+        41
+      ],
+      [
+        26,
+        42
+      ],
+      [
+        26,
+        43
+      ],
+      [
+        26,
+        44
+      ],
+      [
+        27,
+        28
+      ],
+      [
+        27,
+        29
+      ],
+      [
+        27,
+        30
+      ],
+      [
+        27,
+        31
+      ],
+      [
+        27,
+        32
+      ],
+      [
+        27,
+        33
+      ],
+      [
+        27,
+        34
+      ],
+      [
+        27,
+        35
+      ],
+      [
+        27,
+        36
+      ],
+      [
+        27,
+        37
+      ],
+      [
+        27,
+        38
+      ],
+      [
+        27,
+        39
+      ],
+      [
+        27,
+        40
+      ],
+      [
+        27,
+        41
+      ],
+      [
+        27,
+        42
+      ],
+      [
+        27,
+        43
+      ],
+      [
+        27,
+        44
+      ],
+      [
+        28,
+        29
+      ],
+      [
+        28,
+        30
+      ],
+      [
+        28,
+        31
+      ],
+      [
+        28,
+        32
+      ],
+      [
+        28,
+        33
+      ],
+      [
+        28,
+        34
+      ],
+      [
+        28,
+        35
+      ],
+      [
+        28,
+        36
+      ],
+      [
+        28,
+        37
+      ],
+      [
+        28,
+        38
+      ]
+    ],
+    "structural_invariants": [
+      "proper-fanin-invariance",
+      "primary-material-roots-first-and-sorted",
+      "all-selected-cuts-reach-an-output",
+      "exactly-one-original-internal-donor"
+    ],
+    "source_sha256": {
+      "g1.v": "c98ac7599fde71f6b2b2e2c7a07e722ad7d991c7e77ea1d6563ccba88d4d1705",
+      "r2.v": "f33d326438eb22f91f149e8d68a44490e2f6293b180b0bd53265e494401325c3"
+    },
+    "seed_sha256": "95ec9deab1cb4dd4f0da8f211267b28a20cf4ebcf3abb44b8ac70558b360c7d3",
+    "compaction": {
+      "status": "proved",
+      "compared_drivers": 251,
+      "preserves_named_fanins": true,
+      "original_lanes": 660,
+      "compact_lanes": 319
+    },
+    "sample_count": 278,
+    "variables": 167812,
+    "clauses": 1468596,
+    "controlling_cut_clauses": {
+      "proposed": 9,
+      "checked": 9,
+      "entailed_by_unit_propagation": 9,
+      "check_seconds": 0.0045172530226409435
+    },
+    "status": "sample_unsat",
+    "iteration": 1,
+    "cnf_sha256": "63ea2fe044e75b63942b74468f20056764abf0be67043e95ca29d5144fc1b610",
+    "seconds": 1107.1820237990469
+  }
+}

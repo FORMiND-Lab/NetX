@@ -1666,13 +1666,27 @@ cap. PI and literal roots have no repair dependencies, so they precede the
 single internal root. An unreachable cut can be removed from an acyclic
 solution. The solver used the compact circuit after a SAT miter proved
 preservation of all 251 named old drivers with independent cut values.
-The compact query finished in 2,076.627 seconds. Kissat independently
-returned UNSAT on the uncompressed original G1/R2 graph with the same
-278 assignments and unrestricted cut count in 1,094.732 seconds.
+The compact query finished in 2,076.627 seconds. On the uncompressed
+original G1/R2 graph, Kissat and CaDiCaL both returned UNSAT on the same
+DIMACS query with 278 assignments and unrestricted cut count. Their
+solve times were 1,094.732 and 1,889.506 seconds, respectively.
 [Compact and independent raw-source receipts](eco-test09-internal-literal-results.json)
 
 ~~~sh
 timeout 3600 python -m benchmarks.eco_internal_literal_bound --solver Kissat404
+timeout 3600 python -m benchmarks.eco_internal_literal_bound --solver Cadical300
+~~~
+
+For the signed-copy family with one internal old driver and two distinct
+PI donors, the 378 unordered pairs are divided into six groups of 63.
+The compact query for group 3 returned UNSAT in 1,107.182 seconds, with
+278 verified assignments, all 251 named sites, and no upper cut cap.
+The raw-source replay exposes the same group through the existing
+bound checker. [Group 3 source, assignments, pair list and compact query](eco-test09-pi-pair-group3-results.json)
+
+~~~sh
+timeout 3600 python -m benchmarks.eco_internal_literal_bound \
+  --pi-pair-group 3 --solver Kissat404
 ~~~
 
 The exact-five audit uses the uncompressed original G1/R2 graph and
@@ -2463,3 +2477,32 @@ All four runs matched the previously proved cost-46 RTL byte for byte.
 
 The end-to-end runtime decreased on CPU 132 and increased on CPU 133.
 [Release, paired timings and source-bound test26 proof receipts](installed-7965217-results.json)
+
+### Native BDD scheduling for dense interpolation cofactors
+
+The component checker now also tries the bounded native BDD path when
+a residual has more than 25 independent input bits and at least 512
+gates. A complete one-output, literal-zero miter proves the actual
+residual. The exact Shannon checker handles cases where the native
+attempt is inconclusive.
+
+In the first matched test26 pilot, native and Python BDDs both proved
+all 32 selected cofactors for each of three interpolation components.
+The complete installed-wheel component pairs then covered all 18,432
+raw control assignments on three fixed Linux logical CPUs. Each pair
+proved exactly the same local views with identical ordered view
+digests. The times measure the complete component calls.
+
+| Component | Logical CPU | Control first | Assignments | Control | Native scheduling |
+| --- | ---: | --- | ---: | ---: | ---: |
+| tap0 | 208 | Yes | 1,024 | 37.729 s | 11.964 s |
+| tap4 | 209 | No | 1,024 | 36.658 s | 13.491 s |
+| tap5 | 210 | Yes | 16,384 | 161.136 s | 34.577 s |
+
+The two smaller components proved 199 distinct BDD views each through
+the native backend. The wider interpolation proved 509 views through
+the native backend and two through Python. Final artifact admission
+requires the complete original-source bridge, all component proofs
+and universal connection checks.
+[Source-bound pairs and exact installed wheel identities](reverse-native-interpolation-results.json) ·
+[Measured component driver](artifacts/pa30-native-interpolation/component.py)
