@@ -81,6 +81,10 @@ def emit(patch,root,option,*,omit_output=None,input_bindings=None):
     return '\n'.join(lines+body+['endmodule'])+'\n',imports
 
 
+def _packed_signature(values):
+    return int.from_bytes(values.astype('<u8', copy=False).tobytes(), 'little')
+
+
 def _witness_signature(option, values, mask):
     """Evaluate a replacement on the packed exact SAT witnesses."""
     kind = option['kind']
@@ -148,6 +152,8 @@ def propose(case,text,*,pool_cap=32,max_candidates=8,max_sat_checks=64,budget_s=
     composed.pos=list(dict.fromkeys(composed.pos+list(targets)+[mapping[n] for n in needed]))
     if hasattr(composed,'_topo_cache'):delattr(composed,'_topo_cache')
     actual=simulate(composed,values,lanes)
+    packed = {net: _packed_signature(value) for net, value in actual.items()}
+    all_samples = (1 << (64 * lanes)) - 1
     target_roots={w.bits[0]:logical(w.name) for w in patch.out_words}
     input_bindings=dict(inputs)
     roots=sorted((g.out for g in gates),key=lambda n:(-len(patch.fanin_cone([n])[1]),n))[:64]
@@ -208,7 +214,7 @@ def propose(case,text,*,pool_cap=32,max_candidates=8,max_sat_checks=64,budget_s=
         pool=list(dict.fromkeys(own+dep+inputs+extras))
         composed_root = mapping[root]
         target_value = actual[composed_root]
-        care = None
+        care_mask = all_samples
         if observability_dont_cares:
             downstream = _forward_reachable(composed, {composed_root})
             # The SAT check evaluates the substitute on the old circuit.
@@ -218,27 +224,29 @@ def propose(case,text,*,pool_cap=32,max_candidates=8,max_sat_checks=64,budget_s=
             care = np.zeros(lanes, dtype=np.uint64)
             for net in public_outputs:
                 care |= actual[net] ^ flipped[net]
+            care_mask = _packed_signature(care)
         pool = pool[:pool_cap]
+        sample_signatures = {bit: packed[bit] & care_mask for _, bit in pool}
+        wanted = packed[composed_root] & care_mask
         signatures = dict.fromkeys([composed_root, *(bit for _, bit in pool)], 0)
         witness_mask = 0
         def options():
-            for v in (0,1):yield {'kind':'const','value':v,'inputs':[],'inverted':[]},np.full(lanes,0 if v==0 else 2**64-1,dtype=np.uint64)
+            for v in (0,1):yield {'kind':'const','value':v,'inputs':[],'inverted':[]},care_mask if v else 0
             for item in pool:
-                value=actual[item[1]]
-                for kind,out in [('buf',value),('not',~value)]:yield {'kind':kind,'inputs':[item],'inverted':[False]},out
+                value=sample_signatures[item[1]]
+                for kind,out in [('buf',value),('not',value ^ care_mask)]:yield {'kind':kind,'inputs':[item],'inverted':[False]},out
             if family=='binary':
                 for x,y in itertools.combinations(pool,2):
+                    left,right=sample_signatures[x[1]],sample_signatures[y[1]]
                     for kind,ix,iy in _FAMILY:
-                        a=~actual[x[1]] if ix else actual[x[1]];b=~actual[y[1]] if iy else actual[y[1]]
+                        a=left ^ care_mask if ix else left
+                        b=right ^ care_mask if iy else right
                         v=a&b if kind in ('and','nand') else a|b if kind in ('or','nor') else a^b
-                        if kind in ('nand','nor','xnor'):v=~v
+                        if kind in ('nand','nor','xnor'):v ^= care_mask
                         yield {'kind':kind,'inputs':[x,y],'inverted':[bool(ix),bool(iy)]},v
         for index,(option,value) in enumerate(options()):
             if index%64==0 and time.monotonic()>=deadline:return finish('local budget exhausted')
-            difference = target_value ^ value
-            if care is not None:
-                difference &= care
-            if np.any(difference):continue
+            if value != wanted:continue
             sample_matches+=1
             if witness_mask and _witness_signature(option, signatures, witness_mask) != signatures[composed_root]:
                 witness_rejections += 1

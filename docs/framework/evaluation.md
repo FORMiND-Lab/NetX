@@ -826,7 +826,7 @@ The optional `improve_patch(observability_dont_cares=true)` mode
 uses the public output cone of each local replacement root. It holds
 candidate inputs independent of changes to that root, then asks SAT for
 an input assignment where the replacement differs and flipping the root
-changes a public output. Matching samples only propose a replacement.
+changes a public output. Packed simulation signatures only propose a replacement.
 The exact SAT queries check all public outputs. A refuting assignment
 is reused to filter later replacements of the same root. The shared
 application admits a cheaper artifact after fresh graph and raw-source
