@@ -56,9 +56,9 @@
       "reasoning": "high"
     }
   ],
-  "matched_pairs_in_this_snapshot": 2,
+  "matched_pairs_in_this_snapshot": 3,
   "planned_pairs": 3,
-  "complete": false,
+  "complete": true,
   "netx_implementation_at_trial": "f71bb340e7f47b8abf2a4f466d19ef0f57d29d8f34b77c67d40964a87274979d",
   "eda_and_python_binaries": {
     "python": "273cb29e073b748379ba546affa562283ed795f84ff230349e12ce610e60975c",
@@ -354,6 +354,94 @@
           }
         ]
       }
+    },
+    {
+      "case": "test26",
+      "arm": "netx",
+      "position": 4,
+      "source_sha256": "ca16bbf0af806304d8ff7e2c3a1a78656070ef402b9e247919042d9df513a115",
+      "artifact_sha256": "0042cfd6382fda2ffe39c44d7ee576743a8b687d361a3ccfd454678519c5e0d2",
+      "positional_port_contract": true,
+      "within_case_deadline": true,
+      "workflow_seconds": 1136.7733548750002,
+      "total_tokens_including_cached_input": 2908045,
+      "uncached_input_plus_output_tokens": 80525,
+      "usage": {
+        "input_tokens": 2894124,
+        "cached_input_tokens": 2827520,
+        "cache_write_input_tokens": 0,
+        "output_tokens": 13921,
+        "reasoning_output_tokens": 6777
+      },
+      "frozen_grade": {
+        "status": "proved",
+        "cost": 46,
+        "seconds": 454.5956149670001,
+        "report_sha256": "92875999b6dc0284a07bafdca07c7a728f9852b91b778c89a4851aaa4918853b",
+        "trial_manifest_sha256": "e037b7d660177c46c2ff0883ff08de13139de79a2e5b8d34121faa815143965a",
+        "method": "actual-source-freecut-hierarchy-refined-bdd-partition",
+        "outputs": [
+          {
+            "po": "out1",
+            "status": "proved",
+            "width": 16
+          },
+          {
+            "po": "out2",
+            "status": "proved",
+            "width": 16
+          }
+        ],
+        "proof_evidence_id": "1d6a061ccf6e85aef7d1cf8f6bacb1fbba427449ad7d29130bac813012a59a3e",
+        "partition_calls": 23
+      },
+      "candidate_release_path": "artifacts/iccad2022-a/test26.v"
+    },
+    {
+      "case": "test26",
+      "arm": "pure",
+      "position": 5,
+      "source_sha256": "ca16bbf0af806304d8ff7e2c3a1a78656070ef402b9e247919042d9df513a115",
+      "artifact_sha256": "17cfe8416599e669b9e290aecce5e1f9e2fc7f9af70cc3533f69a914c40a3ff5",
+      "positional_port_contract": true,
+      "within_case_deadline": true,
+      "workflow_seconds": 1201.3198451139997,
+      "total_tokens_including_cached_input": 6832349,
+      "uncached_input_plus_output_tokens": 139101,
+      "usage": {
+        "input_tokens": 6801021,
+        "cached_input_tokens": 6693248,
+        "cache_write_input_tokens": 0,
+        "output_tokens": 31328,
+        "reasoning_output_tokens": 14143
+      },
+      "frozen_grade": {
+        "status": "unknown",
+        "cost": 882,
+        "seconds": 540.5822489239999,
+        "report_sha256": "35787d6baa86c44d4df644d58b4c3aee3a0da1b5db7ab8dc98784dd89e24a12d",
+        "trial_manifest_sha256": "504bda7a637c4df33ea470af15d808821df647d0e05a55e633ebfa101c7562b6",
+        "method": "public-hybrid-output-certificates",
+        "outputs": [
+          {
+            "detail": "abc timeout",
+            "method": "direct-output-miter",
+            "po": "out1",
+            "status": "unknown",
+            "width": 16
+          },
+          {
+            "detail": "abc timeout",
+            "method": "direct-output-miter",
+            "po": "out2",
+            "status": "unknown",
+            "width": 16
+          }
+        ],
+        "partition_issue": "'out1' must be a new identifier: not a net, port, state word, group or replacement",
+        "proof_evidence_id": "e581d9c92c423fb0fd487ae67985051d31fe3a44808c723041cdbcfa88cb03c5"
+      },
+      "candidate_v": "module top(in1, in2, in3, in4, in5, in6, in7, in8, in9, in10, in11, in12, in13, in14, in15, in16, in17, in18, in19, in20, in21, in22, in23, in24, in25, in26, in27, in28, in29, in30, in31, in32, in33, out1, out2);\n  input [6:0] in1, in2;\n  input [15:0] in3, in9, in31;\n  input [14:0] in4;\n  input in5, in6, in28, in29;\n  input [8:0] in7, in12, in16, in20, in24;\n  input [12:0] in8, in13, in17, in21, in25;\n  input [4:0] in10, in11, in14, in15, in18, in19, in22, in23, in26, in27;\n  input [11:0] in30;\n  input [3:0] in32, in33;\n  output [15:0] out1, out2;\n\n  wire [15:0] x0,x1,x2,x3,x4,p0,p1,p3,p4,sum,corr;\n  wire [13:0] corr_product;\n  interpolate #(.AW(7),.DW(15)) u_out1(in1,in2,in3,in4,out1);\n  interpolate u_x0(in10,in11,in9,in8,x0);\n  interpolate u_x1(in14,in15,in9,in13,x1);\n  interpolate u_x2(in18,in19,in9,in17,x2);\n  interpolate u_x3(in22,in23,in9,in21,x3);\n  interpolate u_x4(in26,in27,in9,in25,x4);\n  scale u_p0(x0,in7,p0);\n  scale u_p1(x1,in12,p1);\n  scale u_p3(x3,in20,p3);\n  scale u_p4(x4,in24,p4);\n  accumulate u_sum(p0,p1,p3,p4,x2,in16,sum);\n  correction_product u_corr_product(in32,in33,in31,corr_product);\n  correction_add u_corr(corr_product,in30,corr);\n  assign out2 = out1 + (in5 ? sum : 16'b0) + (in28 ? corr : 16'b0);\nendmodule\n\nmodule interpolate #(parameter AW=5, DW=13)\n(input [AW-1:0] a,b, input [15:0] c, input [DW-1:0] d,\n output [15:0] y);\n  wire [22:0] p = ({{(23-AW){a[AW-1]}},a}\n                  - {{(23-AW){b[AW-1]}},b}) * {{7{c[15]}},c};\n  assign y = p[22:7] + {{(16-DW){d[DW-1]}},d};\nendmodule\n\nmodule scale(input [15:0] a, input [8:0] b, output [15:0] y);\n  wire [23:0] p = a * b;\n  assign y = p[23:8];\nendmodule\n\nmodule accumulate(input [15:0] p0,p1,p3,p4,x2,\n                  input [8:0] in16, output [15:0] y);\n  wire [15:0] scaled;\n  scale u_scale(x2,in16,scaled);\n  assign y = p0 + p1 + p3 + p4 + scaled;\nendmodule\n\nmodule correction_product(input [3:0] a,b, input [15:0] c,\n                          output [13:0] y);\n  wire [20:0] p = ({17'b0,a} - {17'b0,b}) * {{5{c[15]}},c};\n  assign y = p[20:7];\nendmodule\n\nmodule correction_add(input [13:0] p, input [11:0] a,\n                      output [15:0] y);\n  assign y = {1'b0,p[13],p} + a;\nendmodule\n"
     }
   ],
   "fixed_recovery_followup": {
@@ -377,32 +465,213 @@
       "row_sha256": "51efe84fd8b180e5be050362dc99767f33cfd7974816078c940173ca1c6e107c"
     }
   },
-  "additional_sealed_arm": {
+  "typed_rewrite_followup": {
     "case": "test26",
-    "arm": "netx",
-    "position": 4,
-    "cost": 46,
-    "status": "proved",
-    "candidate_release_path": "artifacts/iccad2022-a/test26.v",
-    "artifact_sha256": "0042cfd6382fda2ffe39c44d7ee576743a8b687d361a3ccfd454678519c5e0d2",
-    "source_sha256": "ca16bbf0af806304d8ff7e2c3a1a78656070ef402b9e247919042d9df513a115",
-    "positional_port_contract": true,
-    "within_case_deadline": true,
-    "workflow_seconds": 1136.7733548750002,
-    "external_grade_seconds": 454.5956149670001,
-    "total_tokens_including_cached_input": 2908045,
-    "uncached_input_plus_output_tokens": 80525,
-    "usage": {
-      "input_tokens": 2894124,
-      "cached_input_tokens": 2827520,
-      "cache_write_input_tokens": 0,
-      "output_tokens": 13921,
-      "reasoning_output_tokens": 6777
+    "scope": "Equivalence to the exact independently source-proved baseline; post-trial diagnostic, no additional model calls",
+    "revision": "616872ec85ec16f455f1828d4ec23eefe09a6978",
+    "implementation": "855df14055cb12e32ea7ea4422ccb0a548d45c5504b8d07b8decdf1fc69e50eb",
+    "linux_single_vcpu": true,
+    "raw_source_sha256": "ca16bbf0af806304d8ff7e2c3a1a78656070ef402b9e247919042d9df513a115",
+    "baseline_sha256": "0042cfd6382fda2ffe39c44d7ee576743a8b687d361a3ccfd454678519c5e0d2",
+    "baseline_cost": 46,
+    "baseline_bytes": 9467,
+    "per_backend_seconds": 120,
+    "native_log_sha256": "dad1a91bdbad9be87ff5fa6a6f6d8f98d8add253ea822a73174ea669b6d55217",
+    "rewrites": [
+      {
+        "artifact": "agent",
+        "proof": {
+          "status": "proved",
+          "method": "public-hybrid-output-certificates",
+          "artifact_sha256": "82a91c23ac143b380f0cbc0d53739fd927e2c1bfdb64260e889417fe67408c53",
+          "outputs": [
+            {
+              "po": "out1",
+              "width": 16,
+              "status": "proved",
+              "method": "typed-rtl-polynomial-computed-bits",
+              "terms": 31,
+              "computed_bit_symbols": 260
+            },
+            {
+              "po": "out2",
+              "width": 16,
+              "status": "proved",
+              "method": "typed-rtl-polynomial-computed-bits",
+              "terms": 137,
+              "computed_bit_symbols": 260
+            }
+          ]
+        },
+        "cost": 50,
+        "candidate_seconds": 1.6100137510000003,
+        "reference_lowering_seconds": 1.903738251,
+        "candidate_v": "// Signed fixed-point interpolation; the product retains its full range.\nmodule fixed_tap #(parameter D = 5, B = 13)(\n  input signed [D-1:0] a, b,\n  input signed [15:0] c,\n  input signed [B-1:0] d,\n  output [15:0] y\n);\n  wire signed [D+15:0] product = (a - b) * c;\n  assign y = (product >>> 7) + d;\nendmodule\n\nmodule top(in1, in2, in3, in4, in5, in6, in7, in8, in9,\n  in10, in11, in12, in13, in14, in15, in16, in17, in18, in19,\n  in20, in21, in22, in23, in24, in25, in26, in27, in28, in29,\n  in30, in31, in32, in33, out1, out2);\n  input [6:0] in1, in2;\n  input [15:0] in3, in9, in31;\n  input [14:0] in4;\n  input in5, in6, in28, in29;\n  input [8:0] in7, in12, in16, in20, in24;\n  input [12:0] in8, in13, in17, in21, in25;\n  input [4:0] in10, in11, in14, in15, in18, in19, in22, in23, in26, in27;\n  input [11:0] in30;\n  input [3:0] in32, in33;\n  output [15:0] out1, out2;\n\n  wire [15:0] t0, t1, t2, t3, t4;\n  fixed_tap #(7,15) base(in1, in2, in3, in4, out1);\n  fixed_tap tap0(in10, in11, in9, in8, t0);\n  fixed_tap tap1(in14, in15, in9, in13, t1);\n  fixed_tap tap2(in18, in19, in9, in17, t2);\n  fixed_tap tap3(in22, in23, in9, in21, t3);\n  fixed_tap tap4(in26, in27, in9, in25, t4);\n\n  // These products deliberately treat the 16-bit tap results as unsigned.\n  wire [24:0] p0 = t0 * in7;\n  wire [24:0] p1 = t1 * in12;\n  wire [24:0] p2 = t2 * in16;\n  wire [24:0] p3 = t3 * in20;\n  wire [24:0] p4 = t4 * in24;\n  wire [15:0] mix = (p0 >> 8) + (p1 >> 8) + (p2 >> 8)\n                  + (p3 >> 8) + (p4 >> 8);\n\n  wire signed [4:0] delta = {1'b0, in32} - {1'b0, in33};\n  wire signed [20:0] correction_product = delta * $signed(in31);\n  wire signed [13:0] correction_shifted = correction_product >>> 7;\n  wire [14:0] correction_mod = correction_shifted;\n  wire [15:0] correction = correction_mod + in30;\n  assign out2 = out1 + (in5 ? mix : 16'd0) + (in28 ? correction : 16'd0);\nendmodule\n",
+        "source_bytes": 1879,
+        "positional_port_contract": true
+      },
+      {
+        "artifact": "compact",
+        "proof": {
+          "status": "proved",
+          "method": "public-hybrid-output-certificates",
+          "artifact_sha256": "66d9a45f3af6f69363c07414c00bb258c3c238046af3dfc8ed8e3035f4b328a6",
+          "outputs": [
+            {
+              "po": "out1",
+              "width": 16,
+              "status": "proved",
+              "method": "typed-rtl-polynomial-computed-bits",
+              "terms": 31,
+              "computed_bit_symbols": 260
+            },
+            {
+              "po": "out2",
+              "width": 16,
+              "status": "proved",
+              "method": "typed-rtl-polynomial-computed-bits",
+              "terms": 137,
+              "computed_bit_symbols": 260
+            }
+          ]
+        },
+        "cost": 46,
+        "candidate_seconds": 2.3231602099999993,
+        "reference_lowering_seconds": 1.903738251,
+        "candidate_v": "// Signed fixed-point interpolation; the product retains its full range.\nmodule fixed_tap #(parameter D = 5, B = 13)(\n  input signed [D-1:0] a, b,\n  input signed [15:0] c,\n  input signed [B-1:0] d,\n  output [15:0] y\n);\n  wire signed [D+15:0] product = (a - b) * c;\n  assign y = (product >>> 7) + d;\nendmodule\n\nmodule top(in1, in2, in3, in4, in5, in6, in7, in8, in9,\n  in10, in11, in12, in13, in14, in15, in16, in17, in18, in19,\n  in20, in21, in22, in23, in24, in25, in26, in27, in28, in29,\n  in30, in31, in32, in33, out1, out2);\n  input [6:0] in1, in2;\n  input [15:0] in3, in9, in31;\n  input [14:0] in4;\n  input in5, in6, in28, in29;\n  input [8:0] in7, in12, in16, in20, in24;\n  input [12:0] in8, in13, in17, in21, in25;\n  input [4:0] in10, in11, in14, in15, in18, in19, in22, in23, in26, in27;\n  input [11:0] in30;\n  input [3:0] in32, in33;\n  output [15:0] out1, out2;\n\n  wire [15:0] t0, t1, t2, t3, t4;\n  fixed_tap #(7,15) base(in1, in2, in3, in4, out1);\n  fixed_tap tap0(in10, in11, in9, in8, t0);\n  fixed_tap tap1(in14, in15, in9, in13, t1);\n  fixed_tap tap2(in18, in19, in9, in17, t2);\n  fixed_tap tap3(in22, in23, in9, in21, t3);\n  fixed_tap tap4(in26, in27, in9, in25, t4);\n\n  // These products deliberately treat the 16-bit tap results as unsigned.\n  wire [24:0] p0 = t0 * in7;\n  wire [24:0] p1 = t1 * in12;\n  wire [24:0] p2 = t2 * in16;\n  wire [24:0] p3 = t3 * in20;\n  wire [24:0] p4 = t4 * in24;\n  wire [15:0] mix = (p0 >> 8) + (p1 >> 8) + (p2 >> 8)\n                  + (p3 >> 8) + (p4 >> 8);\n\n  wire signed [4:0] delta_left = in32;\n  wire signed [4:0] delta_right = in33;\n  wire signed [4:0] delta = delta_left - delta_right;\n  wire signed [20:0] correction_product = delta * $signed(in31);\n  wire signed [13:0] correction_shifted = correction_product >>> 7;\n  wire [14:0] correction_mod = correction_shifted;\n  wire [15:0] correction = correction_mod + in30;\n  assign out2 = out1 + (in5 ? mix : 16'd0) + (in28 ? correction : 16'd0);\nendmodule\n",
+        "source_bytes": 1955,
+        "positional_port_contract": true
+      }
+    ],
+    "macos_stdio_mcp": {
+      "agent": {
+        "proof": {
+          "artifact_sha256": "82a91c23ac143b380f0cbc0d53739fd927e2c1bfdb64260e889417fe67408c53",
+          "baseline": {
+            "artifact_sha256": "0042cfd6382fda2ffe39c44d7ee576743a8b687d361a3ccfd454678519c5e0d2",
+            "evidence_id": "50ab7e53f574f718fe9290c92cb1fc56de5e86e9c154de282eff44745e5ffb99",
+            "revision": 2
+          },
+          "method": "transitive-source-rtl-equivalence",
+          "outputs": [
+            {
+              "computed_bit_symbols": 260,
+              "method": "typed-rtl-polynomial-computed-bits",
+              "po": "out1",
+              "status": "proved",
+              "terms": 31,
+              "width": 16
+            },
+            {
+              "computed_bit_symbols": 260,
+              "method": "typed-rtl-polynomial-computed-bits",
+              "po": "out2",
+              "status": "proved",
+              "terms": 137,
+              "width": 16
+            }
+          ],
+          "rewrite_equivalence": {
+            "artifact_sha256": "82a91c23ac143b380f0cbc0d53739fd927e2c1bfdb64260e889417fe67408c53",
+            "method": "public-hybrid-output-certificates",
+            "outputs": [
+              {
+                "computed_bit_symbols": 260,
+                "method": "typed-rtl-polynomial-computed-bits",
+                "po": "out1",
+                "status": "proved",
+                "terms": 31,
+                "width": 16
+              },
+              {
+                "computed_bit_symbols": 260,
+                "method": "typed-rtl-polynomial-computed-bits",
+                "po": "out2",
+                "status": "proved",
+                "terms": 137,
+                "width": 16
+              }
+            ],
+            "status": "proved"
+          },
+          "status": "proved"
+        },
+        "status": "proved",
+        "seconds": 3.2382,
+        "result_sha256": "88c20c2ed1a9e1681bf07435bbac3b49f8d0a412392b8cbef8a4102a1bf27b28"
+      },
+      "compact": {
+        "proof": {
+          "artifact_sha256": "66d9a45f3af6f69363c07414c00bb258c3c238046af3dfc8ed8e3035f4b328a6",
+          "baseline": {
+            "artifact_sha256": "0042cfd6382fda2ffe39c44d7ee576743a8b687d361a3ccfd454678519c5e0d2",
+            "evidence_id": "50ab7e53f574f718fe9290c92cb1fc56de5e86e9c154de282eff44745e5ffb99",
+            "revision": 2
+          },
+          "method": "transitive-source-rtl-equivalence",
+          "outputs": [
+            {
+              "computed_bit_symbols": 260,
+              "method": "typed-rtl-polynomial-computed-bits",
+              "po": "out1",
+              "status": "proved",
+              "terms": 31,
+              "width": 16
+            },
+            {
+              "computed_bit_symbols": 260,
+              "method": "typed-rtl-polynomial-computed-bits",
+              "po": "out2",
+              "status": "proved",
+              "terms": 137,
+              "width": 16
+            }
+          ],
+          "rewrite_equivalence": {
+            "artifact_sha256": "66d9a45f3af6f69363c07414c00bb258c3c238046af3dfc8ed8e3035f4b328a6",
+            "method": "public-hybrid-output-certificates",
+            "outputs": [
+              {
+                "computed_bit_symbols": 260,
+                "method": "typed-rtl-polynomial-computed-bits",
+                "po": "out1",
+                "status": "proved",
+                "terms": 31,
+                "width": 16
+              },
+              {
+                "computed_bit_symbols": 260,
+                "method": "typed-rtl-polynomial-computed-bits",
+                "po": "out2",
+                "status": "proved",
+                "terms": 137,
+                "width": 16
+              }
+            ],
+            "status": "proved"
+          },
+          "status": "proved"
+        },
+        "status": "proved",
+        "seconds": 3.3875,
+        "result_sha256": "c6b416e31cb1b5ac17bfda9ffaf5a146f167258bef9dd60513ca85cb82fcd33c"
+      }
+    }
+  },
+  "frozen_summary": {
+    "netx": {
+      "frozen_accepted_cases": 2,
+      "frozen_accepted_cost_sum": 69,
+      "workflow_seconds": 1606.546,
+      "total_tokens_including_cached_input": 3991250,
+      "uncached_input_plus_output_tokens": 173394
     },
-    "frozen_report_sha256": "92875999b6dc0284a07bafdca07c7a728f9852b91b778c89a4851aaa4918853b",
-    "trial_manifest_sha256": "e037b7d660177c46c2ff0883ff08de13139de79a2e5b8d34121faa815143965a",
-    "external_proof_method": "actual-source-freecut-hierarchy-refined-bdd-partition",
-    "external_proof_evidence_id": "1d6a061ccf6e85aef7d1cf8f6bacb1fbba427449ad7d29130bac813012a59a3e",
-    "external_partition_calls": 23
+    "pure": {
+      "frozen_accepted_cases": 1,
+      "frozen_accepted_cost_sum": 23,
+      "workflow_seconds": 2390.613,
+      "total_tokens_including_cached_input": 11445581,
+      "uncached_input_plus_output_tokens": 360781
+    }
   }
 }

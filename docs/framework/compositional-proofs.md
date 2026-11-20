@@ -369,3 +369,26 @@ operations took 374.421 and 471.997 seconds respectively. The final
 whole-artifact proof took 32.056 and 139.297 seconds respectively. Both runs
 proved all 22,016 raw indexes and used the same original source and final
 RTL bytes, contest budget, and EDA binaries.
+
+### Typed rewrite checks on test26
+
+The original-source proof for the released RTL can serve as a transitive
+baseline for checking a structurally different export. For the exact
+1,879-byte Agent rewrite, the prior `check_rewrite` proved `out1` and
+reached the 120-second ABC limit on `out2`. At `616872e`, the typed verifier
+proved both outputs against the released RTL on one Debian vCPU in
+3.514 seconds including baseline lowering. A 1,955-byte variant uses
+sized assignments for two zero extensions and reduces the rewrite's
+typed source cost from 50 to 46, matching the 9,467-byte release. It
+preserves the original positional interface and passed the same comparison
+in 4.227 seconds including baseline lowering.
+
+A fresh macOS stdio MCP session regenerated the cost-46 baseline from
+the original contest netlist. Its exact source proof served as the
+same-session evidence for both `check_rewrite` calls. The Agent's rewrite
+proved in 3.238 seconds, and the cost-46 compact variant proved in 3.388
+seconds.
+
+These post-trial checks use the exact RTL independently proved from the
+original netlist as the baseline. The Agent's final submission has its
+own score. [Artifact bytes, hashes and output proofs](agent-reverse-positional-pilot-079cd78.json)

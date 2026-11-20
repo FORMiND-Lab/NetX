@@ -163,7 +163,7 @@ bytes and both grades are recorded in the
 [test09 replay manifest](agent-reverse-test09-witness-replay.json).
 
 In a matched pilot at `079cd78`, GPT-6-astra with high reasoning completed
-both arms of `test09` and `test12` under the 28,800-second case cap. Both
+all six trials under the 28,800-second case cap. Both
 `test09` artifacts have identical bytes and preserve the positional
 interface. Their frozen grades were both unknown. The two original witness
 expressions independently proved the same submitted RTL under the
@@ -178,13 +178,19 @@ ARM64 vCPU. Both `test12` submissions passed the original external grader.
 | `test12` | 23 | 306.289 | 99.124 | 1,542,595 | 205,728 |
 
 Workflow times exclude external grading. Tokens include cached input.
-The [two completed pairs](agent-reverse-positional-pilot-079cd78.json)
-record uncached token counts, both grading versions and exact artifacts.
-The same run's NetX-assisted `test26` trial completed in 1,136.773 seconds
-at cost 46, using 2,908,045 tokens including cached input. It submitted the
-exact [published RTL](artifacts/iccad2022-a/test26.v), which passed the
-separate final grade in 454.596 seconds. Its pure-Agent counterpart was
-still running at this snapshot.
+On `test26`, the NetX arm submitted the exact
+[published RTL](artifacts/iccad2022-a/test26.v) at cost 46 in 1,136.773
+seconds using 2,908,045 tokens. Its separate final grade passed in 454.596
+seconds. Pure submitted its cost-882 RTL in 1,201.320 seconds using
+6,832,349 tokens. Its decomposition used an existing output name for an
+internal word label. Both output miters subsequently reached their time
+limits, leaving the frozen grade unknown.
+
+Across all three cases, frozen grades accepted two NetX submissions and
+one pure submission. NetX used 1,606.546 workflow seconds and 3,991,250
+tokens. Pure used 2,390.613 seconds and 11,445,581 tokens. Uncached input
+plus output totaled 173,394 tokens with NetX and 360,781 with pure.
+[Per-trial usage, both grader versions and exact submissions](agent-reverse-positional-pilot-079cd78.json)
 
 ### Frozen reverse test26 follow-up
 
