@@ -62,6 +62,8 @@ reduction rule. Both require a full source-bound proof before publishing output
 and replace the destination atomically. Install Yosys, ABC and the arithmetic
 proof backend as described above.
 
+[Installed command smoke results](docs/framework/contest-entry-smoke.json)
+
 ## Shared CLI and MCP
 
 ```sh
