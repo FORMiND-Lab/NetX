@@ -827,6 +827,14 @@ but its task and inputs do not establish an ICCAD22 expression-recovery ranking.
 This is a source inspection, not a reproduced baseline. Citation and limitations
 are recorded in [the comparison registry](literature/dac2026-boundary.json).
 
+The November 2026 LOCA preprint tests grouped register cones on single-clock,
+resettable sequential designs from ITC’99, IWLS and generated examples. It
+reports success on 17 of 21 model–design pairs. Success requires a formal
+proof after reset and a reduction of more than 60% in Boolean operators.
+Its experiments use a different corpus and metric from PA-30. The authors
+plan to release their generated, modified and unpublished designs upon
+acceptance. [LOCA preprint, §§ IV–V](https://arxiv.org/html/2611.25324v1#S4)
+
 The separate local arithmetic experiments reinforce the need to distinguish
 three claims: an internal relation over the original independent inputs, a
 before/after normalization bridge, and a complete actual-artifact proof. A
