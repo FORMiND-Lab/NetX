@@ -2106,3 +2106,24 @@ arms selected identical certified adder relations and recovered the identical
 13,248-term source polynomial. The MCP proof used that same polynomial.
 [Installed CLI, MCP and weighted expansion receipts](reverse-weighted-backend-results.json) ·
 [Replay drivers and test log](artifacts/weighted-backend)
+
+### Complete installed-wheel replay at 4c422a0
+
+The combined weighted runtime passed all 44 original cases. Each input and
+generated artifact matched the earlier verified bytes. The replay freshly
+proved each ECO patch against original G1/R2 and rechecked the typed interface
+and reduction threshold of each reverse artifact. All 244 packaged source
+files were checked against the exact Git revision.
+
+| Track | Verified cases | Total cost | Summed command time |
+| --- | ---: | ---: | ---: |
+| PA-30 | 30/30 | 491 | 1699.044 s |
+| Functional ECO | 14/14 | 152 | 783.820 s |
+
+The final-policy installed MCP server independently proved and exported the
+same cost-25 test22 RTL from the original netlist. It produced the same
+weighted polynomial and canonical proof digest. The exact runtime's Linux
+suite passed 1,611 tests with three skips. Verified per-case costs against
+RTLREX and FunctionalECO remain those of the previous replay.
+[Release wheel, input and output identities](installed-4c422a0-results.json) ·
+[Linux test log](artifacts/weighted-backend/full-release-tests.log)
