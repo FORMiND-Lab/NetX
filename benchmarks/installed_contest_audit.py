@@ -7,6 +7,7 @@ from hashlib import sha256
 import json
 import math
 from pathlib import Path
+import re
 
 from benchmarks.contest_rules import PROFILES
 from benchmarks.installed_contest import grade_reverse
@@ -17,6 +18,7 @@ from netx.verify.source_patch import verify
 
 RUNNER = ROOT / 'benchmarks' / 'reproduction' / 'installed_iccad_guest.py'
 PREFIX = b'NETX_CONTEST_ENTRY_'
+SGR_PREFIX = re.compile(rb'^(?:\x1b\[[0-9;]*m)+')
 
 
 def _events(contents):
@@ -25,7 +27,8 @@ def _events(contents):
     for record in contents.splitlines(keepends=True):
         if not record.endswith(b'\n'):
             continue
-        line = record.rstrip(b'\r\n')
+        # pip can leave the terminal styling reset at the start of the first guest event.
+        line = SGR_PREFIX.sub(b'', record.rstrip(b'\r\n'))
         if line.startswith(b'NETX_VM_COMPLETE='):
             if terminal is not None:
                 raise ValueError('duplicate guest terminal marker')
