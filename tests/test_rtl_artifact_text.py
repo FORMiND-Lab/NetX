@@ -80,6 +80,44 @@ def test_state_undefined_external_files_and_loops_are_never_lowered(text,tmp_pat
         lower_text(text,tmp_path/'candidate.aig',5)
 
 
+def test_lower_text_releases_checked_scratch_before_mapping(tmp_path, monkeypatch):
+    real_run = subprocess.run
+    stages = []
+
+    def inspect(command, *, cwd, **options):
+        script = command[-1]
+        if 'pre.json' in script:
+            stages.append('check')
+        if 'mapped.json' in script:
+            stages.append('map')
+            assert not (cwd / 'pre.json').exists()
+            assert not (cwd / 'pre.il').exists()
+        return real_run(command, cwd=cwd, **options)
+
+    monkeypatch.setattr(subprocess, 'run', inspect)
+    graph = lower_text(RTL, tmp_path / 'candidate.aig', 5)
+    assert stages == ['check', 'map']
+    assert [word.name for word in graph.out_words] == ['y', 'z']
+
+
+@pytest.mark.parametrize('artifact', ['pre.json', 'mapped.json'])
+def test_lower_text_rejects_a_truncated_frontend_file(tmp_path, monkeypatch, artifact):
+    real_run = subprocess.run
+
+    def truncate(command, *, cwd, **options):
+        result = real_run(command, cwd=cwd, **options)
+        if artifact in command[-1]:
+            (cwd / artifact).write_text('{"modules":')
+        return result
+
+    monkeypatch.setattr(subprocess, 'run', truncate)
+    destination = tmp_path / 'candidate.aig'
+    destination.write_bytes(b'existing artifact')
+    with pytest.raises(ValueError, match=rf'invalid {artifact}.*bytes of scratch space free'):
+        lower_text(RTL, destination, 5)
+    assert destination.read_bytes() == b'existing artifact'
+
+
 def test_safe_system_casts_constants_and_unknown_frontend(tmp_path,monkeypatch):
     text='module top(input [1:0] a,output [2:0] y);assign y=$unsigned(a);endmodule'
     assert lower_text(text,tmp_path/'candidate.aig',5).out_words[0].width==3

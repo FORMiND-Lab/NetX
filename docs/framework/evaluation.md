@@ -1328,6 +1328,21 @@ retaining an RTLIL copy. The fixed wheel reproduced the published cost-25
 `test22` RTL in 199.289 seconds on the original single-vCPU guest
 configuration. [Installed-wheel repair and proof binding](contest-entry-test22-repair.json)
 
+Run either installed command against the archived cases from the repository
+checkout. The auditor stages only the original inputs, checks the emitted
+Verilog and records command time before verification. It checks ECO patches
+against raw G1 and R2. It binds byte-identical reverse RTL to the published
+proof and can freshly reprove it with `--reprove`.
+
+~~~sh
+python -m benchmarks.installed_contest --suite reverse \
+  --executable .venv/bin/netx-iccad22 --case test01 --reprove
+python -m benchmarks.installed_contest --suite eco2021 \
+  --executable .venv/bin/eco --case test04
+~~~
+
+Omit `--case` to run the complete selected track.
+
 ## ECO lower bounds on original inputs
 
 The published NetX costs are optimal on seven cases under the ICCAD2021 A cost
