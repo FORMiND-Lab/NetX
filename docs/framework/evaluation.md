@@ -1684,10 +1684,11 @@ verified assignments, 251 named sites, at least five cuts and no upper
 cut cap. The new replay rebuilt all six DIMACS streams byte for byte
 from the organizer netlists and the checked-in witness bank. It checks
 that compaction preserves each named driver when all named fanouts
-take independent values.
+take independent values. The checked-in command also solved the group 3
+query afresh in 1,225.253 seconds.
 
-Original G1/R2 queries without compaction also excluded groups 1, 2, 3
-and 4. Kissat solved the four queries, and CaDiCaL independently solved
+Original G1/R2 queries without compaction also excluded groups 1 through
+5. Kissat solved the five queries, and CaDiCaL independently solved
 the identical group 3 query. These results cover configurations with
 exactly one internal donor and two distinct PI donors.
 [Source hashes, partition coverage, and solver receipts](eco-test09-pi-pair-group3-results.json)
@@ -2586,3 +2587,39 @@ Linux CPUs. All four runs emitted the same proved cost-46 RTL.
 End-to-end time decreased on CPU 247 and increased on CPU 248.
 
 [Source-bound proof and timing receipts](reverse-live-pair-reuse-results.json)
+
+### Cascaded shared material in ECO proposals
+
+The shared-material operation now accepts `cascade=true` for binary gates
+that feed later patch gates. The installed MCP server exposed the Boolean
+option and proved and exported a cost-five patch on the three-input XOR
+fixture. The flat library returned no candidate for the same explicit
+source and target scope. The proof covered the complete revised interface,
+including the unchanged second output.
+
+On original ICCAD2021 A test10, both flat-library solvers excluded costs
+up to six at the incumbent's three existing repair sites. The wider
+tests looked through unnamed frontend aliases to reach other named sites.
+The cascaded library also excluded costs up to six with all 251 original
+named donors and at most three edits selected from 26 nearby named sites.
+That query used 97 assignments, four old-source slots and three binary-gate
+slots. The raw-source proof independently confirmed the cost-seven
+incumbent before each bounded search.
+
+An eight-case installed application pilot ran both proposal libraries over
+the original files with the same 55-second search budget and a cost cap
+below each proved incumbent. Neither library produced an improvement.
+Both exhausted the bounded test08 library at cost three. The other seven
+paired searches reached their respective search deadlines.
+
+CaDiCaL and Kissat independently excluded the identical 97-assignment
+DIMACS queries for the fixed three-site flat and cascaded libraries and
+for the cascaded library with 26 possible sites.
+
+The release's installed contest commands passed all 44 original cases
+within their respective time limits. All emitted artifacts matched the
+previously proved bytes, at total costs of 491 for reverse recovery and
+152 for functional ECO. The 14 ECO patches received fresh G1/R2 proofs.
+The Linux suite passed 1,632 tests with three skips.
+
+[Installed MCP and source-bound test10 receipts](eco-cascaded-material-results.json)

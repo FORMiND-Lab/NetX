@@ -13,10 +13,17 @@ phase. Distinct source slots and distinct ordered root descriptors remove
 permutation and complement duplicates. Each selector implies a prefix OR of
 its preceding slot's smaller choices. The shared prefixes keep the number of
 order-constraint literals linear in the number of choices per slot.
-All enabled imports and roots must be
-used. The encoded cost equals the actual union of imported signals, material
-binary gates and one physical literal. BUF/NOT outputs do not add import cost;
-both literal polarities share one dependency-free constant target.
+All enabled imports and roots must be used. In the flat library, the encoded
+cost equals the union of imported signals, material binary gates and one
+physical literal. BUF/NOT outputs do not add import cost, and both literal
+polarities share one dependency-free constant target.
+
+`cascade=true` also allows a binary gate to read the output of an earlier
+patch gate. The four-import and three-gate limits still apply. Gate operands
+record earlier gates as `["gate", index]` so their identities survive source-slot
+padding. Source-cycle checks follow these references transitively. The
+response records both the modeled cost and the realized cost when
+materialization folds redundant gates.
 
 Old PI imports always read raw external values, including when that PI is also
 rectified. An old gate import reads its retained driver with repaired actual
@@ -69,8 +76,8 @@ inspect_evidence, explicitly propose_patch, then combine for complete graph
 and independent raw G1/R2 source proof. No overlay/IR function is admitted.
 Traces above32,000 JSON characters use the immutable candidate index.
 
-This is a finite flat-root family, not a general multilevel ECO implementation
-or a SOTA claim. Development was informed by post-hoc public-reference
+The search covers a finite old-driver and binary-gate library. Development
+was informed by post-hoc public-reference
 *dependency shape*. A separate historical fixed-program witness checks whether
 the encoding can represent an already known artifact; it is excluded from
 all discovery and Agent success counts. Initial automatic test10 searches and

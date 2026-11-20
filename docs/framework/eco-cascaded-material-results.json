@@ -1,0 +1,973 @@
+{
+  "schema": "netx.eco.cascaded-material-evaluation.v1",
+  "wheel": {
+    "revision": "9fa9dc11255ad3727c58012ec28709bec6f753fe",
+    "sha256": "38be6c2ec8f350d9db9f30928b2afef279876cf6f80ffb99d1c8ea30c670b0ec",
+    "verified_members": 253
+  },
+  "installed_mcp": {
+    "receipt": {
+      "original_inputs": {
+        "g1.v": "26b02ffe5963581a26a522bd74ed75e658c7be1818e9c35a8061075dfc8d1370",
+        "r1.v": "26b02ffe5963581a26a522bd74ed75e658c7be1818e9c35a8061075dfc8d1370",
+        "r2.v": "947981d7d9877e87777605f98eb56e6f81837ed46b423fedc227a70005587af9"
+      },
+      "scope": "synthetic three-input XOR ECO",
+      "proof_status": "proved",
+      "raw_source_sha256": {
+        "g1.v": "26b02ffe5963581a26a522bd74ed75e658c7be1818e9c35a8061075dfc8d1370",
+        "r2.v": "947981d7d9877e87777605f98eb56e6f81837ed46b423fedc227a70005587af9"
+      },
+      "artifact_sha256": "8300bc27374ba4627a38701f8fcac8e29638b4491cf0affdcfb620a6444b8ace",
+      "cost": 5,
+      "control_status": "unknown",
+      "proposal_evidence_id": "4b63919d91bdf75cffb9e59e36822304c39e30112d3ffb29fd663ac6fc981c36",
+      "export_evidence_id": "c7ef833bee13f2aa1c4a045c1297cb5ded989035bad29b62d47c012caa6f5796",
+      "program": {
+        "gates": [
+          [
+            0,
+            1,
+            6
+          ],
+          [
+            2,
+            [
+              "gate",
+              0
+            ],
+            6
+          ]
+        ],
+        "imports": [
+          1,
+          3,
+          4
+        ],
+        "repairs": [
+          {
+            "label": [
+              "gate",
+              1,
+              0
+            ],
+            "target": 0
+          }
+        ]
+      },
+      "schema_type": "boolean",
+      "seconds": 0.8474112558178604
+    },
+    "receipt_sha256": "08c0e9e1bc01e33ff4a79c78120c0a4b600477f83c647d51c5597f808b0a9f5e"
+  },
+  "test10_bounded_exclusions": [
+    {
+      "job": "fixed-Cadical300",
+      "exit": 0,
+      "result": {
+        "case": "test10",
+        "mode": "fixed",
+        "source_sha256": {
+          "g1.v": "c98ac7599fde71f6b2b2e2c7a07e722ad7d991c7e77ea1d6563ccba88d4d1705",
+          "r2.v": "e1c6b9a4933b01bf724155efc1e7a73cd65ce752cdc18f9e284a645408e99a6d"
+        },
+        "incumbent_sha256": "51dd4bd1a2c586abea4ab24a6406bf2f2b818f2e4f3d668a435aae82981871eb",
+        "incumbent_cost": 7,
+        "all_original_named_donors": 251,
+        "targets": [
+          "n_1745",
+          "n_1769",
+          "n_1698"
+        ],
+        "upper_cost": 6,
+        "maximum_cuts": 3,
+        "old_source_slots": 4,
+        "binary_root_slots": 3,
+        "expressions": "signed old drivers, constants or shared two-input truth tables over old drivers",
+        "solver": "Cadical300",
+        "affinity": [
+          234
+        ],
+        "initial_samples": 93,
+        "initial_variables": 70650,
+        "initial_clauses": 393339,
+        "initial_dimacs_sha256": "8ebf10c55b29a690c775dd1e7230db27176dd9ca4b49ed0211556401460851ac",
+        "status": "sample_unsat",
+        "seconds": 1.956336272880435,
+        "iterations": 2,
+        "samples": 97,
+        "variables": 73338,
+        "clauses": 409399,
+        "dimacs_sha256": "ab782e43193aa9bfd3027a34396e5068818e4eb0085d41c2a00b6f0f0a5bfa29"
+      },
+      "receipt_sha256": "41b8107713be2fc38f597f52be494641aae2091a427969cac0288bd6291e2dca",
+      "samples_file_sha256": "3d427542dbcfd607b2d8673c42043368e8daa9439d110e5dd2ff2c600f7bfe0e",
+      "gate_library": "flat"
+    },
+    {
+      "job": "fixed-Kissat404",
+      "exit": 0,
+      "result": {
+        "case": "test10",
+        "mode": "fixed",
+        "source_sha256": {
+          "g1.v": "c98ac7599fde71f6b2b2e2c7a07e722ad7d991c7e77ea1d6563ccba88d4d1705",
+          "r2.v": "e1c6b9a4933b01bf724155efc1e7a73cd65ce752cdc18f9e284a645408e99a6d"
+        },
+        "incumbent_sha256": "51dd4bd1a2c586abea4ab24a6406bf2f2b818f2e4f3d668a435aae82981871eb",
+        "incumbent_cost": 7,
+        "all_original_named_donors": 251,
+        "targets": [
+          "n_1745",
+          "n_1769",
+          "n_1698"
+        ],
+        "upper_cost": 6,
+        "maximum_cuts": 3,
+        "old_source_slots": 4,
+        "binary_root_slots": 3,
+        "expressions": "signed old drivers, constants or shared two-input truth tables over old drivers",
+        "solver": "Kissat404",
+        "affinity": [
+          235
+        ],
+        "initial_samples": 93,
+        "initial_variables": 70650,
+        "initial_clauses": 393339,
+        "initial_dimacs_sha256": "8ebf10c55b29a690c775dd1e7230db27176dd9ca4b49ed0211556401460851ac",
+        "status": "sample_unsat",
+        "seconds": 0.9707352919504046,
+        "iterations": 2,
+        "samples": 97,
+        "variables": 73338,
+        "clauses": 409399,
+        "dimacs_sha256": "ff2d9db4691e7042eed84b3e5c9eeb65e906db478eb0c33387ccf9e69b4ec25e"
+      },
+      "receipt_sha256": "3d16db8a6c2e06c4a0b6a12d61bcc4bb99c2710e6fe8d5e7cc8ae20a2bba2113",
+      "samples_file_sha256": "4a8684713c22f5b6778f3ecc6579d7cd3d97bfd6b5f8dbd3c3895dfc2f04255d",
+      "gate_library": "flat"
+    },
+    {
+      "job": "neighbors",
+      "exit": 0,
+      "result": {
+        "case": "test10",
+        "mode": "neighbors",
+        "source_sha256": {
+          "g1.v": "c98ac7599fde71f6b2b2e2c7a07e722ad7d991c7e77ea1d6563ccba88d4d1705",
+          "r2.v": "e1c6b9a4933b01bf724155efc1e7a73cd65ce752cdc18f9e284a645408e99a6d"
+        },
+        "incumbent_sha256": "51dd4bd1a2c586abea4ab24a6406bf2f2b818f2e4f3d668a435aae82981871eb",
+        "incumbent_cost": 7,
+        "all_original_named_donors": 251,
+        "targets": [
+          "next_state[9]",
+          "n_1745",
+          "n_1769",
+          "n_686",
+          "n_945",
+          "n_1609",
+          "n_995",
+          "n_1277",
+          "n_1698"
+        ],
+        "upper_cost": 6,
+        "maximum_cuts": 3,
+        "old_source_slots": 4,
+        "binary_root_slots": 3,
+        "expressions": "signed old drivers, constants or shared two-input truth tables over old drivers",
+        "solver": "Cadical300",
+        "affinity": [
+          238
+        ],
+        "initial_samples": 97,
+        "initial_variables": 74333,
+        "initial_clauses": 429861,
+        "initial_dimacs_sha256": "d927c4aad31959c0cd16f8a89813e9caf3a151c1d1b1978c07e49df592c71931",
+        "status": "sample_unsat",
+        "seconds": 1.5632114890031517,
+        "iterations": 1,
+        "samples": 97,
+        "variables": 74333,
+        "clauses": 429861,
+        "dimacs_sha256": "d927c4aad31959c0cd16f8a89813e9caf3a151c1d1b1978c07e49df592c71931"
+      },
+      "receipt_sha256": "c9b9e323877d99cd30400e878f8608071619abf3ee3d0d64a0c6be33ad4eb022",
+      "samples_file_sha256": "3d427542dbcfd607b2d8673c42043368e8daa9439d110e5dd2ff2c600f7bfe0e",
+      "gate_library": "flat"
+    },
+    {
+      "job": "two-shells",
+      "exit": 0,
+      "result": {
+        "case": "test10",
+        "mode": "two-shells",
+        "source_sha256": {
+          "g1.v": "c98ac7599fde71f6b2b2e2c7a07e722ad7d991c7e77ea1d6563ccba88d4d1705",
+          "r2.v": "e1c6b9a4933b01bf724155efc1e7a73cd65ce752cdc18f9e284a645408e99a6d"
+        },
+        "incumbent_sha256": "51dd4bd1a2c586abea4ab24a6406bf2f2b818f2e4f3d668a435aae82981871eb",
+        "incumbent_cost": 7,
+        "all_original_named_donors": 251,
+        "targets": [
+          "next_state[9]",
+          "tptx_reset",
+          "n_1726",
+          "n_1745",
+          "n_1716",
+          "n_1766",
+          "n_1767",
+          "n_1769",
+          "n_1770",
+          "n_1771",
+          "n_848",
+          "n_686",
+          "n_945",
+          "n_1609",
+          "n_995",
+          "n_1277",
+          "n_1710",
+          "n_1698",
+          "n_1676",
+          "n_1744",
+          "n_1714",
+          "n_1768",
+          "n_828",
+          "n_834",
+          "n_826",
+          "n_841"
+        ],
+        "upper_cost": 6,
+        "maximum_cuts": 3,
+        "old_source_slots": 4,
+        "binary_root_slots": 3,
+        "expressions": "signed old drivers, constants or shared two-input truth tables over old drivers",
+        "solver": "Kissat404",
+        "affinity": [
+          239
+        ],
+        "initial_samples": 97,
+        "initial_variables": 77138,
+        "initial_clauses": 487814,
+        "initial_dimacs_sha256": "6a25c5ceec051e397a1e1b689c4a5315a0e107bc2726240dbbf3192f4f883802",
+        "status": "sample_unsat",
+        "seconds": 17.578189244959503,
+        "iterations": 1,
+        "samples": 97,
+        "variables": 77138,
+        "clauses": 487814,
+        "dimacs_sha256": "6a25c5ceec051e397a1e1b689c4a5315a0e107bc2726240dbbf3192f4f883802"
+      },
+      "receipt_sha256": "f47ab4902bb2b27d48ecdc400edcc16fa059552eac3ac225dc5ec5b1dce2246d",
+      "samples_file_sha256": "3d427542dbcfd607b2d8673c42043368e8daa9439d110e5dd2ff2c600f7bfe0e",
+      "gate_library": "flat"
+    },
+    {
+      "job": "fixed",
+      "exit": 0,
+      "result": {
+        "case": "test10",
+        "mode": "fixed",
+        "source_sha256": {
+          "g1.v": "c98ac7599fde71f6b2b2e2c7a07e722ad7d991c7e77ea1d6563ccba88d4d1705",
+          "r2.v": "e1c6b9a4933b01bf724155efc1e7a73cd65ce752cdc18f9e284a645408e99a6d"
+        },
+        "incumbent_sha256": "51dd4bd1a2c586abea4ab24a6406bf2f2b818f2e4f3d668a435aae82981871eb",
+        "incumbent_cost": 7,
+        "all_original_named_donors": 251,
+        "targets": [
+          "n_1745",
+          "n_1769",
+          "n_1698"
+        ],
+        "upper_cost": 6,
+        "maximum_cuts": 3,
+        "old_source_slots": 4,
+        "binary_root_slots": 3,
+        "expressions": "signed old drivers, constants and cascaded two-input truth tables",
+        "solver": "Cadical300",
+        "candidate_module_sha256": "5585806bb1e1c669b438974dfa21c17fba3bd7d875545b8b99ce7c072aad685b",
+        "cascade": true,
+        "affinity": [
+          242
+        ],
+        "initial_samples": 97,
+        "initial_variables": 73557,
+        "initial_clauses": 435285,
+        "initial_dimacs_sha256": "a99ea454d78c3203cd8457536cc77051abb9e32563e56d4b5c1fb1bf1c6dcf94",
+        "status": "sample_unsat",
+        "seconds": 1.4803623741026968,
+        "iterations": 1,
+        "samples": 97,
+        "variables": 73557,
+        "clauses": 435285,
+        "dimacs_sha256": "a99ea454d78c3203cd8457536cc77051abb9e32563e56d4b5c1fb1bf1c6dcf94"
+      },
+      "receipt_sha256": "4dcbb8c9ca3e63363ba0d40f7ccaf64f5d34683a1677bd5c2784c0a51a83f1c8",
+      "samples_file_sha256": "3d427542dbcfd607b2d8673c42043368e8daa9439d110e5dd2ff2c600f7bfe0e",
+      "gate_library": "cascaded"
+    },
+    {
+      "job": "two-shells",
+      "exit": 0,
+      "result": {
+        "case": "test10",
+        "mode": "two-shells",
+        "source_sha256": {
+          "g1.v": "c98ac7599fde71f6b2b2e2c7a07e722ad7d991c7e77ea1d6563ccba88d4d1705",
+          "r2.v": "e1c6b9a4933b01bf724155efc1e7a73cd65ce752cdc18f9e284a645408e99a6d"
+        },
+        "incumbent_sha256": "51dd4bd1a2c586abea4ab24a6406bf2f2b818f2e4f3d668a435aae82981871eb",
+        "incumbent_cost": 7,
+        "all_original_named_donors": 251,
+        "targets": [
+          "next_state[9]",
+          "tptx_reset",
+          "n_1726",
+          "n_1745",
+          "n_1716",
+          "n_1766",
+          "n_1767",
+          "n_1769",
+          "n_1770",
+          "n_1771",
+          "n_848",
+          "n_686",
+          "n_945",
+          "n_1609",
+          "n_995",
+          "n_1277",
+          "n_1710",
+          "n_1698",
+          "n_1676",
+          "n_1744",
+          "n_1714",
+          "n_1768",
+          "n_828",
+          "n_834",
+          "n_826",
+          "n_841"
+        ],
+        "upper_cost": 6,
+        "maximum_cuts": 3,
+        "old_source_slots": 4,
+        "binary_root_slots": 3,
+        "expressions": "signed old drivers, constants and cascaded two-input truth tables",
+        "solver": "Cadical300",
+        "candidate_module_sha256": "5585806bb1e1c669b438974dfa21c17fba3bd7d875545b8b99ce7c072aad685b",
+        "cascade": true,
+        "affinity": [
+          243
+        ],
+        "initial_samples": 97,
+        "initial_variables": 77357,
+        "initial_clauses": 513700,
+        "initial_dimacs_sha256": "9b07713ded8a70e040503914a1c1082706b5f28ead994390e7fffcc3313af78d",
+        "status": "sample_unsat",
+        "seconds": 79.60545958485454,
+        "iterations": 1,
+        "samples": 97,
+        "variables": 77357,
+        "clauses": 513700,
+        "dimacs_sha256": "9b07713ded8a70e040503914a1c1082706b5f28ead994390e7fffcc3313af78d"
+      },
+      "receipt_sha256": "ad1b91c5beed0ead5f77926d87aaba54fd2e90e5703260a11bc0a0d326ce49be",
+      "samples_file_sha256": "3d427542dbcfd607b2d8673c42043368e8daa9439d110e5dd2ff2c600f7bfe0e",
+      "gate_library": "cascaded"
+    }
+  ],
+  "original_input_proposal_pairs": [
+    {
+      "case": "test03",
+      "receipt_sha256": "159e42562ee95249b2e3cca96c7817a2b85a411ae1d3e562063429738376f677",
+      "source_sha256": {
+        "g1.v": "1e8c55f046570c5baf5d23405bda2c8102983283b4da06792dc09da841e8e4a5",
+        "r1.v": "7245b192b7bcbe877d3a810cef441b5b218f5ea1a43f7f17e3c7c633298ca830",
+        "r2.v": "579b4b4064e0a45df3e66bbcf7cc258c3bf1d681b7d8499a7649ebe267e833de"
+      },
+      "affinity": [
+        270
+      ],
+      "incumbent_cost": 11,
+      "runs": [
+        {
+          "arm": "control",
+          "arguments": {
+            "cascade": false,
+            "budget_s": 55,
+            "source_cap": 512,
+            "target_cap": 512,
+            "max_cost": 8
+          },
+          "status": "unknown",
+          "seconds": 56.28564637596719,
+          "candidate_count": 0,
+          "witnesses": 23,
+          "proposal_evidence_id": "71e8c3f1a7a6c02a7aa70f28917f78e0c69607d60072d6f0d67be401101681fc",
+          "sampled_lower_bound": 1,
+          "reason": "TimeoutError: shared-material deadline",
+          "proved": []
+        },
+        {
+          "arm": "cascade",
+          "arguments": {
+            "cascade": true,
+            "budget_s": 55,
+            "source_cap": 512,
+            "target_cap": 512,
+            "max_cost": 8
+          },
+          "status": "unknown",
+          "seconds": 57.03505667997524,
+          "candidate_count": 0,
+          "witnesses": 26,
+          "proposal_evidence_id": "ef9acd0cc2f55ca3be50200bfdfe0a8ecc595d1f173c945451e4f352a0872e72",
+          "sampled_lower_bound": 1,
+          "reason": "TimeoutError: shared-material deadline",
+          "proved": []
+        }
+      ]
+    },
+    {
+      "case": "test08",
+      "receipt_sha256": "917d17db9beec74d89521792f1ae63e33e29f8535e7005a532a4554f8775e805",
+      "source_sha256": {
+        "g1.v": "2844748a8b314eaf612fc4ddb11e7c707e6d8c34d9b4a5b7fe2c01374681be84",
+        "r1.v": "0ef909e35371f84f430c8037211aad94a99548e18b5ffc60528c6c35e2e7b505",
+        "r2.v": "0c068c6018861a9bf58c9046abfb7773690d87532164f27c11c554966426c3b2"
+      },
+      "affinity": [
+        271
+      ],
+      "incumbent_cost": 4,
+      "runs": [
+        {
+          "arm": "cascade",
+          "arguments": {
+            "cascade": true,
+            "budget_s": 55,
+            "source_cap": 512,
+            "target_cap": 512,
+            "max_cost": 3
+          },
+          "status": "unknown",
+          "seconds": 0.43232764094136655,
+          "candidate_count": 0,
+          "witnesses": 7,
+          "proposal_evidence_id": "108ebded5c1cab06c1e9e9e3983c9137b650ab3664b374c2f51764e0cee57335",
+          "sampled_lower_bound": 3,
+          "reason": "finite sampled library exhausted",
+          "proved": []
+        },
+        {
+          "arm": "control",
+          "arguments": {
+            "cascade": false,
+            "budget_s": 55,
+            "source_cap": 512,
+            "target_cap": 512,
+            "max_cost": 3
+          },
+          "status": "unknown",
+          "seconds": 0.4822545659262687,
+          "candidate_count": 0,
+          "witnesses": 7,
+          "proposal_evidence_id": "301c8146a2e758036bd5a4a82dee107ca79c3ebfadcc16c2a007d7adeaa9d71c",
+          "sampled_lower_bound": 3,
+          "reason": "finite sampled library exhausted",
+          "proved": []
+        }
+      ]
+    },
+    {
+      "case": "test09",
+      "receipt_sha256": "e8d1390b1aa327410c6c7417dcb3f459bcd50e3c8c333f85b552db0704e66d34",
+      "source_sha256": {
+        "g1.v": "c98ac7599fde71f6b2b2e2c7a07e722ad7d991c7e77ea1d6563ccba88d4d1705",
+        "r1.v": "53381774d6ce7421db7424a82f4a4c6fac68df77cdf5c0113d7ecb9352801980",
+        "r2.v": "f33d326438eb22f91f149e8d68a44490e2f6293b180b0bd53265e494401325c3"
+      },
+      "affinity": [
+        272
+      ],
+      "incumbent_cost": 4,
+      "runs": [
+        {
+          "arm": "control",
+          "arguments": {
+            "cascade": false,
+            "budget_s": 55,
+            "source_cap": 512,
+            "target_cap": 512,
+            "max_cost": 3
+          },
+          "status": "unknown",
+          "seconds": 58.73265489493497,
+          "candidate_count": 0,
+          "witnesses": 29,
+          "proposal_evidence_id": "806c1643ad30d30b6375f4075e0d67f54dacab375fc94a30a1cea903d6779b6d",
+          "sampled_lower_bound": 1,
+          "reason": "TimeoutError: shared-material deadline",
+          "proved": []
+        },
+        {
+          "arm": "cascade",
+          "arguments": {
+            "cascade": true,
+            "budget_s": 55,
+            "source_cap": 512,
+            "target_cap": 512,
+            "max_cost": 3
+          },
+          "status": "unknown",
+          "seconds": 56.32492895796895,
+          "candidate_count": 0,
+          "witnesses": 29,
+          "proposal_evidence_id": "fd63e323cf73f18222b2ea3f6f2ca7bbf437e4d0f9f843f8466ab310af6aa05e",
+          "sampled_lower_bound": 1,
+          "reason": "TimeoutError: shared-material deadline",
+          "proved": []
+        }
+      ]
+    },
+    {
+      "case": "test10",
+      "receipt_sha256": "46d45a4ea898d28693c8524737fcee886db2bab31d1c5fb447086cde00bd3035",
+      "source_sha256": {
+        "g1.v": "c98ac7599fde71f6b2b2e2c7a07e722ad7d991c7e77ea1d6563ccba88d4d1705",
+        "r1.v": "53381774d6ce7421db7424a82f4a4c6fac68df77cdf5c0113d7ecb9352801980",
+        "r2.v": "e1c6b9a4933b01bf724155efc1e7a73cd65ce752cdc18f9e284a645408e99a6d"
+      },
+      "affinity": [
+        273
+      ],
+      "incumbent_cost": 7,
+      "runs": [
+        {
+          "arm": "cascade",
+          "arguments": {
+            "cascade": true,
+            "budget_s": 55,
+            "source_cap": 512,
+            "target_cap": 512,
+            "max_cost": 6
+          },
+          "status": "unknown",
+          "seconds": 56.25936574791558,
+          "candidate_count": 0,
+          "witnesses": 25,
+          "proposal_evidence_id": "d17133f909323bf7e86941eba4d56f609e3e0bda3d54e8a2af6ba3103fd34101",
+          "sampled_lower_bound": 1,
+          "reason": "TimeoutError: shared-material deadline",
+          "proved": []
+        },
+        {
+          "arm": "control",
+          "arguments": {
+            "cascade": false,
+            "budget_s": 55,
+            "source_cap": 512,
+            "target_cap": 512,
+            "max_cost": 6
+          },
+          "status": "unknown",
+          "seconds": 57.85023255390115,
+          "candidate_count": 0,
+          "witnesses": 27,
+          "proposal_evidence_id": "505cb5a13462ec6c152b558f4930b1b79b1919f346c77397880e0b2e7ba44773",
+          "sampled_lower_bound": 1,
+          "reason": "TimeoutError: shared-material deadline",
+          "proved": []
+        }
+      ]
+    },
+    {
+      "case": "test11",
+      "receipt_sha256": "a2b21513ff0c106e1a5cb002e2390c2d488cfcf219cde3558c824fbfeac3b22f",
+      "source_sha256": {
+        "g1.v": "d9fb3510c7641292a2983ea6fc7c5b634104cf81bf47384f10c34a87245183b6",
+        "r1.v": "e99410ee2e73df6f5e65dada35d0ec4d25df7e87c47950009eb1e97c5f8431d6",
+        "r2.v": "830fa7e21e042a860c8259a95b60ca485d035025045d31482a69e7feb5584924"
+      },
+      "affinity": [
+        274
+      ],
+      "incumbent_cost": 11,
+      "runs": [
+        {
+          "arm": "control",
+          "arguments": {
+            "cascade": false,
+            "budget_s": 55,
+            "source_cap": 512,
+            "target_cap": 512,
+            "max_cost": 8
+          },
+          "status": "unknown",
+          "seconds": 56.43883078498766,
+          "candidate_count": 0,
+          "witnesses": 10,
+          "proposal_evidence_id": "d87dd1da3c5a51193d0ade84cfda8ae077187c45476460880f09b014d2a2d254",
+          "sampled_lower_bound": 4,
+          "reason": "TimeoutError: shared-material deadline",
+          "proved": []
+        },
+        {
+          "arm": "cascade",
+          "arguments": {
+            "cascade": true,
+            "budget_s": 55,
+            "source_cap": 512,
+            "target_cap": 512,
+            "max_cost": 8
+          },
+          "status": "unknown",
+          "seconds": 55.46798330103047,
+          "candidate_count": 0,
+          "witnesses": 11,
+          "proposal_evidence_id": "a5ea19d5ebbddabf3e2530c933124ec51d70329923575cba820b810331fe0ecd",
+          "sampled_lower_bound": 2,
+          "reason": "TimeoutError: shared-material deadline",
+          "proved": []
+        }
+      ]
+    },
+    {
+      "case": "test12",
+      "receipt_sha256": "3e057111ff942037fa619af62af90f285d987ac48e5ef995697a9eef0365ed1e",
+      "source_sha256": {
+        "g1.v": "3da9c1b541bd551b9e5d046135a2cce67f8bdb8b8651f308a02f620bb7058fab",
+        "r1.v": "e77092b5c5cbe93d8b89a22b919a697b3d46d287d9adcb3a68e807ba7ec76971",
+        "r2.v": "624897a19420a575e769158f3a996d663a31b8c41cc10445eba12bff53d5e883"
+      },
+      "affinity": [
+        275
+      ],
+      "incumbent_cost": 16,
+      "runs": [
+        {
+          "arm": "cascade",
+          "arguments": {
+            "cascade": true,
+            "budget_s": 55,
+            "source_cap": 512,
+            "target_cap": 512,
+            "max_cost": 8
+          },
+          "status": "unknown",
+          "seconds": 55.413227079901844,
+          "candidate_count": 0,
+          "witnesses": 8,
+          "proposal_evidence_id": "dcde829bdd3c240de8056b90f34ea885558d53a6ca74c69f9d292b94380d8d3b",
+          "sampled_lower_bound": 2,
+          "reason": "TimeoutError: shared-material deadline",
+          "proved": []
+        },
+        {
+          "arm": "control",
+          "arguments": {
+            "cascade": false,
+            "budget_s": 55,
+            "source_cap": 512,
+            "target_cap": 512,
+            "max_cost": 8
+          },
+          "status": "unknown",
+          "seconds": 57.227839711122215,
+          "candidate_count": 0,
+          "witnesses": 8,
+          "proposal_evidence_id": "0b0ced1b8bcc002ae505d8d012735d5bd8ee1a07852e2c5fd90b1fad5fde3bdc",
+          "sampled_lower_bound": 2,
+          "reason": "TimeoutError: shared-material deadline",
+          "proved": []
+        }
+      ]
+    },
+    {
+      "case": "test13",
+      "receipt_sha256": "d32645047271ac5da10a87da2c5abfaa7f0d9dba6ffef8cedc64b80327ff847a",
+      "source_sha256": {
+        "g1.v": "cbb79a187df5fbbca9158d045c3b0b36dc1dd5795e2499c9d99cb83a8a6f8472",
+        "r1.v": "1eb627951805afc5d92d2978454d33245bea5bd984ad806e9f555387459dd33b",
+        "r2.v": "ca69364ef5927034916fab5a1d4ba7222348ca12fa1e0ae25d0e77cd62cac2b4"
+      },
+      "affinity": [
+        276
+      ],
+      "incumbent_cost": 37,
+      "runs": [
+        {
+          "arm": "control",
+          "arguments": {
+            "cascade": false,
+            "budget_s": 55,
+            "source_cap": 512,
+            "target_cap": 512,
+            "max_cost": 8
+          },
+          "status": "unknown",
+          "seconds": 57.066066549159586,
+          "candidate_count": 0,
+          "witnesses": 18,
+          "proposal_evidence_id": "53ec902ebd37690b70f68f254653d9bca908a4162e39256578b62b2d15085cbb",
+          "sampled_lower_bound": 1,
+          "reason": "TimeoutError: shared-material deadline",
+          "proved": []
+        },
+        {
+          "arm": "cascade",
+          "arguments": {
+            "cascade": true,
+            "budget_s": 55,
+            "source_cap": 512,
+            "target_cap": 512,
+            "max_cost": 8
+          },
+          "status": "unknown",
+          "seconds": 56.65359620307572,
+          "candidate_count": 0,
+          "witnesses": 20,
+          "proposal_evidence_id": "cc25f2b408d408c943e9eac69f30f231bb804fe0dce7dab1a989fd7d99986b49",
+          "sampled_lower_bound": 2,
+          "reason": "TimeoutError: shared-material deadline",
+          "proved": []
+        }
+      ]
+    },
+    {
+      "case": "test14",
+      "receipt_sha256": "bf63c0a3002e97f9af6f84baabf662e941802ecd0a5f021601e4ad77009ada15",
+      "source_sha256": {
+        "g1.v": "74e784ba3231e5df9531e2576191864fc30192e22296e7b00ca0569e82093181",
+        "r1.v": "b2acd7cd4979eff4b1fa1519dd330d8be986f9054ae5ca551adab82e29c370c5",
+        "r2.v": "e2c38326c8941b5d5c11f4b9377d27cb687da258a8768d03fb7c2e357831aa65"
+      },
+      "affinity": [
+        277
+      ],
+      "incumbent_cost": 51,
+      "runs": [
+        {
+          "arm": "cascade",
+          "arguments": {
+            "cascade": true,
+            "budget_s": 55,
+            "source_cap": 512,
+            "target_cap": 512,
+            "max_cost": 8
+          },
+          "status": "unknown",
+          "seconds": 56.98897819011472,
+          "candidate_count": 0,
+          "witnesses": 11,
+          "proposal_evidence_id": "7dd782278afdce4c50608e430892112db7fc6b3471f57c347dfb8f4f0f775726",
+          "sampled_lower_bound": 1,
+          "reason": "TimeoutError: shared-material deadline",
+          "proved": []
+        },
+        {
+          "arm": "control",
+          "arguments": {
+            "cascade": false,
+            "budget_s": 55,
+            "source_cap": 512,
+            "target_cap": 512,
+            "max_cost": 8
+          },
+          "status": "unknown",
+          "seconds": 55.61440163804218,
+          "candidate_count": 0,
+          "witnesses": 10,
+          "proposal_evidence_id": "47033d949a9210d05e823496b442547f5f08010919e9e0aaf6ca93102619a9c6",
+          "sampled_lower_bound": 1,
+          "reason": "TimeoutError: shared-material deadline",
+          "proved": []
+        }
+      ]
+    }
+  ],
+  "same_query_cross_solver_readback": [
+    {
+      "result": {
+        "case": "test10",
+        "mode": "fixed",
+        "source_sha256": {
+          "g1.v": "c98ac7599fde71f6b2b2e2c7a07e722ad7d991c7e77ea1d6563ccba88d4d1705",
+          "r2.v": "e1c6b9a4933b01bf724155efc1e7a73cd65ce752cdc18f9e284a645408e99a6d"
+        },
+        "incumbent_sha256": "51dd4bd1a2c586abea4ab24a6406bf2f2b818f2e4f3d668a435aae82981871eb",
+        "incumbent_cost": 7,
+        "all_original_named_donors": 251,
+        "targets": [
+          "n_1745",
+          "n_1769",
+          "n_1698"
+        ],
+        "upper_cost": 6,
+        "maximum_cuts": 3,
+        "old_source_slots": 4,
+        "binary_root_slots": 3,
+        "expressions": "signed old drivers, constants and cascaded two-input truth tables",
+        "solver": "Kissat404",
+        "candidate_module_sha256": "5585806bb1e1c669b438974dfa21c17fba3bd7d875545b8b99ce7c072aad685b",
+        "cascade": true,
+        "affinity": [
+          267
+        ],
+        "initial_samples": 97,
+        "initial_variables": 73557,
+        "initial_clauses": 435285,
+        "initial_dimacs_sha256": "a99ea454d78c3203cd8457536cc77051abb9e32563e56d4b5c1fb1bf1c6dcf94",
+        "status": "sample_unsat",
+        "seconds": 1.0849874350242317,
+        "iterations": 1,
+        "samples": 97,
+        "variables": 73557,
+        "clauses": 435285,
+        "dimacs_sha256": "a99ea454d78c3203cd8457536cc77051abb9e32563e56d4b5c1fb1bf1c6dcf94"
+      },
+      "terminal_result_sha256": "cbc0e54f988319ec80c4e0c2fe3ed425c89c44aadd694f386926630002ed8041",
+      "samples_sha256": "3d427542dbcfd607b2d8673c42043368e8daa9439d110e5dd2ff2c600f7bfe0e",
+      "job": "cascade-fixed",
+      "cadical_receipt_sha256": "4dcbb8c9ca3e63363ba0d40f7ccaf64f5d34683a1677bd5c2784c0a51a83f1c8"
+    },
+    {
+      "result": {
+        "case": "test10",
+        "mode": "two-shells",
+        "source_sha256": {
+          "g1.v": "c98ac7599fde71f6b2b2e2c7a07e722ad7d991c7e77ea1d6563ccba88d4d1705",
+          "r2.v": "e1c6b9a4933b01bf724155efc1e7a73cd65ce752cdc18f9e284a645408e99a6d"
+        },
+        "incumbent_sha256": "51dd4bd1a2c586abea4ab24a6406bf2f2b818f2e4f3d668a435aae82981871eb",
+        "incumbent_cost": 7,
+        "all_original_named_donors": 251,
+        "targets": [
+          "next_state[9]",
+          "tptx_reset",
+          "n_1726",
+          "n_1745",
+          "n_1716",
+          "n_1766",
+          "n_1767",
+          "n_1769",
+          "n_1770",
+          "n_1771",
+          "n_848",
+          "n_686",
+          "n_945",
+          "n_1609",
+          "n_995",
+          "n_1277",
+          "n_1710",
+          "n_1698",
+          "n_1676",
+          "n_1744",
+          "n_1714",
+          "n_1768",
+          "n_828",
+          "n_834",
+          "n_826",
+          "n_841"
+        ],
+        "upper_cost": 6,
+        "maximum_cuts": 3,
+        "old_source_slots": 4,
+        "binary_root_slots": 3,
+        "expressions": "signed old drivers, constants and cascaded two-input truth tables",
+        "solver": "Kissat404",
+        "candidate_module_sha256": "5585806bb1e1c669b438974dfa21c17fba3bd7d875545b8b99ce7c072aad685b",
+        "cascade": true,
+        "affinity": [
+          268
+        ],
+        "initial_samples": 97,
+        "initial_variables": 77357,
+        "initial_clauses": 513700,
+        "initial_dimacs_sha256": "9b07713ded8a70e040503914a1c1082706b5f28ead994390e7fffcc3313af78d",
+        "status": "sample_unsat",
+        "seconds": 50.810620070202276,
+        "iterations": 1,
+        "samples": 97,
+        "variables": 77357,
+        "clauses": 513700,
+        "dimacs_sha256": "9b07713ded8a70e040503914a1c1082706b5f28ead994390e7fffcc3313af78d"
+      },
+      "terminal_result_sha256": "0d4af98e0226b2c425acd0e6bcc912def186b3e734d6be05323d14376959473c",
+      "samples_sha256": "3d427542dbcfd607b2d8673c42043368e8daa9439d110e5dd2ff2c600f7bfe0e",
+      "job": "cascade-two-shells",
+      "cadical_receipt_sha256": "ad1b91c5beed0ead5f77926d87aaba54fd2e90e5703260a11bc0a0d326ce49be"
+    },
+    {
+      "result": {
+        "case": "test10",
+        "mode": "fixed",
+        "source_sha256": {
+          "g1.v": "c98ac7599fde71f6b2b2e2c7a07e722ad7d991c7e77ea1d6563ccba88d4d1705",
+          "r2.v": "e1c6b9a4933b01bf724155efc1e7a73cd65ce752cdc18f9e284a645408e99a6d"
+        },
+        "incumbent_sha256": "51dd4bd1a2c586abea4ab24a6406bf2f2b818f2e4f3d668a435aae82981871eb",
+        "incumbent_cost": 7,
+        "all_original_named_donors": 251,
+        "targets": [
+          "n_1745",
+          "n_1769",
+          "n_1698"
+        ],
+        "upper_cost": 6,
+        "maximum_cuts": 3,
+        "old_source_slots": 4,
+        "binary_root_slots": 3,
+        "expressions": "signed old drivers, constants or shared two-input truth tables over old drivers",
+        "solver": "Kissat404",
+        "affinity": [
+          266
+        ],
+        "initial_samples": 97,
+        "initial_variables": 73338,
+        "initial_clauses": 409399,
+        "initial_dimacs_sha256": "ab782e43193aa9bfd3027a34396e5068818e4eb0085d41c2a00b6f0f0a5bfa29",
+        "status": "sample_unsat",
+        "seconds": 0.44931482593528926,
+        "iterations": 1,
+        "samples": 97,
+        "variables": 73338,
+        "clauses": 409399,
+        "dimacs_sha256": "ab782e43193aa9bfd3027a34396e5068818e4eb0085d41c2a00b6f0f0a5bfa29"
+      },
+      "terminal_result_sha256": "f315a5ebdb9fadd0122b0c7099616658612477b2f8f8fc9029f52c4456141969",
+      "samples_sha256": "3d427542dbcfd607b2d8673c42043368e8daa9439d110e5dd2ff2c600f7bfe0e",
+      "job": "flat-fixed",
+      "cadical_receipt_sha256": "41b8107713be2fc38f597f52be494641aae2091a427969cac0288bd6291e2dca"
+    }
+  ],
+  "linux_tests": {
+    "passed": 1632,
+    "skipped": 3,
+    "seconds": 407.98,
+    "log_sha256": "b8f8a63f2ce65005850f70037ec36574af0fd1f4b157d0e5fd74e51f3564e06d"
+  },
+  "installed_contest_replay": {
+    "reverse": {
+      "cases": 30,
+      "total_cost": 491,
+      "command_seconds": 1522.265358667355
+    },
+    "eco2021": {
+      "cases": 14,
+      "total_cost": 152,
+      "command_seconds": 773.7331097077113
+    },
+    "receipt_sha256": "982b5792ab9c4a31131fdac23405451b014f63b76c6245f67eb1b75de310b777",
+    "plan_timeouts": {
+      "eco2021": 3600,
+      "reverse": 28800
+    },
+    "wheel": {
+      "revision": "9fa9dc11255ad3727c58012ec28709bec6f753fe",
+      "sha256": "38be6c2ec8f350d9db9f30928b2afef279876cf6f80ffb99d1c8ea30c670b0ec",
+      "verified_members": 253
+    },
+    "test26_seconds": 517.1256034069229
+  }
+}
