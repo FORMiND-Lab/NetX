@@ -20,8 +20,8 @@ def force(c,p,sources,program):
         for v,label in zip(row,p['labels']):c.set_const(v,chosen.get(t)==tuple(label))
 
 
-def test_cycle_family_contains_every_directed_cycle_through_four_sources():
-    assert [len(simple_cycles(k)) for k in range(1,5)]==[0,1,5,20]
+def test_cycle_family_contains_every_directed_cycle_through_six_sources():
+    assert [len(simple_cycles(k)) for k in range(1,7)]==[0,1,5,20,84,409]
     assert sorted(map(len,simple_cycles(4))).count(4)==6
 
 
@@ -45,7 +45,7 @@ def test_slot_prefixes_accept_exactly_the_strictly_increasing_selections():
         solver.close()
 
 
-@pytest.mark.parametrize('k',[1,2,3,4])
+@pytest.mark.parametrize('k',[1,2,3,4,5,6])
 def test_old_source_cycles_of_each_length_are_excluded(k,tmp_path):
     old='module top(p,y);input ['+str(k-1)+':0] p;output ['+str(k-1)+':0] y;'+''.join(f'buf(y[{i}],p[{i}]);' for i in range(k))+'endmodule';c=case(tmp_path,old,old);a=c.g1
     sources=list(next(w for w in a.out_words if w.name=='y').bits);targets=list(next(w for w in a.in_words if w.name=='p').bits)
@@ -80,6 +80,33 @@ def test_shared_gate_polarities_and_literal_have_exact_global_cost(table,tmp_pat
     for av,bv in itertools.product(range(2),repeat=2):
         values=_values(actual,{'a':av,'b':bv});value=table>>(av|(bv<<1))&1
         assert values=={'y':[value],'z':[1-value],'k':[0],'l':[1]}
+
+
+def test_four_two_leaf_truth_tables_fit_the_six_unit_partition(tmp_path):
+    from benchmarks.eco_material_bound import _RepairSamples
+
+    old = ('module top(a,b,y,z,k,l);input a,b;output y,z,k,l;'
+           'buf(y,a);buf(z,b);buf(k,a);buf(l,b);endmodule')
+    revised = ('module top(a,b,y,z,k,l);input a,b;output y,z,k,l;'
+               'nor(y,a,b);xor(z,a,b);nand(k,a,b);wire c;not(c,b);and(l,a,c);endmodule')
+    pair = case(tmp_path, old, revised)
+    source = pair.g1
+    targets = [bit(source, name) for name in ('y', 'z', 'k', 'l')]
+    named = [bit(source, name) for name in ('a', 'b')] + targets
+    query = _RepairSamples(source, pair.r2, named, 6, 2, 4, {'a': [0], 'b': [1]})
+    for a, b in itertools.product(range(2), repeat=2):
+        query.add({'a': a, 'b': b})
+    program = {'imports': named[:2], 'gates': [(0, 1, t) for t in (1, 2, 6, 7)],
+               'repairs': [{'target': target, 'label': ('gate', slot, 0)}
+                           for target, slot in zip(targets, (0, 2, 3, 1), strict=True)]}
+    force(query.cnf, query.program, named, program)
+    solver = SatSolver(query.cnf)
+    try:
+        assert solver.solve() is True
+        assert sum(solver.value(flag) for flag in query.program['features']) == 6
+        assert materialize(source, decode(query.program, solver, named))[2] == 6
+    finally:
+        solver.close()
 
 
 def test_gate_dependencies_are_included_in_source_cycle_checks(tmp_path):

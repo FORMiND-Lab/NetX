@@ -1575,7 +1575,7 @@ R2 on fixed original-input samples. Any correct patch must pass those samples.
 CaDiCaL and Glucose independently found the queries unsatisfiable.
 The unrestricted lower bound on `test09` is three. Its cost-two query used
 88 input assignments and allowed rectification at all 251 original named
-bits. The unrestricted bounds are five on `test11` and `test12`, four on
+bits. The archived unrestricted bounds are five on `test11` and `test12`, four on
 `test13` and `test14`, three on `test03`, and two on `test10`. The `test03`
 query covers every `clk`, `oe`, and `op` combination. The `test14` query
 covers all 32 shift amounts across its 43 original-input assignments.
@@ -1583,6 +1583,44 @@ covers all 32 shift amounts across its 43 original-input assignments.
 
 ~~~sh
 python -m benchmarks.eco_unit_lower_bound --out eco-lower-bound-readback.json
+~~~
+
+### Complete five-unit bounds for test11 and test12
+
+The wider raw-source audit partitions programs by the number of old
+drivers imported. The first partition admits zero or one import. Unary
+operations have zero net cost, and any function of one old value reduces
+to a literal or a signed copy. For two imports, each distinct essential
+two-input function can be implemented directly using one gate and either
+output polarity. Partitions with more imports allow cascaded binary
+gates within the shared cost cap. Constants, original imports, shared
+gates and dependencies through repaired original drivers all contribute
+to the same model.
+
+At cost five, all five import partitions excluded solutions on each of
+test11 and test12. Every partition admits all 130 original named bits
+as repair sites, with no additional cut-count limit. Kissat and CaDiCaL
+independently returned UNSAT using 25 inputs for test11 and 30 for
+test12. The ten DIMACS hashes matched between Linux and macOS, where
+both solvers replayed all ten checks. Fresh raw G1/R2 CEC proved the
+released patches at costs 11 and 16. The resulting unrestricted lower
+bound is **6** on each case.
+
+Two additional test10 probes with at most three cuts excluded the exact
+six-unit families with six old drivers and no binary root, or two old
+drivers and four binary roots. Both use the 248 verified inputs and all
+251 original sites. These two verdicts cover their stated material and
+cut scopes.
+
+[Original-source hashes, complete import partitions and solver receipts](eco-material-bound-results.json)
+
+~~~sh
+for case in test11 test12; do
+  for imports in 1 2 3 4 5; do
+    timeout 3600 python -m benchmarks.eco_material_bound --case "$case" \
+      --cost 5 --imports "$imports" --out "results/$case-i$imports"
+  done
+done
 ~~~
 
 ### Removing repair points from the released ECO patches

@@ -22,8 +22,8 @@ from benchmarks.eco_exact_five_bound import SOLVERS
 from benchmarks.eco_pi_donor_bound import PUBLISHED
 from netx.domain.patch_cost import eco_patch_cost
 from netx.eco.shared_program import materialize
-from netx.verify.raw_eco import gate_lanes, scalar_graph
-from netx.verify.source_patch import _resolve, verify
+from netx.verify.raw_eco import named_scalar_graph
+from netx.verify.source_patch import verify
 
 
 def order_independent_donors(cnf, lanes, bits, sites, choices, taps, allowed, first_slot):
@@ -103,21 +103,7 @@ def verify_model(model, donors, taps, source_sha256):
     corpus, hashes, raw = load_originals('test09')
     if hashes != source_sha256:
         raise ValueError('original source changed during search')
-    g1 = raw['g1.v']
-    graph, named = scalar_graph(g1)
-    _, _, source_ids = gate_lanes(g1)
-    local = dict(zip(source_ids, named, strict=True))
-    for name, wire in g1['netnames'].items():
-        if wire['hide_name']:
-            continue
-        width = len(wire['bits'])
-        for lane, bit in enumerate(wire['bits']):
-            if bit in local:
-                index = wire.get('offset', 0) + (width - 1 - lane if wire.get('upto') else lane)
-                label = name if width == 1 else f'{name}[{index}]'
-                if _resolve(g1, label) != bit:
-                    raise ValueError('original source name failed to round-trip')
-                graph.net_names[local[bit]] = label
+    graph, local = named_scalar_graph(raw['g1.v'])
 
     positives = set(model)
     roots = [next(bit for bit, flag in options.items() if flag in positives) for options in donors]

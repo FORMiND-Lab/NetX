@@ -1,7 +1,7 @@
 """Factored old-driver imports and shared two-input Boolean material roots.
 
 All original drivers see actual repaired fanins. Source-slot reachability
-excludes structural cycles of every length up to the explicit <=4-source cap.
+excludes structural cycles through all selected sources.
 This module encodes/emits hypotheses and never admits a whole-artifact proof.
 """
 from itertools import combinations,permutations
@@ -34,7 +34,8 @@ def _order_slots(c, rows):
 
 
 def selectors(c,a,sources,targets,source_slots=4,gate_slots=3,max_cost=8,check=lambda:None,*,max_repairs=512,cascade=False):
-    if type(source_slots) is not int or not 1<=source_slots<=4 or type(gate_slots) is not int or not 0<=gate_slots<=3:raise ValueError('source/gate slot bound')
+    if type(source_slots) is not int or not 1<=source_slots<=6 or type(gate_slots) is not int or not 0<=gate_slots<=4:
+        raise ValueError('source/gate slot bound')
     if type(max_repairs) is not int or not 1<=max_repairs<=512:
         raise ValueError('rectified site bound must be in [1, 512]')
     universe=sorted((set(a.pis)|set(a.driver_map()))-{a.const0,a.const1})

@@ -7,7 +7,7 @@ import subprocess
 from netx.circuit.netlist import Netlist, Word
 from netx.verify.cec import YOSYS
 from netx.verify.rtl_text import validate_text
-from netx.verify.source_patch import _binary_combinational, _materialize_connections, _primitive_keywords
+from netx.verify.source_patch import _binary_combinational, _materialize_connections, _primitive_keywords, _resolve
 
 
 def raw_module(source, folder, remaining=lambda: 30.):
@@ -83,3 +83,24 @@ def scalar_graph(module):
         inputs = (local[left],) if right is None else (local[left], local[right])
         graph.add_gate(_RAW_GATE_KIND[kind], local[out], inputs)
     return graph, [local[bit] for bit in named]
+
+
+def named_scalar_graph(module):
+    """Bind the raw scalar graph's named bits to legal patch port spellings."""
+    graph, named_ids = scalar_graph(module)
+    _, _, names = gate_lanes(module)
+    local = dict(zip(names, named_ids, strict=True))
+    for name, info in module['netnames'].items():
+        if info['hide_name']:
+            continue
+        width = len(info['bits'])
+        for lane, bit in enumerate(info['bits']):
+            if bit in local:
+                index = info.get('offset', 0) + (width - 1 - lane if info.get('upto') else lane)
+                label = name if width == 1 else f'{name}[{index}]'
+                if _resolve(module, label) != bit:
+                    raise ValueError('raw named bit does not round-trip')
+                graph.net_names[local[bit]] = label
+    if set(named_ids) - graph.net_names.keys():
+        raise ValueError('raw graph lacks a legal name for a patch port')
+    return graph, local
