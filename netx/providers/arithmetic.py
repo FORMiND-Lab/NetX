@@ -94,7 +94,7 @@ def _cofactor_expression(poly, base, max_terms, selectors, remaining):
         best.cache_clear()
 
 
-def _verified_compact_emission(base, expressions, polys, source_polys, original_text, root,
+def _verified_compact_emission(base, expressions, polys, source_polys, original_text,
                                max_terms, timeout):
     from netx.expr.share import (
         compact_priority_arithmetic, factor_scaled_addends, lower_guarded_products, shared_cost,
@@ -147,9 +147,9 @@ def _verified_compact_emission(base, expressions, polys, source_polys, original_
             cost = source_cost(text, top="top")["cost"]
             if cost >= original_cost:
                 continue
-            lower_text(text, root / "compact-candidate.aig", remaining())
-            actual, cells = polynomial_rtl.actual_outputs(text, base.in_words, base.out_words,
-                                                           remaining(), max_terms)
+            actual, cells = polynomial_rtl.closed_actual_outputs(
+                text, base.in_words, base.out_words, remaining(), max_terms
+            )
             if time.monotonic() < deadline and actual == source_polys:
                 selected, original_cost = (text, cells, method, forms), cost
     except (ArithmeticLimit, ExtractFail, affine_rtl.Unsupported, KeyError, ValueError, TypeError,
@@ -366,8 +366,7 @@ def recover_arithmetic(
             actual, cells = None, None
             if verilog is not None:
                 proof["artifact_sha256"] = hashlib.sha256(verilog.encode()).hexdigest()
-                lower_text(verilog, root / "candidate.aig", remaining())
-                actual, cells = polynomial_rtl.actual_outputs(
+                actual, cells = polynomial_rtl.closed_actual_outputs(
                     verilog, base.in_words, base.out_words, remaining(), max_terms
                 )
             original = lower_text(
@@ -431,8 +430,7 @@ def recover_arithmetic(
             # Generated artifacts still require the independent closed guard.
             # Provided artifacts were checked above against these same ports.
             if actual is None:
-                lower_text(text, root / "candidate.aig", remaining())
-                actual, cells = polynomial_rtl.actual_outputs(
+                actual, cells = polynomial_rtl.closed_actual_outputs(
                     text, base.in_words, base.out_words, remaining(), max_terms
                 )
             proof["actual_rtl_cells"] = cells
@@ -459,7 +457,7 @@ def recover_arithmetic(
             hint_forms = [expressions]
             if verilog is None and outputs is None:
                 compact = _verified_compact_emission(
-                    base, expressions, polys, source_polys, text, root, max_terms,
+                    base, expressions, polys, source_polys, text, max_terms,
                     min(5., remaining() / 2)
                 )
                 if compact is not None:

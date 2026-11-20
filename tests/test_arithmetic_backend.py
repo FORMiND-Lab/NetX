@@ -560,6 +560,38 @@ def test_missing_bounded_backend_is_reported_and_local_proofs_still_work(monkeyp
     assert polys["y"] is not None and r["bounded_sat_available"] is False and r["proposals"] == 0
 
 
+def test_closed_word_check_proves_signed_actual_outputs_without_bit_blasting(monkeypatch):
+    from netx.verify import polynomial_rtl
+
+    text = (
+        "module product(input signed [2:0] a,b,output signed [5:0] y);assign y=a*b;endmodule "
+        "module top(input [2:0] a,b,output [5:0] y);product impl(a,b,y);endmodule"
+    )
+    inputs = [Word("a", [0, 1, 2], True), Word("b", [3, 4, 5], True)]
+    outputs = [Word("y", list(range(6, 12)), False)]
+    expected, _ = polynomial_rtl.actual_outputs(text, inputs, outputs, 10.)
+
+    def unexpected_aig(*args, **kwargs):
+        pytest.fail("a closed signed product should stay at word level")
+
+    monkeypatch.setattr(polynomial_rtl, "lower_text", unexpected_aig)
+    actual, _ = polynomial_rtl.closed_actual_outputs(text, inputs, outputs, 10.)
+    assert actual == expected
+    assert actual["y"] == specification(ast.Mul(ast.Var("a"), ast.Var("b")), {"a": 3, "b": 3}, 6, {"a", "b"})
+
+
+@pytest.mark.parametrize("unused", [
+    "(* keep *) wire hidden=1'bx;",
+    "(* keep *) reg hidden=1'b0;always @(posedge a) hidden <= ~hidden;",
+])
+def test_closed_word_check_validates_unobserved_logic_before_normalizing(unused):
+    from netx.verify.polynomial_rtl import closed_actual_outputs
+
+    text = f"module top(input a,output y);{unused} assign y=a;endmodule"
+    with pytest.raises(ValueError, match="four-state|state|initialized"):
+        closed_actual_outputs(text, [Word("a", [0], True)], [Word("y", [1], False)], 10.)
+
+
 @pytest.mark.parametrize("signed", [False, True])
 def test_native_constant_power_has_exact_polynomial_and_preserves_source_operator(tmp_path, signed):
     import re
