@@ -37,5 +37,30 @@
     "compact_lanes": 319,
     "retains_all_named_fanins": true,
     "derived_clauses_checked_by_unit_propagation": 9
+  },
+  "independent_original_source_run": {
+    "case": "test09",
+    "source_sha256": {
+      "g1.v": "c98ac7599fde71f6b2b2e2c7a07e722ad7d991c7e77ea1d6563ccba88d4d1705",
+      "r2.v": "f33d326438eb22f91f149e8d68a44490e2f6293b180b0bd53265e494401325c3"
+    },
+    "witness_receipt_sha256": "5f635aa3b1ce5ba2517a0d50dd7c433183c6fa7bc76c00c321a0a2f153023536",
+    "named_repair_sites": 251,
+    "sample_count": 278,
+    "material_basis": [
+      "primary input",
+      "literal",
+      "original internal old driver"
+    ],
+    "cut_cap": null,
+    "variables": 458231,
+    "clauses": 2291289,
+    "dimacs_sha256": "f52b5bcd5866c43e5d4666514989cf7a03574baf9a1b739910b85380f0434111",
+    "solver": "Kissat404",
+    "satisfiable": false,
+    "seconds": 1094.7320838021114,
+    "status": "excluded",
+    "exit_code": 0,
+    "run_receipt_sha256": "82a9ab1fffb0a399d3a6ad3a01c79b13dc60a6ec1181a980b4830b4b3df9fc52"
   }
 }

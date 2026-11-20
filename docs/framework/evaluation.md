@@ -832,6 +832,30 @@ is reused to filter later replacements of the same root. The shared
 application admits a cheaper artifact after fresh graph and raw-source
 proofs. The option requires the local resubstitution phase.
 
+Both local modes finished the 14 published incumbent replays at total
+cost 152, with every incumbent freshly checked against its original
+G1/R2. The observability search ran 111 SAT queries and filtered
+71,239 sample-matching proposals with exact witnesses. On `test13`,
+58 SAT queries supplied witnesses that filtered 65,731 proposals.
+The macOS replay matched the Linux source and artifact hashes, costs,
+and per-case search counts.
+
+Packing the sampled signatures reduced total audit time from 32.199
+to 27.059 seconds on Linux CPU 164, and from 31.720 to 27.476 seconds
+on CPU 166. Each pair used a different arm order. All source and
+artifact hashes, selected costs, and search counts matched within each
+pair. The timed audit includes fresh incumbent proofs.
+
+A separate posthoc replay covered all 28 sealed ECO Agent artifacts.
+Both local modes reduced the pure Agent `test05` patch from cost three
+to one, producing the same byte-identical raw-source-proved patch.
+Each mode selected a total cost of 306 across the 28 inputs to this replay.
+[Native pairs and sealed-artifact readback](eco-local-observability-results.json)
+
+~~~sh
+python -m benchmarks.eco_local_observability --out eco-local-observability-readback.json
+~~~
+
 The component learner now projects the retained dependency graph onto its
 selected roots and constrains their order in SAT. This captures paths through
 old original drivers and retained patch nodes. In a focused macOS comparison
@@ -1642,9 +1666,10 @@ cap. PI and literal roots have no repair dependencies, so they precede the
 single internal root. An unreachable cut can be removed from an acyclic
 solution. The solver used the compact circuit after a SAT miter proved
 preservation of all 251 named old drivers with independent cut values.
-The query finished in 2,076.627 seconds. The raw replay below uses the
-uncompressed G1/R2 graph and leaves the cut count unrestricted.
-[Sample and compact query receipt](eco-test09-internal-literal-results.json)
+The compact query finished in 2,076.627 seconds. Kissat independently
+returned UNSAT on the uncompressed original G1/R2 graph with the same
+278 assignments and unrestricted cut count in 1,094.732 seconds.
+[Compact and independent raw-source receipts](eco-test09-internal-literal-results.json)
 
 ~~~sh
 timeout 3600 python -m benchmarks.eco_internal_literal_bound --solver Kissat404
