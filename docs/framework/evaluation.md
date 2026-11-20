@@ -1124,13 +1124,21 @@ patches also passed fresh application and CEC against the raw G1/R2 files.
 
 The original `2123a8d` release preserved the named interfaces and
 reordered the formal port lists of 14 cases. A fresh single-vCPU Debian run
-at `0a4e8e4` generated all 30 current artifacts in 1,412.450 summed workflow
+at `0a4e8e4` generated all 30 positional artifacts in 1,412.450 summed workflow
 seconds. Fourteen files changed only in the top-level port list, and 16
 retained identical bytes. Independent replay proved every exact artifact
 against the original raw netlist and checked the order, names, directions,
 widths, signedness and ranges with a typed frontend. Total typed RTL cost
 was 492 versus RTLREX's 498. The release audit now also checks the
 positional port contract.
+
+The weighted residual rerun at `776f6a3` recovered all 30 cases in
+1,309.917 summed workflow seconds on one Debian vCPU. The inputs, EDA
+binaries, case deadlines and per-case scores matched the preceding run.
+Every new RTL file matched the exact bytes of the independently proved
+release, so the original-source and positional port checks apply to the
+newly generated files. The order differed between trials.
+[Per-case results](public-contest-results.json)
 
 ~~~sh
 python -m benchmarks.framework --suite reverse --profile contest-time \

@@ -2,7 +2,7 @@
   "netx_environment": "Debian ARM64, single vCPU, CPU-only deterministic solver runs",
   "scope": "Verified exported artifact quality on the public contest case sets. Workflow durations describe the NetX runs.",
   "ICCAD2022-A": {
-    "netx_solver_revision": "0a4e8e4bfcf16a9b999c4a8197ed20d22ddf3803",
+    "netx_solver_revision": "776f6a3a1f7045599a51e2400f9f58d221c2b35e",
     "endpoint": "recover_portfolio",
     "reference": "RTLREX",
     "reference_revision": "1f167a5b57e0d6c111f31ea0dfa5d0ebe40729ce",
@@ -17,8 +17,8 @@
       "equal": 27,
       "lower": 3
     },
-    "netx_workflow_seconds": 1412.45,
-    "native_run_manifest_sha256": "f2828b747f72029bcbe97888c7caf227be1c3b1abe848266b6f4d1de97ad489b",
+    "netx_workflow_seconds": 1309.917,
+    "native_run_manifest_sha256": "c29fc6a71205f7a249272640babdfa2829efcfb515914b811770bf975832ec6d",
     "independent_netx_proof_bundle_sha256": "0b6577ecca62d0d3ae8e0d2bc4c299bb1c193a76fdb1371acd6f3895ff40feb8",
     "reference_equivalence_bundle_sha256": "b0773174a336c7eface2ed67c0565dc3045a62f04edbb22e3a3a78ffbbb832b6",
     "rows": [
@@ -29,8 +29,8 @@
         "rtlrex_rtl_sha256": "cf31208c062dc96b0740d71b51e762efd4508e7c4112467f411b512fc62f50b1",
         "netx_typed_source_cost": 2,
         "rtlrex_typed_source_cost": 2,
-        "netx_workflow_seconds": 1.081,
-        "netx_proof": "fresh-original-source-equivalence",
+        "netx_workflow_seconds": 1.128,
+        "netx_proof": "independently-proved-identical-source-artifact-pair",
         "netx_interface": "original-positional-port-order"
       },
       {
@@ -40,8 +40,8 @@
         "rtlrex_rtl_sha256": "a511067fe5202b0703ab5dc820d94779d84d6dc25d49b902362e3c52c1e8d71a",
         "netx_typed_source_cost": 2,
         "rtlrex_typed_source_cost": 2,
-        "netx_workflow_seconds": 1.148,
-        "netx_proof": "fresh-original-source-equivalence",
+        "netx_workflow_seconds": 1.105,
+        "netx_proof": "independently-proved-identical-source-artifact-pair",
         "netx_interface": "original-positional-port-order"
       },
       {
@@ -51,8 +51,8 @@
         "rtlrex_rtl_sha256": "8db3cf739c2108dfc8ebecb3aa717760e7ed6dcbefbc155c3663bf1934f0de9e",
         "netx_typed_source_cost": 3,
         "rtlrex_typed_source_cost": 3,
-        "netx_workflow_seconds": 1.674,
-        "netx_proof": "fresh-original-source-equivalence",
+        "netx_workflow_seconds": 1.616,
+        "netx_proof": "independently-proved-identical-source-artifact-pair",
         "netx_interface": "original-positional-port-order"
       },
       {
@@ -62,8 +62,8 @@
         "rtlrex_rtl_sha256": "bfbcc5f3c71c25bfc943b0f5aee00f0c45a8152402e135f1366e1c9ecc43a27c",
         "netx_typed_source_cost": 6,
         "rtlrex_typed_source_cost": 6,
-        "netx_workflow_seconds": 136.795,
-        "netx_proof": "fresh-original-source-equivalence",
+        "netx_workflow_seconds": 136.358,
+        "netx_proof": "independently-proved-identical-source-artifact-pair",
         "netx_interface": "original-positional-port-order"
       },
       {
@@ -73,8 +73,8 @@
         "rtlrex_rtl_sha256": "b7b6f00a8d29a15cd4041a4b686fae2380519c493cfc2087ff479a71daf72c20",
         "netx_typed_source_cost": 6,
         "rtlrex_typed_source_cost": 6,
-        "netx_workflow_seconds": 8.477,
-        "netx_proof": "fresh-original-source-equivalence",
+        "netx_workflow_seconds": 16.119,
+        "netx_proof": "independently-proved-identical-source-artifact-pair",
         "netx_interface": "original-positional-port-order"
       },
       {
@@ -84,8 +84,8 @@
         "rtlrex_rtl_sha256": "eaad127e2bdd954d61a2194172770172b030775f06707cb75172b0731b6d50c2",
         "netx_typed_source_cost": 3,
         "rtlrex_typed_source_cost": 3,
-        "netx_workflow_seconds": 2.712,
-        "netx_proof": "fresh-original-source-equivalence",
+        "netx_workflow_seconds": 2.633,
+        "netx_proof": "independently-proved-identical-source-artifact-pair",
         "netx_interface": "original-positional-port-order"
       },
       {
@@ -95,8 +95,8 @@
         "rtlrex_rtl_sha256": "d8e01f8f3026b07fdd16e0f40c71f52b1fc81192fe64eb3d0c173dcb984eb6c6",
         "netx_typed_source_cost": 6,
         "rtlrex_typed_source_cost": 6,
-        "netx_workflow_seconds": 56.535,
-        "netx_proof": "fresh-original-source-equivalence",
+        "netx_workflow_seconds": 57.318,
+        "netx_proof": "independently-proved-identical-source-artifact-pair",
         "netx_interface": "original-positional-port-order"
       },
       {
@@ -106,8 +106,8 @@
         "rtlrex_rtl_sha256": "9405f15be663a61c109fb5d8fb676de27dd21417b676e17a99b5354b55e69a52",
         "netx_typed_source_cost": 4,
         "rtlrex_typed_source_cost": 4,
-        "netx_workflow_seconds": 4.505,
-        "netx_proof": "fresh-original-source-equivalence",
+        "netx_workflow_seconds": 4.345,
+        "netx_proof": "independently-proved-identical-source-artifact-pair",
         "netx_interface": "original-positional-port-order"
       },
       {
@@ -117,8 +117,8 @@
         "rtlrex_rtl_sha256": "22da352587c75c6afa45eb4851f1fc742a7e9a320676ac173908369d3452b36c",
         "netx_typed_source_cost": 3,
         "rtlrex_typed_source_cost": 3,
-        "netx_workflow_seconds": 150.68,
-        "netx_proof": "fresh-original-source-equivalence",
+        "netx_workflow_seconds": 21.005,
+        "netx_proof": "independently-proved-identical-source-artifact-pair",
         "netx_interface": "original-positional-port-order"
       },
       {
@@ -128,8 +128,8 @@
         "rtlrex_rtl_sha256": "8a5e673025ee9454871dc71529224cf7b5f4b6f10705b34bdff315a2c0f743dd",
         "netx_typed_source_cost": 4,
         "rtlrex_typed_source_cost": 4,
-        "netx_workflow_seconds": 37.348,
-        "netx_proof": "fresh-original-source-equivalence",
+        "netx_workflow_seconds": 35.4,
+        "netx_proof": "independently-proved-identical-source-artifact-pair",
         "netx_interface": "original-positional-port-order"
       },
       {
@@ -139,8 +139,8 @@
         "rtlrex_rtl_sha256": "25e60403c01fff8797b3421072abdbc555146513abfeafb0ebe23d7883dd6a83",
         "netx_typed_source_cost": 2,
         "rtlrex_typed_source_cost": 2,
-        "netx_workflow_seconds": 9.871,
-        "netx_proof": "fresh-original-source-equivalence",
+        "netx_workflow_seconds": 9.508,
+        "netx_proof": "independently-proved-identical-source-artifact-pair",
         "netx_interface": "original-positional-port-order"
       },
       {
@@ -150,8 +150,8 @@
         "rtlrex_rtl_sha256": "31a9bb1502afc9e528f2b367237ea9a05be9fbc9f263fd72fd5db4f7e77be325",
         "netx_typed_source_cost": 23,
         "rtlrex_typed_source_cost": 23,
-        "netx_workflow_seconds": 22.135,
-        "netx_proof": "fresh-original-source-equivalence",
+        "netx_workflow_seconds": 21.611,
+        "netx_proof": "independently-proved-identical-source-artifact-pair",
         "netx_interface": "original-positional-port-order"
       },
       {
@@ -161,8 +161,8 @@
         "rtlrex_rtl_sha256": "b9615263538efa876d8f20d66cb5916212166398f51ca58e0e00c2b1ace7952c",
         "netx_typed_source_cost": 15,
         "rtlrex_typed_source_cost": 17,
-        "netx_workflow_seconds": 2.181,
-        "netx_proof": "fresh-original-source-equivalence",
+        "netx_workflow_seconds": 2.148,
+        "netx_proof": "independently-proved-identical-source-artifact-pair",
         "netx_interface": "original-positional-port-order"
       },
       {
@@ -172,8 +172,8 @@
         "rtlrex_rtl_sha256": "85b996577457408f68e8bf2840b7cbd31682092d24b3645a4442a73b383d8b07",
         "netx_typed_source_cost": 2,
         "rtlrex_typed_source_cost": 2,
-        "netx_workflow_seconds": 1.335,
-        "netx_proof": "fresh-original-source-equivalence",
+        "netx_workflow_seconds": 1.309,
+        "netx_proof": "independently-proved-identical-source-artifact-pair",
         "netx_interface": "original-positional-port-order"
       },
       {
@@ -183,8 +183,8 @@
         "rtlrex_rtl_sha256": "216facd2aee114912a692d12af92f619ec67a81476be7a68d2734973bb184c52",
         "netx_typed_source_cost": 9,
         "rtlrex_typed_source_cost": 9,
-        "netx_workflow_seconds": 15.75,
-        "netx_proof": "fresh-original-source-equivalence",
+        "netx_workflow_seconds": 15.379,
+        "netx_proof": "independently-proved-identical-source-artifact-pair",
         "netx_interface": "original-positional-port-order"
       },
       {
@@ -194,8 +194,8 @@
         "rtlrex_rtl_sha256": "0e0fee6819d1bd9a87b3db76087e81072be26a07711dfccb7e29f1b70a3b063c",
         "netx_typed_source_cost": 5,
         "rtlrex_typed_source_cost": 5,
-        "netx_workflow_seconds": 1.421,
-        "netx_proof": "fresh-original-source-equivalence",
+        "netx_workflow_seconds": 1.349,
+        "netx_proof": "independently-proved-identical-source-artifact-pair",
         "netx_interface": "original-positional-port-order"
       },
       {
@@ -205,8 +205,8 @@
         "rtlrex_rtl_sha256": "a814da35309d33ce0fd306fd1a448a3b82c9a9fb72836f8dd54a01d717ddfdae",
         "netx_typed_source_cost": 7,
         "rtlrex_typed_source_cost": 7,
-        "netx_workflow_seconds": 1.739,
-        "netx_proof": "fresh-original-source-equivalence",
+        "netx_workflow_seconds": 1.656,
+        "netx_proof": "independently-proved-identical-source-artifact-pair",
         "netx_interface": "original-positional-port-order"
       },
       {
@@ -216,8 +216,8 @@
         "rtlrex_rtl_sha256": "46f2670dc11bc74428921ec7686e325e8bedb57b083c80c79be7b386fb0edd91",
         "netx_typed_source_cost": 6,
         "rtlrex_typed_source_cost": 6,
-        "netx_workflow_seconds": 5.958,
-        "netx_proof": "fresh-original-source-equivalence",
+        "netx_workflow_seconds": 5.739,
+        "netx_proof": "independently-proved-identical-source-artifact-pair",
         "netx_interface": "original-positional-port-order"
       },
       {
@@ -227,8 +227,8 @@
         "rtlrex_rtl_sha256": "aae863c33bbf92dee3895ff7ee61480fbf57a8ac0ef5097aab72303f7a3e8822",
         "netx_typed_source_cost": 49,
         "rtlrex_typed_source_cost": 49,
-        "netx_workflow_seconds": 3.767,
-        "netx_proof": "fresh-original-source-equivalence",
+        "netx_workflow_seconds": 3.628,
+        "netx_proof": "independently-proved-identical-source-artifact-pair",
         "netx_interface": "original-positional-port-order"
       },
       {
@@ -238,8 +238,8 @@
         "rtlrex_rtl_sha256": "30adf08cb52fae1ec951e4c8aee5469475ec3a3c0b7d97754dec4536b626227c",
         "netx_typed_source_cost": 18,
         "rtlrex_typed_source_cost": 18,
-        "netx_workflow_seconds": 31.069,
-        "netx_proof": "fresh-original-source-equivalence",
+        "netx_workflow_seconds": 30.016,
+        "netx_proof": "independently-proved-identical-source-artifact-pair",
         "netx_interface": "original-positional-port-order"
       },
       {
@@ -249,8 +249,8 @@
         "rtlrex_rtl_sha256": "565639b67c4af181d9b14b5d9ddaa5978c00969adf7105aa49083e703343cd09",
         "netx_typed_source_cost": 31,
         "rtlrex_typed_source_cost": 31,
-        "netx_workflow_seconds": 16.353,
-        "netx_proof": "fresh-original-source-equivalence",
+        "netx_workflow_seconds": 16.019,
+        "netx_proof": "independently-proved-identical-source-artifact-pair",
         "netx_interface": "original-positional-port-order"
       },
       {
@@ -260,8 +260,8 @@
         "rtlrex_rtl_sha256": "dacf54cd32900dc72ff52ac3ead4128ac7c5dc522400f23777f0e658c406408f",
         "netx_typed_source_cost": 25,
         "rtlrex_typed_source_cost": 25,
-        "netx_workflow_seconds": 173.5,
-        "netx_proof": "fresh-original-source-equivalence",
+        "netx_workflow_seconds": 184.605,
+        "netx_proof": "independently-proved-identical-source-artifact-pair",
         "netx_interface": "original-positional-port-order"
       },
       {
@@ -271,8 +271,8 @@
         "rtlrex_rtl_sha256": "a3e59b47f98de6678602bc13b8f65cb12bca4ae33f2135b5f85038921a224cbb",
         "netx_typed_source_cost": 3,
         "rtlrex_typed_source_cost": 3,
-        "netx_workflow_seconds": 2.22,
-        "netx_proof": "fresh-original-source-equivalence",
+        "netx_workflow_seconds": 2.374,
+        "netx_proof": "independently-proved-identical-source-artifact-pair",
         "netx_interface": "original-positional-port-order"
       },
       {
@@ -282,8 +282,8 @@
         "rtlrex_rtl_sha256": "61311d4cb05dc3562df64f5cefe9ae00d633e62fdf1157891d61bcd5e686d8ea",
         "netx_typed_source_cost": 86,
         "rtlrex_typed_source_cost": 86,
-        "netx_workflow_seconds": 111.412,
-        "netx_proof": "fresh-original-source-equivalence",
+        "netx_workflow_seconds": 112.509,
+        "netx_proof": "independently-proved-identical-source-artifact-pair",
         "netx_interface": "original-positional-port-order"
       },
       {
@@ -293,8 +293,8 @@
         "rtlrex_rtl_sha256": "79153445c6fc9ca4182bdd6fa95540429127f6eba216abde0655325698513ce6",
         "netx_typed_source_cost": 19,
         "rtlrex_typed_source_cost": 19,
-        "netx_workflow_seconds": 1.036,
-        "netx_proof": "fresh-original-source-equivalence",
+        "netx_workflow_seconds": 1.059,
+        "netx_proof": "independently-proved-identical-source-artifact-pair",
         "netx_interface": "original-positional-port-order"
       },
       {
@@ -304,8 +304,8 @@
         "rtlrex_rtl_sha256": "199d424a56facaa511b4604581bd81f855e79c3bb69e695c3d2e33c605c148a2",
         "netx_typed_source_cost": 46,
         "rtlrex_typed_source_cost": 46,
-        "netx_workflow_seconds": 449.239,
-        "netx_proof": "fresh-original-source-equivalence",
+        "netx_workflow_seconds": 437.913,
+        "netx_proof": "independently-proved-identical-source-artifact-pair",
         "netx_interface": "original-positional-port-order"
       },
       {
@@ -315,8 +315,8 @@
         "rtlrex_rtl_sha256": "592c391bc87940c89adc038dfa52a306d89d327e29b878e364e44baeef24aa2e",
         "netx_typed_source_cost": 48,
         "rtlrex_typed_source_cost": 49,
-        "netx_workflow_seconds": 79.618,
-        "netx_proof": "fresh-original-source-equivalence",
+        "netx_workflow_seconds": 86.695,
+        "netx_proof": "independently-proved-identical-source-artifact-pair",
         "netx_interface": "original-positional-port-order"
       },
       {
@@ -326,8 +326,8 @@
         "rtlrex_rtl_sha256": "1d6d1ee3af029daaef657ce18e63d40d446bd30395f75464b687baf60df15fd2",
         "netx_typed_source_cost": 27,
         "rtlrex_typed_source_cost": 27,
-        "netx_workflow_seconds": 26.673,
-        "netx_proof": "fresh-original-source-equivalence",
+        "netx_workflow_seconds": 26.387,
+        "netx_proof": "independently-proved-identical-source-artifact-pair",
         "netx_interface": "original-positional-port-order"
       },
       {
@@ -337,8 +337,8 @@
         "rtlrex_rtl_sha256": "5f3ba18065c868e45e4507917eeaa2c086a41535a88bcee9e00f6e2abf21e8f0",
         "netx_typed_source_cost": 14,
         "rtlrex_typed_source_cost": 17,
-        "netx_workflow_seconds": 20.946,
-        "netx_proof": "fresh-original-source-equivalence",
+        "netx_workflow_seconds": 23.967,
+        "netx_proof": "independently-proved-identical-source-artifact-pair",
         "netx_interface": "original-positional-port-order"
       },
       {
@@ -348,13 +348,22 @@
         "rtlrex_rtl_sha256": "b787ace04b2b976ad512c1cbd5364daf383c7a6e67170e679921d918998dd85a",
         "netx_typed_source_cost": 18,
         "rtlrex_typed_source_cost": 18,
-        "netx_workflow_seconds": 35.272,
-        "netx_proof": "fresh-original-source-equivalence",
+        "netx_workflow_seconds": 49.019,
+        "netx_proof": "independently-proved-identical-source-artifact-pair",
         "netx_interface": "original-positional-port-order"
       }
     ],
     "reference_replay_summary_sha256": "1be9eeb0252d46a44ca8207f017f7c5c4994ec513a2ef3c4d095695cbef335db",
-    "exact_paired_reference_continuity_sha256": "31325088671aa0e30b40be0475639c93e97379d1a61f10d6d56b6bccd0392571"
+    "exact_paired_reference_continuity_sha256": "31325088671aa0e30b40be0475639c93e97379d1a61f10d6d56b6bccd0392571",
+    "native_artifact_continuity": {
+      "matched_source_and_artifact_pairs": 30,
+      "prior_independently_proved_run": {
+        "solver_revision": "0a4e8e4bfcf16a9b999c4a8197ed20d22ddf3803",
+        "workflow_seconds": 1412.45,
+        "native_run_manifest_sha256": "f2828b747f72029bcbe97888c7caf227be1c3b1abe848266b6f4d1de97ad489b"
+      },
+      "continuity_audit_sha256": "071a3f16227db7033d5e6172577786c8677fd5938c021c47c0207fc17d55a65d"
+    }
   },
   "ICCAD2021-A": {
     "netx_solver_revision": "a7169a797ccd648d8358ddad565949666a649f5f",

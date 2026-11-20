@@ -376,5 +376,33 @@
       "workflow_seconds": 21.005,
       "row_sha256": "51efe84fd8b180e5be050362dc99767f33cfd7974816078c940173ca1c6e107c"
     }
+  },
+  "additional_sealed_arm": {
+    "case": "test26",
+    "arm": "netx",
+    "position": 4,
+    "cost": 46,
+    "status": "proved",
+    "candidate_release_path": "artifacts/iccad2022-a/test26.v",
+    "artifact_sha256": "0042cfd6382fda2ffe39c44d7ee576743a8b687d361a3ccfd454678519c5e0d2",
+    "source_sha256": "ca16bbf0af806304d8ff7e2c3a1a78656070ef402b9e247919042d9df513a115",
+    "positional_port_contract": true,
+    "within_case_deadline": true,
+    "workflow_seconds": 1136.7733548750002,
+    "external_grade_seconds": 454.5956149670001,
+    "total_tokens_including_cached_input": 2908045,
+    "uncached_input_plus_output_tokens": 80525,
+    "usage": {
+      "input_tokens": 2894124,
+      "cached_input_tokens": 2827520,
+      "cache_write_input_tokens": 0,
+      "output_tokens": 13921,
+      "reasoning_output_tokens": 6777
+    },
+    "frozen_report_sha256": "92875999b6dc0284a07bafdca07c7a728f9852b91b778c89a4851aaa4918853b",
+    "trial_manifest_sha256": "e037b7d660177c46c2ff0883ff08de13139de79a2e5b8d34121faa815143965a",
+    "external_proof_method": "actual-source-freecut-hierarchy-refined-bdd-partition",
+    "external_proof_evidence_id": "1d6a061ccf6e85aef7d1cf8f6bacb1fbba427449ad7d29130bac813012a59a3e",
+    "external_partition_calls": 23
   }
 }

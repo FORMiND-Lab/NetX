@@ -180,7 +180,11 @@ ARM64 vCPU. Both `test12` submissions passed the original external grader.
 Workflow times exclude external grading. Tokens include cached input.
 The [two completed pairs](agent-reverse-positional-pilot-079cd78.json)
 record uncached token counts, both grading versions and exact artifacts.
-This snapshot precedes the third pair on `test26`.
+The same run's NetX-assisted `test26` trial completed in 1,136.773 seconds
+at cost 46, using 2,908,045 tokens including cached input. It submitted the
+exact [published RTL](artifacts/iccad2022-a/test26.v), which passed the
+separate final grade in 454.596 seconds. Its pure-Agent counterpart was
+still running at this snapshot.
 
 ### Frozen reverse test26 follow-up
 

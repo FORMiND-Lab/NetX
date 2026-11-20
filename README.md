@@ -11,7 +11,7 @@ See [architecture and REA correspondence](docs/framework/architecture.md),
 [evaluation protocol](docs/framework/evaluation.md), and
 [executed validation/results](docs/framework/validation.md).
 
-On single-vCPU Debian, `0a4e8e4` proved all 30 ICCAD2022 A recovery outputs
+On single-vCPU Debian, `776f6a3` proved all 30 ICCAD2022 A recovery outputs
 and `a7169a7` proved all 14 ICCAD2021 A patches. On the same public inputs,
 typed RTL cost was 492 versus RTLREX's 498 and patch cost was 152 versus
 FunctionalECO's 431.
