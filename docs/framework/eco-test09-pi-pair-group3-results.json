@@ -516,6 +516,31 @@
       ],
       "cut_cap": null,
       "variables": 458231,
+      "clauses": 2291557,
+      "dimacs_sha256": "67bfd05917f829e93d7eef0e1350802f03f717e3f2b1e616ff6cf8bceb625702",
+      "solver": "Kissat404",
+      "pi_pair_group": 0,
+      "satisfiable": false,
+      "seconds": 2239.0090595020447,
+      "status": "excluded",
+      "terminal_result_sha256": "38bda65d8a58b2be08e583df682cc24325ca1966083f6cb6b32d9afbe5844633",
+      "pi_pairs_sha256": "dfa47da78d2f86a9f3448708dd63afd7bdd2cf29be97035846f4c82be034286c"
+    },
+    {
+      "case": "test09",
+      "source_sha256": {
+        "g1.v": "c98ac7599fde71f6b2b2e2c7a07e722ad7d991c7e77ea1d6563ccba88d4d1705",
+        "r2.v": "f33d326438eb22f91f149e8d68a44490e2f6293b180b0bd53265e494401325c3"
+      },
+      "witness_receipt_sha256": "5f635aa3b1ce5ba2517a0d50dd7c433183c6fa7bc76c00c321a0a2f153023536",
+      "named_repair_sites": 251,
+      "sample_count": 278,
+      "material_basis": [
+        "two distinct primary inputs",
+        "original internal old driver"
+      ],
+      "cut_cap": null,
+      "variables": 458231,
       "clauses": 2291574,
       "dimacs_sha256": "d166a1ebf21966e54c158fef05c4d3568ed3a116ff32c1fa7cc83c494b711622",
       "solver": "Kissat404",
@@ -634,5 +659,102 @@
     "seconds": 1225.2530152271502,
     "status": "excluded",
     "terminal_result_sha256": "452b0d94585bcf1e9957626d1e70b0cadf255e4cca9dd2ec75e8780cc16bf2ac"
+  },
+  "raw_query_readback": {
+    "witness_receipt_sha256": "5f635aa3b1ce5ba2517a0d50dd7c433183c6fa7bc76c00c321a0a2f153023536",
+    "source_sha256": {
+      "g1.v": "c98ac7599fde71f6b2b2e2c7a07e722ad7d991c7e77ea1d6563ccba88d4d1705",
+      "r2.v": "f33d326438eb22f91f149e8d68a44490e2f6293b180b0bd53265e494401325c3"
+    },
+    "pair_count": 378,
+    "primary_bits": [
+      17,
+      18,
+      19,
+      20,
+      21,
+      22,
+      23,
+      24,
+      25,
+      26,
+      27,
+      28,
+      29,
+      30,
+      31,
+      32,
+      33,
+      34,
+      35,
+      36,
+      37,
+      38,
+      39,
+      40,
+      41,
+      42,
+      43,
+      44
+    ],
+    "readback_scope": "rebuild archived DIMACS and verify coverage, without another solve",
+    "groups": [
+      {
+        "group": 0,
+        "original_result_sha256": "38bda65d8a58b2be08e583df682cc24325ca1966083f6cb6b32d9afbe5844633",
+        "dimacs_sha256": "67bfd05917f829e93d7eef0e1350802f03f717e3f2b1e616ff6cf8bceb625702",
+        "clauses": 2291557,
+        "variables": 458231,
+        "archived_solver": "Kissat404",
+        "pair_count": 63
+      },
+      {
+        "group": 1,
+        "original_result_sha256": "8548c758a6d4834048500ece8eb917f0c4a6d27f7c5259a8f0725ac592c0a8b2",
+        "dimacs_sha256": "d166a1ebf21966e54c158fef05c4d3568ed3a116ff32c1fa7cc83c494b711622",
+        "clauses": 2291574,
+        "variables": 458231,
+        "archived_solver": "Kissat404",
+        "pair_count": 63
+      },
+      {
+        "group": 2,
+        "original_result_sha256": "687f604b39b711b4be3b43083e6a12e0b445882831206765833474984e4f49f5",
+        "dimacs_sha256": "10fa79ffd234c82dc3283af85025937005cd7347866cafe28a10e5a8c29f5064",
+        "clauses": 2291565,
+        "variables": 458231,
+        "archived_solver": "Kissat404",
+        "pair_count": 63
+      },
+      {
+        "group": 3,
+        "original_result_sha256": "a444f65353ce4ad4a4520815084cccbf888b996e47385aa44369d1a58b2e4978",
+        "dimacs_sha256": "b0b6ce25894fa796a10be8e4c50c6393de80bb41113760a7306c79e888ba8c0e",
+        "clauses": 2291556,
+        "variables": 458231,
+        "archived_solver": "Kissat404",
+        "pair_count": 63
+      },
+      {
+        "group": 4,
+        "original_result_sha256": "8115a67da4f8b50d69672356604d44e217d67963dbb3632c10e9746eb73ea678",
+        "dimacs_sha256": "a7673c8489345cc7552ea5d7323437e909b10ae560d305945c4e4f976d0fdc2d",
+        "clauses": 2291575,
+        "variables": 458231,
+        "archived_solver": "Kissat404",
+        "pair_count": 63
+      },
+      {
+        "group": 5,
+        "original_result_sha256": "729c0430381fed24799a8b47dee6a5529070d623a1ac61452037ba686b2d78ff",
+        "dimacs_sha256": "0a7e8e3633634efeb321e33ef552beb9badf09e33d8186ab571ee86dee7751b8",
+        "clauses": 2291595,
+        "variables": 458231,
+        "archived_solver": "Kissat404",
+        "pair_count": 63
+      }
+    ],
+    "receipt_sha256": "ec9c53b8317b08fe3a4f35c4c5379544e255665e03d4be787040e557162147f2",
+    "driver_sha256": "37f19723ca859ee7051e2d2f382f96a52bfaaf8ef13cbec393d4ee94bbbd84a7"
   }
 }

@@ -1687,16 +1687,18 @@ that compaction preserves each named driver when all named fanouts
 take independent values. The checked-in command also solved the group 3
 query afresh in 1,225.253 seconds.
 
-Original G1/R2 queries without compaction also excluded groups 1 through
-5. Kissat solved the five queries, and CaDiCaL independently solved
-the identical group 3 query. These results cover configurations with
-exactly one internal donor and two distinct PI donors.
+Kissat returned UNSAT on all six uncompressed original G1/R2 queries.
+CaDiCaL independently solved the identical group 3 query. A source
+readback regenerated all six archived DIMACS digests and verified that
+the partitions cover each of the 378 pairs exactly once.
 [Source hashes, partition coverage, and solver receipts](eco-test09-pi-pair-group3-results.json)
 
 ~~~sh
 timeout 3600 python -m benchmarks.eco_compact_pi_pair_bound --group 3
-timeout 3600 python -m benchmarks.eco_internal_literal_bound \
-  --pi-pair-group 3 --solver Kissat404
+for group in 0 1 2 3 4 5; do
+  timeout 3600 python -m benchmarks.eco_internal_literal_bound \
+    --pi-pair-group "$group" --solver Kissat404
+done
 ~~~
 
 The exact-five audit uses the uncompressed original G1/R2 graph and
@@ -1783,9 +1785,12 @@ The same 94 assignments also exclude the essential binary cost-three
 family over every remaining cut topology. This query admits five or more
 cuts at the 251 original named bits and has no upper cut cap. It omits
 positive copies of their own old drivers because those taps can be removed.
-Kissat returned UNSAT on the raw original circuit. The unrestricted lower
-bound remains three while the signed-copy and constant family using five
-or more cuts remains open.
+Kissat returned UNSAT on the raw original circuit. Together with the
+original-source donor exclusions, any remaining cost-three repair must
+use at least five cuts and copy at least two distinct original internal
+old drivers, each in either polarity. The verified cost-four incumbent
+and unrestricted lower bound of three leave those donor configurations
+to resolve.
 [Unbounded binary query receipt](eco-test09-remaining-cuts.json)
 
 ~~~sh
@@ -2623,3 +2628,24 @@ previously proved bytes, at total costs of 491 for reverse recovery and
 The Linux suite passed 1,632 tests with three skips.
 
 [Installed MCP and source-bound test10 receipts](eco-cascaded-material-results.json)
+
+### Original-source proof views
+
+Hierarchy and component-chunk proofs now open a fresh combinational
+view of the organizer source. This view skips existing word annotations
+and has separate proof links. The regression test verifies a hierarchy
+with an invalid on-disk fold annotation and checks that the original
+session and file retain their contents.
+
+The installed wheel reproduced the proved bytes and costs for all 30
+PA-30 cases and all 14 functional ECO cases. The totals were 491 and
+152. All ECO patches received fresh original-source equivalence checks.
+The stdio MCP replay of PA-30 test26 independently verified 14
+components, 44 input connections and both outputs. It exported the
+same cost-46 RTL. The Linux suite passed 1,633 tests with three skips.
+
+A separate PA-30 test27 pilot evaluated six priority-sharing strategies
+including the current implementation. Each strategy produced a
+source-proved candidate at cost 48, which matched the incumbent.
+
+[Installed results and test27 pilot receipts](original-proof-view-results.json)
