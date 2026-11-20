@@ -1314,6 +1314,20 @@ and corpus identity as separate evidence requirements.
 python -m benchmarks.eco_alignment
 ~~~
 
+## Installed ICCAD command verification
+
+The initial installed-wheel run on single-vCPU Debian verified 14 ECO
+outputs and 29 reverse outputs. Those 43 outputs matched the separately
+verified contest artifacts. On reverse `test22`, the arithmetic
+fallback rejected a truncated Yosys JSON file.
+
+The frontend now validates each temporary JSON file independently, drops
+source coordinates before writing it, releases the first JSON before the
+second lowering step, and re-elaborates the same closed input in place of
+retaining an RTLIL copy. The fixed wheel reproduced the published cost-25
+`test22` RTL in 199.289 seconds on the original single-vCPU guest
+configuration. [Installed-wheel repair and proof binding](contest-entry-test22-repair.json)
+
 ## ECO lower bounds on original inputs
 
 The published NetX costs are optimal on seven cases under the ICCAD2021 A cost
