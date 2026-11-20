@@ -3,7 +3,7 @@ import random
 from netx.api.session import Session, OpError
 from netx.api.ops import run_op
 from netx.expr.ast import to_string, variables
-from netx.api.exprparse import parse_expr
+from netx.expr.parse import parse_expr
 from netx.circuit.netlist import Word
 
 

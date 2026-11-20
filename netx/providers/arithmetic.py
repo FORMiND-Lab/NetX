@@ -11,7 +11,7 @@ import tempfile
 import time
 from netx.api.session import Session
 from netx.circuit.netlist import Word
-from netx.api.exprparse import parse_expr
+from netx.expr.parse import parse_expr
 from netx.expr import ast
 from netx.expr.simplify import simplify
 from netx.domain.identity import digest

@@ -4,7 +4,7 @@ A Session owns: the parsed netlist, a persistent counterexample-enriched
 sample bank, truncated-rewrite polynomial cache, and the pool of committed
 (solved) PO expressions.  Every public method is an atomic operation with
 JSON-serializable arguments and results; expressions cross the boundary as
-text (netx.api.exprparse syntax).
+text (netx.expr.parse syntax).
 
 Nothing here decides *strategy* — ordering, Shannon splitting, signed-view
 enumeration, refinement loops all belong to the caller (the agent).
@@ -25,6 +25,7 @@ from ..circuit.netlist import Netlist, Word
 from ..circuit.sim import pack_word_values, sim_words, simulate, unpack_word_values
 from ..expr import ast
 from ..expr.ast import Expr, cost, evaluate, to_string, variables
+from ..expr.parse import parse_expr
 from ..expr.simplify import simplify
 from ..expr.share import shared_cost
 from ..poly.extract import ExtractFail, WordVars, poly_extract
@@ -33,7 +34,6 @@ from ..regress.interp import word_interpolate
 from ..regress.lcf import lcf_comparator, lcf_ctrl_quadratic, lcf_fit
 from ..regress.sr import SRProblem, _search_predicate, symbolic_regression
 from ..verify.cec import check_expr, check_expr_bound, signed_env
-from .exprparse import parse_expr
 
 BANK0 = 96
 MAX_PROOF_TIMEOUT = 1800.0

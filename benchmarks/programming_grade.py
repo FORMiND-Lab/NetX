@@ -39,7 +39,7 @@ def _submission_arguments(case, anonymous, text, sha, timeout, witness_path, *,
         if any(not isinstance(v,str) or not 0<len(v)<=65536 for v in outputs.values()):
             raise ValueError('invalid witness expression')
         from netx.api.session import Session
-        from netx.api.exprparse import parse_expr
+        from netx.expr.parse import parse_expr
         from netx.expr.ast import variables
         original=Session(str(case/'top_primitive.v'))
         widths={w.name:w.width for w in original.base.in_words}

@@ -21,8 +21,8 @@ from dataclasses import dataclass, field
 from ..circuit.netlist import Word
 from ..expr.ast import (Add, Const, Expr, Ite, Mul, Shr, Sub, Var, cost,
                         evaluate, to_string, variables)
+from ..expr.parse import parse_expr
 from ..expr.simplify import simplify
-from .exprparse import parse_expr
 
 
 # --------------------------------------------------------------------------

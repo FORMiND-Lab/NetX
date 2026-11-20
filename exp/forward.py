@@ -24,7 +24,7 @@ import sys
 import tempfile
 import time
 
-from netx.api.exprparse import parse_expr
+from netx.expr.parse import parse_expr
 from netx.api.session import OpError, Session
 from netx.circuit.netlist import Netlist, Word
 from netx.expr import ast

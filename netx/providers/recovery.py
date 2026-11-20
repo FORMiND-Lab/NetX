@@ -11,7 +11,7 @@ from netx.verify.cec import check_expr
 
 def _portable_witnesses(session, expressions, signed, artifact_sha):
     """Offer PI-only expressions for a fresh check of the exported bytes."""
-    from netx.api.exprparse import parse_expr
+    from netx.expr.parse import parse_expr
     from netx.expr import ast
 
     if not artifact_sha or session.focus_spec or session.states:

@@ -5,7 +5,7 @@ in lowering; grouping asserts bit order, not recovered functionality.
 """
 from netx.domain.mixed import WordIdentity
 from netx.expr.ast import variables
-from netx.api.exprparse import parse_expr
+from netx.expr.parse import parse_expr
 
 
 def inspect(session, target_digest, offset=0, limit=100):

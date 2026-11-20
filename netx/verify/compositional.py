@@ -13,7 +13,7 @@ import subprocess
 import tempfile
 import time
 from pathlib import Path
-from netx.api.exprparse import parse_expr
+from netx.expr.parse import parse_expr
 from netx.circuit.aiger import parse_aiger
 from netx.circuit.netlist import Netlist,Word
 from netx.domain.identity import digest

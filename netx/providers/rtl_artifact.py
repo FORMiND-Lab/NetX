@@ -6,7 +6,7 @@ import math
 from pathlib import Path
 import tempfile
 import time
-from netx.api.exprparse import parse_expr
+from netx.expr.parse import parse_expr
 from netx.domain.identity import digest
 from netx.expr.ast import variables
 from netx.providers.rtl_cost import audit_result

@@ -92,7 +92,7 @@ def full_input_shifted_hypothesis(netlist):
     """Find a genuine positive shift of a small full-input polynomial."""
     from random import Random
 
-    from netx.api.exprparse import parse_expr
+    from netx.expr.parse import parse_expr
     from netx.circuit.sim import sim_words
 
     widths = {word.name: word.width for word in netlist.in_words}
