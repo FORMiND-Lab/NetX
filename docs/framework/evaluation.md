@@ -1554,6 +1554,30 @@ python -m benchmarks.eco_cut_cap --max-cuts 3 --out eco-binary-three-cut-readbac
 python -m benchmarks.eco_signed_cut_bound --out eco-signed-three-cut-readback.json
 ~~~
 
+The four-site audit extends the signed-family exclusion to all **161,455,750**
+four-site combinations. For each topology it evaluates all 16 forced
+cut-value tuples on the same 66 original input assignments. Four cuts using
+only three signed imports must share a driver at two or more cuts. The replay
+intersects the matching tuples for such a pair and the remaining cuts, then
+checks old-driver dependencies for cycles. The positive control admits six
+topologies using 48 assignments and both incumbent sites. With all 66
+assignments, the unfused original graph agrees with the compact replay on
+that partition. A separate SAT miter compares every named old driver with
+all named fanouts allowed to vary independently. The audit also checks
+that both graphs have the same named fanins at each of those drivers.
+
+Separate SAT queries exclude the essential binary family at four cuts if
+the patch retains at least one of `n_1769` and `n_1716`, the two sites used
+by the verified cost-four patch. A positive copy of its site's own old
+driver is a removable tap, so a four-site cost-three repair cannot contain
+one given the three-site lower bound. Any four-site cost-three repair must
+therefore use an essential binary root and move both incumbent cut points.
+[Counts, query hashes and bounded scope](eco-four-cut-test09.json)
+
+~~~sh
+python -m benchmarks.eco_four_cut_bound --jobs 6 --out eco-four-cut-readback.json
+~~~
+
 ## Same-environment ECO runtime
 
 NetX at `400a373` and [FunctionalECO at `0210fde`](https://github.com/JerryFlyTiger/FunctionalECO/tree/0210fde0bf277e7a9aba882704d5f5be9a89803a)

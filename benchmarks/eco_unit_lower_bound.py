@@ -239,7 +239,7 @@ def _four_unit_query(g1, r2, samples, max_cuts):
     return cnf, len(named)
 
 
-def build_query(g1, r2, samples, limit, *, max_cuts=None, family=None):
+def build_query(g1, r2, samples, limit, *, max_cuts=None, family=None, root_constraints=None):
     if type(limit) is not int or limit not in (0, 1, 2, 3, 4) or not samples:
         raise ValueError('an explicit cost cap from zero to four and PI samples are required')
     if _interface(g1)!=_interface(r2):
@@ -248,6 +248,8 @@ def build_query(g1, r2, samples, limit, *, max_cuts=None, family=None):
         raise ValueError('the cut bound must be a positive integer')
     if family is not None and (limit != 3 or family not in ('unary', 'binary')):
         raise ValueError('choose unary or binary at cost three')
+    if root_constraints is not None and limit != 3:
+        raise ValueError('root constraints require a cost-three query')
     if limit == 4:
         return _four_unit_query(g1, r2, samples, max_cuts)
     g1_lanes,g1_bits,named = gate_lanes(g1)
@@ -281,6 +283,8 @@ def build_query(g1, r2, samples, limit, *, max_cuts=None, family=None):
                 cnf.add([-needed[bit],-flag])
     elif limit >= 2:
         donors, taps, use_binary, binary_table = _root_program(cnf, g1_lanes, g1_bits, named, limit)
+    if root_constraints is not None:
+        root_constraints(cnf, donors, taps, binary_table)
     if family is not None:
         _restrict_family(cnf, family, donors, taps, use_binary, binary_table)
     if max_cuts is not None and max_cuts < len(taps):

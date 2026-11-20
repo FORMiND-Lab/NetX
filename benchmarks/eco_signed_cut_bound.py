@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import argparse
+from collections import Counter
 from hashlib import sha256
 from io import StringIO
 import json
@@ -42,9 +43,10 @@ def ordered_lanes(module, inputs):
     return ordered, bits, named
 
 
-def sample_inputs(ports, samples):
-    """Reserve eight identical input bits for the eight forced cut assignments."""
-    return {bit: sum(255 << (8 * i) for i, sample in enumerate(samples)
+def sample_inputs(ports, samples, states=8):
+    """Repeat each original input value across all its forced cut assignments."""
+    mask = (1 << states) - 1
+    return {bit: sum(mask << (states * i) for i, sample in enumerate(samples)
                      if sample[name] & (1 << lane))
             for name, pins in ports.items() for lane, bit in enumerate(pins)}
 
@@ -58,7 +60,39 @@ def golden_values(lanes, inputs, full):
     return values
 
 
-def prepare(g1, r2, samples):
+def packed_lanes(lanes, named, outputs, compact):
+    """Fold hidden-only unary lanes and hidden drivers with one named alias."""
+    visible = set(named) | set(outputs)
+    aliases = {}
+    encoded = {}
+    for kind, out, a, b in lanes:
+        left = aliases.get(a, 2 * a)
+        right = aliases.get(b, 2 * b)
+        if kind in (0, 1):
+            left ^= kind
+            right = 0
+            if compact and out not in visible:
+                aliases[out] = left
+                continue
+            kind = 0
+        encoded[out] = (kind, out, left, right, 0)
+    if compact:
+        counts = Counter(bit for kind, _, a, b, _ in encoded.values()
+                         for bit in ((a >> 1,) if kind == 0 else (a >> 1, b >> 1)))
+        drops = set()
+        for kind, out, left, _, _ in list(encoded.values()):
+            source = left >> 1
+            if (kind == 0 and out in visible and source not in visible and counts[source] == 1
+                    and source in encoded and encoded[source][0] != 0):
+                src_kind, _, a, b, negated = encoded[source]
+                encoded[out] = (src_kind, out, a, b, negated ^ (left & 1))
+                drops.add(source)
+        for signal in drops:
+            del encoded[signal]
+    return list(encoded.values())
+
+
+def prepare(g1, r2, samples, *, anchors=(), compact=True):
     g1_inputs, r2_inputs = (port_bits(module, 'input') for module in (g1, r2))
     g1_outputs, r2_outputs = (port_bits(module, 'output') for module in (g1, r2))
     if ({name: len(bits) for name, bits in g1_inputs.items()} !=
@@ -66,8 +100,10 @@ def prepare(g1, r2, samples):
             or {name: len(bits) for name, bits in g1_outputs.items()} !=
             {name: len(bits) for name, bits in r2_outputs.items()}):
         raise ValueError('original interfaces differ')
-    if not 1 <= len(samples) <= 256:
-        raise ValueError('one to 256 original input assignments are required')
+    states = 16 if anchors else 8
+    batch_size = 64 // states
+    if not 1 <= len(samples) <= 32 * batch_size:
+        raise ValueError('too few or too many original input assignments')
     for sample in samples:
         _validate_sample(sample, g1_inputs)
     g1_lanes, bits, named = ordered_lanes(g1, g1_inputs)
@@ -75,19 +111,23 @@ def prepare(g1, r2, samples):
     inputs = [bit for pins in g1_inputs.values() for bit in pins]
     outputs = [(int(a), int(b)) for name, pins in g1_outputs.items()
                for a, b in zip(pins, r2_outputs[name], strict=True)]
-    batches = [samples[i:i + 8] for i in range(0, len(samples), 8)]
+    if anchors:
+        if len(anchors) != 2 or len(set(anchors)) != 2 or set(anchors) - set(named):
+            raise ValueError('the four-cut partition needs two distinct named anchors')
+        g1_lanes = packed_lanes(g1_lanes, named, (a for a, _ in outputs), compact)
+    batches = [samples[i:i + batch_size] for i in range(0, len(samples), batch_size)]
     encoded = StringIO()
     print(max(bits) + 1, len(named), len(g1_lanes), len(inputs), len(outputs),
-          len(batches), file=encoded)
+          len(batches), *anchors, file=encoded)
     print(*named, file=encoded)
     for lane in g1_lanes:
         print(*lane, file=encoded)
     print(*inputs, file=encoded)
     print(*(left for left, _ in outputs), file=encoded)
     for batch in batches:
-        full = (1 << (8 * len(batch))) - 1
-        original = sample_inputs(g1_inputs, batch)
-        golden = golden_values(r2_lanes, sample_inputs(r2_inputs, batch), full)
+        full = (1 << (states * len(batch))) - 1
+        original = sample_inputs(g1_inputs, batch, states)
+        golden = golden_values(r2_lanes, sample_inputs(r2_inputs, batch, states), full)
         print(len(batch), file=encoded)
         print(*(original[bit] for bit in inputs), file=encoded)
         print(*(golden[right] for _, right in outputs), file=encoded)

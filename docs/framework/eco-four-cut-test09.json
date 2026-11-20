@@ -1,0 +1,149 @@
+{
+  "schema": "netx.eco.four-cut.v1",
+  "case": "test09",
+  "exact_cuts": 4,
+  "max_cost": 3,
+  "incumbent_sha256": "9357c26246d014235674f8191acce4b88cc1ea220113667e3eb51d2349c059cc",
+  "source_sha256": {
+    "g1.v": "c98ac7599fde71f6b2b2e2c7a07e722ad7d991c7e77ea1d6563ccba88d4d1705",
+    "r2.v": "f33d326438eb22f91f149e8d68a44490e2f6293b180b0bd53265e494401325c3"
+  },
+  "anchors": [
+    "n_1769",
+    "n_1716"
+  ],
+  "signed": {
+    "sample_document_sha256": "090deee7fc534d52e49716ef412f62e2a736d761475e5f2b8e9a7816e5e85e3c",
+    "packed_input_sha256": "a43b2c2cf7591ff587153a86ec41efd02099db2c9aecb050e6074650fa376024",
+    "named_bits": 251,
+    "positive_control": {
+      "sample_count": 48,
+      "counts": {
+        "region": "11",
+        "first": 0,
+        "end": 249,
+        "tested": 30876,
+        "cone_survivors": 30876,
+        "free_survivors": 30876,
+        "signed_survivors": 6
+      }
+    },
+    "unfused_control": {
+      "region": "11",
+      "first": 0,
+      "end": 249,
+      "tested": 30876,
+      "cone_survivors": 30876,
+      "free_survivors": 30876,
+      "signed_survivors": 0
+    },
+    "partitions": [
+      {
+        "region": "00",
+        "first": 0,
+        "end": 4,
+        "tested": 9864681,
+        "cone_survivors": 6228998,
+        "free_survivors": 3745371,
+        "signed_survivors": 0
+      },
+      {
+        "region": "00",
+        "first": 4,
+        "end": 18,
+        "tested": 30891630,
+        "cone_survivors": 22197164,
+        "free_survivors": 15753857,
+        "signed_survivors": 0
+      },
+      {
+        "region": "00",
+        "first": 18,
+        "end": 35,
+        "tested": 30627064,
+        "cone_survivors": 27699924,
+        "free_survivors": 24446107,
+        "signed_survivors": 0
+      },
+      {
+        "region": "00",
+        "first": 35,
+        "end": 57,
+        "tested": 30086771,
+        "cone_survivors": 26681286,
+        "free_survivors": 20088669,
+        "signed_survivors": 0
+      },
+      {
+        "region": "00",
+        "first": 57,
+        "end": 91,
+        "tested": 29878435,
+        "cone_survivors": 15937595,
+        "free_survivors": 4052558,
+        "signed_survivors": 0
+      },
+      {
+        "region": "00",
+        "first": 91,
+        "end": 249,
+        "tested": 24992045,
+        "cone_survivors": 16525630,
+        "free_survivors": 3613309,
+        "signed_survivors": 0
+      },
+      {
+        "region": "01",
+        "first": 0,
+        "end": 249,
+        "tested": 2542124,
+        "cone_survivors": 2167464,
+        "free_survivors": 1238875,
+        "signed_survivors": 0
+      },
+      {
+        "region": "10",
+        "first": 0,
+        "end": 249,
+        "tested": 2542124,
+        "cone_survivors": 1737684,
+        "free_survivors": 1043176,
+        "signed_survivors": 0
+      },
+      {
+        "region": "11",
+        "first": 0,
+        "end": 249,
+        "tested": 30876,
+        "cone_survivors": 30876,
+        "free_survivors": 30876,
+        "signed_survivors": 0
+      }
+    ]
+  },
+  "binary": {
+    "sample_document_sha256": "e439c923c18ed2f5dbdfaab6130e26cd12135244847e757edf61cd93cd73146c",
+    "excluded_regions": {
+      "01": {
+        "cnf_sha256": "86c4e584df60423c4ab3f4cd27fbd35cc2819b26167a78a2c22cec0688c0cb2c",
+        "unsat_solvers": [
+          "Cadical300"
+        ]
+      },
+      "10": {
+        "cnf_sha256": "ce63a2f924abba69a8c3a92e84a1119a6ab5cb91b705a983cf9d8d45650c21f5",
+        "unsat_solvers": [
+          "Cadical300",
+          "Kissat404"
+        ]
+      },
+      "11": {
+        "cnf_sha256": "ee06203eb40cbe2b232ab6b75710177f96ea74bab888c89c4a0c9c38c4f87dcd",
+        "unsat_solvers": [
+          "Cadical300",
+          "Kissat404"
+        ]
+      }
+    }
+  }
+}
