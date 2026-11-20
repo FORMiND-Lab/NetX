@@ -153,24 +153,46 @@ class WeightedManager:
         return (c, self.truncate(e[1], p - self.valuation(c, p)))
 
     def truncate(self, n, p):
-        old, var, lo, hi = self.nodes[n]
-        if p == old:
+        if p == self.nodes[n][0]:
             return n
-        if not 1 <= p < old:
-            raise ValueError("invalid weighted precision projection")
-        self.tick()
-        key = (n, p)
-        cached = self.cached(self.truncated, key)
-        if cached is not None:
-            return cached
-        if var == self.end:
-            out = self.one(p)
-        else:
-            edge = self.node(p, var, self.project(lo, p), self.project(hi, p))
-            if edge[0] != 1:
-                raise ValueError("primitive coefficient projection lost normalization")
-            out = edge[1]
-        return self.remember(self.truncated, key, out)
+        # Rebuild a node after projecting its two children in low-to-high order.
+        pending = [(n, p)]
+        values = []
+        while pending:
+            frame = pending.pop()
+            if len(frame) == 4:
+                key, var, low_weight, high_weight = frame
+                high = (high_weight, values.pop())
+                low = (low_weight, values.pop())
+                edge = self.node(key[1], var, low, high)
+                if edge[0] != 1:
+                    raise ValueError("primitive coefficient projection lost normalization")
+                values.append(self.remember(self.truncated, key, edge[1]))
+                continue
+
+            n, p = frame
+            if not n:
+                values.append(0)
+                continue
+            old, var, lo, hi = self.nodes[n]
+            if p == old:
+                values.append(n)
+                continue
+            if not 1 <= p < old:
+                raise ValueError("invalid weighted precision projection")
+            self.tick()
+            cached = self.cached(self.truncated, frame)
+            if cached is not None:
+                values.append(cached)
+            elif var == self.end:
+                values.append(self.remember(self.truncated, frame, self.one(p)))
+            else:
+                mask = (1 << p) - 1
+                low_weight, high_weight = lo[0] & mask, hi[0] & mask
+                low_child = (lo[1], p - self.valuation(low_weight, p)) if low_weight else ZERO
+                high_child = (hi[1], p - self.valuation(high_weight, p)) if high_weight else ZERO
+                pending.extend(((frame, var, low_weight, high_weight), high_child, low_child))
+        return values.pop()
 
     def scale(self, e, c, p):
         self.check(e, p)
@@ -213,8 +235,14 @@ class WeightedManager:
             if a == ZERO or b == ZERO:
                 values.append(b if a == ZERO else a)
                 continue
-            if a[1] == b[1] and a[0] + b[0] == 1 << p:
-                values.append(ZERO)
+            if a[1] == b[1]:
+                # The shared primitive polynomial only needs one projection,
+                # to the precision implied by the new coefficient.
+                factor = a[0] + b[0]
+                if self.nodes[a[1]][1] == self.end:
+                    values.append(self.constant(factor, p))
+                else:
+                    values.append(self.project((factor, a[1]), p))
                 continue
             key = (p, min(a, b), max(a, b))
             cached = self.cached(self.plus, key)

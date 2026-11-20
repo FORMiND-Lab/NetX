@@ -113,6 +113,24 @@ def test_weighted_cancellation_does_not_traverse_the_normalized_dag():
     assert m.add(positive, negative) == m.add(negative, positive) == ZERO
 
 
+def test_weighted_addition_projects_a_shared_primitive_on_a_long_path():
+    width = 7
+    variables = list(range(1600))
+    m = WeightedManager(variables, width, Budget(time.monotonic() + 5))
+    root = ZERO
+    for var in reversed(variables):
+        coefficient = 32 if var % 2 == 0 else 1
+        root = m.node(width, var, root, m.constant(coefficient))
+    triple = m.scale(root, 3, width)
+    assert root[1] == triple[1]
+
+    expected = Poly({frozenset({var}): 4 for var in variables if var % 2}, width)
+    summed = m.add(root, triple)
+    assert m.decode(summed, len(variables)) == expected
+    assert m.add(triple, root) == summed
+    assert m.scale(root, 4, width) == summed
+
+
 def test_wrong_precision_expired_budget_and_invalid_replacement_are_not_admitted():
     with pytest.raises(ArithmeticLimit):
         WeightedManager([0], 4, Budget(time.monotonic() - 1))
