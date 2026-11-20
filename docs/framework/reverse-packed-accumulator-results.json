@@ -146,10 +146,128 @@
         "product_bits": 224,
         "maximum_convolution_digit": 230422818
       }
+    },
+    {
+      "lanes": 9,
+      "terms": [
+        [
+          8,
+          65
+        ],
+        [
+          9,
+          109
+        ],
+        [
+          10,
+          156
+        ],
+        [
+          11,
+          203
+        ],
+        [
+          12,
+          250
+        ],
+        [
+          13,
+          292
+        ],
+        [
+          14,
+          328
+        ],
+        [
+          15,
+          355
+        ],
+        [
+          16,
+          373
+        ]
+      ],
+      "status": "proved",
+      "candidate_sha256": "2e030b16653eee90cfcf2240ec4141fd419cff0f80bc029f254ffa813568a053",
+      "cost": 80,
+      "reduction": {
+        "original_gate_count": 15245,
+        "reduction_denominator": "input-primitive-gate-count",
+        "reduction": 0.9947523778287963,
+        "passes_reduction_threshold": true
+      },
+      "aig_ands": 66135,
+      "digit_proof": {
+        "method": "closed unsigned word product and integer no-carry identity",
+        "radix_bits": 29,
+        "product_bits": 261,
+        "maximum_convolution_digit": 279312301
+      }
+    },
+    {
+      "lanes": 10,
+      "terms": [
+        [
+          8,
+          65
+        ],
+        [
+          9,
+          109
+        ],
+        [
+          10,
+          156
+        ],
+        [
+          11,
+          203
+        ],
+        [
+          12,
+          250
+        ],
+        [
+          13,
+          292
+        ],
+        [
+          14,
+          328
+        ],
+        [
+          15,
+          355
+        ],
+        [
+          16,
+          373
+        ],
+        [
+          "in55",
+          378
+        ]
+      ],
+      "status": "proved",
+      "candidate_sha256": "259451d63380bfd1b6c2f6215f6f8eac61b6c7244070e901004578b864503fad",
+      "cost": 79,
+      "reduction": {
+        "original_gate_count": 15245,
+        "reduction_denominator": "input-primitive-gate-count",
+        "reduction": 0.9948179731059363,
+        "passes_reduction_threshold": true
+      },
+      "aig_ands": 78105,
+      "digit_proof": {
+        "method": "closed unsigned word product and integer no-carry identity",
+        "radix_bits": 29,
+        "product_bits": 290,
+        "maximum_convolution_digit": 328857139
+      }
     }
   ],
-  "raw_report_sha256": "d96970001609d0ac541c646903791f586bfec61fbac03b4438c37b1085a91ad8",
-  "driver_sha256": "e8d125f343bdda0f9b21bca55849c1c6dc68d6a56b793466b6a29f5e9576aebc",
+  "raw_report_sha256": "f3e8296dec364af866ba5a17eca81844003970e6668abb81fe32f77f4b318512",
+  "driver_sha256": "84462dd43ff5d13dace0e7d4046036d750c9333973d8a0ee07f3f8b3634afd33",
   "direct_pilot": [
     {
       "lanes": 4,
@@ -168,5 +286,23 @@
     }
   ],
   "schema": "netx.reverse.offline-packed-accumulator.v1",
-  "offline_collection_total": 486
+  "offline_collection_total": 484,
+  "earlier_eight_lane_replay": {
+    "driver_sha256": "e8d125f343bdda0f9b21bca55849c1c6dc68d6a56b793466b6a29f5e9576aebc",
+    "raw_report_sha256": "d96970001609d0ac541c646903791f586bfec61fbac03b4438c37b1085a91ad8",
+    "offline_collection_total": 486
+  },
+  "arisca_sha256": "93b380ff5cf2ea589a6da3b4ec0290b0c391358477c6f55b27b0409fbee8a15b",
+  "macos_component_replays": [
+    {
+      "lanes": 9,
+      "candidate_sha256": "2e030b16653eee90cfcf2240ec4141fd419cff0f80bc029f254ffa813568a053",
+      "aig_ands": 66139
+    },
+    {
+      "lanes": 10,
+      "candidate_sha256": "259451d63380bfd1b6c2f6215f6f8eac61b6c7244070e901004578b864503fad",
+      "aig_ands": 78109
+    }
+  ]
 }

@@ -2824,22 +2824,27 @@ multiply operands and digit extraction, and reconstructs the exact
 reference by substituting the direct sum. Every candidate preserves the
 original positional interface and passes the contest reduction threshold.
 
-| test24 artifact | Source cost | Lowered AIG AND nodes |
+| test24 artifact | Source cost | Lowered AIG AND nodes on Linux |
 | --- | ---: | ---: |
 | Reference | 86 | 32,803 |
 | Four packed terms | 85 | 38,281 |
 | Six packed terms | 83 | 45,673 |
 | Eight packed terms | 81 | 57,852 |
+| Nine packed terms | 80 | 66,135 |
+| Ten packed terms | 79 | 78,105 |
 
-Replacing test24 with the proved eight-term artifact gives an offline
-30-case collection at source cost 486. The installed commands retain
-the cost-86 accumulator for its smaller lowered circuit. The initial
-direct ABC comparison for the four-term variant was inconclusive. The
-independent digit proof and the fresh reference proof establish the
-offline equivalence.
+Replacing test24 with the proved ten-term artifact gives an offline
+30-case collection at source cost 484. The installed commands retain the
+cost-86 accumulator for its smaller lowered circuit. Linux with the pinned
+ARISCA binary proved the raw-source reference and all five rewrites.
+macOS rechecked the nine- and ten-term digit identities and generated
+identical RTL bytes. The standalone reference replay without ARISCA was
+inconclusive. The initial direct ABC comparison for the four-term variant
+was also inconclusive.
 
 [Source hashes, proof scope and measured AIG counts](reverse-packed-accumulator-results.json)
 
 ~~~sh
-python -m benchmarks.pa30_packed_accumulator --out results/pa30-packed-accumulator
+NETX_ARISCA=/path/to/arisca python -m benchmarks.pa30_packed_accumulator \
+  --out results/pa30-packed-accumulator
 ~~~

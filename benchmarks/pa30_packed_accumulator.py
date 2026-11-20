@@ -14,27 +14,36 @@ from netx.verify.rtl_text import closed_word_module, lower_text
 from netx.verify.source_patch import _primitive_keywords
 
 
-_TERMS = tuple(zip(range(8, 16), (65, 109, 156, 203, 250, 292, 328, 355), strict=True))
+_TERMS = (*zip(range(8, 17), (65, 109, 156, 203, 250, 292, 328, 355, 373), strict=True),
+          ('in55', 378))
 _ACCUMULATOR = '  wire signed [29:0] value$full = '
 _COMPONENT = 'module wordblock27('
 
 
 def _encoding(terms):
-    bound = sum(c for _, c in terms) * ((1 << 17) - 1)
+    widest = max(_word(port)[1] for port, _ in terms)
+    bound = sum(c for _, c in terms) * ((1 << widest) - 1)
     width = bound.bit_length()
     total = len(terms) * width
     constant = sum(c << (width * (len(terms) - 1 - i)) for i, (_, c) in enumerate(terms))
     return bound, width, total, constant
 
 
+def _word(port):
+    return ('in55', 16) if port == 'in55' else (f'cut{port}', 17)
+
+
 def _direct_terms(terms):
-    return ''.join(f" + (30'sd{coefficient} * cut{index}$x))" for index, coefficient in terms)
+    return ''.join(f" + (30'sd{coefficient} * {_word(port)[0]}$x))" for port, coefficient in terms)
 
 
 def _declarations(terms):
     _, width, total, constant = _encoding(terms)
-    lines = [f'  wire [{width - 1}:0] packed_cut_{i} = cut{i};' for i, _ in terms]
-    operands = ', '.join(f'packed_cut_{i}' for i, _ in reversed(terms))
+    words = [_word(port)[0] for port, _ in terms]
+    # Preserve the earlier artifact spellings for its exact matched receipts.
+    packed = [f'packed_cut_{word[3:]}' if word.startswith('cut') else f'packed_{word}' for word in words]
+    lines = [f'  wire [{width - 1}:0] {name} = {word};' for name, word in zip(packed, words, strict=True)]
+    operands = ', '.join(reversed(packed))
     lines.extend([
         f'  wire [{total - 1}:0] packed_a = {{{operands}}};',
         f"  wire [{total - 1}:0] packed_p = packed_a * {total}'h{constant:x};",
@@ -71,13 +80,13 @@ def _prove_digit(candidate, reference, terms):
         raise ValueError('invalid no-carry bound for the unsigned digit')
     names = actual['netnames']
     packed_input = []
-    for index, _ in terms:
-        name = f'cut{index}'
+    for selected, _ in terms:
+        name, port_width = _word(selected)
         port = actual['ports'][name]
-        if (port['direction'] != 'input' or len(port['bits']) != 17 or port.get('signed')
+        if (port['direction'] != 'input' or len(port['bits']) != port_width or port.get('signed')
                 or f'wire signed [29:0] {name}$x = {name};' not in reference):
             raise ValueError('packed input must be the same zero-extended narrow reference word')
-        packed_input.extend(port['bits'] + ['0'] * (width - 17))
+        packed_input.extend(port['bits'] + ['0'] * (width - port_width))
     product_bits = names['packed_p']['bits']
     multiply, = (cell for cell in actual['cells'].values()
                   if cell['connections'].get('Y') == product_bits)
@@ -127,7 +136,7 @@ def run(output):
         work = Path(directory)
         reference_ands = _aig_ands(reference, work / 'reference.aig')
         rows = []
-        for lanes in (4, 6, 8):
+        for lanes in (4, 6, 8, 9, 10):
             terms = _TERMS[:lanes]
             candidate = _rewrite(reference, terms)
             proof = _prove_digit(candidate, reference, terms)
