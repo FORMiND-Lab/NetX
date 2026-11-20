@@ -389,7 +389,9 @@ class WeightedPolynomial:
             result = substituted()
         self.root = result
         self.maximum_terms = max(self.maximum_terms, m.counts[self.root[1]])
-        threshold = min(m.max_nodes // 2, max(4096, 2 * self.nodes_after_collection))
+        # Keep useful arithmetic caches across more substitutions while still
+        # compacting before the allocation cap forces a mid-stage retry.
+        threshold = min(m.max_nodes // 2, max(16384, 3 * self.nodes_after_collection))
         if len(m.nodes) >= threshold:
             self.root = m.collect(self.root)
             self.nodes_after_collection = len(m.nodes)
