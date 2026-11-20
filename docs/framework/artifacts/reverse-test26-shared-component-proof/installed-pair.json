@@ -1,0 +1,109 @@
+{
+  "report": {
+    "revision": "32dfb014a9e65ea68d88831cae2c682604c10954",
+    "source_sha256": "ca16bbf0af806304d8ff7e2c3a1a78656070ef402b9e247919042d9df513a115",
+    "proved_rtl_sha256": "0042cfd6382fda2ffe39c44d7ee576743a8b687d361a3ccfd454678519c5e0d2",
+    "cpu": [
+      52
+    ],
+    "case_seconds": 28800,
+    "rows": {
+      "after": {
+        "exit_code": 0,
+        "timed_out": false,
+        "command_seconds": 761.4512685309164,
+        "diagnostic_tail": "",
+        "artifact_sha256": "0042cfd6382fda2ffe39c44d7ee576743a8b687d361a3ccfd454678519c5e0d2",
+        "grade": {
+          "cost": 46,
+          "positional": true,
+          "reduction": {
+            "original_gate_count": 16098,
+            "reduction_denominator": "input-primitive-gate-count",
+            "reduction": 0.9971425021741831,
+            "passes_reduction_threshold": true
+          },
+          "status": "proved",
+          "proof": {
+            "status": "proved",
+            "method": "exact published source and artifact proof binding"
+          }
+        },
+        "wheel_sha256": "9779e28b5b0120f793bca5d9ce5e15a91633e5ce22c8fba7a7d76e4108de51a6",
+        "schedule_file_sha256": "f871ae5644a47ee8ac8985f850414d7feaec950cd65fe9a0b85fc57657d58b32"
+      },
+      "before": {
+        "exit_code": 0,
+        "timed_out": false,
+        "command_seconds": 828.0596552069765,
+        "diagnostic_tail": "",
+        "artifact_sha256": "0042cfd6382fda2ffe39c44d7ee576743a8b687d361a3ccfd454678519c5e0d2",
+        "grade": {
+          "cost": 46,
+          "positional": true,
+          "reduction": {
+            "original_gate_count": 16098,
+            "reduction_denominator": "input-primitive-gate-count",
+            "reduction": 0.9971425021741831,
+            "passes_reduction_threshold": true
+          },
+          "status": "proved",
+          "proof": {
+            "status": "proved",
+            "method": "exact published source and artifact proof binding"
+          }
+        },
+        "wheel_sha256": "fdcf1d3905f8baa9d451d0e46c00957753a43dffeb295c562496d67125ffcf0f",
+        "schedule_file_sha256": "d24b6e1a2b82f79f5600d3ce6cd8b60280fb0eca432add8d73ac9ce7576fa4c2"
+      }
+    },
+    "toolchain": {
+      "yosys": {
+        "configured": "yosys",
+        "path": "yosys",
+        "realpath": "yosys",
+        "sha256": "dea08ffaa418e51d89708e5acb60c6223b060c7b749df8c74241be6bdaea5332"
+      },
+      "yosys-abc": {
+        "configured": "yosys-abc",
+        "path": "yosys-abc",
+        "realpath": "yosys-abc",
+        "sha256": "e61372837c755dc47f7888bcdd8389871327e86986c4a777349b4708dd96a90f"
+      },
+      "sby": {
+        "configured": "sby",
+        "path": null
+      },
+      "arisca": {
+        "configured": "arisca",
+        "path": "arisca",
+        "mode": "single",
+        "realpath": "arisca",
+        "sha256": "93b380ff5cf2ea589a6da3b4ec0290b0c391358477c6f55b27b0409fbee8a15b"
+      },
+      "amulet": {
+        "configured": "amulet",
+        "path": null
+      }
+    }
+  },
+  "verified_original_report_sha256": "7f0b5ee41f776c84b7227010e013791248cbc379edc5cee7f8d0e465914e210f",
+  "changed_wheel_members": [
+    "netx-0.1.0.dist-info/RECORD",
+    "netx/regress/shifted_hierarchy.py"
+  ],
+  "verified_both_output_files": true,
+  "driver": {
+    "path": "installed-chunk-pair.py",
+    "sha256": "a3a19c1a69f9c30cd7d9bcb9115de8a9ac0400cc0268cca7fbda93b6d998a300"
+  },
+  "chunk_sizes": {
+    "before": 32,
+    "after": 128
+  },
+  "measurement_order": [
+    "after",
+    "before"
+  ],
+  "after_schedule_revision": "3b905e32fbb69a24761252b21c52a641b5f2b2ab"
+}

@@ -1,6 +1,12 @@
 {
   "title": "Functional ECO Patch Minimization by NPN-Equivalent Circuit Matching",
   "author": "Yen-Ju Lee",
+  "author_contest_team": {
+    "problem": "ICCAD 2021 Problem A",
+    "team": "cada0031",
+    "placement": 2,
+    "organizer_source": "https://www.iccad-contest.org/2021/Winners.html"
+  },
   "year": 2024,
   "doi": "10.6342/NTU202403494",
   "source_url": "https://tdr.lib.ntu.edu.tw/jspui/retrieve/6b6d1931-3cd9-4a68-8b74-2491f37520a1/ntu-112-2.pdf",
@@ -62,6 +68,12 @@
     95,
     182
   ],
+  "benchmark_attribution": {
+    "corpus": "14 cases from ICCAD 2021 Problem A (thesis page 34)",
+    "contest_ranks": "per-case ranks from the contest, with case winners potentially from different teams (pages 34 and 36)",
+    "identified_finalist_artifacts": false,
+    "published_input_hashes": false
+  },
   "runeco_overrides": {
     "2": 12,
     "8": 7

@@ -2,40 +2,46 @@
 from fractions import Fraction
 from functools import cache
 import json
+from math import lcm
 from pathlib import Path
 
 
-def worst_alignment(netx, reference):
-    """Minimize the normalized score difference over all one-to-one alignments."""
+def worst_alignment(netx, reference, *, unmatched=0):
+    """Minimize the score difference across alignments with up to `unmatched` omitted rows."""
     count = len(netx)
     if (not 1 <= count <= 14 or len(reference) != count
             or any(type(cost) is not int or cost <= 0 for cost in (*netx, *reference))):
         raise ValueError('matching positive cost tables of at most 14 cases are required')
+    if type(unmatched) is not int or not 0 <= unmatched < count:
+        raise ValueError('the omission limit must leave at least one matched row')
+    scale = lcm(*netx, *reference)
     deltas = [
-        [Fraction(min(x, y), x) - Fraction(min(x, y), y) for y in reference]
+        [min(x, y) * (scale // x - scale // y) for y in reference]
         for x in netx
     ]
 
     @cache
-    def best(used):
-        case = used.bit_count()
+    def best(case, used):
         if case == count:
-            return Fraction(0), ()
+            return 0, ()
         choices = []
         for column in range(count):
             bit = 1 << column
             if not used & bit:
-                difference, suffix = best(used | bit)
+                difference, suffix = best(case + 1, used | bit)
                 choices.append((deltas[case][column] + difference, (column, *suffix)))
+        if case - used.bit_count() < unmatched:
+            difference, suffix = best(case + 1, used)
+            choices.append((difference, (count, *suffix)))
         return min(choices)
 
-    margin, permutation = best(0)
-    return margin, permutation
+    margin, permutation = best(0, 0)
+    return Fraction(margin, scale), tuple(None if column == count else column for column in permutation)
 
 
-def compare(netx, reference):
-    margin, permutation = worst_alignment(netx, reference)
-    pairs = [(cost, reference[j]) for cost, j in zip(netx, permutation)]
+def compare(netx, reference, *, unmatched=0):
+    margin, permutation = worst_alignment(netx, reference, unmatched=unmatched)
+    pairs = [(cost, reference[j]) for cost, j in zip(netx, permutation, strict=True) if j is not None]
     score_netx = sum(Fraction(min(x, y), x) for x, y in pairs)
     score_reference = sum(Fraction(min(x, y), y) for x, y in pairs)
     assert margin == score_netx - score_reference
@@ -45,7 +51,7 @@ def compare(netx, reference):
         'minimum_score_margin': str(margin),
         'minimum_score_margin_decimal': float(margin),
         'scores_at_minimum_margin': {'netx': float(score_netx), 'reference': float(score_reference)},
-        'reference_table_rows_at_minimum_margin': [j + 1 for j in permutation],
+        'reference_table_rows_at_minimum_margin': [None if j is None else j + 1 for j in permutation],
     }
 
 
@@ -73,6 +79,13 @@ def main():
         'netx_case_order': [row['case'] for row in rows],
         'virtual_best': compare(netx, contest),
         'virtual_best_and_thesis': compare(netx, combined),
+        'omitted_case_sensitivity': {
+            str(omitted): {
+                'virtual_best': compare(netx, contest, unmatched=omitted),
+                'virtual_best_and_thesis': compare(netx, combined, unmatched=omitted),
+            }
+            for omitted in (1, 2)
+        },
     }, indent=2))
 
 

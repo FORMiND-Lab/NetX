@@ -569,14 +569,14 @@ chain `(x-y)-z` as `x-(y+z)` to expose reusable sums. The rewrite stays inside
 explicit truncation boundaries. It is a generic algebraic export transformation;
 original recovery expressions and actual emitted RTL remain separately checked.
 
-A closer ECO comparison source is [Yen-Ju Lee's 2024 NTU thesis](https://tdr.lib.ntu.edu.tw/jspui/retrieve/6b6d1931-3cd9-4a68-8b74-2491f37520a1/ntu-112-2.pdf).
-Rendered tables 5.1 and 5.3 were checked against their headings and surrounding
-experimental text. [Transcribed data](literature/ntu2024-eco.json) records the
-source hash. The reported contest ranks are per-case virtual bests, not one
-winning team's complete output. Before scoring against these values, align
-input identities and independently validate the cost convention; the thesis
-implementation has not been reproduced. This reference identifies remaining
-cost gaps rather than establishing a new ranking for NetX.
+Yen-Ju Lee, a member of second-place team `cada0031`, reports a 14-case ECO
+comparison in his 2024 NTU thesis. Chapter 5 attributes the data to ICCAD 2021
+Problem A and defines each rank in Table 5.1 per case. The reference therefore
+uses the best recorded patch cost for each case across teams. The transcription
+records the PDF hash, numerical cases, and the two later `runeco` improvements.
+[Official team placements](https://www.iccad-contest.org/2021/Winners.html) ·
+[Thesis, pp. 34–36](https://doi.org/10.6342/NTU202403494) ·
+[Transcribed costs and provenance](literature/ntu2024-eco.json)
 
 The catalog for Li-Ying Chen's 2022 ECO thesis names a comparison with the
 ICCAD 2021 beta results. It lists August 4, 2027 for public full-text release.
@@ -1353,6 +1353,13 @@ of each contest virtual-best cost and the thesis result with its published
 NetX's independently verified costs. It leaves the exact finalist artifacts
 and corpus identity as separate evidence requirements.
 
+If one row on each side is left unmatched, the lower bounds over all partial
+one-to-one alignments remain positive: **0.912982** points over the contest
+virtual best and **0.335430** over the combined reference. The minimum can
+be negative with two omitted rows. This measures sensitivity to a single
+unresolved case while retaining the shared-corpus and scoring assumptions
+for the matched cases.
+
 ~~~sh
 python -m benchmarks.eco_alignment
 ~~~
@@ -2026,8 +2033,15 @@ installed CLI independently regenerated the same proved cost-46 RTL in
 
 In a matched component-only trial on the same 128 cofactor views, four
 32-context calls took 87.997 seconds and one 128-context call took 79.616
-seconds. The installed MCP stdio test also verified shared component
+seconds. The full installed CLI comparison on the same CPU reduced test26
+from 828.060 to 761.451 seconds. The wheel audit found a single changed
+runtime file, `netx/regress/shifted_hierarchy.py`, and both outputs matched
+the proved cost-46 RTL byte for byte. This single pair measures the chunk-size
+change in isolation.
+
+The installed MCP stdio test also verified shared component
 evidence on a two-component fixture. The complete Linux suite passed 1,603
 tests with three skips.
 [Source, artifact and proof receipts](reverse-test26-shared-proof-results.json) ·
+[Matched installed CLI receipt](artifacts/reverse-test26-shared-component-proof/installed-pair.json) ·
 [Measured drivers and test log](artifacts/reverse-test26-shared-component-proof)
