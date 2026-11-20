@@ -124,6 +124,21 @@ snapshot and publishes one selected artifact with its proof.
 .venv/bin/netx --workspace .netx call SESSION_ID recover_portfolio --timeout 28800
 ```
 
+`pack_weighted_sum` takes a proved artifact's evidence ID and SHA-256 from
+the same session. Select an initialized accumulator wire in a parameter-free
+module. NetX fits a packed product to the contiguous constant products of
+unsigned inputs and links its local proof to the original netlist proof.
+The operation uses the source scoring extra. The optional `order_trials`
+argument compares lowered AIG size across lane layouts.
+
+```sh
+.venv/bin/netx --workspace .netx call SESSION_ID pack_weighted_sum --timeout 600 \
+  --args '{"evidence_id":"PROOF_ID","artifact_sha256":"BASELINE_SHA256","module":"top","signal":"sum"}'
+```
+
+Use the same arguments with MCP `invoke`. Export a proved result using its
+new evidence ID and artifact SHA-256.
+
 `recover` provides fixed `netx` and `wolfex` comparison policies. It independently
 rechecks output expressions and, before declaring success, the emitted full RTL.
 The WolFEx policy is a local reproduction, not author-provided reference software.

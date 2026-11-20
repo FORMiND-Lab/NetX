@@ -27,7 +27,7 @@ def status_of(operation,result):
     if result.get('cec')=='equiv':return 'proved'
     if operation == 'prove_eco_bound' and status == 'proved':
         return 'proved'
-    if operation in ('check','commit','replace','recover','verify_ir','finalize','check_artifact','check_rewrite','recover_arithmetic','recover_portfolio') and status in ('equiv','verified','proved'):return 'proved'
+    if operation in ('check','commit','replace','recover','verify_ir','finalize','check_artifact','check_rewrite','pack_weighted_sum','recover_arithmetic','recover_portfolio') and status in ('equiv','verified','proved'):return 'proved'
     if operation in ('validate','joint_validate'):
         return 'proved' if result.get('valid') is True else 'refuted' if result.get('valid') is False else 'unknown'
     if result.get('error'):return 'error'
@@ -120,9 +120,9 @@ class Investigation:
             if call.arguments.get('decomposition_backend','expressions') not in ('actual','actual_partition','actual_refined') or 'decomposition' not in call.arguments:
                 raise ValueError('component proofs require explicit actual decomposition')
             component_proofs=select_components(self.ledger,call.session_id,target,call.arguments,rev)
-        if call.operation in ('improve_patch','check_rewrite'):
+        if call.operation in ('improve_patch','check_rewrite','pack_weighted_sum'):
             from .artifacts import improvement_input, rewrite_input
-            select_input = rewrite_input if call.operation=='check_rewrite' else improvement_input
+            select_input = improvement_input if call.operation=='improve_patch' else rewrite_input
             selected_revision,selected_artifact=select_input(self.ledger,call.session_id,
                 call.arguments['evidence_id'],call.arguments['artifact_sha256'])
             if selected_revision!=rev:raise Conflict('session changed while selecting the baseline artifact')
@@ -155,12 +155,12 @@ class Investigation:
             finished = answer['result']
             answer = {'timeout':True, 'reason':'portfolio result assembly exceeded the deadline',
                       'result':{'status':'unknown', 'portfolio':finished.get('portfolio', {})}}
-        if (call.operation in ('prove_component_chunk','check_rewrite') or component_proofs) and time.monotonic()-started>=call.timeout:
+        if (call.operation in ('prove_component_chunk','check_rewrite','pack_weighted_sum') or component_proofs) and time.monotonic()-started>=call.timeout:
             # Include response decoding and temporary-directory cleanup in this
             # new proof path's admission deadline, not just solver runtime.
             late=dict(answer.get('result',{}),status='unknown',complete=False)
             reason='late complete component proof response'
-            if call.operation=='check_rewrite':
+            if call.operation in ('check_rewrite','pack_weighted_sum'):
                 reason='late complete rewrite proof response'
                 late.update(artifact_status='unknown',artifact_proof=dict(late.get('artifact_proof',{}),status='unknown'))
             answer={'timeout':True,'reason':reason,'result':late}

@@ -286,9 +286,7 @@ def check_artifact(
     return audit_result(session, out)
 
 
-def check_rewrite(session, baseline, verilog, abc_timeout=30., *, deadline_monotonic):
-    """Verify an exact revised artifact starting from a host-validated proof."""
-    abc_timeout = _budget(abc_timeout)
+def _bound_rewrite(session, baseline):
     if session.focus_spec or session.states or digest(dict(session.legal))!=digest(baseline['legal_domain']):
         raise ValueError('rewrite requires the same original combinational view and input domain')
     path = Path(session.path)
@@ -296,6 +294,13 @@ def check_rewrite(session, baseline, verilog, abc_timeout=30., *, deadline_monot
     baseline_sha = hashlib.sha256(baseline['verilog'].encode()).hexdigest()
     if source_sha!=baseline['source_sha256'] or baseline_sha!=baseline['artifact_sha256']:
         raise ValueError('rewrite source or baseline hash mismatch')
+    return path, source_sha
+
+
+def check_rewrite(session, baseline, verilog, abc_timeout=30., *, deadline_monotonic):
+    """Verify an exact revised artifact starting from a host-validated proof."""
+    abc_timeout = _budget(abc_timeout)
+    path, source_sha = _bound_rewrite(session, baseline)
     validate_text(verilog)
     artifact_sha = hashlib.sha256(verilog.encode()).hexdigest()
     left = min(abc_timeout,deadline_monotonic-time.monotonic())
@@ -321,4 +326,45 @@ def check_rewrite(session, baseline, verilog, abc_timeout=30., *, deadline_monot
         'scope':'combinational-all-original-outputs','original_source_sha256':source_sha,
         'legal_domain':dict(session.legal),'outputs_total':len(reference.out_words),
         'proved_outputs':sum(o['status']=='proved' for o in proof['outputs']),
+    })
+
+
+def pack_weighted_sum(session, baseline, module, signal, *, lanes=None, order_trials=1, deadline_monotonic):
+    """Admit a local universal digit identity by transitivity with a host proof."""
+    try:
+        from exp.rtl_cost import source_cost
+        from netx.verify.weighted_packing import pack
+    except ImportError:
+        return {'status': 'unsupported', 'reason': 'weighted packing requires netx[scoring]'}
+    lanes = None if lanes is None else int(lanes)
+    order_trials = int(order_trials)
+    path, source_sha = _bound_rewrite(session, baseline)
+    words = session.base.out_words
+    if len(words) != baseline['outputs_total']:
+        raise ValueError('authenticated baseline has a different output count')
+    try:
+        candidate, certificate = pack(baseline['verilog'], module, signal, lanes=lanes,
+                                      order_trials=order_trials, deadline=deadline_monotonic)
+        original_cost = source_cost(baseline['verilog'], top='top')['cost']
+        candidate_cost = source_cost(candidate, top='top')['cost']
+    except (ValueError, TimeoutError) as exc:
+        return {'status': 'unknown', 'reason': str(exc)[:400]}
+    if candidate_cost >= original_cost:
+        return {'status': 'unknown', 'reason': 'the selected digit product did not lower source RTL cost',
+                'baseline_cost': original_cost, 'candidate_cost': candidate_cost}
+    if time.monotonic() >= deadline_monotonic or hashlib.sha256(path.read_bytes()).hexdigest() != source_sha:
+        return {'status': 'unknown', 'reason': 'weighted packing deadline or original source mismatch'}
+    proof = {
+        'status': 'proved',
+        'artifact_sha256': hashlib.sha256(candidate.encode()).hexdigest(),
+        'method': 'transitive-unsigned-packed-weighted-sum',
+        'outputs': [{'name': word.name, 'status': 'proved'} for word in words],
+        'baseline': {key: baseline[key] for key in ('evidence_id', 'revision', 'artifact_sha256')},
+        'digit_certificate': certificate,
+    }
+    return audit_result(session, {
+        'status': 'proved', 'artifact_status': 'proved', 'candidate_verilog': candidate,
+        'artifact_proof': proof, 'scope': 'combinational-all-original-outputs',
+        'original_source_sha256': source_sha, 'legal_domain': dict(session.legal),
+        'outputs_total': len(words), 'proved_outputs': len(words), 'baseline_cost': original_cost,
     })

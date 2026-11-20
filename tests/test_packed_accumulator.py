@@ -1,6 +1,7 @@
 from hashlib import sha256
 from itertools import permutations
 import json
+from time import monotonic
 
 import pytest
 
@@ -42,3 +43,67 @@ def test_permuted_packing_proves_and_preserves_input_coefficient_pairs():
     mismatched = ((left, b), (right, a), *tail)
     with pytest.raises(ValueError, match='preserve every input and coefficient pair'):
         _rewrite(reference, terms, mismatched)
+
+
+def test_weighted_packing_uses_same_session_proof_and_checks_both_instances(tmp_path):
+    pytest.importorskip('pyslang')
+    from netx.application.service import Investigation
+    from netx.verify.rtl_text import lower_text
+
+    baseline = """
+module weighted(input [2:0] x, y, z, u, output signed [10:0] value);
+  wire signed [10:0] xx = x, yy = y, zz = z, uu = u;
+  wire signed [10:0] chain =
+      (((11'sd5*xx + 11'sd6*yy) + 11'sd7*zz) + 11'sd9*uu) - 11'sd1;
+  assign value = chain;
+endmodule
+module top(input [2:0] a, b, c, d, output signed [10:0] v, w);
+  weighted first(a,b,c,d,v);
+  weighted second(b,d,a,c,w);
+endmodule
+"""
+    source = tmp_path / 'source.aig'
+    lower_text(baseline, source, 30.)
+    app = Investigation(tmp_path / 'workspace')
+    sid = app.open({'path': str(source)})['session_id']
+
+    def invoke(name, arguments, session_id=sid):
+        return app.call({'session_id': session_id, 'operation': name, 'arguments': arguments, 'timeout': 30.})
+
+    proof = invoke('check_artifact', {'verilog': baseline})
+    assert proof['status'] == 'proved', proof
+    args = {'evidence_id': proof['evidence_id'], 'artifact_sha256': sha256(baseline.encode()).hexdigest(),
+            'module': 'weighted', 'signal': 'chain', 'order_trials': 2}
+    before = app.ledger.get(sid)[2]
+    result = invoke('pack_weighted_sum', args)
+    assert result['status'] == 'proved', result
+    packed = result['result']
+    assert packed['proved_outputs'] == packed['outputs_total'] == 2
+    assert packed['artifact_proof']['baseline']['evidence_id'] == proof['evidence_id']
+    assert packed['rtl_cost_audit']['candidate_cost'] < packed['baseline_cost']
+    assert packed['artifact_proof']['digit_certificate']['orders_measured'] == 2
+    assert app.ledger.get(sid)[2] == before
+    candidate = packed['candidate_verilog']
+    assert invoke('check_artifact', {'verilog': candidate})['status'] == 'proved'
+    assert invoke('check_rewrite', {'verilog': candidate, 'evidence_id': result['evidence_id'],
+                                    'artifact_sha256': sha256(candidate.encode()).hexdigest()})['status'] == 'proved'
+    with pytest.raises(ValueError, match='selected artifact SHA mismatch'):
+        invoke('pack_weighted_sum', dict(args, artifact_sha256='0' * 64))
+    other = app.open({'path': str(source)})['session_id']
+    with pytest.raises(ValueError, match='bound target/provider'):
+        invoke('pack_weighted_sum', args, other)
+
+
+def test_packing_rejects_signed_raw_operands_and_word_overflow():
+    pytest.importorskip('pyslang')
+    from netx.verify.weighted_packing import UnsupportedPacking, pack
+
+    source = """module top(input{sign} [2:0] a,b,c,d, output{sign} [{msb}:0] y);
+    wire{sign} [{msb}:0] target =
+      ((({width}'{literal}5*a + {width}'{literal}6*b) + {width}'{literal}7*c) + {width}'{literal}9*d);
+    assign y=target;
+endmodule"""
+    for text in (source.format(sign=' signed', msb=8, width=9, literal='sd'),
+                 source.format(sign='', msb=4, width=5, literal='d')):
+        with pytest.raises(UnsupportedPacking, match='no eligible contiguous weighted sum'):
+            pack(text, 'top', 'target', deadline=monotonic() + 5)

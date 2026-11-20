@@ -58,10 +58,12 @@ def _binary(design,allowed):
             raise ValueError('bidirectional ports are unsupported')
 
 
-def closed_word_module(text, timeout):
-    """Elaborate a closed top whose word cells are total over two-state inputs."""
+def closed_word_module(text, timeout, *, top='top'):
+    """Elaborate a closed module whose word cells are total over two-state inputs."""
     deadline = time.monotonic() + timeout
     validate_text(text)
+    if not re.fullmatch(r'[A-Za-z_$][\w$]*',top):
+        raise ValueError('unsupported top module identifier')
     with tempfile.TemporaryDirectory(prefix='netx-closed-word-') as directory:
         root = Path(directory)
         (root / 'actual.v').write_text(text)
@@ -70,7 +72,7 @@ def closed_word_module(text, timeout):
             raise TimeoutError('closed word frontend deadline')
         subprocess.run(
             [YOSYS, '-Q', '-q', '-p',
-             'read_verilog -sv actual.v; hierarchy -check -top top; proc; flatten -noscopeinfo; '
+             f'read_verilog -sv actual.v; hierarchy -check -top {top}; proc; flatten -noscopeinfo; '
              'check -assert; scc -expect 0; write_json actual.json'],
             cwd=root, check=True, capture_output=True, timeout=left,
         )
@@ -83,7 +85,7 @@ def closed_word_module(text, timeout):
             raise WordClosureUnsupported('RTL needs mapped closure check')
     if time.monotonic() >= deadline:
         raise TimeoutError('closed word frontend deadline')
-    return design['modules']['top']
+    return design['modules'][top]
 
 
 def lower_text(text,aig_path,timeout,top='top',*,max_source_bytes=MAX_SOURCE_BYTES):

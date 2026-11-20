@@ -73,6 +73,23 @@ def operations(task):
                 'verilog':{'type':'string','minLength':1,'maxLength':2000000},
                 'abc_timeout':{'type':'number','minimum':0.001,'maximum':MAX_PROOF_TIMEOUT}},
                 'required':['evidence_id','artifact_sha256','verilog'],'additionalProperties':False}}
+        specs['pack_weighted_sum'] = {
+            'description': (
+                'Pack consecutive constant products of unsigned input words in an initialized module wire. '
+                'Uses an authenticated same-session whole-artifact proof. Requires netx[scoring]. '
+                'Select a parameter-free module and its accumulator signal. Omit lanes for the largest '
+                'eligible window up to ten terms. Optional order_trials measures lowered AIG size across '
+                'bounded minimum-partial-product layouts. Returns a proved, strictly cheaper artifact.'
+            ),
+            'schema': {'type': 'object', 'properties': {
+                'evidence_id': {'type': 'string', 'pattern': '^[0-9a-f]{64}$'},
+                'artifact_sha256': {'type': 'string', 'pattern': '^[0-9a-f]{64}$'},
+                'module': {'type': 'string', 'maxLength': 256, 'pattern': '^[A-Za-z_][A-Za-z0-9_$]*$'},
+                'signal': {'type': 'string', 'maxLength': 256, 'pattern': '^[A-Za-z_][A-Za-z0-9_$]*$'},
+                'lanes': {'type': 'integer', 'minimum': 4, 'maximum': 10},
+                'order_trials': {'type': 'integer', 'minimum': 1, 'maximum': 32, 'default': 1},
+            }, 'required': ['evidence_id', 'artifact_sha256', 'module', 'signal'], 'additionalProperties': False},
+        }
         specs['recover_arithmetic']={'description':'Explicit bounded arithmetic recovery or checking of ALL original combinational outputs. Fresh exact cut/SAT identities, Boolean polynomials, independently interpreted actual RTL and raw-source bridge; saved word/solved labels ignored. Optional outputs are REQUIRED specifications (expr and optional signed input names), not ignored witnesses. Optional verilog is the actual closed candidate to check; otherwise emit checked expressions. Read-only: no word/solved-state admission. polynomial_backend selects sparse (default) or exact weighted moment DAGs. With weighted, max_terms bounds final materialized PI polynomials; intermediate stores are bounded by500000 nodes,500000000 total and10000000 per-stage work, plus deadline. Allow a sufficient outer timeout for frontend and all proof stages; unknown does not establish incorrectness.',
             'schema':{'type':'object','properties':{
                 'outputs':{'type':'object','minProperties':1,'maxProperties':256,'additionalProperties':{
