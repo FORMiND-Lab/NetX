@@ -47,3 +47,13 @@ This backend improves representation capacity, not global optimality. Dense
 graphs and poor elimination orders can still exhaust its bounds. In the
 captured reverse26 base-cone study, it remains unknown; no whole-artifact or
 SOTA result follows from small tests or an internal cone certificate.
+
+For a bounded right-shifted polynomial the proof engine can also use the
+weighted backend to eliminate the actual gate cone for `2**k * y`. It
+subtracts that Boolean polynomial from the unshifted specification modulo
+`2**(w+k)`. If the difference depends on at most 15 input bits, a complete
+subset zeta transform checks its value on every assignment to those bits.
+A difference always below `2**k` certifies the claimed high `w` bits, since
+`2**k * y` has zero low bits. The method uses only exact local adder
+identities from the supplied bit graph. On an inconclusive range check, the
+shift verifier can still synthesize the low bits and check augmented equality.

@@ -1,5 +1,6 @@
 """Exhaustively validate the high/low augmentation proof, including failure paths."""
 import itertools
+import time
 from netx.circuit.netlist import Word
 from netx.circuit.aiger import parse_aiger
 from netx.circuit.sim import sim_words
@@ -38,6 +39,20 @@ def test_wrong_high_bits_cannot_be_hidden_by_synthesized_low_bits(tmp_path,monke
     nl=synthesize(tmp_path,ast.Add(expr,ast.Const(1)),5,{'a'})
     monkeypatch.setattr(sca,'prove',exhaustive_backend)
     assert shifted.prove(nl,nl.out_words[0],expr,{'a'},10) is None
+
+
+def test_weighted_residual_proves_every_assignment_and_rejects_wrong_high_slice(tmp_path):
+    a, b = ast.Var('a'), ast.Var('b')
+    expr = ast.Shr(ast.Sub(ast.Mul(a, b), ast.Const(5)), 3)
+    signed = {'a'}
+    good = synthesize(tmp_path, expr, 5, signed)
+    wrong = synthesize(tmp_path, ast.Add(expr, ast.Const(1)), 5, signed)
+    before = (good.n_nets, dict(good.net_names), list(good.pos), good.const0)
+
+    proof = shifted._prove_residual(good, good.out_words[0], expr, signed, time.monotonic()+10)
+    assert proof['status'] == 'proved' and proof['support_bits'] <= 6
+    assert (good.n_nets, good.net_names, good.pos, good.const0) == before
+    assert shifted._prove_residual(wrong, wrong.out_words[0], expr, signed, time.monotonic()+10) is None
 
 
 def test_unknown_augmented_proof_and_expired_budget_do_not_prove(tmp_path,monkeypatch):
