@@ -156,3 +156,100 @@ def test_single_last_target_is_never_removed_to_emit_an_empty_patch(tmp_path):
     patch='module top_eco(y,y_in);output y;input y_in;buf g(y,y_in);endmodule'
     r=propose(Case2021(str(tmp_path)),patch,budget_s=5.,family='unary')
     assert not r['ok'] and not r['candidates']
+
+
+def _masked_repair(root, expose_w=False):
+    ports = 'a,b,en,y,z' if expose_w else 'a,b,en,y'
+    interface = f'module top({ports});input a,b,en;output y;'
+    tap = 'output z;buf tap(z,w);' if expose_w else ''
+    old = interface + 'wire w;xor original(w,a,b);and downstream(y,w,en);' + tap + 'endmodule'
+    new = (interface + 'wire w,disabled,extra;not mask(disabled,en);and keep(extra,b,disabled);'
+           'or revised(w,a,extra);and downstream(y,w,en);' + tap + 'endmodule')
+    patch = ('module top_eco(a,b,en,w);input a,b,en;output w;wire disabled,extra;'
+             'not mask(disabled,en);and keep(extra,b,disabled);or revised(w,a,extra);endmodule')
+    for name, text in [('g1.v', old), ('r1.v', old), ('r2.v', new)]:
+        (root / name).write_text(text)
+    return Case2021(str(root)), patch
+
+
+@pytest.mark.parametrize('transport', ['application', 'mcp'])
+def test_observable_local_replacement_is_admitted_by_application(tmp_path, transport):
+    case, patch = _masked_repair(tmp_path)
+    assert eco_patch_cost(patch)['cost'] == 5
+    assert not propose(case, patch, family='unary')['ok']
+    app = Investigation(tmp_path / 'db')
+    sid = app.open({'task': 'eco2021', 'path': str(tmp_path / 'g1.v'),
+                    'old_spec': str(tmp_path / 'r1.v'),
+                    'golden': str(tmp_path / 'r2.v')})['session_id']
+
+    def call(operation, arguments):
+        return app.call({'session_id': sid, 'operation': operation, 'arguments': arguments, 'timeout': 30.})
+
+    assert call('propose_patch', {'verilog': patch})['status'] == 'candidate'
+    incumbent = call('combine', {'abc_timeout': 5.})
+    assert incumbent['status'] == 'proved'
+    arguments = {
+        'evidence_id': incumbent['evidence_id'],
+        'artifact_sha256': incumbent['result']['artifact_application']['artifact_sha256'],
+        'budget_s': 15., 'abc_timeout': 5., 'family': 'unary',
+        'observability_dont_cares': True,
+    }
+    before = app.ledger.get(sid)[2]
+    if transport == 'application':
+        result = call('improve_patch', arguments)
+    else:
+        import asyncio
+        import json
+        import os
+        import sys
+
+        from mcp import ClientSession, StdioServerParameters
+        from mcp.client.stdio import stdio_client
+
+        async def invoke():
+            env = dict(os.environ, NETX_WORKSPACE=str(app.ledger.root),
+                       PYTHONPATH=str(Path(__file__).parents[1]))
+            params = StdioServerParameters(command=sys.executable, args=['-m', 'netx.server.mcp'], env=env)
+
+            def data(response):
+                assert not response.isError
+                return response.structuredContent or json.loads(response.content[0].text)
+
+            async with stdio_client(params) as (reader, writer):
+                async with ClientSession(reader, writer) as client:
+                    await client.initialize()
+                    operations = data(await client.call_tool('operations', {'session_id': sid}))
+                    spec = operations['improve_patch']['schema']['properties']['observability_dont_cares']
+                    assert spec['type'] == 'boolean' and spec['default'] is False
+                    return data(await client.call_tool('invoke', {
+                        'session_id': sid, 'operation': 'improve_patch',
+                        'arguments': arguments, 'timeout': 25.,
+                    }))
+
+        result = asyncio.run(invoke())
+    assert result['status'] == 'proved'
+    improved = result['result']
+    report = improved['improvement']
+    assert report['selected_cost'] == 1
+    assert report['selected_source'] == 'incumbent-local'
+    assert app.ledger.get(sid)[2] == before
+    search = report['attempts'][0]['search']
+    assert search['observability_dont_cares'] and search['sat_checks'] > 0
+    proof = improved['artifact_application']['raw_source']
+    assert proof['status'] == 'proved'
+    assert proof['artifact_sha256'] == hashlib.sha256(improved['patch_v'].encode()).hexdigest()
+
+
+def test_observability_sat_checks_each_public_output_after_sample_filter(tmp_path, monkeypatch):
+    import netx.eco.incumbent_resubstitution as local
+
+    case, patch = _masked_repair(tmp_path, expose_w=True)
+    simulate = local.simulate
+    # Pretend the sample filter saw no observable inputs. The independent
+    # local solver must still reject cheap substitutions that alter output z.
+    monkeypatch.setattr(local, 'simulate',
+                        lambda netlist, values, lanes, forced=None: simulate(netlist, values, lanes))
+    result = local.propose(case, patch, family='unary', observability_dont_cares=True)
+    assert result['sample_matches'] > 0 and result['sat_checks'] > 0
+    assert result['observability_counterexamples'] > 0 and result['witness_rejections'] > 0
+    assert not result['ok']

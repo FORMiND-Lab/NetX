@@ -137,6 +137,8 @@ def operations(task):
             'max_iterations':{'type':'integer','minimum':1,'maximum':256},
             'family':{'enum':['unary','binary']},
             'local_resubstitution':{'type':'boolean'},
+            'observability_dont_cares':{'type':'boolean','default':False,
+                'description':'Allow local replacements to differ at a patch node when every public output is insensitive to that difference. Requires local_resubstitution. Each chosen artifact still receives fresh graph and raw-source proof.'},
             'component_resynthesis':{'type':'boolean'},
             'source_sharing':{'type':'boolean'},
             'sharing_pool_cap':{'type':'integer','minimum':1,'maximum':512},

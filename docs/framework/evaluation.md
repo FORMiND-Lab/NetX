@@ -822,6 +822,16 @@ For this finite constant/unary/binary library, the SAT cost bound includes the r
 
 Automatic component selection includes a coordinated group for small incumbent cut sets even when their internal target names share no original port word. Support pools prioritize existing incumbent imports before structural neighbors; these are untrusted candidate signals, checked through the full-output miter and final raw-source proof. This avoids treating three mutually dependent constant-to-signal substitutions as independent single-root problems.
 
+The optional `improve_patch(observability_dont_cares=true)` mode
+uses the public output cone of each local replacement root. It holds
+candidate inputs independent of changes to that root, then asks SAT for
+an input assignment where the replacement differs and flipping the root
+changes a public output. Matching samples only propose a replacement.
+The exact SAT queries check all public outputs. A refuting assignment
+is reused to filter later replacements of the same root. The shared
+application admits a cheaper artifact after fresh graph and raw-source
+proofs. The option requires the local resubstitution phase.
+
 The component learner now projects the retained dependency graph onto its
 selected roots and constrains their order in SAT. This captures paths through
 old original drivers and retained patch nodes. In a focused macOS comparison

@@ -64,7 +64,8 @@ def main():
                     if settings.get('strategy')=='incumbent-local':
                         arguments={'pool_cap':min(64,settings['pool_cap']),'max_candidates':8,
                                    'max_sat_checks':min(128,settings['max_iterations']),
-                                   'budget_s':settings['budget_s'],'family':settings['family']}
+                                   'budget_s':settings['budget_s'],'family':settings['family'],
+                                   'observability_dont_cares':settings['observability_dont_cares']}
                         job='eco-incumbent-resub';selected={'patch_v':settings['incumbent_patch_v']}
                     elif settings.get('strategy') in ('incumbent-sharing','incumbent-material'):
                         arguments={k:settings[k] for k in ('pool_cap','max_cost','max_iterations','budget_s')}

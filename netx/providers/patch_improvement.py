@@ -16,10 +16,14 @@ from .eco_proof import prove
 
 
 def improve(directory,baseline,search_runner,*,budget_s=60.,abc_timeout=30.,pool_cap=64,
-            support_cap=8,max_targets=8,max_iterations=128,family='binary',local_resubstitution=True,component_resynthesis=False,component_targets=None,source_sharing=False,sharing_pool_cap=512,shared_material=False,relocate_cuts=False,deadline_monotonic=None):
+            support_cap=8,max_targets=8,max_iterations=128,family='binary',local_resubstitution=True,component_resynthesis=False,component_targets=None,source_sharing=False,sharing_pool_cap=512,shared_material=False,relocate_cuts=False,observability_dont_cares=False,deadline_monotonic=None):
     if any(type(v) not in (int,float) or not math.isfinite(v) or not 0<v<=1800 for v in (budget_s,abc_timeout)):
         raise ValueError('finite positive budget_s/abc_timeout up to1800 required')
     if type(local_resubstitution) is not bool:raise ValueError('local_resubstitution must be boolean')
+    if type(observability_dont_cares) is not bool:
+        raise ValueError('observability_dont_cares must be boolean')
+    if observability_dont_cares and not local_resubstitution:
+        raise ValueError('observability_dont_cares requires local_resubstitution')
     if type(component_resynthesis) is not bool:raise ValueError('component_resynthesis must be boolean')
     if type(source_sharing) is not bool:raise ValueError('source_sharing must be boolean')
     if type(shared_material) is not bool:raise ValueError('shared_material must be boolean')
@@ -71,6 +75,7 @@ def improve(directory,baseline,search_runner,*,budget_s=60.,abc_timeout=30.,pool
                       'max_targets':max_targets,'max_cost':cost-1 if mode in ('incumbent-component','incumbent-relocate') else min(32,cost-1),'family':family,
                       'max_iterations':max_iterations,'budget_s':search_seconds}
             if mode in ('incumbent-local','incumbent-component','incumbent-relocate'):settings.update(strategy=mode,incumbent_patch_v=text)
+            if mode=='incumbent-local':settings['observability_dont_cares']=observability_dont_cares
             if mode=='incumbent-component':settings['component_target_names']=component_targets
             if mode=='incumbent-sharing':settings={'strategy':mode,'incumbent_patch_v':text,'pool_cap':sharing_pool_cap,'max_cost':cost-1,'max_iterations':max_iterations,'budget_s':search_seconds}
             if mode=='incumbent-material':
