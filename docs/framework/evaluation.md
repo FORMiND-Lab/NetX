@@ -1100,6 +1100,20 @@ designs and 14 applied patches against their original sources. The
 `test26` replay started with an empty proof ledger and issued 23 fresh
 partition and composition calls. Its recovered RTL had syntax cost 46.
 
+An archive replay matched every published input SHA-256 to its individual
+member in the organizers' releases. This covers the 30 primitive netlists
+in the 2022 hidden-case tarball and all 42 G1/R1/R2 files in the eight 2021
+case ZIPs and the six-case hidden ZIP. The `test09` and `test10` G1 and R1
+members share bytes, and the provenance manifest now names each case's own
+members. [2022 coverage](../../benchmarks/iccad22/public_provenance.json) ·
+[2021 coverage](../../benchmarks/iccad21/public_provenance.json)
+
+With the weighted residual proof at `776f6a3`, the new single-vCPU fixed run
+finished `test09` in 21.005 seconds. The prior run took 150.680 seconds.
+The raw input, cost-3 RTL, tool binaries and case budgets matched, and the
+case ran at a different position in the new schedule.
+[Per-run hashes](agent-reverse-positional-pilot-079cd78.json)
+
 A separate reference audit matched the released hashes and re-scored the
 exact RTLREX and FunctionalECO artifacts. For PA-30, it checked both complete
 named interfaces and every output, using typed polynomial equality, closed

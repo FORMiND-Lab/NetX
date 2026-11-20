@@ -204,12 +204,12 @@
       "files": {
         "g1.v": {
           "sha256": "c98ac7599fde71f6b2b2e2c7a07e722ad7d991c7e77ea1d6563ccba88d4d1705",
-          "official_member": "hidden cases/test10/g1.v",
+          "official_member": "hidden cases/test09/g1.v",
           "archive_index": 8
         },
         "r1.v": {
           "sha256": "53381774d6ce7421db7424a82f4a4c6fac68df77cdf5c0113d7ecb9352801980",
-          "official_member": "hidden cases/test10/r1.v",
+          "official_member": "hidden cases/test09/r1.v",
           "archive_index": 8
         },
         "r2.v": {

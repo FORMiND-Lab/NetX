@@ -1,0 +1,380 @@
+{
+  "schema": "netx.matched-reverse-agent-pilot.v1",
+  "contest": "ICCAD2022-A",
+  "frozen_revision": "079cd78d894013ec30411331c3219bbf40b01be5",
+  "platform": "Debian ARM64, one vCPU and cloud inference",
+  "workflow_case_limit_seconds": 28800,
+  "frozen_grader": "partitioned",
+  "frozen_proof_backend_seconds": 120,
+  "execution_order": [
+    {
+      "suite": "reverse",
+      "case": "test09",
+      "netx_policy": "reverse-portfolio",
+      "grader": "partitioned",
+      "model": "gpt-6-astra",
+      "reasoning": "high"
+    },
+    {
+      "suite": "reverse",
+      "case": "test09",
+      "netx_policy": null,
+      "grader": "partitioned",
+      "model": "gpt-6-astra",
+      "reasoning": "high"
+    },
+    {
+      "suite": "reverse",
+      "case": "test12",
+      "netx_policy": null,
+      "grader": "partitioned",
+      "model": "gpt-6-astra",
+      "reasoning": "high"
+    },
+    {
+      "suite": "reverse",
+      "case": "test12",
+      "netx_policy": "reverse-portfolio",
+      "grader": "partitioned",
+      "model": "gpt-6-astra",
+      "reasoning": "high"
+    },
+    {
+      "suite": "reverse",
+      "case": "test26",
+      "netx_policy": "reverse-portfolio",
+      "grader": "partitioned",
+      "model": "gpt-6-astra",
+      "reasoning": "high"
+    },
+    {
+      "suite": "reverse",
+      "case": "test26",
+      "netx_policy": null,
+      "grader": "partitioned",
+      "model": "gpt-6-astra",
+      "reasoning": "high"
+    }
+  ],
+  "matched_pairs_in_this_snapshot": 2,
+  "planned_pairs": 3,
+  "complete": false,
+  "netx_implementation_at_trial": "f71bb340e7f47b8abf2a4f466d19ef0f57d29d8f34b77c67d40964a87274979d",
+  "eda_and_python_binaries": {
+    "python": "273cb29e073b748379ba546affa562283ed795f84ff230349e12ce610e60975c",
+    "yosys": "c31c4d3b78db431a8d94b4b5b7d1f70673354da37157e80bc7e688b25b41fb3c",
+    "abc": "e1f9d6c6c49678082a10ce4a80f89536cb3134123574d349f33721ff4d079182",
+    "arisca": "e1e41da72abe76d6a9f8f92c2d4fd890aafc9f66396ef9f522836512483f349d"
+  },
+  "residual_regrade_profile": {
+    "revision": "776f6a3a1f7045599a51e2400f9f58d221c2b35e",
+    "implementation": "b464f1beda243f960b210896130770d74f300bb552f505b207c87cfcd2b83d3a",
+    "grader": "partitioned",
+    "backend_timeout_seconds": 120.0,
+    "model_calls": 0,
+    "linux_single_vcpu": true
+  },
+  "trials": [
+    {
+      "case": "test09",
+      "arm": "netx",
+      "position": 0,
+      "source_sha256": "a38bf40bf1a2518dbff5f7be481a8ff33e86d3871542d763bffc04a6e2d0b7c6",
+      "candidate_v": "module top(input [31:0] in1, in2, in3, output [40:0] out2);\n  wire [45:0] sum = in1 * in3 + in2;\n  assign out2 = sum[45:5];\nendmodule\n",
+      "artifact_sha256": "e3169aa5a090714648ff479b64b134dc4c348a57a6dd49d48477729e6897df4a",
+      "positional_port_contract": true,
+      "within_case_deadline": true,
+      "workflow_seconds": 370.648389593,
+      "total_tokens_including_cached_input": 877477,
+      "uncached_input_plus_output_tokens": 51877,
+      "usage": {
+        "input_tokens": 873156,
+        "cached_input_tokens": 825600,
+        "cache_write_input_tokens": 0,
+        "output_tokens": 4321,
+        "reasoning_output_tokens": 1127
+      },
+      "frozen_grade": {
+        "status": "unknown",
+        "cost": 3,
+        "seconds": 372.432850928,
+        "report_sha256": "54fd0a550e0cc2bf065365cc93935d38ceaaea1f00f3a9e979c0412d35fa4230",
+        "trial_manifest_sha256": "7ab26139d8f61621814430ad43884723ec3c2fed4e428367e7a4fe52aa56d34c",
+        "method": "public-hybrid-output-certificates",
+        "outputs": [
+          {
+            "checks": [
+              {
+                "counterexample": null,
+                "method": "abc",
+                "side": "original",
+                "status": "unknown"
+              },
+              {
+                "counterexample": null,
+                "method": "shifted-polynomial(5 bits; arisca)",
+                "side": "emitted",
+                "status": "proved"
+              }
+            ],
+            "detail": "abc timeout",
+            "expression": "(((in1 * in3) + in2) >> 5)",
+            "method": "witness-fallback-output-miter",
+            "po": "out2",
+            "status": "unknown",
+            "width": 41
+          }
+        ]
+      },
+      "extended_grade": {
+        "status": "proved",
+        "backend_timeout_seconds": 300,
+        "external_grade_seconds": 150.765321697,
+        "proof_receipt_sha256": "f4bfe351732978865eaa7a7eb00354e3b24bd3b68d3bab493a12916db5032a39"
+      },
+      "residual_regrade": {
+        "witnesses_json": "{\"artifact_sha256\": \"e3169aa5a090714648ff479b64b134dc4c348a57a6dd49d48477729e6897df4a\", \"outputs\": {\"out2\": \"((in1 * in3 + in2) >> 5)\"}}\n",
+        "witness_sha256": "20b3b29248d6b5da74b846ada864890ea0e7828690ebbf2a4546e2b0cd973996",
+        "status": "proved",
+        "cost": 3,
+        "external_grade_seconds": 19.912765801,
+        "output_proof": [
+          {
+            "checks": [
+              {
+                "counterexample": null,
+                "method": "shifted-polynomial(5 bits; weighted residual on 15 bits)",
+                "side": "original",
+                "status": "proved"
+              },
+              {
+                "counterexample": null,
+                "method": "shifted-polynomial(5 bits; arisca)",
+                "side": "emitted",
+                "status": "proved"
+              }
+            ],
+            "expression": "(((in1 * in3) + in2) >> 5)",
+            "method": "shared-expression-certificate",
+            "po": "out2",
+            "status": "proved",
+            "width": 41
+          }
+        ],
+        "proof_receipt_sha256": "16d6a4215bcd9ab8766a0be2b480c612d9221dbadbb7cb2eead9fc972455b8b4"
+      }
+    },
+    {
+      "case": "test09",
+      "arm": "pure",
+      "position": 1,
+      "source_sha256": "a38bf40bf1a2518dbff5f7be481a8ff33e86d3871542d763bffc04a6e2d0b7c6",
+      "candidate_v": "module top(input [31:0] in1, in2, in3, output [40:0] out2);\n  wire [45:0] sum = in1 * in3 + in2;\n  assign out2 = sum[45:5];\nendmodule\n",
+      "artifact_sha256": "e3169aa5a090714648ff479b64b134dc4c348a57a6dd49d48477729e6897df4a",
+      "positional_port_contract": true,
+      "within_case_deadline": true,
+      "workflow_seconds": 883.0047466290001,
+      "total_tokens_including_cached_input": 3070637,
+      "uncached_input_plus_output_tokens": 108461,
+      "usage": {
+        "input_tokens": 3045383,
+        "cached_input_tokens": 2962176,
+        "cache_write_input_tokens": 0,
+        "output_tokens": 25254,
+        "reasoning_output_tokens": 13229
+      },
+      "frozen_grade": {
+        "status": "unknown",
+        "cost": 3,
+        "seconds": 373.47695326099984,
+        "report_sha256": "62706a7208cca03fc0f37da43893200469074c92f5fc071272e3324776e93458",
+        "trial_manifest_sha256": "44dabcf817b9d1cfface01a3aa3ff8f499ec8f048afd08686e1fa2ce81aa38b8",
+        "method": "public-hybrid-output-certificates",
+        "outputs": [
+          {
+            "checks": [
+              {
+                "counterexample": null,
+                "method": "abc",
+                "side": "original",
+                "status": "unknown"
+              },
+              {
+                "counterexample": null,
+                "method": "shifted-polynomial(5 bits; arisca)",
+                "side": "emitted",
+                "status": "proved"
+              }
+            ],
+            "detail": "abc timeout",
+            "expression": "((({14'd0, in1[31:0]} * {14'd0, in3[31:0]}) + {14'd0, in2[31:0]}) >> 5)",
+            "method": "witness-fallback-output-miter",
+            "po": "out2",
+            "status": "unknown",
+            "width": 41
+          }
+        ]
+      },
+      "extended_grade": {
+        "status": "proved",
+        "backend_timeout_seconds": 300,
+        "external_grade_seconds": 144.024324235,
+        "proof_receipt_sha256": "ae97ffa810b3cf0f063a729289ca4c868bd2b2643d478d59fced08707b370125"
+      },
+      "residual_regrade": {
+        "witnesses_json": "{\n  \"artifact_sha256\": \"e3169aa5a090714648ff479b64b134dc4c348a57a6dd49d48477729e6897df4a\",\n  \"outputs\": {\n    \"out2\": \"(({14'b0, in1} * {14'b0, in3} + {14'b0, in2}) >> 5)\"\n  }\n}\n",
+        "witness_sha256": "cbea20043b366808a306ced25c58e86d48d6692724f8bf2b07f3af5ea4a007bb",
+        "status": "proved",
+        "cost": 3,
+        "external_grade_seconds": 17.543727800000003,
+        "output_proof": [
+          {
+            "checks": [
+              {
+                "counterexample": null,
+                "method": "shifted-polynomial(5 bits; weighted residual on 15 bits)",
+                "side": "original",
+                "status": "proved"
+              },
+              {
+                "counterexample": null,
+                "method": "shifted-polynomial(5 bits; arisca)",
+                "side": "emitted",
+                "status": "proved"
+              }
+            ],
+            "expression": "((({14'd0, in1[31:0]} * {14'd0, in3[31:0]}) + {14'd0, in2[31:0]}) >> 5)",
+            "method": "shared-expression-certificate",
+            "po": "out2",
+            "status": "proved",
+            "width": 41
+          }
+        ],
+        "proof_receipt_sha256": "905495d0d3978cffeab25678029914a05585eceadb5217d64032c1ec164acd6c"
+      }
+    },
+    {
+      "case": "test12",
+      "arm": "pure",
+      "position": 2,
+      "source_sha256": "247fe70bd80b638b659cef17236bac899806edf5894e61a095c67b8111cc5eb0",
+      "candidate_v": "module top(\n  input [10:0] in1, in2, in3, in4, in5, in6,\n               in7, in8, in9, in10, in11, in12,\n               in13, in14, in15, in16, in17, in18,\n               in19, in20, in21, in22, in23, in24,\n  output [25:0] out1\n);\n  assign out1 = $signed(in1)  * $signed(in2)\n              + $signed(in3)  * $signed(in4)\n              + $signed(in5)  * $signed(in6)\n              + $signed(in7)  * $signed(in8)\n              + $signed(in9)  * $signed(in10)\n              + $signed(in11) * $signed(in12)\n              + $signed(in13) * $signed(in14)\n              + $signed(in15) * $signed(in16)\n              + $signed(in17) * $signed(in18)\n              + $signed(in19) * $signed(in20)\n              + $signed(in21) * $signed(in22)\n              + $signed(in23) * $signed(in24);\nendmodule\n",
+      "artifact_sha256": "9f6dcdd0c444f5fd934bac110972906354877bd4bf800ef50e10c8f2377a13e2",
+      "positional_port_contract": true,
+      "within_case_deadline": true,
+      "workflow_seconds": 306.288570188,
+      "total_tokens_including_cached_input": 1542595,
+      "uncached_input_plus_output_tokens": 113219,
+      "usage": {
+        "input_tokens": 1536002,
+        "cached_input_tokens": 1429376,
+        "cache_write_input_tokens": 0,
+        "output_tokens": 6593,
+        "reasoning_output_tokens": 2067
+      },
+      "frozen_grade": {
+        "status": "proved",
+        "cost": 23,
+        "seconds": 23.705422595000073,
+        "report_sha256": "a032f1b50491b02c9b90b3da21ff91f100564070d01e141d54360dbe223377ba",
+        "trial_manifest_sha256": "430bb1e134161ae0400c7c22025293e9f6f699f439c40acb6bad36cba360cdec",
+        "method": "public-hybrid-output-certificates",
+        "outputs": [
+          {
+            "checks": [
+              {
+                "counterexample": null,
+                "method": "arisca",
+                "side": "original",
+                "status": "proved"
+              },
+              {
+                "counterexample": null,
+                "method": "arisca",
+                "side": "emitted",
+                "status": "proved"
+              }
+            ],
+            "expression": "(((((((((((((({15'd0, in1[10:0]} - (in1[10] ? 2048 : 0)) * ({15'd0, in2[10:0]} - (in2[10] ? 2048 : 0))) + (({15'd0, in3[10:0]} - (in3[10] ? 2048 : 0)) * ({15'd0, in4[10:0]} - (in4[10] ? 2048 : 0)))) + (({15'd0, in5[10:0]} - (in5[10] ? 2048 : 0)) * ({15'd0, in6[10:0]} - (in6[10] ? 2048 : 0)))) + (({15'd0, in7[10:0]} - (in7[10] ? 2048 : 0)) * ({15'd0, in8[10:0]} - (in8[10] ? 2048 : 0)))) + (({15'd0, in9[10:0]} - (in9[10] ? 2048 : 0)) * ({15'd0, in10[10:0]} - (in10[10] ? 2048 : 0)))) + (({15'd0, in11[10:0]} - (in11[10] ? 2048 : 0)) * ({15'd0, in12[10:0]} - (in12[10] ? 2048 : 0)))) + (({15'd0, in13[10:0]} - (in13[10] ? 2048 : 0)) * ({15'd0, in14[10:0]} - (in14[10] ? 2048 : 0)))) + (({15'd0, in15[10:0]} - (in15[10] ? 2048 : 0)) * ({15'd0, in16[10:0]} - (in16[10] ? 2048 : 0)))) + (({15'd0, in17[10:0]} - (in17[10] ? 2048 : 0)) * ({15'd0, in18[10:0]} - (in18[10] ? 2048 : 0)))) + (({15'd0, in19[10:0]} - (in19[10] ? 2048 : 0)) * ({15'd0, in20[10:0]} - (in20[10] ? 2048 : 0)))) + (({15'd0, in21[10:0]} - (in21[10] ? 2048 : 0)) * ({15'd0, in22[10:0]} - (in22[10] ? 2048 : 0)))) + (({15'd0, in23[10:0]} - (in23[10] ? 2048 : 0)) * ({15'd0, in24[10:0]} - (in24[10] ? 2048 : 0)))) & 67108863)",
+            "method": "shared-expression-certificate",
+            "po": "out1",
+            "status": "proved",
+            "width": 26
+          }
+        ]
+      }
+    },
+    {
+      "case": "test12",
+      "arm": "netx",
+      "position": 3,
+      "source_sha256": "247fe70bd80b638b659cef17236bac899806edf5894e61a095c67b8111cc5eb0",
+      "candidate_v": "module top(\n  input [10:0] in1, in2, in3, in4, in5, in6, in7, in8, in9, in10, in11, in12, in13, in14, in15, in16, in17, in18, in19, in20, in21, in22, in23, in24,\n  output [25:0] out1\n);\n  assign out1 = ((((($signed(in10) * $signed(in9)) + ($signed(in11) * $signed(in12))) + ($signed(in7) * $signed(in8))) + ((($signed(in3) * $signed(in4)) + ($signed(in5) * $signed(in6))) + ($signed(in1) * $signed(in2)))) + (((($signed(in15) * $signed(in16)) + ($signed(in17) * $signed(in18))) + ($signed(in13) * $signed(in14))) + ((($signed(in21) * $signed(in22)) + ($signed(in23) * $signed(in24))) + ($signed(in19) * $signed(in20)))));\nendmodule\n",
+      "artifact_sha256": "1f2e85042e89d003485e961fb2731878824c0ed82f4175354da1cd5293bdc940",
+      "positional_port_contract": true,
+      "within_case_deadline": true,
+      "workflow_seconds": 99.12422967200018,
+      "total_tokens_including_cached_input": 205728,
+      "uncached_input_plus_output_tokens": 40992,
+      "usage": {
+        "input_tokens": 204373,
+        "cached_input_tokens": 164736,
+        "cache_write_input_tokens": 0,
+        "output_tokens": 1355,
+        "reasoning_output_tokens": 228
+      },
+      "frozen_grade": {
+        "status": "proved",
+        "cost": 23,
+        "seconds": 16.44868892500017,
+        "report_sha256": "fb3c93502c8920389834ca4c8081b1a4900a6fcb5614448de0e9eb49a80be0d0",
+        "trial_manifest_sha256": "abedee6fe83754213da81d91df9ac9442b59bd8b4efcbd3c3cb377a54fdb0b17",
+        "method": "public-hybrid-output-certificates",
+        "outputs": [
+          {
+            "checks": [
+              {
+                "counterexample": null,
+                "method": "arisca",
+                "side": "original",
+                "status": "proved"
+              },
+              {
+                "counterexample": null,
+                "method": "typed-rtl-polynomial",
+                "side": "emitted",
+                "status": "proved"
+              }
+            ],
+            "expression": "((((smod2k(in1, 11) * smod2k(in2, 11)) + ((smod2k(in3, 11) * smod2k(in4, 11)) + (smod2k(in5, 11) * smod2k(in6, 11)))) + ((smod2k(in7, 11) * smod2k(in8, 11)) + ((smod2k(in10, 11) * smod2k(in9, 11)) + (smod2k(in11, 11) * smod2k(in12, 11))))) + (((smod2k(in13, 11) * smod2k(in14, 11)) + ((smod2k(in15, 11) * smod2k(in16, 11)) + (smod2k(in17, 11) * smod2k(in18, 11)))) + ((smod2k(in19, 11) * smod2k(in20, 11)) + ((smod2k(in21, 11) * smod2k(in22, 11)) + (smod2k(in23, 11) * smod2k(in24, 11))))))",
+            "method": "shared-expression-certificate",
+            "po": "out1",
+            "status": "proved",
+            "width": 26
+          }
+        ]
+      }
+    }
+  ],
+  "fixed_recovery_followup": {
+    "case": "test09",
+    "scope": "one completed case in the new PA-30 run; different trial order",
+    "source_sha256": "a38bf40bf1a2518dbff5f7be481a8ff33e86d3871542d763bffc04a6e2d0b7c6",
+    "artifact_sha256": "134e6736e5ea7c63d3d63bd63fe1bf90e42882afc76fcb9a87029ca1631d2362",
+    "cost": 3,
+    "workflow_case_limit_seconds": 28800,
+    "default_backend_seconds": 60,
+    "single_vcpu": true,
+    "model_calls": 0,
+    "earlier": {
+      "revision": "0a4e8e4bfcf16a9b999c4a8197ed20d22ddf3803",
+      "workflow_seconds": 150.68,
+      "row_sha256": "b69ccac898b47c2498497c8bc993048e5374eb712119d5f0b29cc778bbaa2eb4"
+    },
+    "weighted_residual": {
+      "revision": "776f6a3a1f7045599a51e2400f9f58d221c2b35e",
+      "workflow_seconds": 21.005,
+      "row_sha256": "51efe84fd8b180e5be050362dc99767f33cfd7974816078c940173ca1c6e107c"
+    }
+  }
+}

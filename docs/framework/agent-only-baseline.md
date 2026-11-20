@@ -162,6 +162,26 @@ interface. The replay used zero additional model calls. The exact submitted
 bytes and both grades are recorded in the
 [test09 replay manifest](agent-reverse-test09-witness-replay.json).
 
+In a matched pilot at `079cd78`, GPT-6-astra with high reasoning completed
+both arms of `test09` and `test12` under the 28,800-second case cap. Both
+`test09` artifacts have identical bytes and preserve the positional
+interface. Their frozen grades were both unknown. The two original witness
+expressions independently proved the same submitted RTL under the
+300-second profile. The weighted residual proof at `776f6a3` then proved
+both with the original 120-second backend cap, taking 19.913 seconds for
+the NetX submission and 17.544 seconds for the pure submission on one Debian
+ARM64 vCPU. Both `test12` submissions passed the original external grader.
+
+| Case | Verified cost, either arm | Pure seconds | NetX seconds | Pure tokens | NetX tokens |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| `test09` | 3 | 883.005 | 370.648 | 3,070,637 | 877,477 |
+| `test12` | 23 | 306.289 | 99.124 | 1,542,595 | 205,728 |
+
+Workflow times exclude external grading. Tokens include cached input.
+The [two completed pairs](agent-reverse-positional-pilot-079cd78.json)
+record uncached token counts, both grading versions and exact artifacts.
+This snapshot precedes the third pair on `test26`.
+
 ### Frozen reverse test26 follow-up
 
 Both arms used NetX source snapshot `4de5770`, GPT-6 Astra with high reasoning,
