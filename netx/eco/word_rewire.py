@@ -116,6 +116,39 @@ def _single_input_phases(words, previous, remaining):
     return result[:remaining]
 
 
+def _binary_signature_matches(support, values, wanted, mask, check):
+    """Enumerate the same sampled matches without trying every signal pair."""
+    if not wanted:
+        return
+    positive = {}
+    for index, bit in enumerate(support):
+        positive.setdefault(values[bit], []).append(index)
+    banks = (positive, {value ^ mask: indices for value, indices in positive.items()})
+    for kind, invert_x, invert_y in _FAMILY:
+        demorgan = kind in ('or', 'nor')
+        left = banks[invert_x ^ demorgan]
+        right = banks[invert_y ^ demorgan]
+        flip = kind in ('nand', 'or', 'xnor')
+        for desired in wanted:
+            check()
+            required = desired ^ mask if flip else desired
+            if kind in ('xor', 'xnor'):
+                groups = ((xs, right.get(value ^ required, ())) for value, xs in left.items())
+            else:
+                # A matching intersection can only use operands containing
+                # every set bit of the requested signature.
+                eligible_right = [(value, ys) for value, ys in right.items()
+                                  if value & required == required]
+                groups = ((xs, ys)
+                          for value, xs in left.items() if value & required == required
+                          for other, ys in eligible_right if value & other == required)
+            for xs, ys in groups:
+                for i in xs:
+                    for j in ys:
+                        if i < j:
+                            yield desired, ('binary', kind, support[i], support[j], invert_x, invert_y)
+
+
 def _residual_options(library, target, actual, desired, sources, mask, check):
     """Fit the remaining change using the old output and one shared product."""
     old = ('old', target)
@@ -277,14 +310,20 @@ def propose(case,*,budget_s=60.,max_profiles=128,support_cap=128,beam=8,
                 for n in support:
                     offer(old[n],('old',n,False));offer(old[n]^mask,('old',n,True))
                 if not single_phase:
-                    for i,x in enumerate(support):
-                        if i%8==0:check()
-                        for y in support[i+1:]:
-                            for kind,ix,iy in _FAMILY:
-                                xx=old[x]^mask if ix else old[x];yy=old[y]^mask if iy else old[y]
-                                value=xx&yy if kind in ('and','nand') else xx|yy if kind in ('or','nor') else xx^yy
-                                if kind in ('nand','nor','xnor'):value^=mask
-                                if value in found:offer(value,('binary',kind,x,y,ix,iy))
+                    def has_choice(bit, value):
+                        return actual_out[bit] == value or (
+                            bit not in mapping and any(desc != ('old', bit, False) for desc in found[value]))
+
+                    # Find indispensable binary corrections before gathering
+                    # extra options for outputs already matched by cheaper roots.
+                    needed = {value for bit, value in desired.items()
+                              if bit not in mapping and not has_choice(bit, value)}
+                    for value, description in _binary_signature_matches(support, old, needed, mask, check):
+                        offer(value, description)
+                    if all(has_choice(bit, value) for bit, value in desired.items()):
+                        editable = {value for bit, value in desired.items() if bit not in mapping}
+                        for value, description in _binary_signature_matches(support, old, editable - needed, mask, check):
+                            offer(value, description)
                 options={};missing=[]
                 for n,value in desired.items():
                     if n in mapping:

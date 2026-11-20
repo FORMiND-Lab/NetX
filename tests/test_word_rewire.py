@@ -1,5 +1,5 @@
 from pathlib import Path
-from itertools import product
+from itertools import combinations, product
 import asyncio,copy,hashlib,json,os,subprocess,sys
 import pytest
 from netx.circuit.netlist import Word
@@ -7,6 +7,39 @@ from netx.eco.word_rewire import word_domains,profiles,patterns,propose
 from netx.eco.iccad21 import Case2021
 from netx.providers.eco_proof import prove
 from tests.test_npn_rewire import case,MUX_A,MUX_B,open_app
+
+
+def test_signature_index_preserves_exact_binary_matches():
+    import random
+    from netx.eco.joint_resubstitution import _FAMILY
+    from netx.eco.word_rewire import _binary_signature_matches
+
+    rng = random.Random(814)
+    mask = 0b111111
+    for _ in range(24):
+        support = rng.sample(range(100), 14)
+        columns = [0, mask, 0b001010, 0b001010, 0b110101]
+        columns.extend(rng.getrandbits(6) for _ in range(len(support) - len(columns)))
+        values = dict(zip(support, columns, strict=True))
+        wanted = set(rng.sample(range(mask + 1), 13)) | {0, mask}
+        expected = set()
+        for x, y in combinations(support, 2):
+            for kind, invert_x, invert_y in _FAMILY:
+                left = values[x] ^ (mask if invert_x else 0)
+                right = values[y] ^ (mask if invert_y else 0)
+                if kind in ('and', 'nand'):
+                    result = left & right
+                elif kind in ('or', 'nor'):
+                    result = left | right
+                else:
+                    result = left ^ right
+                if kind in ('nand', 'nor', 'xnor'):
+                    result ^= mask
+                if result in wanted:
+                    expected.add((result, ('binary', kind, x, y, invert_x, invert_y)))
+        actual = list(_binary_signature_matches(support, values, wanted, mask, lambda: None))
+        assert len(actual) == len(expected)
+        assert set(actual) == expected
 
 
 def encoder(width,reverse=False,stem='bits',out='address'):
