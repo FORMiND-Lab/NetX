@@ -1637,6 +1637,13 @@ and stdio MCP replayed all five `test12` partitions in 17.981 seconds. Every
 query matched the published DIMACS fingerprint and established a lower
 bound of 6 after all five partitions completed.
 
+The fixed-bank mode uses a budgeted native solver for each DIMACS query.
+On Linux, the CLI replayed the five `test12` cost-five partitions with
+Kissat 4.0.4 in 42.464 seconds and stdio MCP replayed them with CaDiCaL 3
+in 39.841 seconds. Both matched all five published DIMACS fingerprints and
+established a lower bound of 6. A satisfiable fixed-bank query is reported
+as `unknown`.
+
 For `test14`, Linux Kissat excluded all four cost-four import partitions
 with 60 original input assignments, all 494 named sites and unrestricted
 cut count. Linux CaDiCaL 3 and the macOS CLI independently solved all four

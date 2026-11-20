@@ -911,5 +911,203 @@
       ],
       "receipt_sha256": "6e3d63b0e4b3e0cc3b987b54a870c9304959cd2171198723086e4977497f63c9"
     }
-  }
+  },
+  "fixed_bank_entrypoint_replays": [
+    {
+      "case": "test12",
+      "transport": "CLI",
+      "platform": "Linux",
+      "revision": "a1158e80d58deb59e46c42b1454a39caa5b4a893",
+      "receipt_sha256": "4d1c8c163b98d8c823029b0d615498babeeb59ce09f24913984402b6d18a69a7",
+      "seconds": 42.4635,
+      "budget_seconds": 300.0,
+      "target_digest": "bfffad7e4aeb8e502f68d14b1ff1fe668930171ff1ad1617bba8a3126c24460e",
+      "excluded_max_cost": 5,
+      "lower_bound": 6,
+      "maximum_cost": 5,
+      "original_named_sites": 130,
+      "partitions": [
+        {
+          "binary_root_slots": 0,
+          "cascade": false,
+          "clauses": 65898,
+          "dimacs_sha256": "5ec466eab9e541c11c1cb1aa1e6c8ad9138772352714266b503e83703115682b",
+          "imports": [
+            0,
+            1
+          ],
+          "sample_count": 30,
+          "samples_sha256": "6c0a4272fbddd494e526ffc4105b03febae245f32d9614025c13901edc82bccc",
+          "seconds": 0.37376220198348165,
+          "status": "excluded",
+          "variables": 14768
+        },
+        {
+          "binary_root_slots": 3,
+          "cascade": false,
+          "clauses": 156142,
+          "dimacs_sha256": "444d990e5592b59646872823f156755069f9aa361e00f1f8708dbcdca9664922",
+          "imports": [
+            2
+          ],
+          "sample_count": 30,
+          "samples_sha256": "6c0a4272fbddd494e526ffc4105b03febae245f32d9614025c13901edc82bccc",
+          "seconds": 0.751444332068786,
+          "status": "excluded",
+          "variables": 20171
+        },
+        {
+          "binary_root_slots": 2,
+          "cascade": true,
+          "clauses": 173459,
+          "dimacs_sha256": "221860b665b169ddf7c839194bd23efb0b327b4e6b55ee3592b805aa9fef9e7c",
+          "imports": [
+            3
+          ],
+          "sample_count": 30,
+          "samples_sha256": "6c0a4272fbddd494e526ffc4105b03febae245f32d9614025c13901edc82bccc",
+          "seconds": 4.257641511969268,
+          "status": "excluded",
+          "variables": 21340
+        },
+        {
+          "binary_root_slots": 1,
+          "cascade": false,
+          "clauses": 183225,
+          "dimacs_sha256": "305c5008aedd977c2adb13505ba4768767f6a1d21c8631c7195144e74847fa84",
+          "imports": [
+            4
+          ],
+          "sample_count": 30,
+          "samples_sha256": "6c0a4272fbddd494e526ffc4105b03febae245f32d9614025c13901edc82bccc",
+          "seconds": 17.7917027650401,
+          "status": "excluded",
+          "variables": 22327
+        },
+        {
+          "binary_root_slots": 0,
+          "cascade": false,
+          "clauses": 187908,
+          "dimacs_sha256": "dcd5becc31dd34926ae46826b4f835d67e37cc2585a30266364c456ba71a4e7e",
+          "imports": [
+            5
+          ],
+          "sample_count": 30,
+          "samples_sha256": "6c0a4272fbddd494e526ffc4105b03febae245f32d9614025c13901edc82bccc",
+          "seconds": 18.99506332585588,
+          "status": "excluded",
+          "variables": 23258
+        }
+      ],
+      "patch_model": "acyclic scalar primitive patches; two-state combinational semantics",
+      "proof_kind": "eco_material_cost_exclusion",
+      "sample_policy": "fixed",
+      "scope": "complete_import_partition",
+      "solver": "Kissat404",
+      "source_sha256": {
+        "g1.v": "3da9c1b541bd551b9e5d046135a2cce67f8bdb8b8651f308a02f620bb7058fab",
+        "r2.v": "624897a19420a575e769158f3a996d663a31b8c41cc10445eba12bff53d5e883"
+      },
+      "status": "proved",
+      "samples_from": "entrypoint_replays.test12.samples"
+    },
+    {
+      "case": "test12",
+      "transport": "MCP",
+      "platform": "Linux",
+      "revision": "a1158e80d58deb59e46c42b1454a39caa5b4a893",
+      "receipt_sha256": "aadc872d5ba107f3f8310394c615bfc4753bb39b049fd0031a2fc40157d9d172",
+      "seconds": 39.8414,
+      "budget_seconds": 300.0,
+      "target_digest": "bfffad7e4aeb8e502f68d14b1ff1fe668930171ff1ad1617bba8a3126c24460e",
+      "excluded_max_cost": 5,
+      "lower_bound": 6,
+      "maximum_cost": 5,
+      "original_named_sites": 130,
+      "partitions": [
+        {
+          "binary_root_slots": 0,
+          "cascade": false,
+          "clauses": 65898,
+          "dimacs_sha256": "5ec466eab9e541c11c1cb1aa1e6c8ad9138772352714266b503e83703115682b",
+          "imports": [
+            0,
+            1
+          ],
+          "sample_count": 30,
+          "samples_sha256": "6c0a4272fbddd494e526ffc4105b03febae245f32d9614025c13901edc82bccc",
+          "seconds": 0.36371598904952407,
+          "status": "excluded",
+          "variables": 14768
+        },
+        {
+          "binary_root_slots": 3,
+          "cascade": false,
+          "clauses": 156142,
+          "dimacs_sha256": "444d990e5592b59646872823f156755069f9aa361e00f1f8708dbcdca9664922",
+          "imports": [
+            2
+          ],
+          "sample_count": 30,
+          "samples_sha256": "6c0a4272fbddd494e526ffc4105b03febae245f32d9614025c13901edc82bccc",
+          "seconds": 0.7082678540609777,
+          "status": "excluded",
+          "variables": 20171
+        },
+        {
+          "binary_root_slots": 2,
+          "cascade": true,
+          "clauses": 173459,
+          "dimacs_sha256": "221860b665b169ddf7c839194bd23efb0b327b4e6b55ee3592b805aa9fef9e7c",
+          "imports": [
+            3
+          ],
+          "sample_count": 30,
+          "samples_sha256": "6c0a4272fbddd494e526ffc4105b03febae245f32d9614025c13901edc82bccc",
+          "seconds": 2.5513462198432535,
+          "status": "excluded",
+          "variables": 21340
+        },
+        {
+          "binary_root_slots": 1,
+          "cascade": false,
+          "clauses": 183225,
+          "dimacs_sha256": "305c5008aedd977c2adb13505ba4768767f6a1d21c8631c7195144e74847fa84",
+          "imports": [
+            4
+          ],
+          "sample_count": 30,
+          "samples_sha256": "6c0a4272fbddd494e526ffc4105b03febae245f32d9614025c13901edc82bccc",
+          "seconds": 5.81009518308565,
+          "status": "excluded",
+          "variables": 22327
+        },
+        {
+          "binary_root_slots": 0,
+          "cascade": false,
+          "clauses": 187908,
+          "dimacs_sha256": "dcd5becc31dd34926ae46826b4f835d67e37cc2585a30266364c456ba71a4e7e",
+          "imports": [
+            5
+          ],
+          "sample_count": 30,
+          "samples_sha256": "6c0a4272fbddd494e526ffc4105b03febae245f32d9614025c13901edc82bccc",
+          "seconds": 30.10507467179559,
+          "status": "excluded",
+          "variables": 23258
+        }
+      ],
+      "patch_model": "acyclic scalar primitive patches; two-state combinational semantics",
+      "proof_kind": "eco_material_cost_exclusion",
+      "sample_policy": "fixed",
+      "scope": "complete_import_partition",
+      "solver": "Cadical300",
+      "source_sha256": {
+        "g1.v": "3da9c1b541bd551b9e5d046135a2cce67f8bdb8b8651f308a02f620bb7058fab",
+        "r2.v": "624897a19420a575e769158f3a996d663a31b8c41cc10445eba12bff53d5e883"
+      },
+      "status": "proved",
+      "samples_from": "entrypoint_replays.test12.samples"
+    }
+  ]
 }
