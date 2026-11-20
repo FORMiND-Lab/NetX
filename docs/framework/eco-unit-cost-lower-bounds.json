@@ -3745,7 +3745,7 @@
     },
     {
       "case": "test14",
-      "max_cost": 2,
+      "max_cost": 3,
       "sources_sha256": {
         "g1.v": "74e784ba3231e5df9531e2576191864fc30192e22296e7b00ca0569e82093181",
         "r2.v": "e2c38326c8941b5d5c11f4b9377d27cb687da258a8768d03fb7c2e357831aa65"
@@ -3798,27 +3798,155 @@
         {
           "a": 4160618503,
           "shiftCnt": 17
+        },
+        {
+          "a": 2591351882,
+          "shiftCnt": 0
+        },
+        {
+          "a": 3766347175,
+          "shiftCnt": 1
+        },
+        {
+          "a": 3061625022,
+          "shiftCnt": 2
+        },
+        {
+          "a": 2771900942,
+          "shiftCnt": 3
+        },
+        {
+          "a": 2475576053,
+          "shiftCnt": 4
+        },
+        {
+          "a": 4265398384,
+          "shiftCnt": 5
+        },
+        {
+          "a": 158669028,
+          "shiftCnt": 6
+        },
+        {
+          "a": 2518218201,
+          "shiftCnt": 7
+        },
+        {
+          "a": 3715764607,
+          "shiftCnt": 8
+        },
+        {
+          "a": 335684162,
+          "shiftCnt": 9
+        },
+        {
+          "a": 4044539213,
+          "shiftCnt": 10
+        },
+        {
+          "a": 3867523582,
+          "shiftCnt": 11
+        },
+        {
+          "a": 1506441769,
+          "shiftCnt": 12
+        },
+        {
+          "a": 2573616157,
+          "shiftCnt": 13
+        },
+        {
+          "a": 1801505046,
+          "shiftCnt": 14
+        },
+        {
+          "a": 1749533674,
+          "shiftCnt": 15
+        },
+        {
+          "a": 934284103,
+          "shiftCnt": 16
+        },
+        {
+          "a": 3220331030,
+          "shiftCnt": 17
+        },
+        {
+          "a": 378640859,
+          "shiftCnt": 18
+        },
+        {
+          "a": 1108968304,
+          "shiftCnt": 19
+        },
+        {
+          "a": 858276732,
+          "shiftCnt": 20
+        },
+        {
+          "a": 483997396,
+          "shiftCnt": 21
+        },
+        {
+          "a": 2310430337,
+          "shiftCnt": 22
+        },
+        {
+          "a": 1275846774,
+          "shiftCnt": 23
+        },
+        {
+          "a": 1121553409,
+          "shiftCnt": 24
+        },
+        {
+          "a": 1963560664,
+          "shiftCnt": 25
+        },
+        {
+          "a": 337964952,
+          "shiftCnt": 26
+        },
+        {
+          "a": 4104856870,
+          "shiftCnt": 27
+        },
+        {
+          "a": 3189390995,
+          "shiftCnt": 28
+        },
+        {
+          "a": 3727891271,
+          "shiftCnt": 29
+        },
+        {
+          "a": 4090718855,
+          "shiftCnt": 30
+        },
+        {
+          "a": 2983723316,
+          "shiftCnt": 31
         }
       ],
       "modeled_original_bits": 494,
-      "variables": 39210,
-      "clauses": 154330,
-      "dimacs_sha256": "9f0b68deb3ecbb8dc9c6be937bd2252a522ad278654e39bce056c1ee72501903",
+      "variables": 138389,
+      "clauses": 702446,
+      "dimacs_sha256": "0c2d936b13db1a81ed65d78ae04721495ac42026da714f5d5ebcc53d499cdf81",
       "sat_results": {
         "Cadical195": {
           "satisfiable": false,
-          "seconds": 2.001913957996294
+          "seconds": 4.466549750000013
         },
         "Glucose4": {
           "satisfiable": false,
-          "seconds": 1.6684777499176562
+          "seconds": 2.1968707500000164
         }
       },
       "status": "cost_excluded",
-      "verified_incumbent_cost": 51,
+      "certified_lower_bound": 4,
+      "optimal": false,
       "verified_incumbent_sha256": "64235254f4ab335c07ff7fe4ff299f4b4417c634748ab31463acf3dd7dd9ccb1",
-      "certified_lower_bound": 3,
-      "optimal": false
+      "verified_incumbent_cost": 51
     }
   ]
 }
