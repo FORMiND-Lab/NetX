@@ -1365,6 +1365,17 @@ python -m benchmarks.installed_contest --suite eco2021 \
 
 Omit `--case` to run the complete selected track.
 
+The installed-wheel guest emits an ordered preflight, case events and terminal
+summary. Audit that log against its frozen plan with the host grader. It
+checks the original input hashes, rejects incomplete or reordered runs, binds
+byte-identical reverse outputs to their published proofs, independently
+checks changed RTL, and replays raw-source equivalence for every ECO patch.
+
+~~~sh
+python -m benchmarks.installed_contest_audit --log guest.log --plan plan.json \
+  --out installed-readback.json
+~~~
+
 ## ECO lower bounds on original inputs
 
 The published NetX costs are optimal on seven cases under the ICCAD2021 A cost
