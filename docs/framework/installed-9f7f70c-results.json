@@ -1,0 +1,629 @@
+{
+  "scope": "Exact installed Linux x86-64 release replay of both original contest suites",
+  "release": {
+    "revision": "9f7f70c4d08a02b760358b966ababb6b78bde7d0",
+    "wheel_sha256": "32144507a45e2480da30d043cf652396fe314eabdf9b20ef5532715e762c39f1",
+    "wheel_source_payload_matches": true,
+    "wheel_source_members_checked": 164,
+    "source_pyproject_sha256": "b5fb73661a901695087b121b6f7dfbaad5981ac1b098955a5011903e00b29c69",
+    "same_drivers_and_dependencies_as_351fb6d": true,
+    "driver_and_dependency_sha256": {
+      "eco_release.py": "b3c5d7e79d575c1dd90d3831334207d0038f54855753f9ffa8e899702ae3050e",
+      "reverse_check.py": "6b2b83b196354ebad1208a952c84968a546cf37e2b2ef7f671316e025d56bbbe",
+      "paired.py": "b74e4f857d08a9f90a20863e6e9523bc10d1a30d38e45e05295c641f2bad6ff8",
+      "dependencies.txt": "103b3262034ac328ef1cc8081d8f6ab8842146d6a66f492834efb568e4d8b80f"
+    },
+    "platform": {
+      "platform": "Linux",
+      "architecture": "x86_64"
+    },
+    "reverse_reference_manifest_sha256": "7f950b1430edfda5d63272169be248de98fc3c0cb01322d2b61d79c758e973c4",
+    "reverse_entrypoint_sha256": "b61930c0a188f9bc564f828634e0faf2e01a83a4fdebc8ee9acc0e5626a0f1ae",
+    "toolchain_sha256": {
+      "yosys": "dea08ffaa418e51d89708e5acb60c6223b060c7b749df8c74241be6bdaea5332",
+      "yosys-abc": "e61372837c755dc47f7888bcdd8389871327e86986c4a777349b4708dd96a90f",
+      "arisca": "93b380ff5cf2ea589a6da3b4ec0290b0c391358477c6f55b27b0409fbee8a15b"
+    }
+  },
+  "previous_verified_receipt": {
+    "path": "installed-351fb6d-results.json",
+    "sha256": "896b4f97e668b8a45a8800cfc2a03071c634a39f3933e6e8e35e93f2dd015738"
+  },
+  "reverse": {
+    "summary": {
+      "proved": 30,
+      "cost": 491,
+      "matches_proved_bytes": 30,
+      "command_seconds": 1735.1865222472697
+    },
+    "per_case_seconds": 28800,
+    "raw_report_sha256": "6f64d65d497299172c0e357edf8d5f6b1a92bcfbf0a25a7de438b992271e7394",
+    "cases": [
+      {
+        "case": "test01",
+        "source_sha256": "d54cc90acb43ea306dd94776114dcbceb0751ba55016af4389fc40e4b7fe9302",
+        "artifact_sha256": "6c1f6f9938ae3233471bd67e2c8c4eb84947c6e5e3d1443cfac2f2293d172889",
+        "cost": 2,
+        "cpu": 5,
+        "command_seconds": 1.1503886950667948,
+        "typed_port_contract": "passed",
+        "passed_reduction_threshold": true,
+        "proved_artifact": "artifacts/iccad2022-a/test01.v"
+      },
+      {
+        "case": "test02",
+        "source_sha256": "a9f812b40559e183c41334e9392337f0384c0cca976c74117a2f8c12cf2e7753",
+        "artifact_sha256": "50a74782cef153feb57d6507248d6b719418687c01136387413551fa4b3492dd",
+        "cost": 2,
+        "cpu": 6,
+        "command_seconds": 1.1697481360752136,
+        "typed_port_contract": "passed",
+        "passed_reduction_threshold": true,
+        "proved_artifact": "artifacts/iccad2022-a/test02.v"
+      },
+      {
+        "case": "test03",
+        "source_sha256": "6f03995e7efc7a0eed90820b7b0b8214355e082f8b6561aebc66c696570b53e0",
+        "artifact_sha256": "4f8aa87da49c44973d512bc592c75d9ca4c52a54d2bcfb2dc07bfc1d450d79c9",
+        "cost": 3,
+        "cpu": 5,
+        "command_seconds": 1.7678092601709068,
+        "typed_port_contract": "passed",
+        "passed_reduction_threshold": true,
+        "proved_artifact": "artifacts/iccad2022-a/test03.v"
+      },
+      {
+        "case": "test04",
+        "source_sha256": "a7a02287319857ced29a12cced070ca4cba5cd3b5387e5a5d8f5d7fffb19d0ec",
+        "artifact_sha256": "56d625562052bb07629fcd748d5ff83cb9495dfc662d3febf7da1bf0cdbd4d1a",
+        "cost": 6,
+        "cpu": 6,
+        "command_seconds": 148.05078451684676,
+        "typed_port_contract": "passed",
+        "passed_reduction_threshold": true,
+        "proved_artifact": "artifacts/iccad2022-a/test04.v"
+      },
+      {
+        "case": "test05",
+        "source_sha256": "72e7786d2d1089bf87bac67f53d40a10e124222b4c60b5b5bde2f2e664754337",
+        "artifact_sha256": "1a47cb9c298361d068f6513f896c3156d231f3b07288c1ae9fb6744ef7fef7da",
+        "cost": 6,
+        "cpu": 7,
+        "command_seconds": 17.706732630031183,
+        "typed_port_contract": "passed",
+        "passed_reduction_threshold": true,
+        "proved_artifact": "artifacts/iccad2022-a/test05.v"
+      },
+      {
+        "case": "test06",
+        "source_sha256": "7507325141015d8d8674ecbf3870bf71af9d25c0f0d1c889a14ae8f52cf247cb",
+        "artifact_sha256": "9d8b4914014076e5c76b4d3853f94b6ff683d9c47c2506594d8b12627f163e96",
+        "cost": 3,
+        "cpu": 6,
+        "command_seconds": 3.002154893008992,
+        "typed_port_contract": "passed",
+        "passed_reduction_threshold": true,
+        "proved_artifact": "artifacts/iccad2022-a/test06.v"
+      },
+      {
+        "case": "test07",
+        "source_sha256": "52fc439bce0e112e7a82ab0bdfe2c6399eeedcd7681bb7a4ae4c2c034de0bc55",
+        "artifact_sha256": "5466d54df13f975d48c7b54fc3c734710ac6fe9d9301a6c53d7452144336a3b7",
+        "cost": 5,
+        "cpu": 6,
+        "command_seconds": 74.53594070393592,
+        "typed_port_contract": "passed",
+        "passed_reduction_threshold": true,
+        "proved_artifact": "artifacts/iccad2022-a/test07-low-slice.v"
+      },
+      {
+        "case": "test08",
+        "source_sha256": "1511053916c3a33fadcfb5835c61ece478514e878326defd596cf2d33835bf3f",
+        "artifact_sha256": "9383438b5f6c1aaee8b61585e6c635e33fc43dccbd162464c18697ad38bf255e",
+        "cost": 4,
+        "cpu": 5,
+        "command_seconds": 5.2002935719210654,
+        "typed_port_contract": "passed",
+        "passed_reduction_threshold": true,
+        "proved_artifact": "artifacts/iccad2022-a/test08.v"
+      },
+      {
+        "case": "test09",
+        "source_sha256": "a38bf40bf1a2518dbff5f7be481a8ff33e86d3871542d763bffc04a6e2d0b7c6",
+        "artifact_sha256": "134e6736e5ea7c63d3d63bd63fe1bf90e42882afc76fcb9a87029ca1631d2362",
+        "cost": 3,
+        "cpu": 5,
+        "command_seconds": 21.84921481483616,
+        "typed_port_contract": "passed",
+        "passed_reduction_threshold": true,
+        "proved_artifact": "artifacts/iccad2022-a/test09.v"
+      },
+      {
+        "case": "test10",
+        "source_sha256": "287e2b7d0b4bb1ae8da02e19f8b5fdbbdadeb6ab72dd44ba44fc9fb43ccc74ae",
+        "artifact_sha256": "c0dabf3d2d213b7a4d3d448995278230ff456064b24f93c714336b25950f4681",
+        "cost": 4,
+        "cpu": 7,
+        "command_seconds": 45.376885490026325,
+        "typed_port_contract": "passed",
+        "passed_reduction_threshold": true,
+        "proved_artifact": "artifacts/iccad2022-a/test10.v"
+      },
+      {
+        "case": "test11",
+        "source_sha256": "6646d703e0b355ff90d972b7fd6647c278a634ae10bbe63bbc5889a3cc1c4520",
+        "artifact_sha256": "6b06d4faf231a2b2c1e16b46a8a8d15f0c7b4926b1fed308d98877428df429cb",
+        "cost": 2,
+        "cpu": 6,
+        "command_seconds": 13.779655019985512,
+        "typed_port_contract": "passed",
+        "passed_reduction_threshold": true,
+        "proved_artifact": "artifacts/iccad2022-a/test11.v"
+      },
+      {
+        "case": "test12",
+        "source_sha256": "247fe70bd80b638b659cef17236bac899806edf5894e61a095c67b8111cc5eb0",
+        "artifact_sha256": "aedffd859c53650b7f8bbdcb5632e7ec3725a39007c5f9f55d23ac82b369a2ff",
+        "cost": 23,
+        "cpu": 7,
+        "command_seconds": 29.35708554298617,
+        "typed_port_contract": "passed",
+        "passed_reduction_threshold": true,
+        "proved_artifact": "artifacts/iccad2022-a/test12.v"
+      },
+      {
+        "case": "test13",
+        "source_sha256": "bc803fd2c92932c4b3944886229f035cb6870564d5961070fa6124fe767a76fe",
+        "artifact_sha256": "8915d84b1734f0c3b862282ba13c6fb5651d1256d7d1c2f4f31e7f1a3955a1df",
+        "cost": 15,
+        "cpu": 7,
+        "command_seconds": 2.953292515827343,
+        "typed_port_contract": "passed",
+        "passed_reduction_threshold": true,
+        "proved_artifact": "artifacts/iccad2022-a/test13.v"
+      },
+      {
+        "case": "test14",
+        "source_sha256": "8f0b08307e02e37fee8757060c5657a303681453d0b446b0a5c7b190a7f4e1f5",
+        "artifact_sha256": "5abd2d52e69c66f7b8209461ca32402018b6be64fc72d757314f7f57151eacda",
+        "cost": 2,
+        "cpu": 7,
+        "command_seconds": 1.4758571519050747,
+        "typed_port_contract": "passed",
+        "passed_reduction_threshold": true,
+        "proved_artifact": "artifacts/iccad2022-a/test14.v"
+      },
+      {
+        "case": "test15",
+        "source_sha256": "2e01c3142a14d9efc5fb38e75fc1614ab6cc9bd61166666f912fea122cac253b",
+        "artifact_sha256": "d964c489e696f729148afb180025b92e608cbc71e2bff12b9bb51f87fd90fe75",
+        "cost": 9,
+        "cpu": 7,
+        "command_seconds": 19.991129693109542,
+        "typed_port_contract": "passed",
+        "passed_reduction_threshold": true,
+        "proved_artifact": "artifacts/iccad2022-a/test15.v"
+      },
+      {
+        "case": "test16",
+        "source_sha256": "6debe79a4246c3f2110fe9cf9d192517da456708dbbaf445bc8bb7de64fa3af4",
+        "artifact_sha256": "42854005938eb121911477b3bd24d9eae6d829142f71a00ad210933d69401248",
+        "cost": 5,
+        "cpu": 6,
+        "command_seconds": 1.4595381850376725,
+        "typed_port_contract": "passed",
+        "passed_reduction_threshold": true,
+        "proved_artifact": "artifacts/iccad2022-a/test16.v"
+      },
+      {
+        "case": "test17",
+        "source_sha256": "3be78a7fd21d4df739203abdf067be162222499597b01199b260945c18f96b8e",
+        "artifact_sha256": "de5d6ecef4bd78c51e50aedc050d9186383796aa696f18ba44550ee995bf1dfe",
+        "cost": 7,
+        "cpu": 6,
+        "command_seconds": 1.9091312400996685,
+        "typed_port_contract": "passed",
+        "passed_reduction_threshold": true,
+        "proved_artifact": "artifacts/iccad2022-a/test17.v"
+      },
+      {
+        "case": "test18",
+        "source_sha256": "46a24c5b34048beeeb085af936600a859f4d62db7eac0dcc7caad04794821254",
+        "artifact_sha256": "992fefca331495e7ef0f33623d48e816f245ff28db479be4f067fd79bafcd3f0",
+        "cost": 6,
+        "cpu": 5,
+        "command_seconds": 7.5095762941055,
+        "typed_port_contract": "passed",
+        "passed_reduction_threshold": true,
+        "proved_artifact": "artifacts/iccad2022-a/test18.v"
+      },
+      {
+        "case": "test19",
+        "source_sha256": "73aaa36e699eaa848b5c89d91eeec19c442e4a5c8d6224e49b59c23057350907",
+        "artifact_sha256": "3d1f54e71d5abf51f12f01c367dccb446e96dd44e5fc26610fafe6c5e45ff6ae",
+        "cost": 49,
+        "cpu": 7,
+        "command_seconds": 4.40078143379651,
+        "typed_port_contract": "passed",
+        "passed_reduction_threshold": true,
+        "proved_artifact": "artifacts/iccad2022-a/test19.v"
+      },
+      {
+        "case": "test20",
+        "source_sha256": "22186adcc341817339aea9458ef3a1121b815aac4c560629e954f8829c1c6ae6",
+        "artifact_sha256": "8a9cc6f6c571da514246edad1534a7cac7626a11b1272b771a89f53cd5b99b36",
+        "cost": 18,
+        "cpu": 5,
+        "command_seconds": 47.3226838670671,
+        "typed_port_contract": "passed",
+        "passed_reduction_threshold": true,
+        "proved_artifact": "artifacts/iccad2022-a/test20.v"
+      },
+      {
+        "case": "test21",
+        "source_sha256": "4b13b72b75145f08549e5c5d9519fde496133d121136c4f2f8529b298e211ef3",
+        "artifact_sha256": "a3fa887bd9855d8c4185621d54391478f100aa65c023a971fd076fa069c3b486",
+        "cost": 31,
+        "cpu": 6,
+        "command_seconds": 20.965691874967888,
+        "typed_port_contract": "passed",
+        "passed_reduction_threshold": true,
+        "proved_artifact": "artifacts/iccad2022-a/test21.v"
+      },
+      {
+        "case": "test22",
+        "source_sha256": "97d52a6c5e77704d339ef34d0797440bb84e8ed5679e80d93dc26ef0ffeb6268",
+        "artifact_sha256": "0a182b6de65d9dfe2d9b18ee38d852e66f7656766417ff45341439da8558de90",
+        "cost": 25,
+        "cpu": 5,
+        "command_seconds": 342.7358305589296,
+        "typed_port_contract": "passed",
+        "passed_reduction_threshold": true,
+        "proved_artifact": "artifacts/iccad2022-a/test22.v"
+      },
+      {
+        "case": "test23",
+        "source_sha256": "7c0608f1a7d7955b221ce9d9e3cd5306b6d1bf9ab5a7da907df909b4063f205d",
+        "artifact_sha256": "8284c2d373e44f92e5d9466edf6b4e30a5ad4c72210b64524c7f20ec2fb1bd15",
+        "cost": 3,
+        "cpu": 5,
+        "command_seconds": 2.1528036859817803,
+        "typed_port_contract": "passed",
+        "passed_reduction_threshold": true,
+        "proved_artifact": "artifacts/iccad2022-a/test23.v"
+      },
+      {
+        "case": "test24",
+        "source_sha256": "fc4dfc4f4d8710c1e6d3ce02d9dbc58f1c8b717deedf0be22c7850b20fa63545",
+        "artifact_sha256": "fd2abacc5f2635d46a1f25447f763531f690db704e9e79757588ee6afc3ceafc",
+        "cost": 86,
+        "cpu": 7,
+        "command_seconds": 121.58087184699252,
+        "typed_port_contract": "passed",
+        "passed_reduction_threshold": true,
+        "proved_artifact": "artifacts/iccad2022-a/test24.v"
+      },
+      {
+        "case": "test25",
+        "source_sha256": "15de2b06e7595fd034b9e75a0709d04abb5e81dc3f85d9a45f97533332499f3f",
+        "artifact_sha256": "168834dfccb47990afc809b6765419ff11b7e92fa99ac9535967db866be31d52",
+        "cost": 19,
+        "cpu": 7,
+        "command_seconds": 1.129769939929247,
+        "typed_port_contract": "passed",
+        "passed_reduction_threshold": true,
+        "proved_artifact": "artifacts/iccad2022-a/test25.v"
+      },
+      {
+        "case": "test26",
+        "source_sha256": "ca16bbf0af806304d8ff7e2c3a1a78656070ef402b9e247919042d9df513a115",
+        "artifact_sha256": "0042cfd6382fda2ffe39c44d7ee576743a8b687d361a3ccfd454678519c5e0d2",
+        "cost": 46,
+        "cpu": 4,
+        "command_seconds": 563.9213702359702,
+        "typed_port_contract": "passed",
+        "passed_reduction_threshold": true,
+        "proved_artifact": "artifacts/iccad2022-a/test26.v"
+      },
+      {
+        "case": "test27",
+        "source_sha256": "fd7bf0cad9ec6319085da78eb7b474aa9bb201b34470745c332e19347fd23889",
+        "artifact_sha256": "137e5a4637c3a29d4b920cb522c9028953a94a3970d04fccc5fbddd6c347d93b",
+        "cost": 48,
+        "cpu": 7,
+        "command_seconds": 99.92587831593119,
+        "typed_port_contract": "passed",
+        "passed_reduction_threshold": true,
+        "proved_artifact": "artifacts/iccad2022-a/test27.v"
+      },
+      {
+        "case": "test28",
+        "source_sha256": "23c0eba7dc6bb6ce137bc3162252c083c60443628cacbd8ff9bbd18b44110b8f",
+        "artifact_sha256": "8470e90ac4471c4f88c7e3f1598304aa9425aaddcc0ca0a630118d26867363a2",
+        "cost": 27,
+        "cpu": 6,
+        "command_seconds": 35.11411710595712,
+        "typed_port_contract": "passed",
+        "passed_reduction_threshold": true,
+        "proved_artifact": "artifacts/iccad2022-a/test28.v"
+      },
+      {
+        "case": "test29",
+        "source_sha256": "51f9192fd3c79edac2027499a1e0f29afb21d7330e6e4a70e6861779f10c69fe",
+        "artifact_sha256": "e90f70090623d2c2dc702ffe832fe6cb66d980b45c88cd016e78db3a31192ab1",
+        "cost": 14,
+        "cpu": 5,
+        "command_seconds": 37.21505675883964,
+        "typed_port_contract": "passed",
+        "passed_reduction_threshold": true,
+        "proved_artifact": "artifacts/iccad2022-a/test29.v"
+      },
+      {
+        "case": "test30",
+        "source_sha256": "218b78e49fbb409af87277da67789253d3bcca87e1b4eec4ae77068fda005312",
+        "artifact_sha256": "63a844e65fa0aeed55566b104aa3425e80dc68f7adc117f99201e3d2d119a711",
+        "cost": 18,
+        "cpu": 6,
+        "command_seconds": 60.47644826793112,
+        "typed_port_contract": "passed",
+        "passed_reduction_threshold": true,
+        "proved_artifact": "artifacts/iccad2022-a/test30.v"
+      }
+    ]
+  },
+  "eco2021": {
+    "summary": {
+      "proved": 14,
+      "cost": 152,
+      "command_seconds": 788.3026762274094
+    },
+    "per_case_seconds": 3600,
+    "raw_report_sha256": "45774b7cc4eb2105444138a2d68ffbfd5c2a078ba3c49b85a3fc286a211f84f4",
+    "cases": [
+      {
+        "case": "test01",
+        "source_sha256": {
+          "g1.v": "c7d85d110015cd93feadaad4ffb75243a02ea146b25ff9763ba3e0b76f663fae",
+          "r1.v": "b1f43289394ebf9dca8243ca1755ca07c0880ee4ab574bcf70e1baf3c8abfc41",
+          "r2.v": "d93717e077805303269e1e755523f17363f11e0e8f27fca7716c133a8ba0999e"
+        },
+        "artifact_sha256": "3af2f32a6a2374e9a1a928a85b1dd58d233c3a358dd0313a715200eee051e6cf",
+        "cost": 3,
+        "cpu": 1,
+        "command_seconds": 3.423816903028637,
+        "fresh_raw_source_cec": "proved",
+        "proved_artifact": "artifacts/iccad2021-a/test01.v"
+      },
+      {
+        "case": "test02",
+        "source_sha256": {
+          "g1.v": "d578d3db24a265912be4ab1a891356a68349c594a2ecfe3c60f8fbf47c74e8bb",
+          "r1.v": "ada8b506be40739c14416dd05e1691e53ede860d58b003f2046bba53b3568078",
+          "r2.v": "cb7a5d62f999cb0aeb0d66055f3e9d05b2248fa57583da3d60072f3a82984ae3"
+        },
+        "artifact_sha256": "6a8095b7ed8a5cf8e5d774c5126c6a0e1092fdf8cc03ae934068fed4dbd3e38e",
+        "cost": 2,
+        "cpu": 0,
+        "command_seconds": 75.26291427901015,
+        "fresh_raw_source_cec": "proved",
+        "proved_artifact": "artifacts/installed-f7fff9d-linux/patches/test02.v"
+      },
+      {
+        "case": "test03",
+        "source_sha256": {
+          "g1.v": "1e8c55f046570c5baf5d23405bda2c8102983283b4da06792dc09da841e8e4a5",
+          "r1.v": "7245b192b7bcbe877d3a810cef441b5b218f5ea1a43f7f17e3c7c633298ca830",
+          "r2.v": "579b4b4064e0a45df3e66bbcf7cc258c3bf1d681b7d8499a7649ebe267e833de"
+        },
+        "artifact_sha256": "4f90b2d65ef44fb2a2ad5ba39b49c49f7ca558d209be83f7c920b9b86c3c04ad",
+        "cost": 11,
+        "cpu": 2,
+        "command_seconds": 104.37645612494089,
+        "fresh_raw_source_cec": "proved",
+        "proved_artifact": "artifacts/iccad2021-a/test03.v"
+      },
+      {
+        "case": "test04",
+        "source_sha256": {
+          "g1.v": "ce4d8cc91c8c7fdf8e713f9821830a6965f77949e1e8675f83427ad917f28a4a",
+          "r1.v": "c2ed7a5f19dec28394dc593f85262ed0c228b7372d2e50528e77f698db490be5",
+          "r2.v": "874644eb1772e75aedad45bfb2611a2fdc4bfad1ceca996181eba16d76fda778"
+        },
+        "artifact_sha256": "ec95751d8bcc42826b3244eb6a5d1f6ab1918153d5dd94eff96d965ba5750380",
+        "cost": 1,
+        "cpu": 3,
+        "command_seconds": 1.4729495339561254,
+        "fresh_raw_source_cec": "proved",
+        "proved_artifact": "artifacts/iccad2021-a/test04.v"
+      },
+      {
+        "case": "test05",
+        "source_sha256": {
+          "g1.v": "28af14dcfadfaf6739e05cf93eb5599186268e1482a19d336d013671ccb37689",
+          "r1.v": "a2a8b33100b4d960b854a6103de631e219e63eb88fc64f134dbe1c8924ba6815",
+          "r2.v": "093c3be6c01b36966932e830fa0e0fc87f81c5d51714909b2f4db1a0775f6ca7"
+        },
+        "artifact_sha256": "c25832d63183eed9efdd57b6cefd95b89e384ebd8bdba2d83cec9848b8e3353a",
+        "cost": 1,
+        "cpu": 2,
+        "command_seconds": 1.5220675240270793,
+        "fresh_raw_source_cec": "proved",
+        "proved_artifact": "artifacts/iccad2021-a/test05.v"
+      },
+      {
+        "case": "test06",
+        "source_sha256": {
+          "g1.v": "7d31d7a8a0e381b2873a3b1add9070b8a46cc8139875583bb5dfa5c6d071b865",
+          "r1.v": "dfb6cdf4e11102a5bc1dd0987323a2f01014c1713df11fa42f2ff9c8579b6192",
+          "r2.v": "9253fd2187686be8b716c5e4419f7c46f528262f17e1037f58cd34bb38765f70"
+        },
+        "artifact_sha256": "2c3000179035f8fa4d3f3a4d1d287997a18e1c816033634b31a9850a0933320d",
+        "cost": 2,
+        "cpu": 3,
+        "command_seconds": 5.68593377713114,
+        "fresh_raw_source_cec": "proved",
+        "proved_artifact": "artifacts/iccad2021-a/test06.v"
+      },
+      {
+        "case": "test07",
+        "source_sha256": {
+          "g1.v": "93b4f1c22297c53f0d4904276795bcba35e283e5559ee8d882746d0acc2e15d9",
+          "r1.v": "b25a1c3d9fe2895db718f1e0e335f16e7745e0673325e24d082c7e3ef47a5f51",
+          "r2.v": "3c4fb377a0a88ecdace68b8b99e8825237b934f54e79bc6598556eb3a88e12fa"
+        },
+        "artifact_sha256": "351a73fad887e42e63928f1145f1ffa280068f78e53c4debafaa37bcf9b35e50",
+        "cost": 2,
+        "cpu": 0,
+        "command_seconds": 4.92232858017087,
+        "fresh_raw_source_cec": "proved",
+        "proved_artifact": "artifacts/iccad2021-a/test07.v"
+      },
+      {
+        "case": "test08",
+        "source_sha256": {
+          "g1.v": "2844748a8b314eaf612fc4ddb11e7c707e6d8c34d9b4a5b7fe2c01374681be84",
+          "r1.v": "0ef909e35371f84f430c8037211aad94a99548e18b5ffc60528c6c35e2e7b505",
+          "r2.v": "0c068c6018861a9bf58c9046abfb7773690d87532164f27c11c554966426c3b2"
+        },
+        "artifact_sha256": "8c7f604082bf968a3b0f204aab7b70c3e4bc505a58644d2b59d9e460e4a59864",
+        "cost": 4,
+        "cpu": 1,
+        "command_seconds": 51.220296698855236,
+        "fresh_raw_source_cec": "proved",
+        "proved_artifact": "artifacts/installed-f7fff9d-linux/patches/test08.v"
+      },
+      {
+        "case": "test09",
+        "source_sha256": {
+          "g1.v": "c98ac7599fde71f6b2b2e2c7a07e722ad7d991c7e77ea1d6563ccba88d4d1705",
+          "r1.v": "53381774d6ce7421db7424a82f4a4c6fac68df77cdf5c0113d7ecb9352801980",
+          "r2.v": "f33d326438eb22f91f149e8d68a44490e2f6293b180b0bd53265e494401325c3"
+        },
+        "artifact_sha256": "aa45ca5da0d6ae9f458cdb36b73272656c74d8e30a8ead2f89d728a3ea07eca1",
+        "cost": 4,
+        "cpu": 0,
+        "command_seconds": 242.16788822691888,
+        "fresh_raw_source_cec": "proved",
+        "proved_artifact": "artifacts/installed-f7fff9d-linux/patches/test09.v"
+      },
+      {
+        "case": "test10",
+        "source_sha256": {
+          "g1.v": "c98ac7599fde71f6b2b2e2c7a07e722ad7d991c7e77ea1d6563ccba88d4d1705",
+          "r1.v": "53381774d6ce7421db7424a82f4a4c6fac68df77cdf5c0113d7ecb9352801980",
+          "r2.v": "e1c6b9a4933b01bf724155efc1e7a73cd65ce752cdc18f9e284a645408e99a6d"
+        },
+        "artifact_sha256": "fc0fbdc7aa7b9a04db1579ad5bd58dfb7acfcf0162edea799b1304330a364601",
+        "cost": 7,
+        "cpu": 1,
+        "command_seconds": 180.99407244613394,
+        "fresh_raw_source_cec": "proved",
+        "proved_artifact": "artifacts/installed-f7fff9d-linux/patches/test10.v"
+      },
+      {
+        "case": "test11",
+        "source_sha256": {
+          "g1.v": "d9fb3510c7641292a2983ea6fc7c5b634104cf81bf47384f10c34a87245183b6",
+          "r1.v": "e99410ee2e73df6f5e65dada35d0ec4d25df7e87c47950009eb1e97c5f8431d6",
+          "r2.v": "830fa7e21e042a860c8259a95b60ca485d035025045d31482a69e7feb5584924"
+        },
+        "artifact_sha256": "02fef3123117748e3c4abdccca2f78f21f6f350b751b9cfcf880316d5eaab8c1",
+        "cost": 11,
+        "cpu": 1,
+        "command_seconds": 8.387705192901194,
+        "fresh_raw_source_cec": "proved",
+        "proved_artifact": "artifacts/iccad2021-a/test11.v"
+      },
+      {
+        "case": "test12",
+        "source_sha256": {
+          "g1.v": "3da9c1b541bd551b9e5d046135a2cce67f8bdb8b8651f308a02f620bb7058fab",
+          "r1.v": "e77092b5c5cbe93d8b89a22b919a697b3d46d287d9adcb3a68e807ba7ec76971",
+          "r2.v": "624897a19420a575e769158f3a996d663a31b8c41cc10445eba12bff53d5e883"
+        },
+        "artifact_sha256": "0f86534eb1b0b131ac9dc6b98f1fb1cdcc8a75630772b87479eda4c58e170a9e",
+        "cost": 16,
+        "cpu": 0,
+        "command_seconds": 12.634265496162698,
+        "fresh_raw_source_cec": "proved",
+        "proved_artifact": "artifacts/installed-f7fff9d-linux/patches/test12.v"
+      },
+      {
+        "case": "test13",
+        "source_sha256": {
+          "g1.v": "cbb79a187df5fbbca9158d045c3b0b36dc1dd5795e2499c9d99cb83a8a6f8472",
+          "r1.v": "1eb627951805afc5d92d2978454d33245bea5bd984ad806e9f555387459dd33b",
+          "r2.v": "ca69364ef5927034916fab5a1d4ba7222348ca12fa1e0ae25d0e77cd62cac2b4"
+        },
+        "artifact_sha256": "b6162f25fbd476a789ce92b733eff6d5c830b943e0107116fd4a90dc5cfffa30",
+        "cost": 37,
+        "cpu": 3,
+        "command_seconds": 73.62768211099319,
+        "fresh_raw_source_cec": "proved",
+        "proved_artifact": "artifacts/installed-f7fff9d-linux/patches/test13.v"
+      },
+      {
+        "case": "test14",
+        "source_sha256": {
+          "g1.v": "74e784ba3231e5df9531e2576191864fc30192e22296e7b00ca0569e82093181",
+          "r1.v": "b2acd7cd4979eff4b1fa1519dd330d8be986f9054ae5ca551adab82e29c370c5",
+          "r2.v": "e2c38326c8941b5d5c11f4b9377d27cb687da258a8768d03fb7c2e357831aa65"
+        },
+        "artifact_sha256": "64235254f4ab335c07ff7fe4ff299f4b4417c634748ab31463acf3dd7dd9ccb1",
+        "cost": 51,
+        "cpu": 2,
+        "command_seconds": 22.60429933317937,
+        "fresh_raw_source_cec": "proved",
+        "proved_artifact": "artifacts/iccad2021-a/test14.v"
+      }
+    ]
+  },
+  "pairwise_scores_on_unchanged_artifacts": {
+    "rtlrex": {
+      "matched_cases": 30,
+      "netx_total_cost": 491,
+      "reference_total_cost": 498,
+      "netx_lower_cost": [
+        "test07",
+        "test13",
+        "test27",
+        "test29"
+      ],
+      "netx_higher_cost": [],
+      "score": {
+        "netx": "3000",
+        "reference": "7376750/2499"
+      },
+      "score_decimal": {
+        "netx": 3000.0,
+        "reference": 2951.8807523009204
+      }
+    },
+    "functionaleco": {
+      "matched_cases": 14,
+      "netx_total_cost": 152,
+      "reference_total_cost": 431,
+      "netx_lower_cost": [
+        "test01",
+        "test02",
+        "test05",
+        "test06",
+        "test07",
+        "test09",
+        "test10",
+        "test12",
+        "test13",
+        "test14"
+      ],
+      "netx_higher_cost": [],
+      "score": {
+        "netx": "14",
+        "reference": "16227471/1936970"
+      },
+      "score_decimal": {
+        "netx": 14.0,
+        "reference": 8.377760626132568
+      }
+    }
+  }
+}

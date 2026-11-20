@@ -2045,3 +2045,22 @@ tests with three skips.
 [Source, artifact and proof receipts](reverse-test26-shared-proof-results.json) ·
 [Matched installed CLI receipt](artifacts/reverse-test26-shared-component-proof/installed-pair.json) ·
 [Measured drivers and test log](artifacts/reverse-test26-shared-component-proof)
+
+### Complete installed-wheel replay at 9f7f70c
+
+The Linux x86-64 wheel built directly from `9f7f70c` matched 164 archived
+runtime payload files and used the same replay drivers and dependencies as
+`351fb6d`. All 44 case input and output hashes agreed with the earlier
+release. The verifier freshly checked each ECO patch against original G1/R2.
+The reverse replay checked ordered typed ports and gate reduction and bound
+each generated RTL to its previously proved bytes.
+
+| Track | Verified cases | Total cost | Summed command time |
+| --- | ---: | ---: | ---: |
+| PA-30 | 30/30 | 491 | 1735.187 s |
+| Functional ECO | 14/14 | 152 | 788.303 s |
+
+The release run completed PA-30 test26 in 563.921 seconds at cost 46.
+The per-case contest scores against RTLREX and FunctionalECO are identical
+to the earlier release because all outputs matched byte for byte.
+[Runtime identities, exact input and output hashes and per-case receipts](installed-9f7f70c-results.json)
