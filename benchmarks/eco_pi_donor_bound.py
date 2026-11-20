@@ -89,7 +89,8 @@ def _general_query(g1, r2, samples, primary):
     return build_query(g1, r2, samples, 3, family="unary", root_constraints=only_primary_material)
 
 
-def check(receipt_path, solvers, encoding):
+def load_test09_samples(receipt_path):
+    """Bind the distinct saved assignments to the original test09 inputs."""
     receipt_bytes = receipt_path.read_bytes()
     receipt = json.loads(receipt_bytes)
     if receipt["case"] != "test09" or receipt["schema"] != "netx.eco-counterexamples.v1":
@@ -101,6 +102,11 @@ def check(receipt_path, solvers, encoding):
     samples.extend(witness["inputs"] for row in receipt["candidates"] for witness in row["counterexamples"])
     if not samples or len({tuple(sorted(sample.items())) for sample in samples}) != len(samples):
         raise ValueError("expected distinct original-input assignments")
+    return sources, raw, samples, sha256(receipt_bytes).hexdigest()
+
+
+def check(receipt_path, solvers, encoding):
+    sources, raw, samples, receipt_sha = load_test09_samples(receipt_path)
     primary = {bit for pins in port_bits(raw["g1.v"], "input").values() for bit in pins}
 
     build = _query if encoding == "direct" else _general_query
@@ -115,9 +121,9 @@ def check(receipt_path, solvers, encoding):
             satisfiable = solver.solve()
         results[name] = {"satisfiable": satisfiable, "seconds": monotonic() - start}
     return {
-        "case": receipt["case"],
+        "case": "test09",
         "source_sha256": sources,
-        "witness_receipt_sha256": sha256(receipt_bytes).hexdigest(),
+        "witness_receipt_sha256": receipt_sha,
         "scope": "at most three signed-copy roots from original primary-input bits or literals",
         "primary_input_bits": len(primary),
         "named_repair_sites": named,

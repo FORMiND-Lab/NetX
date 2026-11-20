@@ -1330,5 +1330,47 @@
         "fresh_raw_equivalence": true
       }
     ]
+  },
+  "test26_paired_end_to_end": {
+    "case": "test26",
+    "before_revision": "2950bf9ce96c9253fdcbc56f5ce7baa1271540a2",
+    "after_revision": "7965217443142e4af2ff83b92712c3c8f6083568",
+    "per_case_seconds": 28800,
+    "source_sha256": {
+      "top_primitive.v": "ca16bbf0af806304d8ff7e2c3a1a78656070ef402b9e247919042d9df513a115"
+    },
+    "artifact_sha256": "0042cfd6382fda2ffe39c44d7ee576743a8b687d361a3ccfd454678519c5e0d2",
+    "cost": 46,
+    "proof_binding": "identical original-source and previously proved artifact bytes in all four runs",
+    "pairs": [
+      {
+        "cpu": 132,
+        "raw_report_sha256": "318ef805aa4fc7b47564ab4b8c3b936fec755616b61df250f402ffcc634f6954",
+        "runs": [
+          {
+            "arm": "before",
+            "command_seconds": 616.7071501088794
+          },
+          {
+            "arm": "after",
+            "command_seconds": 533.2729462240823
+          }
+        ]
+      },
+      {
+        "cpu": 133,
+        "raw_report_sha256": "b4840a66e2bcca19eafd36a0f07e575903cdfa5665e3f54f0069baf63c1c0797",
+        "runs": [
+          {
+            "arm": "after",
+            "command_seconds": 591.6896579370368
+          },
+          {
+            "arm": "before",
+            "command_seconds": 554.603668140946
+          }
+        ]
+      }
+    ]
   }
 }

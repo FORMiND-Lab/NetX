@@ -1625,6 +1625,26 @@ python -m benchmarks.eco_pi_donor_bound --encoding direct
 python -m benchmarks.eco_pi_donor_bound --encoding general
 ~~~
 
+The exact-five audit uses the uncompressed original G1/R2 graph and
+the same 278 assignments. It checks patches with five named repair sites,
+three distinct and used signed-copy roots, and at least one internal
+donor. The five sites use their roots with multiplicities of either
+two, two and one, or three, one and one. Splitting each by whether it
+uses a literal yields four disjoint queries. The previous all-cut PI
+bound excludes solutions whose roots are all PI bits or literals.
+The command records the sampled DIMACS hash. A satisfiable query
+requires a fresh raw-source artifact proof before any patch can be
+admitted.
+
+~~~sh
+for roots in constant signals; do
+  for distribution in balanced triple; do
+    timeout 3600 python -m benchmarks.eco_exact_five_bound \
+      --roots "$roots" --distribution "$distribution" --solver Kissat404
+  done
+done
+~~~
+
 For ICCAD2021 A `test09`, cost four is minimal among patches that rectify
 at most three sites. The audit considers all 251 original named bits as
 possible targets and donors. Both cost-three families are unsatisfiable at
@@ -2380,6 +2400,16 @@ The installed 44-case replay matched every previously proved file byte
 for byte. All 30 PA-30 artifacts passed the typed interface and reduction
 checks at total cost 491. All 14 ECO patches passed fresh G1/R2 equivalence
 at total cost 152. Summed command times were 1,676.855 and 807.270 seconds.
-Fixed-core comparisons of the complete new test26 workflow continue.
 The Linux suite passed 1,619 tests and skipped three.
-[Release and source-bound test26 proof receipts](installed-7965217-results.json)
+
+The installed end-to-end workflow was also paired on two fixed logical
+CPUs with reversed arm order. Both arms used the 28,800-second case limit.
+All four runs matched the previously proved cost-46 RTL byte for byte.
+
+| Logical CPU | Run order | Control | Component check |
+| --- | --- | ---: | ---: |
+| 132 | Control first | 616.707 s | 533.273 s |
+| 133 | Component check first | 554.604 s | 591.690 s |
+
+The end-to-end runtime decreased on CPU 132 and increased on CPU 133.
+[Release, paired timings and source-bound test26 proof receipts](installed-7965217-results.json)
