@@ -2506,3 +2506,18 @@ requires the complete original-source bridge, all component proofs
 and universal connection checks.
 [Source-bound pairs and exact installed wheel identities](reverse-native-interpolation-results.json) ·
 [Measured component driver](artifacts/pa30-native-interpolation/component.py)
+
+The exact installed wheel completed all 44 original cases under the
+contest deadlines. Every output matched its previously proved bytes.
+All 30 reverse outputs passed the typed interface and reduction checks
+at total cost 491. All 14 ECO patches received fresh raw G1/R2 proofs
+at total cost 152. Summed command times were 1,358.684 and 778.782
+seconds, respectively.
+
+The test26 command took 389.430 seconds in this full replay. The
+installed stdio MCP server separately proved the original source,
+all 14 components, 44 component input connections and both public
+outputs. It exported the same cost-46 RTL in 441.397 invocation seconds.
+These timings are individual full runs. The Linux test suite passed
+1,625 tests and skipped three.
+[Original-case, installed MCP and Linux-test receipts](installed-native-interpolation-results.json)
