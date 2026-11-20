@@ -673,5 +673,147 @@
       "total_tokens_including_cached_input": 11445581,
       "uncached_input_plus_output_tokens": 360781
     }
+  },
+  "test26_final_artifact_regrade": {
+    "scope": "Independent exact-pair comparison against the byte-bound original-source-proved RTL. Original trial statuses retained.",
+    "solver_revision": "37e9cd99d4d570e01065344fea01cdfe176294bf",
+    "implementation": "358e4a536d89847dfcbabffc3a9f2b50ea5b534c28e43129c949f43d577c3d92",
+    "linux_single_vcpu": true,
+    "model_calls": 0,
+    "per_backend_seconds": 120,
+    "original_source_sha256": "ca16bbf0af806304d8ff7e2c3a1a78656070ef402b9e247919042d9df513a115",
+    "proved_reference_artifact_sha256": "0042cfd6382fda2ffe39c44d7ee576743a8b687d361a3ccfd454678519c5e0d2",
+    "raw_reference_proof_bundle_sha256": "0b6577ecca62d0d3ae8e0d2bc4c299bb1c193a76fdb1371acd6f3895ff40feb8",
+    "native_log_sha256": "1063dad22a8d53aa2e7e826c7a375dec0e89fa92bd2a4835c6edb76b4baff977",
+    "arms": {
+      "netx": {
+        "proof": {
+          "status": "proved",
+          "method": "public-hybrid-output-certificates",
+          "artifact_sha256": "0042cfd6382fda2ffe39c44d7ee576743a8b687d361a3ccfd454678519c5e0d2",
+          "outputs": [
+            {
+              "po": "out1",
+              "width": 16,
+              "status": "proved",
+              "method": "typed-rtl-polynomial-computed-bits",
+              "terms": 31,
+              "computed_bit_symbols": 254
+            },
+            {
+              "po": "out2",
+              "width": 16,
+              "status": "proved",
+              "method": "typed-rtl-polynomial-computed-bits",
+              "terms": 136,
+              "computed_bit_symbols": 254
+            }
+          ]
+        },
+        "cost": 46,
+        "candidate_seconds": 1.9586545009999998,
+        "reference_lowering_seconds": 1.9217325420000009
+      },
+      "pure": {
+        "proof": {
+          "status": "proved",
+          "method": "public-hybrid-output-certificates",
+          "artifact_sha256": "17cfe8416599e669b9e290aecce5e1f9e2fc7f9af70cc3533f69a914c40a3ff5",
+          "outputs": [
+            {
+              "po": "out1",
+              "width": 16,
+              "status": "proved",
+              "method": "typed-rtl-polynomial-computed-bits",
+              "terms": 31,
+              "computed_bit_symbols": 254
+            },
+            {
+              "po": "out2",
+              "width": 16,
+              "status": "proved",
+              "method": "typed-rtl-polynomial-computed-bits",
+              "terms": 136,
+              "computed_bit_symbols": 254
+            }
+          ]
+        },
+        "cost": 882,
+        "candidate_seconds": 1.7609422509999995,
+        "reference_lowering_seconds": 1.9217325420000009
+      }
+    },
+    "macos_stdio_mcp_pure": {
+      "source_sha256": "ca16bbf0af806304d8ff7e2c3a1a78656070ef402b9e247919042d9df513a115",
+      "baseline_sha256": "0042cfd6382fda2ffe39c44d7ee576743a8b687d361a3ccfd454678519c5e0d2",
+      "baseline_evidence_id": "80a0802f02f813a79ed0d01a17c3ac7849c8a13d375ed84756a4bbc7567de7b3",
+      "baseline_seconds": 449.6388,
+      "rewrite_seconds": 3.4971,
+      "status": "proved",
+      "evidence_id": "202c4eebfafbc4044b71e95622568c77264eb668c266957461eb0213c66a3c0f",
+      "proof": {
+        "artifact_sha256": "17cfe8416599e669b9e290aecce5e1f9e2fc7f9af70cc3533f69a914c40a3ff5",
+        "baseline": {
+          "artifact_sha256": "0042cfd6382fda2ffe39c44d7ee576743a8b687d361a3ccfd454678519c5e0d2",
+          "evidence_id": "80a0802f02f813a79ed0d01a17c3ac7849c8a13d375ed84756a4bbc7567de7b3",
+          "revision": 2
+        },
+        "method": "transitive-source-rtl-equivalence",
+        "outputs": [
+          {
+            "computed_bit_symbols": 254,
+            "method": "typed-rtl-polynomial-computed-bits",
+            "po": "out1",
+            "status": "proved",
+            "terms": 31,
+            "width": 16
+          },
+          {
+            "computed_bit_symbols": 254,
+            "method": "typed-rtl-polynomial-computed-bits",
+            "po": "out2",
+            "status": "proved",
+            "terms": 136,
+            "width": 16
+          }
+        ],
+        "rewrite_equivalence": {
+          "artifact_sha256": "17cfe8416599e669b9e290aecce5e1f9e2fc7f9af70cc3533f69a914c40a3ff5",
+          "method": "public-hybrid-output-certificates",
+          "outputs": [
+            {
+              "computed_bit_symbols": 254,
+              "method": "typed-rtl-polynomial-computed-bits",
+              "po": "out1",
+              "status": "proved",
+              "terms": 31,
+              "width": 16
+            },
+            {
+              "computed_bit_symbols": 254,
+              "method": "typed-rtl-polynomial-computed-bits",
+              "po": "out2",
+              "status": "proved",
+              "terms": 136,
+              "width": 16
+            }
+          ],
+          "status": "proved"
+        },
+        "status": "proved"
+      },
+      "rewrite_typed_rtl_cost": 882,
+      "result_sha256": "bafec951e558b6923fd0aa27c61e164d93423be5b4b5fdae6d4a1e1d7599755c"
+    }
+  },
+  "verification_with_separate_replays": {
+    "netx": {
+      "proved_cases": 3,
+      "cost_sum": 72
+    },
+    "pure": {
+      "proved_cases": 3,
+      "cost_sum": 908
+    }
   }
 }

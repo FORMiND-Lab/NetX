@@ -186,6 +186,15 @@ seconds. Pure submitted its cost-882 RTL in 1,201.320 seconds using
 internal word label. Both output miters subsequently reached their time
 limits, leaving the frozen grade unknown.
 
+An independent replay at `37e9cd9` checked both exact `test26` submissions
+against the same original-source-proved RTL. The typed verifier discharged
+both outputs in each arm on one Debian ARM64 vCPU. The pure submission's
+comparison took 3.683 seconds including baseline lowering. Combining the
+frozen proofs with the separate `test09` and `test26` replays verifies all
+three submitted artifacts in each arm, with total RTL costs of 72
+for NetX and 908 for pure. The replay preserves the original scores and
+uses no model calls.
+
 Across all three cases, frozen grades accepted two NetX submissions and
 one pure submission. NetX used 1,606.546 workflow seconds and 3,991,250
 tokens. Pure used 2,390.613 seconds and 11,445,581 tokens. Uncached input

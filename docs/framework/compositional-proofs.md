@@ -392,3 +392,15 @@ seconds.
 These post-trial checks use the exact RTL independently proved from the
 original netlist as the baseline. The Agent's final submission has its
 own score. [Artifact bytes, hashes and output proofs](agent-reverse-positional-pilot-079cd78.json)
+
+The two frozen final submissions also pass the same typed comparison at
+`37e9cd9`. The pure Agent's variant sign-extends operands explicitly,
+slices wider products and uses their sums as multiply operands. The
+verifier evaluates the modular results at their physical widths, proves
+signed bounds on contiguous arithmetic slices, and shares provably
+repeated sign bits. Both actual outputs matched the same exact baseline
+with a cost of 882 for the pure artifact and 46 for the NetX artifact.
+In a fresh stdio MCP session, `recover_portfolio` proved the exact
+baseline from the original netlist, then `check_rewrite` independently
+linked the pure Agent's final file to that receipt in 3.497 seconds.
+[Exact paired replay](agent-reverse-positional-pilot-079cd78.json)
