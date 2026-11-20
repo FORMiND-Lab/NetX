@@ -123,7 +123,7 @@ def main():
                                      deadline_monotonic=request['worker_deadline_monotonic'])
             elif op=='pack_weighted_sum':
                 from netx.providers.rtl_artifact import pack_weighted_sum
-                options = {key: args[key] for key in ('module', 'signal', 'lanes', 'order_trials') if key in args}
+                options = {key: args[key] for key in ('module', 'signal', 'lanes', 'group_sizes', 'order_trials') if key in args}
                 result = pack_weighted_sum(s, request['selected_artifact'],
                                            deadline_monotonic=request['worker_deadline_monotonic'], **options)
             elif op=='finalize':

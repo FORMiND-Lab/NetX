@@ -329,11 +329,13 @@ def check_rewrite(session, baseline, verilog, abc_timeout=30., *, deadline_monot
     })
 
 
-def pack_weighted_sum(session, baseline, module, signal, *, lanes=None, order_trials=1, deadline_monotonic):
+def pack_weighted_sum(session, baseline, module, signal, *, lanes=None, group_sizes=None,
+                      order_trials=1, deadline_monotonic):
     """Admit a local universal digit identity by transitivity with a host proof."""
     try:
         from exp.rtl_cost import source_cost
         from netx.verify.weighted_packing import pack
+        from netx.verify.weighted_partitions import pack_grouped
     except ImportError:
         return {'status': 'unsupported', 'reason': 'weighted packing requires netx[scoring]'}
     lanes = None if lanes is None else int(lanes)
@@ -343,8 +345,15 @@ def pack_weighted_sum(session, baseline, module, signal, *, lanes=None, order_tr
     if len(words) != baseline['outputs_total']:
         raise ValueError('authenticated baseline has a different output count')
     try:
-        candidate, certificate = pack(baseline['verilog'], module, signal, lanes=lanes,
-                                      order_trials=order_trials, deadline=deadline_monotonic)
+        if group_sizes is None:
+            candidate, certificate = pack(baseline['verilog'], module, signal, lanes=lanes,
+                                          order_trials=order_trials, deadline=deadline_monotonic)
+        else:
+            if lanes is not None:
+                raise ValueError('lanes and group_sizes are mutually exclusive')
+            candidate, certificate = pack_grouped(baseline['verilog'], module, signal,
+                                                  group_sizes=group_sizes, order_trials=order_trials,
+                                                  deadline=deadline_monotonic)
         original_cost = source_cost(baseline['verilog'], top='top')['cost']
         candidate_cost = source_cost(candidate, top='top')['cost']
     except (ValueError, TimeoutError) as exc:

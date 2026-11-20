@@ -75,11 +75,13 @@ def operations(task):
                 'required':['evidence_id','artifact_sha256','verilog'],'additionalProperties':False}}
         specs['pack_weighted_sum'] = {
             'description': (
-                'Pack consecutive constant products of unsigned input words in an initialized module wire. '
+                'Pack constant products of unsigned input words in an initialized module wire. '
                 'Uses an authenticated same-session whole-artifact proof. Requires netx[scoring]. '
                 'Select a parameter-free module and its accumulator signal. Omit lanes for the largest '
-                'eligible window up to ten terms. Optional order_trials measures lowered AIG size across '
-                'bounded minimum-partial-product layouts. Returns a proved, strictly cheaper artifact.'
+                'eligible consecutive window up to ten terms. Alternatively group_sizes partitions all '
+                'eligible positive terms, including products of two-input unsigned sums, across up to three '
+                'products. Optional order_trials measures lowered AIG size across bounded layouts. '
+                'Returns a proved, strictly cheaper artifact.'
             ),
             'schema': {'type': 'object', 'properties': {
                 'evidence_id': {'type': 'string', 'pattern': '^[0-9a-f]{64}$'},
@@ -87,6 +89,9 @@ def operations(task):
                 'module': {'type': 'string', 'maxLength': 256, 'pattern': '^[A-Za-z_][A-Za-z0-9_$]*$'},
                 'signal': {'type': 'string', 'maxLength': 256, 'pattern': '^[A-Za-z_][A-Za-z0-9_$]*$'},
                 'lanes': {'type': 'integer', 'minimum': 4, 'maximum': 10},
+                'group_sizes': {'type': 'array', 'minItems': 1, 'maxItems': 3,
+                                'items': {'type': 'integer', 'minimum': 4, 'maximum': 16},
+                                'description': 'Cover all eligible positive terms, at most 16 total. Exclusive with lanes.'},
                 'order_trials': {'type': 'integer', 'minimum': 1, 'maximum': 32, 'default': 1},
             }, 'required': ['evidence_id', 'artifact_sha256', 'module', 'signal'], 'additionalProperties': False},
         }

@@ -126,10 +126,13 @@ snapshot and publishes one selected artifact with its proof.
 
 `pack_weighted_sum` takes a proved artifact's evidence ID and SHA-256 from
 the same session. Select an initialized accumulator wire in a parameter-free
-module. NetX fits a packed product to the contiguous constant products of
-unsigned inputs and links its local proof to the original netlist proof.
-The operation uses the source scoring extra. The optional `order_trials`
-argument compares lowered AIG size across lane layouts.
+module. NetX links the identity for a contiguous run of constant products
+to the original netlist proof. For non-contiguous terms, pass `group_sizes`
+to partition all eligible positive products, including products of sums of
+two unsigned inputs. The group sizes must sum to the number of eligible
+terms and the total must be at most 16. The operation uses the source scoring
+extra. The optional `order_trials` argument compares lowered AIG size across
+lane layouts.
 
 ```sh
 .venv/bin/netx --workspace .netx call SESSION_ID pack_weighted_sum --timeout 600 \

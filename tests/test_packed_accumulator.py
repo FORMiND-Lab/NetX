@@ -111,3 +111,44 @@ endmodule"""
                  source.format(sign='', msb=4, width=5, literal='d')):
         with pytest.raises(UnsupportedPacking, match='no eligible contiguous weighted sum'):
             pack(text, 'top', 'target', deadline=monotonic() + 5)
+
+
+def test_grouped_packing_keeps_subtractions_and_checks_unsigned_preadders(tmp_path):
+    pytest.importorskip('pyslang')
+    from netx.application.service import Investigation
+    from netx.verify.rtl_text import lower_text
+
+    # The original expression has eight eligible products on both sides
+    # of two retained subtractions, with two unsigned pre-adder operands.
+    base = """
+module top(input [1:0] a,b,c,d, output signed [10:0] y);
+  wire signed [10:0] aa=a, bb=b, cc=c, dd=d;
+  wire signed [10:0] total =
+    (((((((((11'sd5*(aa+bb) + 11'sd6*bb) - 11'sd3*cc) +
+    11'sd7*cc) + 11'sd9*dd) + 11'sd11*(cc+dd)) -
+    11'sd13*bb) + 11'sd14*aa) + 11'sd15*bb) + 11'sd17*cc);
+  assign y=total;
+endmodule
+"""
+    source = tmp_path / 'source.aig'
+    lower_text(base, source, 20.)
+    app = Investigation(tmp_path / 'workspace')
+    sid = app.open({'path': str(source)})['session_id']
+
+    def invoke(name, arguments):
+        return app.call({'session_id': sid, 'operation': name, 'arguments': arguments, 'timeout': 30.})
+
+    proof = invoke('check_artifact', {'verilog': base})
+    assert proof['status'] == 'proved', proof
+    args = {'evidence_id': proof['evidence_id'], 'artifact_sha256': sha256(base.encode()).hexdigest(),
+            'module': 'top', 'signal': 'total', 'group_sizes': [4, 4]}
+    result = invoke('pack_weighted_sum', args)
+    assert result['status'] == 'proved', result
+    artifact = result['result']
+    certificate = artifact['artifact_proof']['digit_certificate']
+    assert [len(group['ports']) for group in certificate['groups']] == [4, 4]
+    assert sum(len(ports) == 2 for group in certificate['groups'] for ports in group['ports']) == 2
+    assert artifact['baseline_cost'] - artifact['rtl_cost_audit']['candidate_cost'] == 2
+    assert invoke('check_artifact', {'verilog': artifact['candidate_verilog']})['status'] == 'proved'
+    assert invoke('pack_weighted_sum', dict(args, group_sizes=[7]))['status'] == 'unknown'
+    assert invoke('pack_weighted_sum', dict(args, lanes=4))['status'] == 'unknown'

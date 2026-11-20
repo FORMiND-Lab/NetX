@@ -168,7 +168,7 @@ def _plan(instance, initializer, lanes):
     raise UnsupportedPacking('no eligible contiguous weighted sum fits the requested lanes and wire width')
 
 
-def _layouts(terms, bound, count):
+def _density_orders(terms, count):
     def density(term):
         return Fraction(term.coefficient.bit_count(), term.width)
 
@@ -176,9 +176,13 @@ def _layouts(terms, bound, count):
     # Materialize only the requested prefix of each group. At most count
     # members of a Cartesian axis can contribute to its first count tuples.
     groups = (tuple(islice(permutations(group), count)) for _, group in groupby(ranked, density))
-    radix = bound.bit_length()
     for blocks in islice(product(*groups), count):
-        order = tuple(term for block in blocks for term in block)
+        yield tuple(term for block in blocks for term in block)
+
+
+def _layouts(terms, bound, count):
+    radix = bound.bit_length()
+    for order in _density_orders(terms, count):
         constant = sum(term.coefficient << (index * radix) for index, term in enumerate(reversed(order)))
         yield Layout(order, radix, bound, constant)
 
@@ -240,20 +244,18 @@ def _remaining(deadline):
     return left
 
 
-def _check_product(reference, candidate, module, prefix, layout, word_width, deadline):
-    before = closed_word_module(reference, _remaining(deadline), top=module)
-    after = closed_word_module(candidate, _remaining(deadline), top=module)
+def _unsigned_port_bits(graph, term):
+    word = graph['ports'][term.port]
+    bits = word['bits']
+    alias = graph['netnames'][term.operand]['bits']
+    if (word['direction'] != 'input' or word.get('signed') or len(bits) != term.width
+            or len(alias) < len(bits) or alias != bits + ['0'] * (len(alias) - len(bits))):
+        raise UnsupportedPacking('a weighted input is not the same zero-extended unsigned port')
+    return bits
+
+
+def _check_multiply(after, prefix, layout, word_width, packed):
     radix, total = layout.radix, layout.width
-    packed = []
-    for term in layout.terms:
-        for graph in (before, after):
-            word = graph['ports'][term.port]
-            bits = word['bits']
-            alias = graph['netnames'][term.operand]['bits']
-            if (word['direction'] != 'input' or word.get('signed') or len(bits) != term.width
-                    or len(alias) < len(bits) or alias != bits + ['0'] * (len(alias) - len(bits))):
-                raise UnsupportedPacking('a weighted input is not the same zero-extended unsigned port')
-        packed.extend(bits + ['0'] * (radix - term.width))
     names = after['netnames']
     product_bits = names[prefix + 'p']['bits']
     matches = [cell for cell in after['cells'].values() if cell['connections'].get('Y') == product_bits]
@@ -267,6 +269,17 @@ def _check_product(reference, candidate, module, prefix, layout, word_width, dea
             or connections['A'] != packed or connections['B'] != coefficient
             or names[prefix + 'sum']['bits'] != product_bits[-radix:] + ['0'] * (word_width - radix)):
         raise UnsupportedPacking('the elaborated packed product differs from its digit certificate')
+
+
+def _check_product(reference, candidate, module, prefix, layout, word_width, deadline):
+    before = closed_word_module(reference, _remaining(deadline), top=module)
+    after = closed_word_module(candidate, _remaining(deadline), top=module)
+    packed = []
+    for term in layout.terms:
+        _unsigned_port_bits(before, term)
+        bits = _unsigned_port_bits(after, term)
+        packed.extend(bits + ['0'] * (layout.radix - term.width))
+    _check_multiply(after, prefix, layout, word_width, packed)
 
 
 def pack(reference, module, signal, *, lanes=None, order_trials=1, deadline):
