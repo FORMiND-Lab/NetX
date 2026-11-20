@@ -1,0 +1,69 @@
+{
+  "schema": "netx.reverse.low-slice.v1",
+  "case": "test07",
+  "source_sha256": "52fc439bce0e112e7a82ab0bdfe2c6399eeedcd7681bb7a4ae4c2c034de0bc55",
+  "before_cost": 6,
+  "after_cost": 5,
+  "before_artifact_sha256": "4ed0b529163591f35ddda5e2862aa32f0a1aafd682cb2b7713963dd055f02bd4",
+  "artifact_sha256": "5466d54df13f975d48c7b54fc3c734710ac6fe9d9301a6c53d7452144336a3b7",
+  "proof": {
+    "status": "unknown",
+    "method": "public-hybrid-output-certificates",
+    "reason": null,
+    "partition_calls": 0
+  },
+  "typed_source_rtl_pair_proof": {
+    "status": "proved",
+    "method": "Yosys plus ABC all-output CEC",
+    "reference_sha256": "4ed0b529163591f35ddda5e2862aa32f0a1aafd682cb2b7713963dd055f02bd4",
+    "candidate_sha256": "5466d54df13f975d48c7b54fc3c734710ac6fe9d9301a6c53d7452144336a3b7"
+  },
+  "source_proof_with_untrusted_witness": {
+    "status": "proved",
+    "method": "public-hybrid-output-certificates",
+    "reason": null,
+    "partition_calls": 0
+  },
+  "scope": "Focused macOS contest-entry run and fresh original-source proof on the ICCAD2022-A test07 input.",
+  "case_time_limit_seconds": 28800,
+  "netx_implementation": "55b37612f7a4b3350402c08e0b84195da540eae003033a4c2ebbece4d1cbe323",
+  "artifact": "artifacts/iccad2022-a/test07-low-slice.v",
+  "rtlrex_artifact_sha256": "d8e01f8f3026b07fdd16e0f40c71f52b1fc81192fe64eb3d0c173dcb984eb6c6",
+  "rtlrex_typed_source_cost": 6,
+  "entry": {
+    "case": "test07",
+    "solver_seconds": 61.61877725000022,
+    "exit_code": 0,
+    "stderr": "",
+    "source_sha256": "52fc439bce0e112e7a82ab0bdfe2c6399eeedcd7681bb7a4ae4c2c034de0bc55",
+    "cost": 5,
+    "operator_cost": {
+      "*": 1,
+      "?:": 3,
+      "select": 1
+    },
+    "artifact_sha256": "5466d54df13f975d48c7b54fc3c734710ac6fe9d9301a6c53d7452144336a3b7",
+    "positional": true,
+    "reduction": {
+      "original_gate_count": 2845,
+      "reduction_denominator": "input-primitive-gate-count",
+      "reduction": 0.9982425307557118,
+      "passes_reduction_threshold": true
+    }
+  },
+  "toolchain": {
+    "yosys": {
+      "sha256": "c6c78631714fd02717fbcb835a3c924eff41f048338d4053f6b93ef0b878bf7e"
+    },
+    "yosys-abc": {
+      "sha256": "6f42e0f44760e5b6bd3a7b61b4d3b8888597ed17ba4baf790ff27cd001ec8252"
+    },
+    "sby": {
+      "sha256": "09ea2e50abd1e9d0f2842bc005a4b199eef7653bbc54ebde51aa565894f98cbb"
+    },
+    "arisca": {
+      "sha256": "806791ab6345239658a9bc98e398978f4c0f7226b3f887a2da9c8e9e5562bb61",
+      "mode": "single"
+    }
+  }
+}

@@ -72,6 +72,27 @@ def test_shifted_bitwise_rtl_uses_proved_width_not_128_bit_carrier(tmp_path):
     assert check_expr(nl,nl.out_words[0],expr).status=='equiv'
 
 
+def test_low_slice_uses_unsigned_assignment_after_full_width_shift(tmp_path):
+    shifted = ast.Shr(ast.Sub(A, ast.Const(2)), 1)
+    outputs = {"low": (ast.Slice(shifted, 1, 0), 5, False),
+               "higher": (ast.Slice(shifted, 2, 1), 5, False)}
+    words = [Word("a", list(range(4)), True)]
+    text = ast.expr_to_verilog("top", words, outputs, {"a"})
+    assert source_cost(text, top="top")["cost_by_operator"]["select"] == 1
+
+    source = tmp_path / "slices.v"
+    aig = tmp_path / "slices.aig"
+    source.write_text(text)
+    _to_aig(str(source), str(aig), "top", 30)
+    from netx.circuit.sim import sim_words
+    inputs = list(range(16))
+    actual = sim_words(parse_aiger(str(aig)), {"a": inputs})
+    for name, (expr, _, _) in outputs.items():
+        assert actual[name] == [
+            ast.evaluate(expr, signed_env({"a": a}, {"a": 4}, {"a"})) for a in inputs
+        ]
+
+
 def test_range_resource_limits_never_return_partial_precision():
     expr=ast.Add(A,ast.Mul(B,B))
     assert required_signed_width([expr],{'a':3,'b':3},max_nodes=2) is None

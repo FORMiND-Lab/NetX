@@ -327,6 +327,15 @@ to 6 and matches RTLREX. The CLI and stdio MCP emitted identical RTL in
 58.65 and 62.00 seconds on macOS. A separate check of those exact bytes
 against the original source established equivalence for all four controls.
 
+The emitter now evaluates a slice operand at its full arithmetic width,
+then uses a narrow unsigned wire assignment when the slice starts at bit
+zero. A focused macOS run of the contest entry point generated cost-5 RTL
+for `test07` in 61.619 seconds and kept the original ordered port contract.
+The recovered RTL passed the original-source check using the same untrusted
+four-control expression witness. The earlier 30-case record retains the
+cost-6 artifact and timings.
+[Focused result and proof](reverse-low-slice-test07.json)
+
 The fixed portfolio now schedules eligible shifted-polynomial checks with
 a separately recorded backend allowance of up to 300 seconds when the
 default cap is lower and the remaining contest time permits. At `e50a84a`,

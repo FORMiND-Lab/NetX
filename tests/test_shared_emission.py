@@ -87,7 +87,7 @@ def test_mux_addends_expose_cross_output_sums(tmp_path):
     for x, y in itertools.product(range(8), repeat=2):
         values = {'a': x, 'b': y}
         assert ast.evaluate(compact['y'], values) == ast.evaluate(forms['y'], values)
-    check(tmp_path, {name: (expr, 7, False) for name, expr in compact.items()}, 8)
+    check(tmp_path, {name: (expr, 7, False) for name, expr in compact.items()}, 7)
 
 
 @pytest.mark.parametrize('signed', [set(), {'c'}])

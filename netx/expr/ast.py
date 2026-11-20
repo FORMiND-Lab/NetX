@@ -492,7 +492,11 @@ def expr_to_verilog(module: str, in_words, out_exprs: dict[str, tuple[Expr, int,
             return f"(~{fmt(e.a)})"
         if isinstance(e, Slice):
             bits = e.hi - e.lo + 1
-            return wire(wire(f"{wire(fmt(e.a))}[{e.hi}:{e.lo}]",bits,False))
+            operand = wire(fmt(e.a))
+            # The narrow unsigned assignment retains the low bits. Capture
+            # the operand at full precision before changing its width.
+            view = operand if e.lo == 0 else f"{operand}[{e.hi}:{e.lo}]"
+            return wire(wire(view, bits, False))
         if isinstance(e, Concat):
             parts = ", ".join(wire(fmt(p),w,False) for p,w in e.parts)
             return wire("{" + parts + "}")
