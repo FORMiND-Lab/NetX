@@ -804,6 +804,27 @@
       },
       "rewrite_typed_rtl_cost": 882,
       "result_sha256": "bafec951e558b6923fd0aa27c61e164d93423be5b4b5fdae6d4a1e1d7599755c"
+    },
+    "pure_direct_original_source": {
+      "receipt": "agent-reverse-test26-direct-replay.json",
+      "receipt_sha256": "c4cb6b7fcc8331a75c21cec2dc85c804c9743ce6b28c79d5720d70a3e4026a19",
+      "status": "proved",
+      "proved_outputs": [
+        {
+          "po": "out1",
+          "status": "proved",
+          "width": 16
+        },
+        {
+          "po": "out2",
+          "status": "proved",
+          "width": 16
+        }
+      ],
+      "original_source_sha256": "ca16bbf0af806304d8ff7e2c3a1a78656070ef402b9e247919042d9df513a115",
+      "candidate_sha256": "17cfe8416599e669b9e290aecce5e1f9e2fc7f9af70cc3533f69a914c40a3ff5",
+      "external_grade_seconds": 1335.2202367500868,
+      "cost": 882
     }
   },
   "verification_with_separate_replays": {

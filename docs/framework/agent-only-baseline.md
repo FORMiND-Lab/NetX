@@ -195,6 +195,14 @@ three submitted artifacts in each arm, with total RTL costs of 72
 for NetX and 908 for pure. The replay preserves the original scores and
 uses no model calls.
 
+A second replay proved the byte-identical pure submission directly against
+the original netlist in 1,335.220 seconds on macOS ARM64. It renamed the
+colliding scope label in the untrusted witness and partition metadata.
+The grader independently checked 13 component relations, including 59
+partition chunks, then proved their wiring and both 16-bit outputs.
+This external grading time is separate from the model workflow.
+[Direct source proof and replay inputs](agent-reverse-test26-direct-replay.json)
+
 Across all three cases, frozen grades accepted two NetX submissions and
 one pure submission. NetX used 1,606.546 workflow seconds and 3,991,250
 tokens. Pure used 2,390.613 seconds and 11,445,581 tokens. Uncached input
