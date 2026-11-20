@@ -4,6 +4,7 @@ Default baseline exposes generic MCP files/programs only. The explicit
 --netx-policy arm adds a separate bound NetX MCP server to the SAME isolated lab;
 --grader hybrid provides symmetric external final-file grading for either arm.
 --grader partitioned also accepts an independent component replay schedule.
+--grader partitioned-extended allows a longer cap for standalone PI witnesses.
 --paired-plan runs a fixed sequence of matched pure and NetX-assisted trials.
 """
 from __future__ import annotations
@@ -28,6 +29,9 @@ from netx.application.process import kill_tree
 
 TOOLS=('list_files','read_file','write_file','run_program')
 PILOT=[('reverse','test01'),('eco2021','test01'),('reverse','test02'),('eco2021','test02')]
+PARTITIONED_GRADERS = ('partitioned', 'partitioned-extended')
+SYMBOLIC_GRADERS = ('hybrid', *PARTITIONED_GRADERS)
+GRADERS = ('raw', *SYMBOLIC_GRADERS)
 
 
 def evaluator_identity():
@@ -173,7 +177,7 @@ def instructions(suite,budget,netx_policy=None,grader='raw'):
         'No prebuilt NetX recovery, IR, patching or verification APIs are available. Do not use prior benchmark answers or inspect data outside the anonymous case. '
         'Use evidence; simulation alone is not proof. Produce the smallest correct artifact you can and describe any unresolved issues. '
         'An independent evaluator will verify and score the final file after the run; your text alone cannot establish success.')
-    if grader in ('hybrid','partitioned') and suite=='reverse':
+    if grader in SYMBOLIC_GRADERS and suite=='reverse':
         prompt+=(' Optionally write work/witnesses.json with exactly {"artifact_sha256":"SHA256 of final candidate.v","outputs":{"OUTPUT":"PI-only expression"}}. '
                  'Expressions may use original input names, arithmetic/Boolean operators, fixed shifts, slices, concatenation and ternary conditionals. '
                  'These are untrusted proof hints checked against both original and final RTL; omit outputs without a witness. Simulation or a witness alone cannot prove correctness. '
@@ -183,7 +187,7 @@ def instructions(suite,budget,netx_policy=None,grader='raw'):
                  'and component with instance_path (array of actual instance names from top), output (single result port), inputs (expression-variable to actual-input-port mapping). '
                  'Selected component instances must not overlap; each actual single-output component, every input connection, residual logic and every original output is rechecked. '
                  'These definitions are optional hypotheses, not saved proofs; the checker also independently bridges the original source to its named bit graph.')
-    if grader=='partitioned' and suite=='reverse':
+    if grader in PARTITIONED_GRADERS and suite=='reverse':
         prompt+=(' If exact component proofs need raw control partitions, you may also write work/partition_plan.json. '
                  'Use {"artifact_sha256":"SHA256 of final candidate.v","components":[{"word":"a component name from the decomposition","controls":["ordered independent raw input names"],"contexts":TOTAL,"chunk_size":SIZE}]}. '
                  'TOTAL is 2 raised to the sum of the selected raw-word widths. Choose at most 14 total control bits, at most 9 bits per word, and at most 64 planned chunks across all components. '
@@ -191,6 +195,9 @@ def instructions(suite,budget,netx_policy=None,grader='raw'):
                  'If your final RTL simplifies an easier-to-prove intermediate RTL, optionally write that intermediate module to work/reference.v. '
                  'Use work/reference_witnesses.json and work/reference_partition_plan.json for its hints, binding their artifact_sha256 to reference.v. '
                  'The evaluator independently proves the reference against the original and then compares the final candidate against the reference, using the same external time cap. Only candidate.v is scored.')
+    if grader=='partitioned-extended' and suite=='reverse':
+        prompt+=(' Valid artifact-bound PI expression witnesses submitted without a decomposition receive '
+                 'up to 300 seconds per external proof backend. The workflow deadline is unchanged.')
     if netx_policy is not None:
         if netx_policy not in POLICIES:raise ValueError('invalid NetX policy')
         prompt=prompt.replace('with the lab MCP tools only.','with the lab and target-bound netx MCP tools.').replace(
@@ -232,10 +239,11 @@ def instructions(suite,budget,netx_policy=None,grader='raw'):
 
 def grade(suite,case,anonymous,out,timeout=120,mode='raw'):
     """Trusted evaluator only; no result from this function is returned to Agent."""
-    if mode not in ('raw','hybrid','partitioned'):raise ValueError('unknown final grader')
-    if mode in ('hybrid','partitioned') and suite=='reverse':
+    if mode not in GRADERS:raise ValueError('unknown final grader')
+    if mode in SYMBOLIC_GRADERS and suite=='reverse':
         from benchmarks.programming_grade import grade_final_rtl
-        return grade_final_rtl(case,anonymous,out,timeout,partitioned=mode=='partitioned')
+        return grade_final_rtl(case,anonymous,out,timeout,partitioned=mode in PARTITIONED_GRADERS,
+                               extended_witness=mode=='partitioned-extended')
     from netx.verify.cec import _to_aig,_abc_cec
     from netx.circuit.aiger import parse_aiger
     artifact=anonymous/'work'/('candidate.v' if suite=='reverse' else 'patch.v')
@@ -285,7 +293,7 @@ def run_trial(args,suite,case_name,trial_out,anonymous):
     if not isolation['passed']:
         report={'status':'infrastructure-error','quality_accepted':False,'reason':'isolation probe failed','seconds':0.,'usage':{}}
         (trial_out/'report.json').write_text(json.dumps(report,indent=2));return report
-    if netx_policy or grader in ('hybrid','partitioned'):os.environ.update(NETX_ARISCA=programs['arisca'],NETX_ARISCA_MODE='single')
+    if netx_policy or grader in SYMBOLIC_GRADERS:os.environ.update(NETX_ARISCA=programs['arisca'],NETX_ARISCA_MODE='single')
     budget=PROFILES[suite]['seconds'];started=time.monotonic();deadline=time.time()+budget
     files={'top_primitive.v':'circuit.v'} if suite=='reverse' else {'g1.v':'G1.v','r1.v':'R1.v','r2.v':'R2.v'}
     for original,anonymous_name in files.items():shutil.copyfile(case/original,anonymous/'inputs'/anonymous_name)
@@ -375,7 +383,7 @@ def paired_plan(path):
         if suite not in tuple(PROFILES) or not isinstance(case, str):
             raise ValueError('invalid suite or case')
         if (policy is not None and policy not in POLICIES
-                or trial['grader'] not in ('raw', 'hybrid', 'partitioned')
+                or trial['grader'] not in GRADERS
                 or any(not isinstance(trial[key], str) or not trial[key].strip()
                        for key in ('model', 'reasoning'))):
             raise ValueError('invalid trial policy, grader, model or reasoning')
@@ -419,7 +427,7 @@ def main():
     parser.add_argument('--abc',default=(shutil.which('yosys-abc') or '/usr/bin/berkeley-abc') if linux else '/usr/local/bin/yosys-abc')
     parser.add_argument('--arisca',required=True)
     parser.add_argument('--netx-policy',choices=POLICIES,help='Explicit additive arm: identical isolated lab plus bound NetX MCP')
-    parser.add_argument('--grader',choices=['raw','hybrid','partitioned'])
+    parser.add_argument('--grader',choices=GRADERS)
     parser.add_argument('--out',required=True)
     parser.add_argument('--pilot',action='store_true')
     parser.add_argument('--suite',choices=['reverse','eco2021'])

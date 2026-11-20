@@ -113,6 +113,35 @@ def test_final_grader_checks_later_file_edit_instead_of_export_receipt(selected,
     assert verdict['witnesses']['status'].startswith('ignored-invalid:')
 
 
+@pytest.mark.parametrize(('mode','bound','candidate','expected','seconds'), [
+    ('partitioned', True, GOOD, 'proved', None),
+    ('partitioned-extended', True, GOOD, 'proved', 300.),
+    ('partitioned-extended', False, GOOD, 'proved', 5.),
+    ('partitioned-extended', True, BAD, 'refuted', 300.),
+])
+def test_extended_grader_applies_budget_only_to_bound_hints(
+    tmp_path, mode, bound, candidate, expected, seconds
+):
+    from benchmarks.agent_only import grade
+
+    case = tmp_path/'case'
+    case.mkdir()
+    (case/'top_primitive.v').write_text(SOURCE)
+    work = tmp_path/'anonymous'/'work'
+    work.mkdir(parents=True)
+    (work/'candidate.v').write_text(candidate)
+    (work/'witnesses.json').write_text(json.dumps({
+        'artifact_sha256': sha(candidate) if bound else '0'*64,
+        'outputs': {'y': 'a'},
+    }))
+    output = tmp_path/'grade'
+    output.mkdir()
+    verdict = grade('reverse', case, work.parent, output, timeout=5., mode=mode)
+    assert verdict['status'] == expected
+    assert verdict['artifact_sha256'] == sha(candidate)
+    assert verdict['witnesses'].get('backend_timeout_seconds') == seconds
+
+
 def test_bound_export_is_optional_target_bound_before_deadline_and_atomic_strips_internal_hints(selected):
     app,sid,eid,text,work,_=selected
     # Use real ledger records for session/provider integrity; these hypotheses

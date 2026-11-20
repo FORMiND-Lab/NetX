@@ -9,6 +9,7 @@ from benchmarks.agent_only_tools import safe_open
 from netx.application.partitioning import partition_jobs, prove_partitioned_artifact as _partition_check
 
 PARTITION_GRADE_SECONDS = 7200.
+EXTENDED_WITNESS_SECONDS = 300.
 
 
 def _read_bytes(anonymous, path, maximum):
@@ -25,7 +26,8 @@ def _partition_jobs(anonymous, digest, decomposition, path='work/partition_plan.
     return partition_jobs(plan, digest, decomposition)
 
 
-def _submission_arguments(case, anonymous, text, sha, timeout, witness_path):
+def _submission_arguments(case, anonymous, text, sha, timeout, witness_path, *,
+                          extended_witness=False):
     witnesses={};decomposition=None;status='absent'
     try:
         hints=json.loads(_read_bytes(anonymous,witness_path,1_000_000))
@@ -54,11 +56,16 @@ def _submission_arguments(case, anonymous, text, sha, timeout, witness_path):
         pass
     except (ValueError,TypeError,AssertionError,OSError) as exc:
         status='ignored-invalid: '+str(exc)[:500]
-    arguments={'verilog':text,'witnesses':witnesses,'abc_timeout':timeout}
+    backend_timeout = timeout
+    if extended_witness and witnesses and decomposition is None:
+        backend_timeout = max(timeout, EXTENDED_WITNESS_SECONDS)
+    arguments={'verilog':text,'witnesses':witnesses,'abc_timeout':backend_timeout}
     if decomposition is not None:
         arguments['decomposition']=decomposition
     summary={'status':status,'outputs':sorted(witnesses),
              'decomposition_entries':len(decomposition['entries']) if decomposition else 0}
+    if extended_witness:
+        summary['backend_timeout_seconds'] = backend_timeout
     return arguments,summary
 
 
@@ -84,7 +91,8 @@ def _verify_submission(app, sid, anonymous, arguments, sha, deadline=None,
     return answer,plan
 
 
-def _verify_rewrite_reference(app, sid, case, anonymous, out, final_text, timeout, deadline):
+def _verify_rewrite_reference(app, sid, case, anonymous, out, final_text, timeout, deadline,
+                              *, extended_witness=False):
     try:
         data=_read_bytes(anonymous,'work/reference.v',2_000_000)
         text=data.decode()
@@ -94,7 +102,8 @@ def _verify_rewrite_reference(app, sid, case, anonymous, out, final_text, timeou
         return None,{'status':'ignored','reason':str(exc)[:500]}
     sha=hashlib.sha256(data).hexdigest()
     (out/'reference.v').write_bytes(data)
-    arguments,witness=_submission_arguments(case,anonymous,text,sha,timeout,'work/reference_witnesses.json')
+    arguments,witness=_submission_arguments(case,anonymous,text,sha,timeout,'work/reference_witnesses.json',
+                                            extended_witness=extended_witness)
     answer,plan=_verify_submission(app,sid,anonymous,arguments,sha,deadline-60.,'work/reference_partition_plan.json')
     summary={'status':answer['status'] if answer else 'unknown','artifact_sha256':sha,
              'witnesses':witness,'partition_plan':plan,'evidence_id':answer['evidence_id'] if answer else None}
@@ -111,20 +120,22 @@ def _verify_rewrite_reference(app, sid, case, anonymous, out, final_text, timeou
     return reply,summary
 
 
-def grade_final_rtl(case,anonymous,out,timeout=120,*,partitioned=False):
+def grade_final_rtl(case,anonymous,out,timeout=120,*,partitioned=False,extended_witness=False):
     from netx.application.service import Investigation
     started=time.monotonic();result={'status':'unknown'}
     try:
         text_bytes=_read_bytes(anonymous,'work/candidate.v',2_000_000)
         text=text_bytes.decode();digest=hashlib.sha256(text_bytes).hexdigest()
         (out/'candidate.v').write_bytes(text_bytes);result['artifact_sha256']=digest
-        arguments,result['witnesses']=_submission_arguments(case,anonymous,text,digest,timeout,'work/witnesses.json')
+        arguments,result['witnesses']=_submission_arguments(case,anonymous,text,digest,timeout,'work/witnesses.json',
+                                                            extended_witness=extended_witness)
         app=Investigation(out/'hybrid-grader-db');opened=app.open({'path':str(case/'top_primitive.v')})
         sid = opened['session_id']
         answer = None
         deadline = started+PARTITION_GRADE_SECONDS if partitioned else None
         if partitioned:
-            answer,reference=_verify_rewrite_reference(app,sid,case,anonymous,out,text,timeout,deadline)
+            answer,reference=_verify_rewrite_reference(app,sid,case,anonymous,out,text,timeout,deadline,
+                                                       extended_witness=extended_witness)
             if reference is not None:
                 result['rewrite_reference']=reference
         if answer is None or answer['status'] not in ('proved','refuted'):

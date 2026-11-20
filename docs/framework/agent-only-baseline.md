@@ -144,6 +144,14 @@ bytes, and the reference never contributes a score.
 Compare its results under the same grader mode and keep prior raw and hybrid
 runs as separate profiles.
 
+`--grader partitioned-extended` uses the same partition and rewrite checks.
+For a file with valid artifact-bound PI expression witnesses and no
+decomposition, it allows 300 seconds per proof backend instead of 120.
+The evaluator records the selected budget and independently proves the
+witnesses against the original gates and the submitted RTL. Both arms can use
+this profile under the same 7,200-second external cap. Record its grades
+separately when replaying artifacts from a frozen `partitioned` run.
+
 ### Frozen reverse test26 follow-up
 
 Both arms used NetX source snapshot `4de5770`, GPT-6 Astra with high reasoning,
