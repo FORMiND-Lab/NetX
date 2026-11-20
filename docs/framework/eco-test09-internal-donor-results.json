@@ -528,6 +528,246 @@
           "original_lanes": 660,
           "compact_lanes": 319
         },
+        "family": "internal",
+        "material_basis": [
+          "distinct original internal old driver",
+          "distinct original internal old driver",
+          "distinct original internal old driver"
+        ],
+        "group": 59,
+        "groups": 223,
+        "first_internal_donors": [
+          152
+        ],
+        "internal_donor_count": 223,
+        "solver": "Kissat404",
+        "variables": 171140,
+        "clauses": 1590602,
+        "dimacs_sha256": "92cdb83c2aeb03a7e1866ec2883acb0e7d12d03513df5d9089ee32709fb7898b",
+        "entailed_clauses": 9,
+        "satisfiable": false,
+        "seconds": 82.84314671880566,
+        "status": "excluded",
+        "terminal_result_sha256": "e99bfc939b0787e61eb8a86818376259ba57c1fe37b631adbfecb7549124c26a"
+      },
+      {
+        "case": "test09",
+        "source_sha256": {
+          "g1.v": "c98ac7599fde71f6b2b2e2c7a07e722ad7d991c7e77ea1d6563ccba88d4d1705",
+          "r2.v": "f33d326438eb22f91f149e8d68a44490e2f6293b180b0bd53265e494401325c3"
+        },
+        "witness_receipt_sha256": "5f635aa3b1ce5ba2517a0d50dd7c433183c6fa7bc76c00c321a0a2f153023536",
+        "sample_count": 278,
+        "minimum_cuts": 5,
+        "maximum_cuts": null,
+        "named_repair_sites": 251,
+        "compaction": {
+          "status": "proved",
+          "compared_drivers": 251,
+          "preserves_named_fanins": true,
+          "original_lanes": 660,
+          "compact_lanes": 319
+        },
+        "family": "internal",
+        "material_basis": [
+          "distinct original internal old driver",
+          "distinct original internal old driver",
+          "distinct original internal old driver"
+        ],
+        "group": 78,
+        "groups": 223,
+        "first_internal_donors": [
+          184
+        ],
+        "internal_donor_count": 223,
+        "solver": "Kissat404",
+        "variables": 171140,
+        "clauses": 1590602,
+        "dimacs_sha256": "cf9ad2a518f3eca3b441039ec01ecf064df171e9dacfe1abf62a26633479eb38",
+        "entailed_clauses": 9,
+        "satisfiable": false,
+        "seconds": 54.95544831408188,
+        "status": "excluded",
+        "terminal_result_sha256": "2cf31472ff96a590189124e2c1e1657f1c2d9f2765bd5bb2d482bcdac843f5c8"
+      },
+      {
+        "case": "test09",
+        "source_sha256": {
+          "g1.v": "c98ac7599fde71f6b2b2e2c7a07e722ad7d991c7e77ea1d6563ccba88d4d1705",
+          "r2.v": "f33d326438eb22f91f149e8d68a44490e2f6293b180b0bd53265e494401325c3"
+        },
+        "witness_receipt_sha256": "5f635aa3b1ce5ba2517a0d50dd7c433183c6fa7bc76c00c321a0a2f153023536",
+        "sample_count": 278,
+        "minimum_cuts": 5,
+        "maximum_cuts": null,
+        "named_repair_sites": 251,
+        "compaction": {
+          "status": "proved",
+          "compared_drivers": 251,
+          "preserves_named_fanins": true,
+          "original_lanes": 660,
+          "compact_lanes": 319
+        },
+        "family": "internal",
+        "material_basis": [
+          "distinct original internal old driver",
+          "distinct original internal old driver",
+          "distinct original internal old driver"
+        ],
+        "group": 80,
+        "groups": 223,
+        "first_internal_donors": [
+          187
+        ],
+        "internal_donor_count": 223,
+        "solver": "Kissat404",
+        "variables": 171140,
+        "clauses": 1590602,
+        "dimacs_sha256": "894033bad2db706919508c821c2f214250f6047b2ab1148686e7c836d0fe1da1",
+        "entailed_clauses": 9,
+        "satisfiable": false,
+        "seconds": 33.60593699803576,
+        "status": "excluded",
+        "terminal_result_sha256": "b77e5a5216841a3d61501156d6402f500485f140a190c535bf355ac79ba4bbcf"
+      },
+      {
+        "case": "test09",
+        "source_sha256": {
+          "g1.v": "c98ac7599fde71f6b2b2e2c7a07e722ad7d991c7e77ea1d6563ccba88d4d1705",
+          "r2.v": "f33d326438eb22f91f149e8d68a44490e2f6293b180b0bd53265e494401325c3"
+        },
+        "witness_receipt_sha256": "5f635aa3b1ce5ba2517a0d50dd7c433183c6fa7bc76c00c321a0a2f153023536",
+        "sample_count": 278,
+        "minimum_cuts": 5,
+        "maximum_cuts": null,
+        "named_repair_sites": 251,
+        "compaction": {
+          "status": "proved",
+          "compared_drivers": 251,
+          "preserves_named_fanins": true,
+          "original_lanes": 660,
+          "compact_lanes": 319
+        },
+        "family": "internal",
+        "material_basis": [
+          "distinct original internal old driver",
+          "distinct original internal old driver",
+          "distinct original internal old driver"
+        ],
+        "group": 81,
+        "groups": 223,
+        "first_internal_donors": [
+          188
+        ],
+        "internal_donor_count": 223,
+        "solver": "Kissat404",
+        "variables": 171140,
+        "clauses": 1590602,
+        "dimacs_sha256": "4c5549051fb33a6cd6631f1feb580ae76a76dbf8ff0359454c9805e82c45d526",
+        "entailed_clauses": 9,
+        "satisfiable": false,
+        "seconds": 113.9110868119169,
+        "status": "excluded",
+        "terminal_result_sha256": "ff5993f62a30615db2f791c87ebefdbc2252e9abffa326aa8cadacbcbba65534"
+      },
+      {
+        "case": "test09",
+        "source_sha256": {
+          "g1.v": "c98ac7599fde71f6b2b2e2c7a07e722ad7d991c7e77ea1d6563ccba88d4d1705",
+          "r2.v": "f33d326438eb22f91f149e8d68a44490e2f6293b180b0bd53265e494401325c3"
+        },
+        "witness_receipt_sha256": "5f635aa3b1ce5ba2517a0d50dd7c433183c6fa7bc76c00c321a0a2f153023536",
+        "sample_count": 278,
+        "minimum_cuts": 5,
+        "maximum_cuts": null,
+        "named_repair_sites": 251,
+        "compaction": {
+          "status": "proved",
+          "compared_drivers": 251,
+          "preserves_named_fanins": true,
+          "original_lanes": 660,
+          "compact_lanes": 319
+        },
+        "family": "internal",
+        "material_basis": [
+          "distinct original internal old driver",
+          "distinct original internal old driver",
+          "distinct original internal old driver"
+        ],
+        "group": 107,
+        "groups": 223,
+        "first_internal_donors": [
+          430
+        ],
+        "internal_donor_count": 223,
+        "solver": "Kissat404",
+        "variables": 171140,
+        "clauses": 1590602,
+        "dimacs_sha256": "b7d3cda05cbb499e940a179657e8b83fb92e71e9c0b82455af7bd79c05bead55",
+        "entailed_clauses": 9,
+        "satisfiable": false,
+        "seconds": 76.08802762790583,
+        "status": "excluded",
+        "terminal_result_sha256": "46a22f2a27d712e424e68f2c0caadc4d5d3c997e16fd2f945d29935e445ea038"
+      },
+      {
+        "case": "test09",
+        "source_sha256": {
+          "g1.v": "c98ac7599fde71f6b2b2e2c7a07e722ad7d991c7e77ea1d6563ccba88d4d1705",
+          "r2.v": "f33d326438eb22f91f149e8d68a44490e2f6293b180b0bd53265e494401325c3"
+        },
+        "witness_receipt_sha256": "5f635aa3b1ce5ba2517a0d50dd7c433183c6fa7bc76c00c321a0a2f153023536",
+        "sample_count": 278,
+        "minimum_cuts": 5,
+        "maximum_cuts": null,
+        "named_repair_sites": 251,
+        "compaction": {
+          "status": "proved",
+          "compared_drivers": 251,
+          "preserves_named_fanins": true,
+          "original_lanes": 660,
+          "compact_lanes": 319
+        },
+        "family": "internal",
+        "material_basis": [
+          "distinct original internal old driver",
+          "distinct original internal old driver",
+          "distinct original internal old driver"
+        ],
+        "group": 119,
+        "groups": 223,
+        "first_internal_donors": [
+          454
+        ],
+        "internal_donor_count": 223,
+        "solver": "Kissat404",
+        "variables": 171140,
+        "clauses": 1590602,
+        "dimacs_sha256": "6e93e65b7560224bd7d56fc79b796c094a04c8728e5514cf0a0bea3d710e75e6",
+        "entailed_clauses": 9,
+        "satisfiable": false,
+        "seconds": 109.99501911480911,
+        "status": "excluded",
+        "terminal_result_sha256": "7827ef57d2b421ba00d4353107f3fdaaf7bbd8ef197838b233f4c25d94838064"
+      },
+      {
+        "case": "test09",
+        "source_sha256": {
+          "g1.v": "c98ac7599fde71f6b2b2e2c7a07e722ad7d991c7e77ea1d6563ccba88d4d1705",
+          "r2.v": "f33d326438eb22f91f149e8d68a44490e2f6293b180b0bd53265e494401325c3"
+        },
+        "witness_receipt_sha256": "5f635aa3b1ce5ba2517a0d50dd7c433183c6fa7bc76c00c321a0a2f153023536",
+        "sample_count": 278,
+        "minimum_cuts": 5,
+        "maximum_cuts": null,
+        "named_repair_sites": 251,
+        "compaction": {
+          "status": "proved",
+          "compared_drivers": 251,
+          "preserves_named_fanins": true,
+          "original_lanes": 660,
+          "compact_lanes": 319
+        },
         "family": "literal",
         "material_basis": [
           "literal",

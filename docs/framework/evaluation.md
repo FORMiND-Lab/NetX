@@ -1809,7 +1809,7 @@ independent values at the original named fanouts.
 The earlier CaDiCaL search excluded groups 0 and 1 of the literal
 family, covering 55 possible first internal donors. Its other six
 literal groups and eight three-internal groups hit the 3,600-second
-limit. With the canonical order, Kissat also excluded eight individual
+limit. With the canonical order, Kissat also excluded 14 individual
 first donors in the three-internal family and one in the literal family.
 These exclusions leave other donor partitions open. All six prior
 PI-pair queries reproduced the archived DIMACS digests after sharing
@@ -2689,3 +2689,60 @@ including the current implementation. Each strategy produced a
 source-proved candidate at cost 48, which matched the incumbent.
 
 [Installed results and test27 pilot receipts](original-proof-view-results.json)
+
+### Weighted refinement after specialized recovery
+
+When the weighted-accumulator or priority-affine provider has already
+proved the emitted RTL, the portfolio gives its optional weighted
+refinement 20 seconds. The selected artifact can still be replaced by
+a cheaper result with a complete proof. The existing longer fallback
+applies when the first recovery is inconclusive.
+
+| PA-30 case | Logical CPU | First run | Control | Bounded refinement |
+| --- | ---: | --- | ---: | ---: |
+| test24 | 270 | Control | 118.878 s | 46.255 s |
+| test24 | 271 | Bounded refinement | 117.365 s | 47.803 s |
+| test27 | 272 | Control | 99.783 s | 28.439 s |
+| test27 | 273 | Bounded refinement | 99.361 s | 28.966 s |
+
+Each installed command regenerated the same proved RTL at costs 86 and
+48, respectively. The installed stdio MCP server proved and exported
+the same bytes for both cases. The 44-case installed replay reproduced
+all artifact hashes at total costs 491 for PA-30 and 152 for ECO. All
+14 ECO outputs received fresh G1/R2 checks. The Linux suite passed
+1,638 tests with three skips.
+
+[Exact wheel hashes, fixed-core pairs, MCP receipts and all 44 results](reverse-specialized-refinement-results.json)
+
+### Packed weighted-accumulator experiment
+
+An offline PA-30 test24 rewrite combines selected nonnegative weighted
+terms into one unsigned product. The chosen radix bounds every product
+digit before carry propagation. Reversing the packed coefficient order
+puts the desired dot product in the retained digit.
+
+The replay proves the exact cost-86 reference against the original
+netlist. It independently elaborates each revised component, checks the
+multiply operands and digit extraction, and reconstructs the exact
+reference by substituting the direct sum. Every candidate preserves the
+original positional interface and passes the contest reduction threshold.
+
+| test24 artifact | Source cost | Lowered AIG AND nodes |
+| --- | ---: | ---: |
+| Reference | 86 | 32,803 |
+| Four packed terms | 85 | 38,281 |
+| Six packed terms | 83 | 45,673 |
+| Eight packed terms | 81 | 57,852 |
+
+Replacing test24 with the proved eight-term artifact gives an offline
+30-case collection at source cost 486. The installed commands retain
+the cost-86 accumulator for its smaller lowered circuit. The initial
+direct ABC comparison for the four-term variant was inconclusive. The
+independent digit proof and the fresh reference proof establish the
+offline equivalence.
+
+[Source hashes, proof scope and measured AIG counts](reverse-packed-accumulator-results.json)
+
+~~~sh
+python -m benchmarks.pa30_packed_accumulator --out results/pa30-packed-accumulator
+~~~

@@ -1,0 +1,172 @@
+{
+  "case": "test24",
+  "scope": "offline rewrite of a source-bound recovered artifact",
+  "original_source_sha256": "fc4dfc4f4d8710c1e6d3ce02d9dbc58f1c8b717deedf0be22c7850b20fa63545",
+  "reference_sha256": "fd2abacc5f2635d46a1f25447f763531f690db704e9e79757588ee6afc3ceafc",
+  "reference_proof": {
+    "status": "proved",
+    "method": "external-decomposition-compositional-certificate",
+    "reason": null,
+    "partition_calls": 0
+  },
+  "reference_cost": 86,
+  "reference_aig_ands": 32803,
+  "candidates": [
+    {
+      "lanes": 4,
+      "terms": [
+        [
+          8,
+          65
+        ],
+        [
+          9,
+          109
+        ],
+        [
+          10,
+          156
+        ],
+        [
+          11,
+          203
+        ]
+      ],
+      "status": "proved",
+      "candidate_sha256": "c1ff7e4c465430724ffe90ef5930c40cab1411c07679ea3188e9bdb94ed04d25",
+      "cost": 85,
+      "reduction": {
+        "original_gate_count": 15245,
+        "reduction_denominator": "input-primitive-gate-count",
+        "reduction": 0.9944244014430961,
+        "passes_reduction_threshold": true
+      },
+      "aig_ands": 38281,
+      "digit_proof": {
+        "method": "closed unsigned word product and integer no-carry identity",
+        "radix_bits": 27,
+        "product_bits": 108,
+        "maximum_convolution_digit": 69860843
+      }
+    },
+    {
+      "lanes": 6,
+      "terms": [
+        [
+          8,
+          65
+        ],
+        [
+          9,
+          109
+        ],
+        [
+          10,
+          156
+        ],
+        [
+          11,
+          203
+        ],
+        [
+          12,
+          250
+        ],
+        [
+          13,
+          292
+        ]
+      ],
+      "status": "proved",
+      "candidate_sha256": "d8b402b3b8b530c9b4e1925ad1740f7dcbde419d1f89b177ddd80112f357f92f",
+      "cost": 83,
+      "reduction": {
+        "original_gate_count": 15245,
+        "reduction_denominator": "input-primitive-gate-count",
+        "reduction": 0.9945555919973762,
+        "passes_reduction_threshold": true
+      },
+      "aig_ands": 45673,
+      "digit_proof": {
+        "method": "closed unsigned word product and integer no-carry identity",
+        "radix_bits": 28,
+        "product_bits": 168,
+        "maximum_convolution_digit": 140901325
+      }
+    },
+    {
+      "lanes": 8,
+      "terms": [
+        [
+          8,
+          65
+        ],
+        [
+          9,
+          109
+        ],
+        [
+          10,
+          156
+        ],
+        [
+          11,
+          203
+        ],
+        [
+          12,
+          250
+        ],
+        [
+          13,
+          292
+        ],
+        [
+          14,
+          328
+        ],
+        [
+          15,
+          355
+        ]
+      ],
+      "status": "proved",
+      "candidate_sha256": "28d8468584a6639fb0b01cac11245e6bb49b6ac02ad19ee2634b70aacf645b11",
+      "cost": 81,
+      "reduction": {
+        "original_gate_count": 15245,
+        "reduction_denominator": "input-primitive-gate-count",
+        "reduction": 0.9946867825516563,
+        "passes_reduction_threshold": true
+      },
+      "aig_ands": 57852,
+      "digit_proof": {
+        "method": "closed unsigned word product and integer no-carry identity",
+        "radix_bits": 28,
+        "product_bits": 224,
+        "maximum_convolution_digit": 230422818
+      }
+    }
+  ],
+  "raw_report_sha256": "d96970001609d0ac541c646903791f586bfec61fbac03b4438c37b1085a91ad8",
+  "driver_sha256": "e8d125f343bdda0f9b21bca55849c1c6dc68d6a56b793466b6a29f5e9576aebc",
+  "direct_pilot": [
+    {
+      "lanes": 4,
+      "result_sha256": "0211a4f0c50f141028a4fd5efe5100eb41097a6594d23eeae1981f4c37365382",
+      "verdict": "presumed"
+    },
+    {
+      "lanes": 6,
+      "result_sha256": "af75b29c0b90f4cec812c50748e5b17c32625e6824d85de3b1d9d0cfef011a60",
+      "verdict": "not_run"
+    },
+    {
+      "lanes": 8,
+      "result_sha256": "4b03dd1229df46a595bceb10d35462fa953e7889283f64df52a2218387c5053f",
+      "verdict": "not_run"
+    }
+  ],
+  "schema": "netx.reverse.offline-packed-accumulator.v1",
+  "offline_collection_total": 486
+}
