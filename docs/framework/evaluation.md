@@ -1887,3 +1887,38 @@ verified cost-5 reverse result on test07 and a verified cost-51 ECO patch on
 test14 through the same application service.
 
 [Per-case results](installed-d0418da-results.json) · [Guest transcript](artifacts/installed-d0418da/guest.log.gz) · [Frozen plan](artifacts/installed-d0418da/plan.json)
+
+### Paired installed ECO regression for the certified unit-cost bound
+
+The installed `eco` wheels at `5f1dd1c` and `f7fff9d` ran on Linux x86-64.
+Each pair ran on the same logical CPU, with four pairs in flight on
+distinct physical cores and alternating before/after order by case.
+The runner checked every input against the organizer archives, applied the
+3,600-second case cap, and independently proved every emitted patch
+against the raw original G1 and R2. All 14 pairs emitted byte-identical
+patches and both arms scored a total cost of 152.
+
+| Measurement | Before | With the certified bound |
+| --- | ---: | ---: |
+| Cases independently proved | 14 | 14 |
+| Total verified patch cost | 152 | 152 |
+| Summed command time | 791.130 s | 784.498 s |
+| test06 median command time over three additional pairs | 17.504 s | 5.683 s |
+| test07 median command time over three additional pairs | 17.048 s | 5.175 s |
+
+All six additional pairs emitted the same proved cost-two patches.
+In the full run test02 took 7.302 seconds longer and test09 took 6.325
+seconds less. The full-run times come from one observation per case on a
+shared machine. The repeated result covers test06 and test07.
+
+The [paired receipt](artifacts/installed-f7fff9d-linux/eco-paired.json) binds
+the wheel identities, inputs, and patches. The
+[repeat receipt](artifacts/installed-f7fff9d-linux/eco-repeats.json) records
+all twelve additional runs. The exact
+[paired driver](artifacts/installed-f7fff9d-linux/paired.py) and
+[repeat driver](artifacts/installed-f7fff9d-linux/repeat_floor.py) expect
+the two pinned wheels installed under `before` and `after` inside the
+benchmark directory, with the recorded
+[dependencies](artifacts/installed-f7fff9d-linux/dependencies.txt) under
+`deps`. Run the drivers with the checkout on `PYTHONPATH` and with the
+recorded Yosys and ABC binaries configured.

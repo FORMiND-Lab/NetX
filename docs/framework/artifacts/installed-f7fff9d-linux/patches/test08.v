@@ -1,0 +1,20 @@
+module top_eco(\state[1] ,\state2[1] ,\state2[2] ,\state2[3] ,\state2[4] ,wc34,n_1430,\state[4] ,\state2[2]_in ,\state[3] );
+output \state[1] ;
+output \state2[1] ;
+output \state2[2] ;
+output \state2[3] ;
+output \state2[4] ;
+output wc34;
+input n_1430;
+input \state[4] ;
+input \state2[2]_in ;
+input \state[3] ;
+wire netx_cut_0;
+not(netx_cut_0,n_1430);
+buf(\state[1] ,netx_cut_0);
+buf(\state2[1] ,netx_cut_0);
+buf(\state2[2] ,\state[4] );
+buf(\state2[3] ,\state2[2]_in );
+buf(\state2[4] ,\state[3] );
+buf(wc34,n_1430);
+endmodule

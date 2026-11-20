@@ -1,0 +1,1130 @@
+{
+  "plan": {
+    "schema": "netx.eco-unit-floor-pair.v1",
+    "platform": "Linux-5.15.199-cma-x86_64-with-glibc2.35",
+    "toolchain": {
+      "yosys": {
+        "configured": "/usr/local/bin/yosys",
+        "path": "/usr/local/bin/yosys",
+        "realpath": "/usr/local/bin/yosys",
+        "sha256": "dea08ffaa418e51d89708e5acb60c6223b060c7b749df8c74241be6bdaea5332"
+      },
+      "yosys-abc": {
+        "configured": "/usr/local/bin/yosys-abc",
+        "path": "/usr/local/bin/yosys-abc",
+        "realpath": "/usr/local/bin/yosys-abc",
+        "sha256": "e61372837c755dc47f7888bcdd8389871327e86986c4a777349b4708dd96a90f"
+      },
+      "sby": {
+        "configured": "sby",
+        "path": null
+      },
+      "arisca": {
+        "configured": "arisca",
+        "path": null,
+        "mode": "single"
+      },
+      "amulet": {
+        "configured": "amulet",
+        "path": null
+      }
+    },
+    "per_case_seconds": 3600,
+    "deps_sha256": "103b3262034ac328ef1cc8081d8f6ab8842146d6a66f492834efb568e4d8b80f",
+    "driver_sha256": "b74e4f857d08a9f90a20863e6e9523bc10d1a30d38e45e05295c641f2bad6ff8",
+    "arms": {
+      "before": {
+        "revision": "5f1dd1ceea6923b6c84e0c951ca45e8753f9235a",
+        "wheel_sha256": "114ebd1001d5089c19058d6096aa241502e89ad1e887cc2926f4365a803c6fb0",
+        "entry_point_sha256": "8fec7a178fe68723c46f55c83b84bfc5973ed81d8bc7e4baaa49229f8635ba76"
+      },
+      "after": {
+        "revision": "f7fff9d372f1cb46360469b49b0d7090da8e284e",
+        "wheel_sha256": "241596352968a4fb516ead5033c45b93f9e41695af016f6372db0d34dfeec508",
+        "entry_point_sha256": "8fec7a178fe68723c46f55c83b84bfc5973ed81d8bc7e4baaa49229f8635ba76"
+      }
+    },
+    "lanes": {
+      "0": [
+        "test09",
+        "test02",
+        "test07",
+        "test12"
+      ],
+      "1": [
+        "test10",
+        "test08",
+        "test01",
+        "test11"
+      ],
+      "2": [
+        "test03",
+        "test14",
+        "test05"
+      ],
+      "3": [
+        "test13",
+        "test06",
+        "test04"
+      ]
+    },
+    "order": "before/after on odd cases and after/before on even cases",
+    "inputs": {
+      "test01": {
+        "g1.v": "c7d85d110015cd93feadaad4ffb75243a02ea146b25ff9763ba3e0b76f663fae",
+        "r1.v": "b1f43289394ebf9dca8243ca1755ca07c0880ee4ab574bcf70e1baf3c8abfc41",
+        "r2.v": "d93717e077805303269e1e755523f17363f11e0e8f27fca7716c133a8ba0999e"
+      },
+      "test02": {
+        "g1.v": "d578d3db24a265912be4ab1a891356a68349c594a2ecfe3c60f8fbf47c74e8bb",
+        "r1.v": "ada8b506be40739c14416dd05e1691e53ede860d58b003f2046bba53b3568078",
+        "r2.v": "cb7a5d62f999cb0aeb0d66055f3e9d05b2248fa57583da3d60072f3a82984ae3"
+      },
+      "test03": {
+        "g1.v": "1e8c55f046570c5baf5d23405bda2c8102983283b4da06792dc09da841e8e4a5",
+        "r1.v": "7245b192b7bcbe877d3a810cef441b5b218f5ea1a43f7f17e3c7c633298ca830",
+        "r2.v": "579b4b4064e0a45df3e66bbcf7cc258c3bf1d681b7d8499a7649ebe267e833de"
+      },
+      "test04": {
+        "g1.v": "ce4d8cc91c8c7fdf8e713f9821830a6965f77949e1e8675f83427ad917f28a4a",
+        "r1.v": "c2ed7a5f19dec28394dc593f85262ed0c228b7372d2e50528e77f698db490be5",
+        "r2.v": "874644eb1772e75aedad45bfb2611a2fdc4bfad1ceca996181eba16d76fda778"
+      },
+      "test05": {
+        "g1.v": "28af14dcfadfaf6739e05cf93eb5599186268e1482a19d336d013671ccb37689",
+        "r1.v": "a2a8b33100b4d960b854a6103de631e219e63eb88fc64f134dbe1c8924ba6815",
+        "r2.v": "093c3be6c01b36966932e830fa0e0fc87f81c5d51714909b2f4db1a0775f6ca7"
+      },
+      "test06": {
+        "g1.v": "7d31d7a8a0e381b2873a3b1add9070b8a46cc8139875583bb5dfa5c6d071b865",
+        "r1.v": "dfb6cdf4e11102a5bc1dd0987323a2f01014c1713df11fa42f2ff9c8579b6192",
+        "r2.v": "9253fd2187686be8b716c5e4419f7c46f528262f17e1037f58cd34bb38765f70"
+      },
+      "test07": {
+        "g1.v": "93b4f1c22297c53f0d4904276795bcba35e283e5559ee8d882746d0acc2e15d9",
+        "r1.v": "b25a1c3d9fe2895db718f1e0e335f16e7745e0673325e24d082c7e3ef47a5f51",
+        "r2.v": "3c4fb377a0a88ecdace68b8b99e8825237b934f54e79bc6598556eb3a88e12fa"
+      },
+      "test08": {
+        "g1.v": "2844748a8b314eaf612fc4ddb11e7c707e6d8c34d9b4a5b7fe2c01374681be84",
+        "r1.v": "0ef909e35371f84f430c8037211aad94a99548e18b5ffc60528c6c35e2e7b505",
+        "r2.v": "0c068c6018861a9bf58c9046abfb7773690d87532164f27c11c554966426c3b2"
+      },
+      "test09": {
+        "g1.v": "c98ac7599fde71f6b2b2e2c7a07e722ad7d991c7e77ea1d6563ccba88d4d1705",
+        "r1.v": "53381774d6ce7421db7424a82f4a4c6fac68df77cdf5c0113d7ecb9352801980",
+        "r2.v": "f33d326438eb22f91f149e8d68a44490e2f6293b180b0bd53265e494401325c3"
+      },
+      "test10": {
+        "g1.v": "c98ac7599fde71f6b2b2e2c7a07e722ad7d991c7e77ea1d6563ccba88d4d1705",
+        "r1.v": "53381774d6ce7421db7424a82f4a4c6fac68df77cdf5c0113d7ecb9352801980",
+        "r2.v": "e1c6b9a4933b01bf724155efc1e7a73cd65ce752cdc18f9e284a645408e99a6d"
+      },
+      "test11": {
+        "g1.v": "d9fb3510c7641292a2983ea6fc7c5b634104cf81bf47384f10c34a87245183b6",
+        "r1.v": "e99410ee2e73df6f5e65dada35d0ec4d25df7e87c47950009eb1e97c5f8431d6",
+        "r2.v": "830fa7e21e042a860c8259a95b60ca485d035025045d31482a69e7feb5584924"
+      },
+      "test12": {
+        "g1.v": "3da9c1b541bd551b9e5d046135a2cce67f8bdb8b8651f308a02f620bb7058fab",
+        "r1.v": "e77092b5c5cbe93d8b89a22b919a697b3d46d287d9adcb3a68e807ba7ec76971",
+        "r2.v": "624897a19420a575e769158f3a996d663a31b8c41cc10445eba12bff53d5e883"
+      },
+      "test13": {
+        "g1.v": "cbb79a187df5fbbca9158d045c3b0b36dc1dd5795e2499c9d99cb83a8a6f8472",
+        "r1.v": "1eb627951805afc5d92d2978454d33245bea5bd984ad806e9f555387459dd33b",
+        "r2.v": "ca69364ef5927034916fab5a1d4ba7222348ca12fa1e0ae25d0e77cd62cac2b4"
+      },
+      "test14": {
+        "g1.v": "74e784ba3231e5df9531e2576191864fc30192e22296e7b00ca0569e82093181",
+        "r1.v": "b2acd7cd4979eff4b1fa1519dd330d8be986f9054ae5ca551adab82e29c370c5",
+        "r2.v": "e2c38326c8941b5d5c11f4b9377d27cb687da258a8768d03fb7c2e357831aa65"
+      }
+    }
+  },
+  "patch_paths": {
+    "test01": "../iccad2021-a/test01.v",
+    "test02": "patches/test02.v",
+    "test03": "../iccad2021-a/test03.v",
+    "test04": "../iccad2021-a/test04.v",
+    "test05": "../iccad2021-a/test05.v",
+    "test06": "../iccad2021-a/test06.v",
+    "test07": "../iccad2021-a/test07.v",
+    "test08": "patches/test08.v",
+    "test09": "patches/test09.v",
+    "test10": "patches/test10.v",
+    "test11": "../iccad2021-a/test11.v",
+    "test12": "patches/test12.v",
+    "test13": "patches/test13.v",
+    "test14": "../iccad2021-a/test14.v"
+  },
+  "summary": {
+    "before": {
+      "proved": 14,
+      "proved_cost": 152,
+      "command_seconds": 791.129653888056
+    },
+    "after": {
+      "proved": 14,
+      "proved_cost": 152,
+      "command_seconds": 784.4977293589618
+    },
+    "matched": {
+      "proved_pairs": 14,
+      "equal_cost": 14,
+      "lower_cost": 0,
+      "higher_cost": 0,
+      "byte_identical": 14
+    }
+  },
+  "pairs": [
+    {
+      "case": "test01",
+      "before": {
+        "case": "test01",
+        "arm": "before",
+        "cpu": 1,
+        "command_seconds": 3.5707765300758183,
+        "exit_code": 0,
+        "timed_out": false,
+        "source_sha256": {
+          "g1.v": "c7d85d110015cd93feadaad4ffb75243a02ea146b25ff9763ba3e0b76f663fae",
+          "r1.v": "b1f43289394ebf9dca8243ca1755ca07c0880ee4ab574bcf70e1baf3c8abfc41",
+          "r2.v": "d93717e077805303269e1e755523f17363f11e0e8f27fca7716c133a8ba0999e"
+        },
+        "status": "proved",
+        "cost": 3,
+        "artifact_sha256": "3af2f32a6a2374e9a1a928a85b1dd58d233c3a358dd0313a715200eee051e6cf",
+        "raw_proof": {
+          "status": "proved",
+          "method": "yosys-json-all-fanout + raw-source ABC CEC",
+          "scope": "raw G1/R2 parsed by Yosys; original directed RTLIL connections materialized before composition",
+          "artifact_sha256": "3af2f32a6a2374e9a1a928a85b1dd58d233c3a358dd0313a715200eee051e6cf",
+          "source_sha256": {
+            "g1.v": "c7d85d110015cd93feadaad4ffb75243a02ea146b25ff9763ba3e0b76f663fae",
+            "r2.v": "d93717e077805303269e1e755523f17363f11e0e8f27fca7716c133a8ba0999e"
+          },
+          "primitive_keyword_normalizations": {
+            "g1.v": [
+              "AND"
+            ],
+            "r2.v": [
+              "AND",
+              "OR"
+            ]
+          },
+          "detail": "ABC command line: \"cec /tmp/netx-source-patch-sz1jpm07/patched.aig /tmp/netx-source-patch-sz1jpm07/gold.aig\".\n\nNetworks are equivalent.  Time =     0.01 sec\n",
+          "seconds": 0.07935158698819578
+        }
+      },
+      "after": {
+        "case": "test01",
+        "arm": "after",
+        "cpu": 1,
+        "command_seconds": 3.5764242040459067,
+        "exit_code": 0,
+        "timed_out": false,
+        "source_sha256": {
+          "g1.v": "c7d85d110015cd93feadaad4ffb75243a02ea146b25ff9763ba3e0b76f663fae",
+          "r1.v": "b1f43289394ebf9dca8243ca1755ca07c0880ee4ab574bcf70e1baf3c8abfc41",
+          "r2.v": "d93717e077805303269e1e755523f17363f11e0e8f27fca7716c133a8ba0999e"
+        },
+        "status": "proved",
+        "cost": 3,
+        "artifact_sha256": "3af2f32a6a2374e9a1a928a85b1dd58d233c3a358dd0313a715200eee051e6cf",
+        "raw_proof": {
+          "status": "proved",
+          "method": "yosys-json-all-fanout + raw-source ABC CEC",
+          "scope": "raw G1/R2 parsed by Yosys; original directed RTLIL connections materialized before composition",
+          "artifact_sha256": "3af2f32a6a2374e9a1a928a85b1dd58d233c3a358dd0313a715200eee051e6cf",
+          "source_sha256": {
+            "g1.v": "c7d85d110015cd93feadaad4ffb75243a02ea146b25ff9763ba3e0b76f663fae",
+            "r2.v": "d93717e077805303269e1e755523f17363f11e0e8f27fca7716c133a8ba0999e"
+          },
+          "primitive_keyword_normalizations": {
+            "g1.v": [
+              "AND"
+            ],
+            "r2.v": [
+              "AND",
+              "OR"
+            ]
+          },
+          "detail": "ABC command line: \"cec /tmp/netx-source-patch-p5lel47b/patched.aig /tmp/netx-source-patch-p5lel47b/gold.aig\".\n\nNetworks are equivalent.  Time =     0.01 sec\n",
+          "seconds": 0.0830444279126823
+        }
+      }
+    },
+    {
+      "case": "test02",
+      "before": {
+        "case": "test02",
+        "arm": "before",
+        "cpu": 0,
+        "command_seconds": 66.04395835497417,
+        "exit_code": 0,
+        "timed_out": false,
+        "source_sha256": {
+          "g1.v": "d578d3db24a265912be4ab1a891356a68349c594a2ecfe3c60f8fbf47c74e8bb",
+          "r1.v": "ada8b506be40739c14416dd05e1691e53ede860d58b003f2046bba53b3568078",
+          "r2.v": "cb7a5d62f999cb0aeb0d66055f3e9d05b2248fa57583da3d60072f3a82984ae3"
+        },
+        "status": "proved",
+        "cost": 2,
+        "artifact_sha256": "6a8095b7ed8a5cf8e5d774c5126c6a0e1092fdf8cc03ae934068fed4dbd3e38e",
+        "raw_proof": {
+          "status": "proved",
+          "method": "yosys-json-all-fanout + raw-source ABC CEC",
+          "scope": "raw G1/R2 parsed by Yosys; original directed RTLIL connections materialized before composition",
+          "artifact_sha256": "6a8095b7ed8a5cf8e5d774c5126c6a0e1092fdf8cc03ae934068fed4dbd3e38e",
+          "source_sha256": {
+            "g1.v": "d578d3db24a265912be4ab1a891356a68349c594a2ecfe3c60f8fbf47c74e8bb",
+            "r2.v": "cb7a5d62f999cb0aeb0d66055f3e9d05b2248fa57583da3d60072f3a82984ae3"
+          },
+          "primitive_keyword_normalizations": {
+            "g1.v": [],
+            "r2.v": []
+          },
+          "detail": "ABC command line: \"cec /tmp/netx-source-patch-1u66d2hi/patched.aig /tmp/netx-source-patch-1u66d2hi/gold.aig\".\n\nNetworks are equivalent.  Time =     0.01 sec\n",
+          "seconds": 0.17224138812161982
+        }
+      },
+      "after": {
+        "case": "test02",
+        "arm": "after",
+        "cpu": 0,
+        "command_seconds": 73.34604141791351,
+        "exit_code": 0,
+        "timed_out": false,
+        "source_sha256": {
+          "g1.v": "d578d3db24a265912be4ab1a891356a68349c594a2ecfe3c60f8fbf47c74e8bb",
+          "r1.v": "ada8b506be40739c14416dd05e1691e53ede860d58b003f2046bba53b3568078",
+          "r2.v": "cb7a5d62f999cb0aeb0d66055f3e9d05b2248fa57583da3d60072f3a82984ae3"
+        },
+        "status": "proved",
+        "cost": 2,
+        "artifact_sha256": "6a8095b7ed8a5cf8e5d774c5126c6a0e1092fdf8cc03ae934068fed4dbd3e38e",
+        "raw_proof": {
+          "status": "proved",
+          "method": "yosys-json-all-fanout + raw-source ABC CEC",
+          "scope": "raw G1/R2 parsed by Yosys; original directed RTLIL connections materialized before composition",
+          "artifact_sha256": "6a8095b7ed8a5cf8e5d774c5126c6a0e1092fdf8cc03ae934068fed4dbd3e38e",
+          "source_sha256": {
+            "g1.v": "d578d3db24a265912be4ab1a891356a68349c594a2ecfe3c60f8fbf47c74e8bb",
+            "r2.v": "cb7a5d62f999cb0aeb0d66055f3e9d05b2248fa57583da3d60072f3a82984ae3"
+          },
+          "primitive_keyword_normalizations": {
+            "g1.v": [],
+            "r2.v": []
+          },
+          "detail": "ABC command line: \"cec /tmp/netx-source-patch-vnobz930/patched.aig /tmp/netx-source-patch-vnobz930/gold.aig\".\n\nNetworks are equivalent.  Time =     0.01 sec\n",
+          "seconds": 0.17629566695541143
+        }
+      }
+    },
+    {
+      "case": "test03",
+      "before": {
+        "case": "test03",
+        "arm": "before",
+        "cpu": 2,
+        "command_seconds": 98.06332742399536,
+        "exit_code": 0,
+        "timed_out": false,
+        "source_sha256": {
+          "g1.v": "1e8c55f046570c5baf5d23405bda2c8102983283b4da06792dc09da841e8e4a5",
+          "r1.v": "7245b192b7bcbe877d3a810cef441b5b218f5ea1a43f7f17e3c7c633298ca830",
+          "r2.v": "579b4b4064e0a45df3e66bbcf7cc258c3bf1d681b7d8499a7649ebe267e833de"
+        },
+        "status": "proved",
+        "cost": 11,
+        "artifact_sha256": "4f90b2d65ef44fb2a2ad5ba39b49c49f7ca558d209be83f7c920b9b86c3c04ad",
+        "raw_proof": {
+          "status": "proved",
+          "method": "yosys-json-all-fanout + raw-source ABC CEC",
+          "scope": "raw G1/R2 parsed by Yosys; original directed RTLIL connections materialized before composition",
+          "artifact_sha256": "4f90b2d65ef44fb2a2ad5ba39b49c49f7ca558d209be83f7c920b9b86c3c04ad",
+          "source_sha256": {
+            "g1.v": "1e8c55f046570c5baf5d23405bda2c8102983283b4da06792dc09da841e8e4a5",
+            "r2.v": "579b4b4064e0a45df3e66bbcf7cc258c3bf1d681b7d8499a7649ebe267e833de"
+          },
+          "primitive_keyword_normalizations": {
+            "g1.v": [],
+            "r2.v": []
+          },
+          "detail": "ABC command line: \"cec /tmp/netx-source-patch-vyfy589f/patched.aig /tmp/netx-source-patch-vyfy589f/gold.aig\".\n\nNetworks are equivalent.  Time =     0.01 sec\n",
+          "seconds": 0.1838745861314237
+        }
+      },
+      "after": {
+        "case": "test03",
+        "arm": "after",
+        "cpu": 2,
+        "command_seconds": 106.1813491708599,
+        "exit_code": 0,
+        "timed_out": false,
+        "source_sha256": {
+          "g1.v": "1e8c55f046570c5baf5d23405bda2c8102983283b4da06792dc09da841e8e4a5",
+          "r1.v": "7245b192b7bcbe877d3a810cef441b5b218f5ea1a43f7f17e3c7c633298ca830",
+          "r2.v": "579b4b4064e0a45df3e66bbcf7cc258c3bf1d681b7d8499a7649ebe267e833de"
+        },
+        "status": "proved",
+        "cost": 11,
+        "artifact_sha256": "4f90b2d65ef44fb2a2ad5ba39b49c49f7ca558d209be83f7c920b9b86c3c04ad",
+        "raw_proof": {
+          "status": "proved",
+          "method": "yosys-json-all-fanout + raw-source ABC CEC",
+          "scope": "raw G1/R2 parsed by Yosys; original directed RTLIL connections materialized before composition",
+          "artifact_sha256": "4f90b2d65ef44fb2a2ad5ba39b49c49f7ca558d209be83f7c920b9b86c3c04ad",
+          "source_sha256": {
+            "g1.v": "1e8c55f046570c5baf5d23405bda2c8102983283b4da06792dc09da841e8e4a5",
+            "r2.v": "579b4b4064e0a45df3e66bbcf7cc258c3bf1d681b7d8499a7649ebe267e833de"
+          },
+          "primitive_keyword_normalizations": {
+            "g1.v": [],
+            "r2.v": []
+          },
+          "detail": "ABC command line: \"cec /tmp/netx-source-patch-g0b8xcro/patched.aig /tmp/netx-source-patch-g0b8xcro/gold.aig\".\n\nNetworks are equivalent.  Time =     0.01 sec\n",
+          "seconds": 0.17880273493938148
+        }
+      }
+    },
+    {
+      "case": "test04",
+      "before": {
+        "case": "test04",
+        "arm": "before",
+        "cpu": 3,
+        "command_seconds": 1.5671771231573075,
+        "exit_code": 0,
+        "timed_out": false,
+        "source_sha256": {
+          "g1.v": "ce4d8cc91c8c7fdf8e713f9821830a6965f77949e1e8675f83427ad917f28a4a",
+          "r1.v": "c2ed7a5f19dec28394dc593f85262ed0c228b7372d2e50528e77f698db490be5",
+          "r2.v": "874644eb1772e75aedad45bfb2611a2fdc4bfad1ceca996181eba16d76fda778"
+        },
+        "status": "proved",
+        "cost": 1,
+        "artifact_sha256": "ec95751d8bcc42826b3244eb6a5d1f6ab1918153d5dd94eff96d965ba5750380",
+        "raw_proof": {
+          "status": "proved",
+          "method": "yosys-json-all-fanout + raw-source ABC CEC",
+          "scope": "raw G1/R2 parsed by Yosys; original directed RTLIL connections materialized before composition",
+          "artifact_sha256": "ec95751d8bcc42826b3244eb6a5d1f6ab1918153d5dd94eff96d965ba5750380",
+          "source_sha256": {
+            "g1.v": "ce4d8cc91c8c7fdf8e713f9821830a6965f77949e1e8675f83427ad917f28a4a",
+            "r2.v": "874644eb1772e75aedad45bfb2611a2fdc4bfad1ceca996181eba16d76fda778"
+          },
+          "primitive_keyword_normalizations": {
+            "g1.v": [],
+            "r2.v": []
+          },
+          "detail": "ABC command line: \"cec /tmp/netx-source-patch-alvdquuq/patched.aig /tmp/netx-source-patch-alvdquuq/gold.aig\".\n\nNetworks are equivalent.  Time =     0.01 sec\n",
+          "seconds": 0.09992845915257931
+        }
+      },
+      "after": {
+        "case": "test04",
+        "arm": "after",
+        "cpu": 3,
+        "command_seconds": 1.5671577202156186,
+        "exit_code": 0,
+        "timed_out": false,
+        "source_sha256": {
+          "g1.v": "ce4d8cc91c8c7fdf8e713f9821830a6965f77949e1e8675f83427ad917f28a4a",
+          "r1.v": "c2ed7a5f19dec28394dc593f85262ed0c228b7372d2e50528e77f698db490be5",
+          "r2.v": "874644eb1772e75aedad45bfb2611a2fdc4bfad1ceca996181eba16d76fda778"
+        },
+        "status": "proved",
+        "cost": 1,
+        "artifact_sha256": "ec95751d8bcc42826b3244eb6a5d1f6ab1918153d5dd94eff96d965ba5750380",
+        "raw_proof": {
+          "status": "proved",
+          "method": "yosys-json-all-fanout + raw-source ABC CEC",
+          "scope": "raw G1/R2 parsed by Yosys; original directed RTLIL connections materialized before composition",
+          "artifact_sha256": "ec95751d8bcc42826b3244eb6a5d1f6ab1918153d5dd94eff96d965ba5750380",
+          "source_sha256": {
+            "g1.v": "ce4d8cc91c8c7fdf8e713f9821830a6965f77949e1e8675f83427ad917f28a4a",
+            "r2.v": "874644eb1772e75aedad45bfb2611a2fdc4bfad1ceca996181eba16d76fda778"
+          },
+          "primitive_keyword_normalizations": {
+            "g1.v": [],
+            "r2.v": []
+          },
+          "detail": "ABC command line: \"cec /tmp/netx-source-patch-l2uo_cg1/patched.aig /tmp/netx-source-patch-l2uo_cg1/gold.aig\".\n\nNetworks are equivalent.  Time =     0.01 sec\n",
+          "seconds": 0.09925925894640386
+        }
+      }
+    },
+    {
+      "case": "test05",
+      "before": {
+        "case": "test05",
+        "arm": "before",
+        "cpu": 2,
+        "command_seconds": 1.4699947170447558,
+        "exit_code": 0,
+        "timed_out": false,
+        "source_sha256": {
+          "g1.v": "28af14dcfadfaf6739e05cf93eb5599186268e1482a19d336d013671ccb37689",
+          "r1.v": "a2a8b33100b4d960b854a6103de631e219e63eb88fc64f134dbe1c8924ba6815",
+          "r2.v": "093c3be6c01b36966932e830fa0e0fc87f81c5d51714909b2f4db1a0775f6ca7"
+        },
+        "status": "proved",
+        "cost": 1,
+        "artifact_sha256": "c25832d63183eed9efdd57b6cefd95b89e384ebd8bdba2d83cec9848b8e3353a",
+        "raw_proof": {
+          "status": "proved",
+          "method": "yosys-json-all-fanout + raw-source ABC CEC",
+          "scope": "raw G1/R2 parsed by Yosys; original directed RTLIL connections materialized before composition",
+          "artifact_sha256": "c25832d63183eed9efdd57b6cefd95b89e384ebd8bdba2d83cec9848b8e3353a",
+          "source_sha256": {
+            "g1.v": "28af14dcfadfaf6739e05cf93eb5599186268e1482a19d336d013671ccb37689",
+            "r2.v": "093c3be6c01b36966932e830fa0e0fc87f81c5d51714909b2f4db1a0775f6ca7"
+          },
+          "primitive_keyword_normalizations": {
+            "g1.v": [],
+            "r2.v": []
+          },
+          "detail": "ABC command line: \"cec /tmp/netx-source-patch-wxcfjew1/patched.aig /tmp/netx-source-patch-wxcfjew1/gold.aig\".\n\nNetworks are equivalent.  Time =     0.01 sec\n",
+          "seconds": 0.09596319403499365
+        }
+      },
+      "after": {
+        "case": "test05",
+        "arm": "after",
+        "cpu": 2,
+        "command_seconds": 1.4669696888886392,
+        "exit_code": 0,
+        "timed_out": false,
+        "source_sha256": {
+          "g1.v": "28af14dcfadfaf6739e05cf93eb5599186268e1482a19d336d013671ccb37689",
+          "r1.v": "a2a8b33100b4d960b854a6103de631e219e63eb88fc64f134dbe1c8924ba6815",
+          "r2.v": "093c3be6c01b36966932e830fa0e0fc87f81c5d51714909b2f4db1a0775f6ca7"
+        },
+        "status": "proved",
+        "cost": 1,
+        "artifact_sha256": "c25832d63183eed9efdd57b6cefd95b89e384ebd8bdba2d83cec9848b8e3353a",
+        "raw_proof": {
+          "status": "proved",
+          "method": "yosys-json-all-fanout + raw-source ABC CEC",
+          "scope": "raw G1/R2 parsed by Yosys; original directed RTLIL connections materialized before composition",
+          "artifact_sha256": "c25832d63183eed9efdd57b6cefd95b89e384ebd8bdba2d83cec9848b8e3353a",
+          "source_sha256": {
+            "g1.v": "28af14dcfadfaf6739e05cf93eb5599186268e1482a19d336d013671ccb37689",
+            "r2.v": "093c3be6c01b36966932e830fa0e0fc87f81c5d51714909b2f4db1a0775f6ca7"
+          },
+          "primitive_keyword_normalizations": {
+            "g1.v": [],
+            "r2.v": []
+          },
+          "detail": "ABC command line: \"cec /tmp/netx-source-patch-xv42hvg7/patched.aig /tmp/netx-source-patch-xv42hvg7/gold.aig\".\n\nNetworks are equivalent.  Time =     0.01 sec\n",
+          "seconds": 0.09713341691531241
+        }
+      }
+    },
+    {
+      "case": "test06",
+      "before": {
+        "case": "test06",
+        "arm": "before",
+        "cpu": 3,
+        "command_seconds": 17.731914283009246,
+        "exit_code": 0,
+        "timed_out": false,
+        "source_sha256": {
+          "g1.v": "7d31d7a8a0e381b2873a3b1add9070b8a46cc8139875583bb5dfa5c6d071b865",
+          "r1.v": "dfb6cdf4e11102a5bc1dd0987323a2f01014c1713df11fa42f2ff9c8579b6192",
+          "r2.v": "9253fd2187686be8b716c5e4419f7c46f528262f17e1037f58cd34bb38765f70"
+        },
+        "status": "proved",
+        "cost": 2,
+        "artifact_sha256": "2c3000179035f8fa4d3f3a4d1d287997a18e1c816033634b31a9850a0933320d",
+        "raw_proof": {
+          "status": "proved",
+          "method": "yosys-json-all-fanout + raw-source ABC CEC",
+          "scope": "raw G1/R2 parsed by Yosys; original directed RTLIL connections materialized before composition",
+          "artifact_sha256": "2c3000179035f8fa4d3f3a4d1d287997a18e1c816033634b31a9850a0933320d",
+          "source_sha256": {
+            "g1.v": "7d31d7a8a0e381b2873a3b1add9070b8a46cc8139875583bb5dfa5c6d071b865",
+            "r2.v": "9253fd2187686be8b716c5e4419f7c46f528262f17e1037f58cd34bb38765f70"
+          },
+          "primitive_keyword_normalizations": {
+            "g1.v": [],
+            "r2.v": []
+          },
+          "detail": "ABC command line: \"cec /tmp/netx-source-patch-zzlrlep_/patched.aig /tmp/netx-source-patch-zzlrlep_/gold.aig\".\n\nNetworks are equivalent.  Time =     0.01 sec\n",
+          "seconds": 0.15157120092771947
+        }
+      },
+      "after": {
+        "case": "test06",
+        "arm": "after",
+        "cpu": 3,
+        "command_seconds": 5.897135924082249,
+        "exit_code": 0,
+        "timed_out": false,
+        "source_sha256": {
+          "g1.v": "7d31d7a8a0e381b2873a3b1add9070b8a46cc8139875583bb5dfa5c6d071b865",
+          "r1.v": "dfb6cdf4e11102a5bc1dd0987323a2f01014c1713df11fa42f2ff9c8579b6192",
+          "r2.v": "9253fd2187686be8b716c5e4419f7c46f528262f17e1037f58cd34bb38765f70"
+        },
+        "status": "proved",
+        "cost": 2,
+        "artifact_sha256": "2c3000179035f8fa4d3f3a4d1d287997a18e1c816033634b31a9850a0933320d",
+        "raw_proof": {
+          "status": "proved",
+          "method": "yosys-json-all-fanout + raw-source ABC CEC",
+          "scope": "raw G1/R2 parsed by Yosys; original directed RTLIL connections materialized before composition",
+          "artifact_sha256": "2c3000179035f8fa4d3f3a4d1d287997a18e1c816033634b31a9850a0933320d",
+          "source_sha256": {
+            "g1.v": "7d31d7a8a0e381b2873a3b1add9070b8a46cc8139875583bb5dfa5c6d071b865",
+            "r2.v": "9253fd2187686be8b716c5e4419f7c46f528262f17e1037f58cd34bb38765f70"
+          },
+          "primitive_keyword_normalizations": {
+            "g1.v": [],
+            "r2.v": []
+          },
+          "detail": "ABC command line: \"cec /tmp/netx-source-patch-f3oxqzm0/patched.aig /tmp/netx-source-patch-f3oxqzm0/gold.aig\".\n\nNetworks are equivalent.  Time =     0.01 sec\n",
+          "seconds": 0.15814701793715358
+        }
+      }
+    },
+    {
+      "case": "test07",
+      "before": {
+        "case": "test07",
+        "arm": "before",
+        "cpu": 0,
+        "command_seconds": 16.59602419193834,
+        "exit_code": 0,
+        "timed_out": false,
+        "source_sha256": {
+          "g1.v": "93b4f1c22297c53f0d4904276795bcba35e283e5559ee8d882746d0acc2e15d9",
+          "r1.v": "b25a1c3d9fe2895db718f1e0e335f16e7745e0673325e24d082c7e3ef47a5f51",
+          "r2.v": "3c4fb377a0a88ecdace68b8b99e8825237b934f54e79bc6598556eb3a88e12fa"
+        },
+        "status": "proved",
+        "cost": 2,
+        "artifact_sha256": "351a73fad887e42e63928f1145f1ffa280068f78e53c4debafaa37bcf9b35e50",
+        "raw_proof": {
+          "status": "proved",
+          "method": "yosys-json-all-fanout + raw-source ABC CEC",
+          "scope": "raw G1/R2 parsed by Yosys; original directed RTLIL connections materialized before composition",
+          "artifact_sha256": "351a73fad887e42e63928f1145f1ffa280068f78e53c4debafaa37bcf9b35e50",
+          "source_sha256": {
+            "g1.v": "93b4f1c22297c53f0d4904276795bcba35e283e5559ee8d882746d0acc2e15d9",
+            "r2.v": "3c4fb377a0a88ecdace68b8b99e8825237b934f54e79bc6598556eb3a88e12fa"
+          },
+          "primitive_keyword_normalizations": {
+            "g1.v": [],
+            "r2.v": []
+          },
+          "detail": "ABC command line: \"cec /tmp/netx-source-patch-2587cyvy/patched.aig /tmp/netx-source-patch-2587cyvy/gold.aig\".\n\nNetworks are equivalent.  Time =     0.01 sec\n",
+          "seconds": 0.14232674799859524
+        }
+      },
+      "after": {
+        "case": "test07",
+        "arm": "after",
+        "cpu": 0,
+        "command_seconds": 4.822621749946848,
+        "exit_code": 0,
+        "timed_out": false,
+        "source_sha256": {
+          "g1.v": "93b4f1c22297c53f0d4904276795bcba35e283e5559ee8d882746d0acc2e15d9",
+          "r1.v": "b25a1c3d9fe2895db718f1e0e335f16e7745e0673325e24d082c7e3ef47a5f51",
+          "r2.v": "3c4fb377a0a88ecdace68b8b99e8825237b934f54e79bc6598556eb3a88e12fa"
+        },
+        "status": "proved",
+        "cost": 2,
+        "artifact_sha256": "351a73fad887e42e63928f1145f1ffa280068f78e53c4debafaa37bcf9b35e50",
+        "raw_proof": {
+          "status": "proved",
+          "method": "yosys-json-all-fanout + raw-source ABC CEC",
+          "scope": "raw G1/R2 parsed by Yosys; original directed RTLIL connections materialized before composition",
+          "artifact_sha256": "351a73fad887e42e63928f1145f1ffa280068f78e53c4debafaa37bcf9b35e50",
+          "source_sha256": {
+            "g1.v": "93b4f1c22297c53f0d4904276795bcba35e283e5559ee8d882746d0acc2e15d9",
+            "r2.v": "3c4fb377a0a88ecdace68b8b99e8825237b934f54e79bc6598556eb3a88e12fa"
+          },
+          "primitive_keyword_normalizations": {
+            "g1.v": [],
+            "r2.v": []
+          },
+          "detail": "ABC command line: \"cec /tmp/netx-source-patch-kqmdpr5n/patched.aig /tmp/netx-source-patch-kqmdpr5n/gold.aig\".\n\nNetworks are equivalent.  Time =     0.01 sec\n",
+          "seconds": 0.1469401300419122
+        }
+      }
+    },
+    {
+      "case": "test08",
+      "before": {
+        "case": "test08",
+        "arm": "before",
+        "cpu": 1,
+        "command_seconds": 51.25530449883081,
+        "exit_code": 0,
+        "timed_out": false,
+        "source_sha256": {
+          "g1.v": "2844748a8b314eaf612fc4ddb11e7c707e6d8c34d9b4a5b7fe2c01374681be84",
+          "r1.v": "0ef909e35371f84f430c8037211aad94a99548e18b5ffc60528c6c35e2e7b505",
+          "r2.v": "0c068c6018861a9bf58c9046abfb7773690d87532164f27c11c554966426c3b2"
+        },
+        "status": "proved",
+        "cost": 4,
+        "artifact_sha256": "8c7f604082bf968a3b0f204aab7b70c3e4bc505a58644d2b59d9e460e4a59864",
+        "raw_proof": {
+          "status": "proved",
+          "method": "yosys-json-all-fanout + raw-source ABC CEC",
+          "scope": "raw G1/R2 parsed by Yosys; original directed RTLIL connections materialized before composition",
+          "artifact_sha256": "8c7f604082bf968a3b0f204aab7b70c3e4bc505a58644d2b59d9e460e4a59864",
+          "source_sha256": {
+            "g1.v": "2844748a8b314eaf612fc4ddb11e7c707e6d8c34d9b4a5b7fe2c01374681be84",
+            "r2.v": "0c068c6018861a9bf58c9046abfb7773690d87532164f27c11c554966426c3b2"
+          },
+          "primitive_keyword_normalizations": {
+            "g1.v": [],
+            "r2.v": []
+          },
+          "detail": "ABC command line: \"cec /tmp/netx-source-patch-5zrpd312/patched.aig /tmp/netx-source-patch-5zrpd312/gold.aig\".\n\nNetworks are equivalent.  Time =     0.01 sec\n",
+          "seconds": 0.16908471193164587
+        }
+      },
+      "after": {
+        "case": "test08",
+        "arm": "after",
+        "cpu": 1,
+        "command_seconds": 51.19301811000332,
+        "exit_code": 0,
+        "timed_out": false,
+        "source_sha256": {
+          "g1.v": "2844748a8b314eaf612fc4ddb11e7c707e6d8c34d9b4a5b7fe2c01374681be84",
+          "r1.v": "0ef909e35371f84f430c8037211aad94a99548e18b5ffc60528c6c35e2e7b505",
+          "r2.v": "0c068c6018861a9bf58c9046abfb7773690d87532164f27c11c554966426c3b2"
+        },
+        "status": "proved",
+        "cost": 4,
+        "artifact_sha256": "8c7f604082bf968a3b0f204aab7b70c3e4bc505a58644d2b59d9e460e4a59864",
+        "raw_proof": {
+          "status": "proved",
+          "method": "yosys-json-all-fanout + raw-source ABC CEC",
+          "scope": "raw G1/R2 parsed by Yosys; original directed RTLIL connections materialized before composition",
+          "artifact_sha256": "8c7f604082bf968a3b0f204aab7b70c3e4bc505a58644d2b59d9e460e4a59864",
+          "source_sha256": {
+            "g1.v": "2844748a8b314eaf612fc4ddb11e7c707e6d8c34d9b4a5b7fe2c01374681be84",
+            "r2.v": "0c068c6018861a9bf58c9046abfb7773690d87532164f27c11c554966426c3b2"
+          },
+          "primitive_keyword_normalizations": {
+            "g1.v": [],
+            "r2.v": []
+          },
+          "detail": "ABC command line: \"cec /tmp/netx-source-patch-wqtcjxkj/patched.aig /tmp/netx-source-patch-wqtcjxkj/gold.aig\".\n\nNetworks are equivalent.  Time =     0.01 sec\n",
+          "seconds": 0.16434165183454752
+        }
+      }
+    },
+    {
+      "case": "test09",
+      "before": {
+        "case": "test09",
+        "arm": "before",
+        "cpu": 0,
+        "command_seconds": 245.66869622212835,
+        "exit_code": 0,
+        "timed_out": false,
+        "source_sha256": {
+          "g1.v": "c98ac7599fde71f6b2b2e2c7a07e722ad7d991c7e77ea1d6563ccba88d4d1705",
+          "r1.v": "53381774d6ce7421db7424a82f4a4c6fac68df77cdf5c0113d7ecb9352801980",
+          "r2.v": "f33d326438eb22f91f149e8d68a44490e2f6293b180b0bd53265e494401325c3"
+        },
+        "status": "proved",
+        "cost": 4,
+        "artifact_sha256": "aa45ca5da0d6ae9f458cdb36b73272656c74d8e30a8ead2f89d728a3ea07eca1",
+        "raw_proof": {
+          "status": "proved",
+          "method": "yosys-json-all-fanout + raw-source ABC CEC",
+          "scope": "raw G1/R2 parsed by Yosys; original directed RTLIL connections materialized before composition",
+          "artifact_sha256": "aa45ca5da0d6ae9f458cdb36b73272656c74d8e30a8ead2f89d728a3ea07eca1",
+          "source_sha256": {
+            "g1.v": "c98ac7599fde71f6b2b2e2c7a07e722ad7d991c7e77ea1d6563ccba88d4d1705",
+            "r2.v": "f33d326438eb22f91f149e8d68a44490e2f6293b180b0bd53265e494401325c3"
+          },
+          "primitive_keyword_normalizations": {
+            "g1.v": [],
+            "r2.v": []
+          },
+          "detail": "ABC command line: \"cec /tmp/netx-source-patch-i7aw2atm/patched.aig /tmp/netx-source-patch-i7aw2atm/gold.aig\".\n\nNetworks are equivalent.  Time =     0.01 sec\n",
+          "seconds": 0.19319254020228982
+        }
+      },
+      "after": {
+        "case": "test09",
+        "arm": "after",
+        "cpu": 0,
+        "command_seconds": 239.34376828512177,
+        "exit_code": 0,
+        "timed_out": false,
+        "source_sha256": {
+          "g1.v": "c98ac7599fde71f6b2b2e2c7a07e722ad7d991c7e77ea1d6563ccba88d4d1705",
+          "r1.v": "53381774d6ce7421db7424a82f4a4c6fac68df77cdf5c0113d7ecb9352801980",
+          "r2.v": "f33d326438eb22f91f149e8d68a44490e2f6293b180b0bd53265e494401325c3"
+        },
+        "status": "proved",
+        "cost": 4,
+        "artifact_sha256": "aa45ca5da0d6ae9f458cdb36b73272656c74d8e30a8ead2f89d728a3ea07eca1",
+        "raw_proof": {
+          "status": "proved",
+          "method": "yosys-json-all-fanout + raw-source ABC CEC",
+          "scope": "raw G1/R2 parsed by Yosys; original directed RTLIL connections materialized before composition",
+          "artifact_sha256": "aa45ca5da0d6ae9f458cdb36b73272656c74d8e30a8ead2f89d728a3ea07eca1",
+          "source_sha256": {
+            "g1.v": "c98ac7599fde71f6b2b2e2c7a07e722ad7d991c7e77ea1d6563ccba88d4d1705",
+            "r2.v": "f33d326438eb22f91f149e8d68a44490e2f6293b180b0bd53265e494401325c3"
+          },
+          "primitive_keyword_normalizations": {
+            "g1.v": [],
+            "r2.v": []
+          },
+          "detail": "ABC command line: \"cec /tmp/netx-source-patch-ssp6bwnc/patched.aig /tmp/netx-source-patch-ssp6bwnc/gold.aig\".\n\nNetworks are equivalent.  Time =     0.01 sec\n",
+          "seconds": 0.16979818791151047
+        }
+      }
+    },
+    {
+      "case": "test10",
+      "before": {
+        "case": "test10",
+        "arm": "before",
+        "cpu": 1,
+        "command_seconds": 176.1450199028477,
+        "exit_code": 0,
+        "timed_out": false,
+        "source_sha256": {
+          "g1.v": "c98ac7599fde71f6b2b2e2c7a07e722ad7d991c7e77ea1d6563ccba88d4d1705",
+          "r1.v": "53381774d6ce7421db7424a82f4a4c6fac68df77cdf5c0113d7ecb9352801980",
+          "r2.v": "e1c6b9a4933b01bf724155efc1e7a73cd65ce752cdc18f9e284a645408e99a6d"
+        },
+        "status": "proved",
+        "cost": 7,
+        "artifact_sha256": "fc0fbdc7aa7b9a04db1579ad5bd58dfb7acfcf0162edea799b1304330a364601",
+        "raw_proof": {
+          "status": "proved",
+          "method": "yosys-json-all-fanout + raw-source ABC CEC",
+          "scope": "raw G1/R2 parsed by Yosys; original directed RTLIL connections materialized before composition",
+          "artifact_sha256": "fc0fbdc7aa7b9a04db1579ad5bd58dfb7acfcf0162edea799b1304330a364601",
+          "source_sha256": {
+            "g1.v": "c98ac7599fde71f6b2b2e2c7a07e722ad7d991c7e77ea1d6563ccba88d4d1705",
+            "r2.v": "e1c6b9a4933b01bf724155efc1e7a73cd65ce752cdc18f9e284a645408e99a6d"
+          },
+          "primitive_keyword_normalizations": {
+            "g1.v": [],
+            "r2.v": []
+          },
+          "detail": "ABC command line: \"cec /tmp/netx-source-patch-dn2_ocno/patched.aig /tmp/netx-source-patch-dn2_ocno/gold.aig\".\n\nNetworks are equivalent.  Time =     0.01 sec\n",
+          "seconds": 0.1869912100955844
+        }
+      },
+      "after": {
+        "case": "test10",
+        "arm": "after",
+        "cpu": 1,
+        "command_seconds": 179.0172560098581,
+        "exit_code": 0,
+        "timed_out": false,
+        "source_sha256": {
+          "g1.v": "c98ac7599fde71f6b2b2e2c7a07e722ad7d991c7e77ea1d6563ccba88d4d1705",
+          "r1.v": "53381774d6ce7421db7424a82f4a4c6fac68df77cdf5c0113d7ecb9352801980",
+          "r2.v": "e1c6b9a4933b01bf724155efc1e7a73cd65ce752cdc18f9e284a645408e99a6d"
+        },
+        "status": "proved",
+        "cost": 7,
+        "artifact_sha256": "fc0fbdc7aa7b9a04db1579ad5bd58dfb7acfcf0162edea799b1304330a364601",
+        "raw_proof": {
+          "status": "proved",
+          "method": "yosys-json-all-fanout + raw-source ABC CEC",
+          "scope": "raw G1/R2 parsed by Yosys; original directed RTLIL connections materialized before composition",
+          "artifact_sha256": "fc0fbdc7aa7b9a04db1579ad5bd58dfb7acfcf0162edea799b1304330a364601",
+          "source_sha256": {
+            "g1.v": "c98ac7599fde71f6b2b2e2c7a07e722ad7d991c7e77ea1d6563ccba88d4d1705",
+            "r2.v": "e1c6b9a4933b01bf724155efc1e7a73cd65ce752cdc18f9e284a645408e99a6d"
+          },
+          "primitive_keyword_normalizations": {
+            "g1.v": [],
+            "r2.v": []
+          },
+          "detail": "ABC command line: \"cec /tmp/netx-source-patch-8p484agf/patched.aig /tmp/netx-source-patch-8p484agf/gold.aig\".\n\nNetworks are equivalent.  Time =     0.01 sec\n",
+          "seconds": 0.19182540895417333
+        }
+      }
+    },
+    {
+      "case": "test11",
+      "before": {
+        "case": "test11",
+        "arm": "before",
+        "cpu": 1,
+        "command_seconds": 8.642939643003047,
+        "exit_code": 0,
+        "timed_out": false,
+        "source_sha256": {
+          "g1.v": "d9fb3510c7641292a2983ea6fc7c5b634104cf81bf47384f10c34a87245183b6",
+          "r1.v": "e99410ee2e73df6f5e65dada35d0ec4d25df7e87c47950009eb1e97c5f8431d6",
+          "r2.v": "830fa7e21e042a860c8259a95b60ca485d035025045d31482a69e7feb5584924"
+        },
+        "status": "proved",
+        "cost": 11,
+        "artifact_sha256": "02fef3123117748e3c4abdccca2f78f21f6f350b751b9cfcf880316d5eaab8c1",
+        "raw_proof": {
+          "status": "proved",
+          "method": "yosys-json-all-fanout + raw-source ABC CEC",
+          "scope": "raw G1/R2 parsed by Yosys; original directed RTLIL connections materialized before composition",
+          "artifact_sha256": "02fef3123117748e3c4abdccca2f78f21f6f350b751b9cfcf880316d5eaab8c1",
+          "source_sha256": {
+            "g1.v": "d9fb3510c7641292a2983ea6fc7c5b634104cf81bf47384f10c34a87245183b6",
+            "r2.v": "830fa7e21e042a860c8259a95b60ca485d035025045d31482a69e7feb5584924"
+          },
+          "primitive_keyword_normalizations": {
+            "g1.v": [],
+            "r2.v": []
+          },
+          "detail": "ABC command line: \"cec /tmp/netx-source-patch-go_irk0b/patched.aig /tmp/netx-source-patch-go_irk0b/gold.aig\".\n\nNetworks are equivalent.  Time =     0.01 sec\n",
+          "seconds": 0.12085321405902505
+        }
+      },
+      "after": {
+        "case": "test11",
+        "arm": "after",
+        "cpu": 1,
+        "command_seconds": 8.278653057059273,
+        "exit_code": 0,
+        "timed_out": false,
+        "source_sha256": {
+          "g1.v": "d9fb3510c7641292a2983ea6fc7c5b634104cf81bf47384f10c34a87245183b6",
+          "r1.v": "e99410ee2e73df6f5e65dada35d0ec4d25df7e87c47950009eb1e97c5f8431d6",
+          "r2.v": "830fa7e21e042a860c8259a95b60ca485d035025045d31482a69e7feb5584924"
+        },
+        "status": "proved",
+        "cost": 11,
+        "artifact_sha256": "02fef3123117748e3c4abdccca2f78f21f6f350b751b9cfcf880316d5eaab8c1",
+        "raw_proof": {
+          "status": "proved",
+          "method": "yosys-json-all-fanout + raw-source ABC CEC",
+          "scope": "raw G1/R2 parsed by Yosys; original directed RTLIL connections materialized before composition",
+          "artifact_sha256": "02fef3123117748e3c4abdccca2f78f21f6f350b751b9cfcf880316d5eaab8c1",
+          "source_sha256": {
+            "g1.v": "d9fb3510c7641292a2983ea6fc7c5b634104cf81bf47384f10c34a87245183b6",
+            "r2.v": "830fa7e21e042a860c8259a95b60ca485d035025045d31482a69e7feb5584924"
+          },
+          "primitive_keyword_normalizations": {
+            "g1.v": [],
+            "r2.v": []
+          },
+          "detail": "ABC command line: \"cec /tmp/netx-source-patch-ooxr8l6k/patched.aig /tmp/netx-source-patch-ooxr8l6k/gold.aig\".\n\nNetworks are equivalent.  Time =     0.01 sec\n",
+          "seconds": 0.11381498305127025
+        }
+      }
+    },
+    {
+      "case": "test12",
+      "before": {
+        "case": "test12",
+        "arm": "before",
+        "cpu": 0,
+        "command_seconds": 12.491119398036972,
+        "exit_code": 0,
+        "timed_out": false,
+        "source_sha256": {
+          "g1.v": "3da9c1b541bd551b9e5d046135a2cce67f8bdb8b8651f308a02f620bb7058fab",
+          "r1.v": "e77092b5c5cbe93d8b89a22b919a697b3d46d287d9adcb3a68e807ba7ec76971",
+          "r2.v": "624897a19420a575e769158f3a996d663a31b8c41cc10445eba12bff53d5e883"
+        },
+        "status": "proved",
+        "cost": 16,
+        "artifact_sha256": "0f86534eb1b0b131ac9dc6b98f1fb1cdcc8a75630772b87479eda4c58e170a9e",
+        "raw_proof": {
+          "status": "proved",
+          "method": "yosys-json-all-fanout + raw-source ABC CEC",
+          "scope": "raw G1/R2 parsed by Yosys; original directed RTLIL connections materialized before composition",
+          "artifact_sha256": "0f86534eb1b0b131ac9dc6b98f1fb1cdcc8a75630772b87479eda4c58e170a9e",
+          "source_sha256": {
+            "g1.v": "3da9c1b541bd551b9e5d046135a2cce67f8bdb8b8651f308a02f620bb7058fab",
+            "r2.v": "624897a19420a575e769158f3a996d663a31b8c41cc10445eba12bff53d5e883"
+          },
+          "primitive_keyword_normalizations": {
+            "g1.v": [],
+            "r2.v": []
+          },
+          "detail": "ABC command line: \"cec /tmp/netx-source-patch-zp5y5n5i/patched.aig /tmp/netx-source-patch-zp5y5n5i/gold.aig\".\n\nNetworks are equivalent.  Time =     0.01 sec\n",
+          "seconds": 0.11958805099129677
+        }
+      },
+      "after": {
+        "case": "test12",
+        "arm": "after",
+        "cpu": 0,
+        "command_seconds": 12.456655717920512,
+        "exit_code": 0,
+        "timed_out": false,
+        "source_sha256": {
+          "g1.v": "3da9c1b541bd551b9e5d046135a2cce67f8bdb8b8651f308a02f620bb7058fab",
+          "r1.v": "e77092b5c5cbe93d8b89a22b919a697b3d46d287d9adcb3a68e807ba7ec76971",
+          "r2.v": "624897a19420a575e769158f3a996d663a31b8c41cc10445eba12bff53d5e883"
+        },
+        "status": "proved",
+        "cost": 16,
+        "artifact_sha256": "0f86534eb1b0b131ac9dc6b98f1fb1cdcc8a75630772b87479eda4c58e170a9e",
+        "raw_proof": {
+          "status": "proved",
+          "method": "yosys-json-all-fanout + raw-source ABC CEC",
+          "scope": "raw G1/R2 parsed by Yosys; original directed RTLIL connections materialized before composition",
+          "artifact_sha256": "0f86534eb1b0b131ac9dc6b98f1fb1cdcc8a75630772b87479eda4c58e170a9e",
+          "source_sha256": {
+            "g1.v": "3da9c1b541bd551b9e5d046135a2cce67f8bdb8b8651f308a02f620bb7058fab",
+            "r2.v": "624897a19420a575e769158f3a996d663a31b8c41cc10445eba12bff53d5e883"
+          },
+          "primitive_keyword_normalizations": {
+            "g1.v": [],
+            "r2.v": []
+          },
+          "detail": "ABC command line: \"cec /tmp/netx-source-patch-fsu6y8m5/patched.aig /tmp/netx-source-patch-fsu6y8m5/gold.aig\".\n\nNetworks are equivalent.  Time =     0.01 sec\n",
+          "seconds": 0.1184127889573574
+        }
+      }
+    },
+    {
+      "case": "test13",
+      "before": {
+        "case": "test13",
+        "arm": "before",
+        "cpu": 3,
+        "command_seconds": 69.24493584502488,
+        "exit_code": 0,
+        "timed_out": false,
+        "source_sha256": {
+          "g1.v": "cbb79a187df5fbbca9158d045c3b0b36dc1dd5795e2499c9d99cb83a8a6f8472",
+          "r1.v": "1eb627951805afc5d92d2978454d33245bea5bd984ad806e9f555387459dd33b",
+          "r2.v": "ca69364ef5927034916fab5a1d4ba7222348ca12fa1e0ae25d0e77cd62cac2b4"
+        },
+        "status": "proved",
+        "cost": 37,
+        "artifact_sha256": "b6162f25fbd476a789ce92b733eff6d5c830b943e0107116fd4a90dc5cfffa30",
+        "raw_proof": {
+          "status": "proved",
+          "method": "yosys-json-all-fanout + raw-source ABC CEC",
+          "scope": "raw G1/R2 parsed by Yosys; original directed RTLIL connections materialized before composition",
+          "artifact_sha256": "b6162f25fbd476a789ce92b733eff6d5c830b943e0107116fd4a90dc5cfffa30",
+          "source_sha256": {
+            "g1.v": "cbb79a187df5fbbca9158d045c3b0b36dc1dd5795e2499c9d99cb83a8a6f8472",
+            "r2.v": "ca69364ef5927034916fab5a1d4ba7222348ca12fa1e0ae25d0e77cd62cac2b4"
+          },
+          "primitive_keyword_normalizations": {
+            "g1.v": [],
+            "r2.v": []
+          },
+          "detail": "ABC command line: \"cec /tmp/netx-source-patch-2gh68a6a/patched.aig /tmp/netx-source-patch-2gh68a6a/gold.aig\".\n\nNetworks are equivalent.  Time =     0.01 sec\n",
+          "seconds": 0.13356008101254702
+        }
+      },
+      "after": {
+        "case": "test13",
+        "arm": "after",
+        "cpu": 3,
+        "command_seconds": 75.14873019093648,
+        "exit_code": 0,
+        "timed_out": false,
+        "source_sha256": {
+          "g1.v": "cbb79a187df5fbbca9158d045c3b0b36dc1dd5795e2499c9d99cb83a8a6f8472",
+          "r1.v": "1eb627951805afc5d92d2978454d33245bea5bd984ad806e9f555387459dd33b",
+          "r2.v": "ca69364ef5927034916fab5a1d4ba7222348ca12fa1e0ae25d0e77cd62cac2b4"
+        },
+        "status": "proved",
+        "cost": 37,
+        "artifact_sha256": "b6162f25fbd476a789ce92b733eff6d5c830b943e0107116fd4a90dc5cfffa30",
+        "raw_proof": {
+          "status": "proved",
+          "method": "yosys-json-all-fanout + raw-source ABC CEC",
+          "scope": "raw G1/R2 parsed by Yosys; original directed RTLIL connections materialized before composition",
+          "artifact_sha256": "b6162f25fbd476a789ce92b733eff6d5c830b943e0107116fd4a90dc5cfffa30",
+          "source_sha256": {
+            "g1.v": "cbb79a187df5fbbca9158d045c3b0b36dc1dd5795e2499c9d99cb83a8a6f8472",
+            "r2.v": "ca69364ef5927034916fab5a1d4ba7222348ca12fa1e0ae25d0e77cd62cac2b4"
+          },
+          "primitive_keyword_normalizations": {
+            "g1.v": [],
+            "r2.v": []
+          },
+          "detail": "ABC command line: \"cec /tmp/netx-source-patch-o0_3heve/patched.aig /tmp/netx-source-patch-o0_3heve/gold.aig\".\n\nNetworks are equivalent.  Time =     0.01 sec\n",
+          "seconds": 0.16885464312508702
+        }
+      }
+    },
+    {
+      "case": "test14",
+      "before": {
+        "case": "test14",
+        "arm": "before",
+        "cpu": 2,
+        "command_seconds": 22.638465753989294,
+        "exit_code": 0,
+        "timed_out": false,
+        "source_sha256": {
+          "g1.v": "74e784ba3231e5df9531e2576191864fc30192e22296e7b00ca0569e82093181",
+          "r1.v": "b2acd7cd4979eff4b1fa1519dd330d8be986f9054ae5ca551adab82e29c370c5",
+          "r2.v": "e2c38326c8941b5d5c11f4b9377d27cb687da258a8768d03fb7c2e357831aa65"
+        },
+        "status": "proved",
+        "cost": 51,
+        "artifact_sha256": "64235254f4ab335c07ff7fe4ff299f4b4417c634748ab31463acf3dd7dd9ccb1",
+        "raw_proof": {
+          "status": "proved",
+          "method": "yosys-json-all-fanout + raw-source ABC CEC",
+          "scope": "raw G1/R2 parsed by Yosys; original directed RTLIL connections materialized before composition",
+          "artifact_sha256": "64235254f4ab335c07ff7fe4ff299f4b4417c634748ab31463acf3dd7dd9ccb1",
+          "source_sha256": {
+            "g1.v": "74e784ba3231e5df9531e2576191864fc30192e22296e7b00ca0569e82093181",
+            "r2.v": "e2c38326c8941b5d5c11f4b9377d27cb687da258a8768d03fb7c2e357831aa65"
+          },
+          "primitive_keyword_normalizations": {
+            "g1.v": [],
+            "r2.v": []
+          },
+          "detail": "ABC command line: \"cec /tmp/netx-source-patch-ajsh2wfm/patched.aig /tmp/netx-source-patch-ajsh2wfm/gold.aig\".\n\nNetworks are equivalent.  Time =     0.01 sec\n",
+          "seconds": 0.27921439590863883
+        }
+      },
+      "after": {
+        "case": "test14",
+        "arm": "after",
+        "cpu": 2,
+        "command_seconds": 22.201948112109676,
+        "exit_code": 0,
+        "timed_out": false,
+        "source_sha256": {
+          "g1.v": "74e784ba3231e5df9531e2576191864fc30192e22296e7b00ca0569e82093181",
+          "r1.v": "b2acd7cd4979eff4b1fa1519dd330d8be986f9054ae5ca551adab82e29c370c5",
+          "r2.v": "e2c38326c8941b5d5c11f4b9377d27cb687da258a8768d03fb7c2e357831aa65"
+        },
+        "status": "proved",
+        "cost": 51,
+        "artifact_sha256": "64235254f4ab335c07ff7fe4ff299f4b4417c634748ab31463acf3dd7dd9ccb1",
+        "raw_proof": {
+          "status": "proved",
+          "method": "yosys-json-all-fanout + raw-source ABC CEC",
+          "scope": "raw G1/R2 parsed by Yosys; original directed RTLIL connections materialized before composition",
+          "artifact_sha256": "64235254f4ab335c07ff7fe4ff299f4b4417c634748ab31463acf3dd7dd9ccb1",
+          "source_sha256": {
+            "g1.v": "74e784ba3231e5df9531e2576191864fc30192e22296e7b00ca0569e82093181",
+            "r2.v": "e2c38326c8941b5d5c11f4b9377d27cb687da258a8768d03fb7c2e357831aa65"
+          },
+          "primitive_keyword_normalizations": {
+            "g1.v": [],
+            "r2.v": []
+          },
+          "detail": "ABC command line: \"cec /tmp/netx-source-patch-19ze2e39/patched.aig /tmp/netx-source-patch-19ze2e39/gold.aig\".\n\nNetworks are equivalent.  Time =     0.01 sec\n",
+          "seconds": 0.28781322692520916
+        }
+      }
+    }
+  ]
+}
