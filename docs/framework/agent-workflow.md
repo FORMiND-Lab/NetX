@@ -50,6 +50,13 @@ original input domain, links the proofs and reports the revised RTL's
 source cost. When a recovery result only proves a derived view, first
 verify its exact RTL with `check_artifact`.
 
+For the revised RTL and its certified baseline, `check_rewrite` can match
+typed arithmetic using the two elaborated circuits. It shares a symbol for
+a computed bit only when both definitions have the same exact modular
+polynomial and bit position. A narrowed arithmetic prefix is extended
+only when its numerical range fits. Outputs that this bounded method
+cannot match continue to the gate-level equivalence checker.
+
 Use `verify_ir` after an overlay is assembled. This checks the emitted hybrid
 artifact across all original output bits, rather than relying only on the
 individual replacement proofs. Fetch large Verilog fields using

@@ -123,3 +123,28 @@ module top(input [1:0] a,b,output [2:0] y);carry u(a,b,y);endmodule'''
     wrong=verify_hybrid_public(original,text.replace('assign y=a+b','assign y=(a+b)&3'),
                               witness,strict_source=True)
     assert wrong['status']=='refuted'
+
+
+def test_rewrite_polynomials_respect_shifted_computed_bits_and_wrapping(tmp_path):
+    candidate = """module top(input [3:0] a,b, input signed [6:0] c, output [7:0] y,z);
+    wire signed [4:0] delta = $signed({1'b0,a}) - $signed({1'b0,b});
+    wire signed [11:0] product = delta * c;
+    assign y = product >>> 3;
+    assign z = a;
+    endmodule
+    """
+    reference = candidate.replace(
+        "wire signed [4:0] delta = $signed({1'b0,a}) - $signed({1'b0,b});",
+        "wire signed [5:0] full = $signed({2'b0,a}) - $signed({2'b0,b});\n"
+        "    wire signed [4:0] delta = full;",
+    )
+    original = lower_text(reference, tmp_path/'original.aig', 10.)
+    exact=verify_hybrid_public(original, candidate, {}, strict_source=True, reference_rtl=reference)
+    rows={row['po']:row for row in exact['outputs']}
+    assert exact['status']=='proved'
+    assert rows['y']['method']=='typed-rtl-polynomial-computed-bits' and rows['y']['computed_bit_symbols']>0
+    truncated=candidate.replace('[4:0] delta','[3:0] delta')
+    wrong=verify_hybrid_public(original, truncated, {}, strict_source=True, reference_rtl=reference)
+    rows={row['po']:row for row in wrong['outputs']}
+    assert wrong['status']=='refuted' and rows['y']['method']=='direct-output-miter'
+    assert rows['z']['method']=='typed-rtl-polynomial-computed-bits'

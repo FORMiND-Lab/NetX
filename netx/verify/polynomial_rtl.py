@@ -144,9 +144,16 @@ class PolynomialRTL(affine._RTL):
         # its observed sign or zero extension can preserve the polynomial.
         if not self._fits(self._binary_interval(driver[0]), width, sign_extension):
             raise affine.Unsupported("arithmetic may wrap before widening")
-        key = (driver[0], precision)
+        return self._widened_arithmetic(driver[0], precision)
+
+    def _widened_arithmetic(self, name, precision):
+        """Compute a widened result after the caller has established a range bound."""
+        key = (name, precision)
         if key in self.widened:
             return self.widened[key]
+        cell = self.cells[name]
+        connections = cell["connections"]
+        kind = cell["type"]
         signed_cell = bool(self.parameter(cell, "A_SIGNED") and self.parameter(cell, "B_SIGNED"))
         a = self.wire(connections["A"], precision, signed_cell)
         b = self.wire(connections["B"], precision, signed_cell)
@@ -513,9 +520,7 @@ def _lower_polynomial_module(text, timeout):
         return json.loads((root / "actual.json").read_text())["modules"]["top"]
 
 
-def actual_outputs(text, in_words, out_words, timeout, cap=200000):
-    """Normalize every actual top output; caller separately guards closed RTL."""
-    widths = {w.name: w.width for w in in_words}
+def _checked_polynomial_module(text, in_words, out_words, timeout):
     rtl = _lower_polynomial_module(text, timeout)
     expected = {w.name: ("input", w.width) for w in in_words} | {
         w.name: ("output", w.width) for w in out_words
@@ -524,6 +529,13 @@ def actual_outputs(text, in_words, out_words, timeout, cap=200000):
         raise affine.Unsupported("actual arithmetic artifact interface mismatch")
     if any(p.get("offset", 0) != 0 or p.get("upto", 0) != 0 for p in rtl["ports"].values()):
         raise affine.Unsupported("noncanonical public range")
+    return rtl
+
+
+def actual_outputs(text, in_words, out_words, timeout, cap=200000):
+    """Normalize every actual top output; caller separately guards closed RTL."""
+    widths = {w.name: w.width for w in in_words}
+    rtl = _checked_polynomial_module(text, in_words, out_words, timeout)
     normal = PolynomialRTL(rtl, widths, cap)
     return {w.name: normal.wire(rtl["ports"][w.name]["bits"], w.width) for w in out_words}, len(
         rtl["cells"]

@@ -306,7 +306,7 @@ def check_rewrite(session, baseline, verilog, abc_timeout=30., *, deadline_monot
         if left<=0:
             raise TimeoutError('rewrite lowering consumed the deadline')
         equivalence = verify_hybrid_public(reference,verilog,{},legal=session.legal,
-                                            timeout=left,strict_source=True)
+                                            timeout=left,strict_source=True,reference_rtl=baseline['verilog'])
     status = equivalence['status']
     if (equivalence['artifact_sha256']!=artifact_sha
             or hashlib.sha256(path.read_bytes()).hexdigest()!=source_sha

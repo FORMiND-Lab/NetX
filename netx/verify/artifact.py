@@ -134,12 +134,14 @@ def verify_export(original, text, outputs, signed_inputs, legal=None, timeout=30
     return {'status':status,**proof}
 
 
-def verify_hybrid_public(original, text, expressions, legal=None, timeout=30.0, *, strict_source=False):
+def verify_hybrid_public(original, text, expressions, legal=None, timeout=30.0, *,
+                         strict_source=False, reference_rtl=None):
     """Prove every actual public output, with optional expression witnesses.
 
     A witness is checked against BOTH the original gates and the emitted AIG.
-    Outputs without one use a direct gate miter. Thus no overlay assertion or
-    unproved witness can become an equivalence result by itself.
+    Closed RTL pairs can also match via exact typed arithmetic. The remaining
+    outputs use direct gate miters. The reference RTL must be the exact source
+    text of the supplied original graph.
     """
     from netx.verify.cec import CecResult, miter_texts, netlist_to_verilog
     proof={'method':'public-hybrid-output-certificates',
@@ -161,6 +163,11 @@ def verify_hybrid_public(original, text, expressions, legal=None, timeout=30.0, 
         ports={w.name:w for w in candidate.out_words}
         widths={w.name:w.width for w in original.in_words}
         polynomials = None
+        matched = {}
+        if strict_source and reference_rtl is not None:
+            from .polynomial_pair import matching_outputs
+            matched = matching_outputs(reference_rtl, text, original.in_words, original.out_words,
+                                       min(timeout / 4, 5.0))
 
         def proves_emitted(word, expr):
             nonlocal polynomials
@@ -183,6 +190,10 @@ def verify_hybrid_public(original, text, expressions, legal=None, timeout=30.0, 
 
         for w in original.out_words:
             expr=expressions.get(w.name);row={'po':w.name,'width':w.width}
+            if w.name in matched:
+                row.update(status='proved', method='typed-rtl-polynomial-computed-bits', **matched[w.name])
+                proof['outputs'].append(row)
+                continue
             if expr is not None:
                 # The witness is only a proposal until both independent checks pass.
                 first=check_expr(original,w,expr,signed_inputs=set(),legal=legal,abc_timeout=timeout)
