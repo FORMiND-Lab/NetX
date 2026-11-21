@@ -1675,6 +1675,29 @@ for imports in 1 2 3 4 5 6; do
 done
 ~~~
 
+### Fixed two-cut minimum on test03
+
+The original G1/R2 determine both repair values uniquely on 32 inputs
+that enumerate `clk`, `b[1:0]` and `b[7:6]` while holding the other inputs
+fixed. Projecting every named G1 driver onto those inputs gives seven
+nonconstant signed donor classes in each acyclic cut order. Exhaustive
+donor-subset checks require five imports, and each output requires a
+different gate result. The cost-ten search therefore covers two through
+five binary gates for each of the two cut orders. The SAT queries admit
+shared gates and relax the early-output restrictions after the donor
+subset checks.
+
+macOS CaDiCaL and Linux Kissat excluded all eight cost-ten queries and
+matched every DIMACS fingerprint. Both independently verified the released
+cost-11 patch and a new six-gate witness against the original G1/R2.
+The minimum is 11 for repairs confined to `b[0]` and `b[1]`.
+[Source hashes, donor tables and solver receipts](eco-fixed-mux-bound-test03.json)
+
+~~~sh
+python -m benchmarks.eco_fixed_mux_bound --solver Cadical300 --out test03-cadical.json
+python -m benchmarks.eco_fixed_mux_bound --solver Kissat404 --out test03-kissat.json
+~~~
+
 ### Fixed control and sign functions on test14
 
 A separate synthesis audit preserved the released repair sites and the
