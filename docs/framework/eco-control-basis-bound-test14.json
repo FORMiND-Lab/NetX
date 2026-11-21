@@ -133,5 +133,155 @@
     "candidate_cost": 51,
     "candidate_sha256": "df5cc3dcae553813c69f4df294372668fba53c30d50d9a1ec0e1e9e00f91580d",
     "raw_status": "proved"
+  },
+  "input_frontier": {
+    "scope": "fixed complement of all 32 input bits and exact retained truth tables, complete over stable five-bit donors",
+    "replay_script_sha256": "01790c17e683554c5955615ff2844c789e720abb85a34c988ca269df519e31d2",
+    "contexts": 32,
+    "material_minimum": 13,
+    "complete_patch_cost_minimum_in_scope": 52,
+    "outside_material_cost": 39,
+    "roots": [
+      "z[31]",
+      "n_120",
+      "n_136",
+      "n_105",
+      "z[15]"
+    ],
+    "basis": [
+      "shiftCnt[1]",
+      "shiftCnt[2]",
+      "shiftCnt[3]",
+      "shiftCnt[4]",
+      "a[31]"
+    ],
+    "donors": [
+      "shiftCnt[1]",
+      "shiftCnt[2]",
+      "shiftCnt[3]",
+      "shiftCnt[4]",
+      "a[31]",
+      "n_195",
+      "n_126",
+      "n_73",
+      "n_114",
+      "n_120",
+      "n_112",
+      "n_71",
+      "n_65",
+      "n_58",
+      "n_24"
+    ],
+    "truth_tables": [
+      15925005,
+      252706815,
+      3503345872,
+      2290649224,
+      4060148224
+    ],
+    "retained_imports": [
+      "shiftCnt[1]",
+      "a[31]"
+    ],
+    "verified_seed_cost": 59,
+    "verified_seed_sha256": "abd1b1dacc33819e2876c676a3a0d599f56a80bbf97e0f17b4275b77ba9b5350",
+    "exclusions": [
+      {
+        "binary_slots": 5,
+        "dimacs_sha256": "b21fbd3b4f74492a3c362bb46fe4387582038080231a1ea4596996165c4f586e",
+        "clauses": 455753,
+        "variables": 7168,
+        "macos_cadical": {
+          "seconds": 0.5692904579918832,
+          "receipt_sha256": "ef64495cff53ee38b4fce4bab3bfca385bb538e50436be5d62d44bcb90287713"
+        },
+        "linux_kissat": {
+          "seconds": 1.0504006948322058,
+          "receipt_sha256": "a445a3bacf55fa61401cf50ad6f2653c7fb6f43f000367252a833dbaa11a61f3"
+        }
+      },
+      {
+        "binary_slots": 6,
+        "dimacs_sha256": "359df9634a2e01b1be8ff2e45cc448ebc46424c2f5aa7d7acd758b2d9c1e1b11",
+        "clauses": 581777,
+        "variables": 9117,
+        "macos_cadical": {
+          "seconds": 2.8114781670010416,
+          "receipt_sha256": "262a27c0eff3fd91f370f237df11f082f0231034a49581f2032a5bab2a0fe59f"
+        },
+        "linux_kissat": {
+          "seconds": 4.342406008159742,
+          "receipt_sha256": "ea9675d16849a5fcb24f1ed9abc653ead497802aaac0c59ecab94ec6453a11a3"
+        }
+      },
+      {
+        "binary_slots": 7,
+        "dimacs_sha256": "10c80664c9409cbab9d999080407f4790175f89dfe7a5192c37e5b95465fd10b",
+        "clauses": 720964,
+        "variables": 11265,
+        "macos_cadical": {
+          "seconds": 48.74135408300208,
+          "receipt_sha256": "fc1a3a94302c898db7b6a4a2a2871b670a86a322dd179b6a268c2da3a47ff96f"
+        },
+        "linux_kissat": {
+          "seconds": 61.909529780969024,
+          "receipt_sha256": "d029d66abbfc4a856834662904569d57e028e4281f97c838bb49ee28bef9d90e"
+        }
+      },
+      {
+        "binary_slots": 8,
+        "dimacs_sha256": "a30c8c1132a5b5b15eff209ac8ad9cc7c554df71aa6e463959184f01a3626594",
+        "clauses": 873970,
+        "variables": 13623,
+        "macos_cadical": {
+          "seconds": 10.282729291997384,
+          "receipt_sha256": "eee16cadbeb02b0156185fcfc493f34947fc0c30c809a6433be630ee3937ca0c"
+        },
+        "linux_kissat": {
+          "seconds": 14.186840530019253,
+          "receipt_sha256": "d0e982cf251bf0ace14fd8f8080694bfb21e5f82d3c7079373f31b5368235be0"
+        }
+      },
+      {
+        "binary_slots": 9,
+        "dimacs_sha256": "82e4d37011fd8cf28d52f4d910bbcddfd7e4e0f46a228e174381d2f7af101a3e",
+        "clauses": 1041450,
+        "variables": 16201,
+        "macos_cadical": {
+          "seconds": 14.921748416993069,
+          "receipt_sha256": "cce4f3fddcecd4366ad79936ddd59318962f24cb58d211608ccc5b6946ccaa77"
+        },
+        "linux_kissat": {
+          "seconds": 6.297769685974345,
+          "receipt_sha256": "4d6ae915d55e945d5923a7542ad8cc48fefff49f2b35df4a1561047f57b35935"
+        }
+      },
+      {
+        "binary_slots": 10,
+        "dimacs_sha256": "02a9f39ed322f2693738c4982a0b4cd8cbd30b8f6c6539c266f3e911dd7d81fe",
+        "clauses": 1224056,
+        "variables": 19006,
+        "macos_cadical": {
+          "seconds": 1.0307678329991177,
+          "receipt_sha256": "e5483a5d5793067e572fc0d97acf901caf7e54376d11780144827abfadae5a34"
+        },
+        "linux_kissat": {
+          "seconds": 2.442547657992691,
+          "receipt_sha256": "9a3d49076155b1131649b628597dda7fa989b6576d0dd64807f78eb0b68fd82e"
+        }
+      }
+    ],
+    "witness": {
+      "complete_cost_cap": 52,
+      "binary_slots": 8,
+      "dimacs_sha256": "72491c24ddfcfc586c4bdf8f206c09b827def4b90f995c723fff8181f3eacb82",
+      "candidate_cost": 52,
+      "candidate_sha256": "3bce7d2988769f71aebed25d40ea99fe86612a133b9d6fe3711496859cfcfb54",
+      "raw_status": "proved",
+      "seconds": 6.870602249997319,
+      "macos_receipt_sha256": "0f9a8a9e57a9fd065d38199bbec0b7d56c7b093f89656dedc7d4b77737fe67b6",
+      "linux_raw_proof_sha256": "781a7860ccc6c4356a10eb504c665cfddcdafd87b037649f8694e6eb97640175",
+      "linux_raw_proof_seconds": 0.32852473203092813
+    }
   }
 }

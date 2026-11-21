@@ -1697,6 +1697,41 @@ python -m benchmarks.eco_control_basis_bound --cost 13 --slots 8 \
   --out results/test14-control-witness
 ~~~
 
+### Input-phase alternative on test14
+
+The alternative complements all 32 data inputs and retains four
+old-driver XOR repairs. The control cone depends on the same five-bit
+basis. Its original donor signatures are evaluated after the retained
+sign inversion, and donor drivers with incoming paths from the variable
+cuts are excluded. The all-output raw-source check verifies the fixed
+input-frontier truth tables.
+
+The model charges 39 material units outside the control cone, counting
+the shared sign input once. macOS CaDiCaL and Linux Kissat reproduced all
+six DIMACS queries and excluded a 12-unit cone for every binary-slot
+count from five through ten. A 13-unit cone produced a cost-52 patch and
+its exact RTL passed raw G1/R2 verification on both hosts. The minimum
+cost of 52 applies to this fixed input frontier and its chosen control
+functions. The released output-frontier patch costs 51.
+[Input-frontier queries and source-bound patch proof](eco-control-basis-bound-test14.json)
+
+~~~sh
+for slots in 5 6 7 8 9 10; do
+  timeout 1200 python -m benchmarks.eco_control_basis_bound \
+    --frontier inputs --solver Kissat404 --cost 12 --slots "$slots" \
+    --out "results/test14-inputs-$slots"
+done
+python -m benchmarks.eco_control_basis_bound --frontier inputs --cost 13 \
+  --slots 8 --out results/test14-inputs-witness
+~~~
+
+For the unrestricted cost-five search, Kissat and the CaDiCaL CLI replay
+excluded the partitions with zero or one import and with two imports.
+Both use all 494 original named sites, the archived 60 assignments and
+unrestricted cut count. A complete cost-five bound requires the three
+remaining import partitions.
+[Unrestricted partition receipts](eco-material-bound-entrypoint-results.json)
+
 ### Removing repair points from the released ECO patches
 
 Across all 14 original ICCAD2021 A cases, no nonempty subset of the released

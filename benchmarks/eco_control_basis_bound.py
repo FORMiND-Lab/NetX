@@ -1,4 +1,4 @@
-"""Replay fixed-cone material synthesis for the released ICCAD2021 A test14 patch."""
+"""Replay exact material synthesis for fixed phase frontiers on ICCAD2021 test14."""
 
 import argparse
 from itertools import combinations
@@ -8,14 +8,16 @@ from time import monotonic
 
 import numpy as np
 from pysat.card import CardEnc, EncType
-from pysat.solvers import Cadical300
+from pysat.solvers import Cadical300, Kissat404
 
 from benchmarks.eco_cut_cap import load_originals
 from benchmarks.public_artifacts import FRAMEWORK, read_exact
 from netx.circuit.sim import simulate
+from netx.eco.control_phase import _phase_root
 from netx.eco.cut_dag import Library, emit, totalizer, truth_template
 from netx.eco.iccad21 import Case2021
 from netx.eco.incumbent_resynthesis import Program
+from netx.eco.npn_rewire import _probe_all
 from netx.eco.patch_artifact import apply, logical
 from netx.eco.shared_program import TRUTHS
 from netx.sat.engine import Cnf, dimacs_sha256
@@ -27,6 +29,15 @@ ROOTS = ('z[31]', 'n_120', 'netx_patch_83', 'netx_patch_84', 'netx_patch_85')
 BASIS = ('shiftCnt[1]', 'shiftCnt[2]', 'shiftCnt[3]', 'shiftCnt[4]', 'a[31]')
 CONTEXTS = 1 << len(BASIS)
 FULL = (1 << CONTEXTS) - 1
+INPUT_TABLES = {
+    'z[31]': 0x00f2ff0d,
+    'n_120': 0x0f0fffff,
+    'n_136': 0xd0d0d0d0,
+    'n_105': 0x88888888,
+    'z[15]': 0xf200f200,
+}
+INPUT_DELTAS = ('n_136', 'n_105', 'z[15]', 'n_64')
+SOLVERS = {'Cadical300': Cadical300, 'Kissat404': Kissat404}
 
 
 def _closure(netlist, basis, cuts=()):
@@ -77,6 +88,7 @@ def _tables(case, text, program):
 
 
 def _query(slots, cap, values, donors, mandatory, wanted):
+    mandatory = {mandatory} if isinstance(mandatory, int) else set(mandatory)
     cnf = Cnf()
     one = cnf.new_var()
     cnf.set_const(one, True)
@@ -124,7 +136,7 @@ def _query(slots, cap, values, donors, mandatory, wanted):
     used = []
     for donor, seen in zip(donors, uses[:len(donors)], strict=True):
         flag = cnf.new_var()
-        if donor == mandatory:
+        if donor in mandatory:
             cnf.set_const(flag, True)
         else:
             cnf.gate_or(flag, seen)
@@ -136,8 +148,7 @@ def _query(slots, cap, values, donors, mandatory, wanted):
     return cnf, choices, outputs
 
 
-def _rewrite(case, program, donors, choices, outputs, model):
-    library = Library()
+def _decode(library, donors, choices, outputs, model):
     refs = [('old', bit) for bit in donors]
     for row in choices:
         _, left, right, table = next(option for option in row if option[0] in model)
@@ -146,6 +157,13 @@ def _rewrite(case, program, donors, choices, outputs, model):
     for root, options in outputs.items():
         _, index, negated = next(option for option in options if option[0] in model)
         roots[root] = library.invert(refs[index]) if negated else refs[index]
+
+    return roots
+
+
+def _rewrite(case, program, donors, choices, outputs, model):
+    library = Library()
+    roots = _decode(library, donors, choices, outputs, model)
 
     def build(ref):
         if ref in roots:
@@ -162,33 +180,108 @@ def _rewrite(case, program, donors, choices, outputs, model):
     return emit(case.g1, patch, library)
 
 
-def run(slots, cap, output):
+def _input_tables(case, names, basis):
+    # The old sign driver is complemented before the optional control roots.
+    # Old named drivers with incoming paths from those roots are inadmissible.
+    g1 = case.g1
+    dynamic = {names[n] for n in (*INPUT_TABLES, 'n_64')}
+    closed, changed = _closure(g1, basis, dynamic)
+    changed_drivers = {gate.out for gate in g1.gates if any(pin in changed for pin in gate.ins)}
+    legal = [pin for pin in g1.net_names if pin in closed and pin not in changed_drivers]
+    library = Library()
+    sign = library.describe(basis[-1], library.invert(('old', basis[-1])))
+    _, graph, _ = emit(g1, [sign], library)
+    physical_closed, _ = _closure(graph, basis)
+    if not set(legal) <= physical_closed:
+        raise ValueError('a selected donor is data-dependent after the retained sign repair')
+    inputs = {pin: np.zeros(1, dtype=np.uint64) for pin in graph.pis}
+    for index, pin in enumerate(basis):
+        inputs[pin][0] = sum((context >> index & 1) << context for context in range(CONTEXTS))
+    values = {pin: int(row[0]) & FULL for pin, row in simulate(_probe_all(graph), inputs, 1).items()}
+    canonical = {}
+    for pin in [*basis, *legal]:
+        table = values[pin]
+        if table not in (0, FULL):
+            canonical.setdefault(min(table, FULL ^ table), pin)
+    mandatory = (basis[0], basis[-1])
+    classes = {min(table, FULL ^ table) for table in INPUT_TABLES.values()}
+    if (len(classes) != len(INPUT_TABLES) or 0 in classes or classes & canonical.keys()
+            or not set(mandatory) <= set(canonical.values())
+            or {names[name] for name in INPUT_DELTAS} & set(canonical.values())):
+        raise ValueError('the input frontier cost or minimum gate count no longer holds')
+    return values, list(canonical.values()), mandatory, INPUT_TABLES
+
+
+def _input_rewrite(case, names, basis, library, roots):
+    graph = case.g1
+    data = next(word for word in graph.in_words if word.name == 'a')
+    patch = [library.describe(pin, library.invert(('old', pin))) for pin in data.bits]
+    repairs = {**roots, 'n_64': ('old', basis[0])}
+    for name in INPUT_DELTAS:
+        repairs[name] = library.gate('xor', [('old', names[name]), repairs[name]])
+    patch.extend(library.describe(names[name], root) for name, root in repairs.items())
+    # The 32 imports and four independent old-driver XORs cost 40.
+    # Source a[31] is already charged in the local material query.
+    outside_cost = len(data.bits) + 2 * len(INPUT_DELTAS) - 1
+    return emit(graph, patch, library), outside_cost
+
+
+def run(slots, cap, output, *, frontier='outputs', solver_name='Cadical300'):
     source, hashes, _ = load_originals('test14')
     report = json.loads((FRAMEWORK / 'public-contest-results.json').read_bytes())
     incumbent = next(r for r in report['ICCAD2021-A']['rows'] if r['case'] == 'test14')
     stamp = incumbent['netx_patch_sha256']
     text = read_exact(FRAMEWORK / 'artifacts/iccad2021-a/test14.v', stamp)
     case = Case2021(str(source))
-    program = Program(case, text)
-    values, donors, mandatory, wanted = _tables(case, text, program)
+    if frontier == 'inputs':
+        names = {logical(name): pin for pin, name in case.g1.net_names.items()}
+        basis = [names[name] for name in BASIS]
+        values, donors, mandatory, wanted = _input_tables(case, names, basis)
+        seed_lib = Library()
+        expressions = {name: _phase_root(seed_lib, basis, table) for name, table in wanted.items()}
+        (seed, _, seed_cost), outside_cost = _input_rewrite(case, names, basis, seed_lib, expressions)
+        seed_raw = verify(source / 'g1.v', source / 'r2.v', seed, 120.)
+        if seed_raw['status'] != 'proved' or seed_raw['source_sha256'] != hashes:
+            raise ValueError('the installed input-frontier seed did not match original G1/R2')
+    else:
+        program = Program(case, text)
+        values, donors, mandatory, wanted = _tables(case, text, program)
     cnf, choices, outputs = _query(slots, cap, values, donors, mandatory, wanted)
     started = monotonic()
-    with Cadical300(bootstrap_with=cnf.clauses) as solver:
-        solver.conf_budget(750_000)
-        verdict = solver.solve_limited()
+    with SOLVERS[solver_name](bootstrap_with=cnf.clauses) as solver:
+        if solver_name == 'Cadical300':
+            solver.conf_budget(1_250_000 if frontier == 'inputs' else 750_000)
+            verdict = solver.solve_limited()
+        else:
+            verdict = solver.solve()
         model = set(solver.get_model()) if verdict is True else set()
     result = {
         'case': 'test14', 'source_sha256': hashes, 'incumbent_sha256': stamp,
         'scope': 'fixed patch cuts and fixed functions at the named control/sign roots',
-        'roots': list(ROOTS), 'basis': list(BASIS), 'retained_import': case.g1.net_names[mandatory],
+        'roots': list(ROOTS), 'basis': list(BASIS),
         'donors': [case.g1.net_names[bit] for bit in donors], 'truth_tables': list(wanted.values()),
         'scope_material_cap': cap, 'binary_slots': slots, 'dimacs_sha256': dimacs_sha256(cnf),
-        'variables': cnf.nvars, 'clauses': len(cnf.clauses), 'solver': 'Cadical300',
+        'variables': cnf.nvars, 'clauses': len(cnf.clauses), 'solver': solver_name,
         'status': 'sat' if verdict is True else 'excluded' if verdict is False else 'unknown',
         'seconds': monotonic() - started,
     }
+    if frontier == 'inputs':
+        result.update(frontier=frontier, roots=list(INPUT_TABLES),
+                      scope='fixed complement of all 32 data inputs and fixed control/sign functions',
+                      retained_imports=[case.g1.net_names[pin] for pin in mandatory],
+                      outside_material_cost=outside_cost, complete_cost_cap=outside_cost + cap,
+                      verified_seed_cost=seed_cost, verified_seed_sha256=seed_raw['artifact_sha256'])
+    else:
+        result['retained_import'] = case.g1.net_names[mandatory]
     if verdict is True:
-        candidate, applied, cost = _rewrite(case, program, donors, choices, outputs, model)
+        if frontier == 'inputs':
+            library = Library()
+            roots = _decode(library, donors, choices, outputs, model)
+            (candidate, applied, cost), _ = _input_rewrite(case, names, basis, library, roots)
+            if cost > outside_cost + cap:
+                raise ValueError('input-frontier cost differs from the encoded cap')
+        else:
+            candidate, applied, cost = _rewrite(case, program, donors, choices, outputs, model)
         raw = verify(source / 'g1.v', source / 'r2.v', candidate, 120.)
         if raw['status'] != 'proved' or raw['source_sha256'] != hashes or not equivalent(applied, case.r2):
             raise ValueError('independent whole-source proof failed for the synthesized cone')
@@ -201,12 +294,15 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--slots', type=int, choices=range(5, 13), required=True)
     parser.add_argument('--cost', type=int, choices=(12, 13), required=True)
+    parser.add_argument('--frontier', choices=('outputs', 'inputs'), default='outputs')
+    parser.add_argument('--solver', choices=SOLVERS, default='Cadical300')
     parser.add_argument('--out', type=Path, required=True)
     args = parser.parse_args()
-    if args.slots >= args.cost:
-        parser.error('one material unit is reserved for the retained shiftCnt[1] import')
+    retained = 2 if args.frontier == 'inputs' else 1
+    if args.slots + retained > args.cost:
+        parser.error('the scope cap must cover the binary slots and retained imports')
     args.out.mkdir(parents=True, exist_ok=True)
-    result = run(args.slots, args.cost, args.out)
+    result = run(args.slots, args.cost, args.out, frontier=args.frontier, solver_name=args.solver)
     report = json.dumps(result, indent=2) + '\n'
     (args.out / 'result.json').write_text(report)
     print(report, end='')
