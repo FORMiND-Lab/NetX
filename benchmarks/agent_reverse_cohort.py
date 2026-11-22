@@ -1,11 +1,12 @@
-"""Merge sharded matched ICCAD2022 A Agent runs into one paired cohort report.
+"""Merge sharded matched reverse-engineering Agent runs into one paired report.
 
 Each shard is an ``agent_only --paired-plan`` output directory. Every planned
 trial stays in the denominator: an unfinished or failed trial counts as not
 accepted, never as missing. A case is accepted only when the trusted final
 grader proved the actual artifact within the case deadline and the artifact
-passed the contest reduction threshold. Published RTLREX costs come from the
-source-verified public contest table and are aligned by case name.
+passed the reduction threshold. For ICCAD2022 A, published RTLREX costs come
+from the source-verified public contest table and are aligned by case name;
+suites without a published reference (EPFL) report no reference column.
 """
 from __future__ import annotations
 
@@ -15,6 +16,7 @@ from pathlib import Path
 
 ARMS = ('netx', 'pure')
 CASES = tuple(f'test{n:02d}' for n in range(1, 31))
+SUITES = {'reverse': CASES}
 
 
 def arm_of(trial):
@@ -60,13 +62,18 @@ def load_shard(directory):
     return out
 
 
-def merge(shards, reference):
+def merge(shards, reference, suite='reverse'):
     cases = {}
     configuration = set()
+    if suite == 'epfl':
+        from benchmarks.epfl import CASES as EPFL
+        expected = tuple(EPFL)
+    else:
+        expected = SUITES[suite]
     for shard in shards:
         for trial, position, report in load_shard(shard):
-            if trial['suite'] != 'reverse':
-                raise ValueError('reverse cohort only')
+            if trial['suite'] != suite:
+                raise ValueError(f'expected only {suite} trials')
             configuration.add((trial['model'], trial['reasoning'], trial['grader']))
             arms = cases.setdefault(trial['case'], {})
             arm = arm_of(trial)
@@ -74,17 +81,18 @@ def merge(shards, reference):
                 raise ValueError(f'duplicate {arm} trial for {trial["case"]}')
             arms[arm] = trial_row(trial, report) | {'position_in_pair': None, 'shard_index': position,
                                                     'policy': trial['netx_policy']}
-    if set(cases) != set(CASES) or any(set(a) != set(ARMS) for a in cases.values()):
-        raise ValueError('expected one NetX and one pure trial for each PA-30 case')
+    if set(cases) != set(expected) or any(set(a) != set(ARMS) for a in cases.values()):
+        raise ValueError('expected one NetX and one pure trial for each case of the suite')
     if len(configuration) != 1:
         raise ValueError('all trials must share model, reasoning and grader')
     for arms in cases.values():
         first = min(ARMS, key=lambda arm: arms[arm]['shard_index'])
         for arm in ARMS:
             arms[arm]['position_in_pair'] = 0 if arm == first else 1
-    rtlrex = {row['case']: row['rtlrex_typed_source_cost'] for row in reference['ICCAD2022-A']['rows']}
-    rows = [{'case': case, 'rtlrex_cost': rtlrex[case], **{arm: cases[case][arm] for arm in ARMS}}
-            for case in CASES]
+    rtlrex = ({row['case']: row['rtlrex_typed_source_cost'] for row in reference['ICCAD2022-A']['rows']}
+              if reference is not None else {})
+    rows = [{'case': case, 'rtlrex_cost': rtlrex.get(case), **{arm: cases[case][arm] for arm in ARMS}}
+            for case in expected]
     return {'configuration': dict(zip(('model', 'reasoning', 'grader'), configuration.pop())),
             'rows': rows, 'summary': summarize(rows)}
 
@@ -108,16 +116,17 @@ def summarize(rows):
             'cases_with_complete_tokens': sum(r[arm]['tokens'] is not None for r in finished),
             'seconds_per_accepted_case': (round(total(r[arm]['workflow_seconds'] for r in finished) / len(accepted), 3)
                                           if accepted else None),
-            'rtlrex_cost_on_accepted': sum(r['rtlrex_cost'] for r in accepted),
-            'cases_at_or_below_rtlrex': sum(r[arm]['cost'] <= r['rtlrex_cost'] for r in accepted),
-            'cases_below_rtlrex': sorted(r['case'] for r in accepted if r[arm]['cost'] < r['rtlrex_cost']),
+            'rtlrex_cost_on_accepted': sum(r['rtlrex_cost'] or 0 for r in accepted),
+            'cases_at_or_below_rtlrex': sum(r['rtlrex_cost'] is not None and r[arm]['cost'] <= r['rtlrex_cost'] for r in accepted),
+            'cases_below_rtlrex': sorted(r['case'] for r in accepted
+                                         if r['rtlrex_cost'] is not None and r[arm]['cost'] < r['rtlrex_cost']),
             'statuses': {s: sum(r[arm]['status'] == s for r in rows) for s in sorted({r[arm]['status'] for r in rows})},
         }
     joint = [r for r in rows if r['netx']['accepted'] and r['pure']['accepted']]
     both_tokens = [r for r in finished if r['netx']['tokens'] is not None and r['pure']['tokens'] is not None]
     result['joint'] = {
         'accepted_cases': len(joint),
-        'cost_sum': {arm: sum(r[arm]['cost'] for r in joint) for arm in ARMS} | {'rtlrex': sum(r['rtlrex_cost'] for r in joint)},
+        'cost_sum': {arm: sum(r[arm]['cost'] for r in joint) for arm in ARMS} | {'rtlrex': sum(r['rtlrex_cost'] or 0 for r in joint)},
         'netx_only_accepted': sorted(r['case'] for r in rows if r['netx']['accepted'] and not r['pure']['accepted']),
         'pure_only_accepted': sorted(r['case'] for r in rows if r['pure']['accepted'] and not r['netx']['accepted']),
         'netx_lower_cost': sorted(r['case'] for r in joint if r['netx']['cost'] < r['pure']['cost']),
@@ -139,7 +148,7 @@ def markdown(report):
     fmt = lambda v: '—' if v is None else (f'{v:,.0f}' if isinstance(v, float) else f'{v:,}')
     for r in report['rows']:
         cost = lambda arm: str(r[arm]['cost']) if r[arm]['accepted'] else r[arm]['status']
-        lines.append(f"| {r['case']} | {r['rtlrex_cost']} | {cost('netx')} | {cost('pure')} | "
+        lines.append(f"| {r['case']} | {'—' if r['rtlrex_cost'] is None else r['rtlrex_cost']} | {cost('netx')} | {cost('pure')} | "
                      f"{fmt(r['netx']['workflow_seconds'])} | {fmt(r['pure']['workflow_seconds'])} | "
                      f"{fmt(r['netx']['tokens'])} | {fmt(r['pure']['tokens'])} | {r['netx']['netx_calls']} |")
     return '\n'.join(lines) + '\n'
@@ -151,9 +160,11 @@ def main():
     parser.add_argument('--reference', default=str(Path(__file__).resolve().parents[1] / 'docs/framework/public-contest-results.json'))
     parser.add_argument('--out', required=True)
     parser.add_argument('--markdown')
+    parser.add_argument('--suite', choices=['reverse', 'epfl'], default='reverse')
     args = parser.parse_args()
-    report = merge(args.shards, json.loads(Path(args.reference).read_text()))
-    report = {'schema': 'netx.matched-reverse-agent-cohort.v1', 'sota_claim': False, **report}
+    reference = json.loads(Path(args.reference).read_text()) if args.suite == 'reverse' else None
+    report = merge(args.shards, reference, args.suite)
+    report = {'schema': 'netx.matched-reverse-agent-cohort.v1', 'suite': args.suite, 'sota_claim': False, **report}
     Path(args.out).write_text(json.dumps(report, indent=2) + '\n')
     if args.markdown:
         Path(args.markdown).write_text(markdown(report))

@@ -2231,6 +2231,58 @@ for pure and **1,127,297** for guided. The workflow timings include cloud
 inference. The [per-case receipt summary](agent-eco-guided-3609de4.json)
 records source and patch digests, model usage, and tool-call counts.
 
+## Complete matched reverse Agent cohorts with the portfolio policy (2026-11-22)
+
+The earlier atomic-operation cohort at `b317f01` lowered RTL cost but used
+more time and tokens than the pure Agent. The 3-pair `reverse-portfolio`
+pilot at `079cd78` suggested the opposite. Two complete 30-pair replicates
+now measure that policy on all of PA-30. Each pair runs the same anonymous
+input, model (`gpt-6-astra`, high reasoning), Codex CLI 0.165.0, 28,800-second
+workflow limit and independent partitioned final grader. The only difference
+is the bound NetX MCP server. Arm order alternates by case number. Every
+planned trial stays in the denominator. A case is accepted only when the
+grader proves the final file against the original netlist within the deadline
+and the file meets the 70% reduction rule.
+
+| Replicate | Arm | Accepted | Cost (accepted) | Workflow s | Tokens incl. cached | Uncached tokens |
+|---|---|---:|---:|---:|---:|---:|
+| macOS, frozen `f370f82` | Agent + NetX | **30/30** | **492** | **4,411.5** | **14,720,856** | **1,096,920** |
+| | Pure Agent | 28/30 | 1,119 | 8,597.5 | 31,756,943 | 1,633,423 |
+| Linux, one pinned CPU, `4317e67` | Agent + NetX | **30/30** | **491** | **5,813.6** | **16,912,638** | **1,053,182** |
+| | Pure Agent | 25/30 | 601 | 10,826.2 | 24,588,421 | 1,554,437 |
+
+With NetX, workflow time fell by 49% and 46% and uncached tokens by 33%
+and 32%. The NetX arm was faster in 24 and 27 of the 30 pairs. On
+jointly accepted cases its cost sums were 441 vs 1,119 (28 cases) and
+325 vs 601 (25 cases). It was lower on 15 joint cases in each replicate,
+and the pure Agent was never lower. The pure Agent alone accepted no case.
+The NetX arm alone accepted `test07` and `test26` on macOS, and `test07`,
+`test12`, `test18`, `test24` and `test26` on Linux. Pure `test18` on Linux
+proved but missed the reduction threshold.
+
+Against the published RTLREX outputs (total 498), the NetX Agent totals
+were 492 and 491. On Linux it was at or below RTLREX on all 30 cases and
+lower on `test07`, `test13`, `test27` and `test29`. On macOS it was lower on
+the same four cases and higher only on `test11`, at 3 vs 2. The pure Agent
+was at or below RTLREX on 12 and 10 of its accepted cases and never lower.
+
+The macOS replicate ran three shards concurrently without CPU pinning. The
+Linux replicate pinned each shard, including Codex, the MCP servers, NetX,
+the lab and the grader, to its own logical CPU with `taskset`. It ran ten
+shards concurrently on a 512-CPU host. That host's Bubblewrap 0.6.1 lacks
+`--disable-userns`, so the lab used Bubblewrap 0.11.0 built in user space.
+`4317e67` changes only those lab mounts. Workflow time includes cloud
+inference. Token totals add input and output, with cached input counted in
+input. Per-case rows, statuses and artifact digests are in
+[the macOS report](agent-reverse-cohort-macos-f370f82.json) and
+[the Linux report](agent-reverse-cohort-linux-4317e67.json). Run
+`python -m benchmarks.agent_reverse_cohort SHARD_DIRS --out REPORT.json` to
+rebuild a report from the runner output.
+
+Combined with the complete guided-ECO cohort above (8,423 vs 13,647
+workflow seconds, cost 152 vs 156, 14/14 each), the matched Agent studies
+now cover both contest tasks with complete denominators.
+
 ### ECO word-rewire signature index pilot
 
 A same-host macOS run measured the original ICCAD 2021 A word-rewire stage
