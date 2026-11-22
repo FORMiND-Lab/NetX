@@ -511,8 +511,71 @@ def _eliminate(session, patches, targets, candidates, match, deadline, sat_share
     return log
 
 
+def _joint_cover(session, patches, targets, candidates, deadline, total, shrink=16):
+    """Choose one shared support for all targets by set cover over every
+    target's conflicts, then re-patch the targets in order over it, earlier
+    ones with their new patches and later ones free. Conflicts depend on the
+    earlier targets' new patches, so this is a search, not a proof; a support
+    is accepted only when every target is re-patched over it and the total
+    cost drops."""
+    from .session import Patch
+    pool = sorted(candidates, key=session.w)
+    index = {n: i for i, n in enumerate(pool)}
+    weight = lambda n: float(session.w(n))
+    covers, log, rounds = [], [], 0
+    while time.monotonic() < deadline:
+        rounds += 1
+        left = max(0.05, min(20.0, deadline - time.monotonic()))
+        picked, _opt = _set_cover(pool, weight, covers, time_limit=left)
+        if picked is None or sum(map(weight, picked)) >= total(patches) - 1e-9:
+            break
+        chosen, trial, entries, nl = set(picked), {}, [], session.impl
+        for i, t in enumerate(targets):
+            # Earlier targets carry their new patches, later targets are free.
+            problem = TargetProblem(session, nl, t, targets[i + 1:], candidates, deadline)
+            support = [n for n in problem.cands if n in chosen]
+            ok, got = problem.validate(support, shrink=shrink, conflicts=problem.beat_conflicts)
+            if not ok:
+                if ok is False:
+                    c = {index[n] for n in got if n in index}
+                    if c:
+                        covers.append(c)
+                trial = None
+                break
+            cover = problem.cubes(got)
+            desc = lambda c: '&'.join(('' if v else '~') + n for n, v in c) or '1'
+            patch = session._build_sop_patch(t, [(None, desc(c), [(n, not v) for n, v in c]) for c in cover])
+            trial[t] = session._finish(patch)
+            nl = apply_patches(session, nl, {t: trial[t]})
+            entries.append({'target': t, 'method': 'joint-cover', 'support': list(trial[t].support),
+                            'cubes': len(cover)})
+        if trial is None:
+            continue
+        if total(trial) < total(patches):
+            _trace('joint cover', total(patches), '->', total(trial), 'covers', len(covers))
+            patches.update(trial)
+            log.extend(entries)
+    _trace('joint cover rounds', rounds, 'covers', len(covers))
+    return log
+
+
+def _all_signals(session):
+    """Every named implementation signal a patch may read (weighted ones when
+    weights are given), targets excluded."""
+    impl, seen, names = session.impl, set(), []
+    targets = set(session.targets)
+    for w in impl.in_words:
+        for i, b in enumerate(w.bits):
+            names.append(w.name if w.width == 1 else f'{w.name}[{i}]'); seen.add(b)
+    for g in impl.gates:
+        nm = session._name_net.get(g.out)
+        if g.out not in seen and nm is not None and nm not in targets:
+            names.append(nm); seen.add(g.out)
+    return [n for n in names if n in session.weights] if session.weights else names
+
+
 def rectify(session, order=None, budget_s=600.0, sat_share=0.5, verify=True, use_golden=True,
-            improve=True):
+            improve=True, fanout_reads=True):
     """Patch every target of `session` in `order`, then re-patch each target with
     the others fixed while that lowers the total cost. Returns patches, support,
     cost and the CEC verdict of the final patched design."""
@@ -523,8 +586,14 @@ def rectify(session, order=None, budget_s=600.0, sat_share=0.5, verify=True, use
     forbid = _forward_reachable(session.impl, {session._net_by_name(session.impl, t)
                                                for t in session.targets})
     names = net_names(session.impl)
-    candidates = [n for n in session.candidate_nets(targets[0]) if names[n] not in forbid]
-    match = GoldenMatch(session, candidates, set(session.weights) or set(candidates)) if use_golden else None
+    independent = [n for n in session.candidate_nets(targets[0]) if names[n] not in forbid]
+    # Golden matches are proved on the unpatched implementation, so they use
+    # only signals outside every target's fanout. SAT support search may also
+    # read the fanout of already patched targets: TargetProblem drops the
+    # fanout of the current and later targets in the patched netlist, which
+    # is exactly what would close a combinational loop.
+    candidates = _all_signals(session) if fanout_reads else independent
+    match = GoldenMatch(session, independent, set(session.weights) or set(independent)) if use_golden else None
     total = lambda ps: sum(session.w(n) for n in {x for p in ps.values() for x in p.support})
     nl, patches, log, passes = session.impl, {}, [], 0
     try:
@@ -571,6 +640,7 @@ def rectify(session, order=None, budget_s=600.0, sat_share=0.5, verify=True, use
             eliminated = _eliminate(session, patches, targets, candidates, match, deadline, sat_share,
                                     use_golden, total)
             log.extend(eliminated)
+            log.extend(_joint_cover(session, patches, targets, candidates, deadline, total))
     except _Deadline:
         if len(patches) < len(targets):
             return {'ok': False, 'reason': 'sequential rectification exceeded its budget',

@@ -100,7 +100,9 @@ def _emit(design, module):
             for i, bit in enumerate(port['bits']):
                 target = name if len(port['bits']) == 1 else f'{name}[{i}]'
                 if isinstance(bit, str) or names.get(bit) != target:
-                    body.append(f'  assign {target} = {ref(bit)};')
+                    # A buffer, not an assign: the patch stays gate-level and
+                    # a constant or pass-through output is counted as a gate.
+                    body.append(f'  buf ({target}, {ref(bit)});')
     order = list(ports)
     lines.append(f"module {module} ({', '.join(order)});")
     for name in order:

@@ -114,3 +114,34 @@ def test_golden_constants_reach_the_patched_netlist(tmp_path):
     assert result['cec'] == 'equiv' and result['strategy'] == 'sequential'
     assert 'patched_verilog' in result
     assert set(s.candidate_nets('t_0')) >= set(result['support'])
+
+
+# t_1 is cheapest as a copy of n2 = t_0 ^ c, a net in t_0's fanout.
+FANOUT_GOLDEN = """module top (a, b, c, y, z);
+input a, b, c;
+output y, z;
+wire g1;
+and (g1, a, b);
+xor (y, g1, c);
+not (z, y);
+endmodule
+"""
+FANOUT_IMPL = """module top (a, b, c, y, z);
+input a, b, c;
+output y, z;
+wire t_0, t_1, n1, n2;
+and (n1, a, b);
+xor (n2, t_0, c);
+buf (y, n2);
+not (z, t_1);
+endmodule
+"""
+
+
+def test_reads_fanout_of_an_earlier_patched_target_without_loops(tmp_path):
+    s = _case(tmp_path, FANOUT_IMPL, FANOUT_GOLDEN, {'a': 9, 'b': 9, 'c': 9, 'n1': 1, 'n2': 1})
+    r = rectify(s, order=['t_0', 't_1'], budget_s=120)
+    assert r['ok'] and r['cec'] == 'equiv'
+    assert r['_patches']['t_1'].support == ('n2',) and r['resource_cost'] == 2
+    closed = rectify(s, order=['t_0', 't_1'], budget_s=120, fanout_reads=False)
+    assert closed['ok'] and closed['resource_cost'] > 2

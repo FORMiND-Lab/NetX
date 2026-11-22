@@ -54,7 +54,7 @@ def emit(patches, target_names):
         ref = lambda x: local.get(x, ins.get(x, x))
         if not p['ops']:
             if p['kind'] == 'const':
-                body.append(f"  assign {outs[t]} = 1'b{p['const']};")
+                body.append(f"  buf ({outs[t]}, 1'b{p['const']});")
             elif p['kind'] == 'wire' and p['support']:
                 body.append(f"  buf ({outs[t]}, {ins[p['support'][0]]});")
             else:
