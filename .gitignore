@@ -18,3 +18,4 @@ refer/
 
 # Also ignore a shared virtualenv symlink.
 .venv
+benchmarks/epfl/cases/

@@ -24,7 +24,7 @@ from benchmarks.agent_only_tools import Lab,safe_open
 from benchmarks.gpt_agent import public_input,toml,run_status
 from benchmarks.transport import TransportWatch
 from benchmarks.bound_mcp import POLICIES
-from benchmarks.contest_rules import PROFILES
+from benchmarks.contest_rules import PROFILES, REVERSE_SUITES
 from netx.application.process import kill_tree
 
 TOOLS=('list_files','read_file','write_file','run_program')
@@ -72,7 +72,7 @@ def configuration(root,anonymous,out,deadline,programs,reasoning,suite=None,star
             'mcp_servers.lab.env':{'PYTHONPATH':str(root),'AGENT_ONLY_ROOT':str(anonymous),
                 'AGENT_ONLY_DEADLINE':str(deadline),'AGENT_ONLY_PROGRAMS':json.dumps(programs),
                 'AGENT_ONLY_LOG':str(out/'tool-events.jsonl'),
-                'AGENT_ONLY_ARTIFACT':('candidate.v' if suite=='reverse' else 'patch.v') if suite else '',
+                'AGENT_ONLY_ARTIFACT':('candidate.v' if suite in REVERSE_SUITES else 'patch.v') if suite else '',
                 'AGENT_ONLY_STARTED_MONOTONIC':str(started) if started is not None else ''}}
     for tool in TOOLS:config[f'mcp_servers.lab.tools.{tool}.approval_mode']='approve'
     if netx_binding is not None:
@@ -167,7 +167,7 @@ def isolation_probe(anonymous,out,programs,forbidden_source):
 
 
 def instructions(suite,budget,netx_policy=None,grader='raw'):
-    if suite=='reverse':
+    if suite in REVERSE_SUITES:
         task='Recover compact synthesizable Verilog for every original output of inputs/circuit.v. Write your final module top with exactly the original port names and widths to work/candidate.v. The candidate Appendix A/B source-operator cost must be at most 30 percent of the primitive-gate count in the original input netlist (at least 70 percent reduction). Input pin selectors do not add primitive gates to that denominator. Plainly copying the original gates can be functionally correct but fails the quality threshold.'
     else:
         task='Repair inputs/G1.v to match inputs/R2.v; inputs/R1.v is the old specification. Write a final scalar-primitive module top_eco to work/patch.v, using original G1 signal names as its scalar input/output ports. Escape vector-bit names as Verilog identifiers. Use a non-ANSI module port list with input/output declarations in the body, matching the published contest format examples. Patch output names identify rectification points; every original fanout uses the new value, including primary-input rectification. A patch input TARGET_in reads the original driver value of rectified TARGET (whose own fanins also receive rectifications). Use primitive and/nand/or/nor/xor/xnor/not/buf gates or scalar wire/constant assignments. Minimize published patch cost: number of declared/used wires including ports plus distinct constant nodes plus sum(gate_input_count - 2); gate count alone is not the objective. Save a correct candidate before exploring alternatives, then use remaining time to seek a strictly lower actual source cost with independent proof; retain that correct candidate if an attempted improvement is inconclusive.'
@@ -218,13 +218,13 @@ def instructions(suite,budget,netx_policy=None,grader='raw'):
                  'The result records the cheapest proved patch returned by the search, with an evidence ID and '
                  'artifact_application.artifact_sha256 for explicit export. Use subsequent tools when they can '
                  'improve the exported patch or when the guided operation is inconclusive.')
-    if netx_policy=='reverse-portfolio' and suite=='reverse':
+    if netx_policy=='reverse-portfolio' and suite in REVERSE_SUITES:
         prompt+=(' This tool policy exposes recover_portfolio on the original target. Request its schema and use '
                  'an outer timeout of 1500 seconds when enough case time remains, with abc_timeout=60. '
                  'For a proved result, use the returned artifact SHA and evidence ID to export it early. '
                  'Export supplies any decomposition and partition schedule needed for independent checking. '
                  'Investigate further if the result is inconclusive or there is evidence for a cheaper submission.')
-    if netx_policy=='arithmetic' and suite=='reverse':
+    if netx_policy=='arithmetic' and suite in REVERSE_SUITES:
         prompt+=(' This explicitly declared arithmetic policy additionally exposes recover_arithmetic, '
                  'a bounded whole-interface arithmetic producer/checker using fresh source facts. '
                  'It is an optional tool, not a required workflow. It may return a candidate without proving it; '
@@ -246,7 +246,7 @@ def grade(suite,case,anonymous,out,timeout=120,mode='raw'):
                                extended_witness=mode=='partitioned-extended')
     from netx.verify.cec import _to_aig,_abc_cec
     from netx.circuit.aiger import parse_aiger
-    artifact=anonymous/'work'/('candidate.v' if suite=='reverse' else 'patch.v')
+    artifact=anonymous/'work'/('candidate.v' if suite in REVERSE_SUITES else 'patch.v')
     if not artifact.exists():return {'status':'unknown','reason':'final artifact missing'}
     if artifact.is_symlink() or not artifact.resolve().is_relative_to((anonymous/'work').resolve()):return {'status':'invalid-artifact','reason':'artifact must be a regular file under work/'}
     try:
@@ -284,6 +284,7 @@ def grade(suite,case,anonymous,out,timeout=120,mode='raw'):
 def run_trial(args,suite,case_name,trial_out,anonymous):
     case,provenance=public_input(suite,case_name);root=Path(__file__).resolve().parents[1]
     netx_policy=getattr(args,'netx_policy',None);grader=getattr(args,'grader','raw')
+    if suite=='epfl' and grader!='raw':raise ValueError('the EPFL suite uses the raw whole-output grader')
     if netx_policy is not None and netx_policy not in POLICIES:raise ValueError('invalid NetX policy')
     trial_out.mkdir(parents=True,exist_ok=False);anonymous.mkdir(parents=True,exist_ok=False)
     for name in ('inputs','work','tmp'):(anonymous/name).mkdir()
@@ -295,7 +296,7 @@ def run_trial(args,suite,case_name,trial_out,anonymous):
         (trial_out/'report.json').write_text(json.dumps(report,indent=2));return report
     if netx_policy or grader in SYMBOLIC_GRADERS:os.environ.update(NETX_ARISCA=programs['arisca'],NETX_ARISCA_MODE='single')
     budget=PROFILES[suite]['seconds'];started=time.monotonic();deadline=time.time()+budget
-    files={'top_primitive.v':'circuit.v'} if suite=='reverse' else {'g1.v':'G1.v','r1.v':'R1.v','r2.v':'R2.v'}
+    files={'top_primitive.v':'circuit.v'} if suite in REVERSE_SUITES else {'g1.v':'G1.v','r1.v':'R1.v','r2.v':'R2.v'}
     for original,anonymous_name in files.items():shutil.copyfile(case/original,anonymous/'inputs'/anonymous_name)
     readme=('Plain file/program tools are available. read_file/list_files/write_file use paths relative to the anonymous root. '
         'Program working directory is work/; inputs are ../inputs/. Python runs with -I -S and only standard library imports initially. '
@@ -310,7 +311,7 @@ def run_trial(args,suite,case_name,trial_out,anonymous):
     if netx_policy:
         from netx.application.service import Investigation
         netx_app=Investigation(trial_out/'netx-runtime/workspace')
-        spec={'path':str(anonymous/'inputs/circuit.v')} if suite=='reverse' else {'task':'eco2021','path':str(anonymous/'inputs/G1.v'),'old_spec':str(anonymous/'inputs/R1.v'),'golden':str(anonymous/'inputs/R2.v')}
+        spec={'path':str(anonymous/'inputs/circuit.v')} if suite in REVERSE_SUITES else {'task':'eco2021','path':str(anonymous/'inputs/G1.v'),'old_spec':str(anonymous/'inputs/R1.v'),'golden':str(anonymous/'inputs/R2.v')}
         opened=netx_app.open(spec,timeout=min(60.,max(.001,budget-(time.monotonic()-started))))
         if opened['status']=='error':raise RuntimeError('NetX target opening failed')
         binding={'session_id':opened['session_id'],'policy':netx_policy,'runtime_root':trial_out/'netx-runtime'}
@@ -350,7 +351,7 @@ def run_trial(args,suite,case_name,trial_out,anonymous):
     if audit['policy_violations']:status='invalid-policy'
     tool_rows=[json.loads(line) for line in (trial_out/'tool-events.jsonl').read_text().splitlines()] if (trial_out/'tool-events.jsonl').exists() else []
     tool_seconds=sum(r['seconds'] for r in tool_rows)
-    report={'status':status,'quality_accepted':bool(status=='proved' and (cost.get('passes_reduction_threshold') if suite=='reverse' else isinstance(cost.get('cost'),int))),
+    report={'status':status,'quality_accepted':bool(status=='proved' and (cost.get('passes_reduction_threshold') if suite in REVERSE_SUITES else isinstance(cost.get('cost'),int))),
         'seconds':elapsed,'whole_trial_wall_seconds':elapsed,'first_valid_artifact_seconds':None,
         'first_valid_artifact_note':'Timestamped post-tool snapshots, when present, permit offline first-valid observation analysis; final mtime is never used to infer it.',
         'artifact_observations_available':(trial_out/'artifact-observations.jsonl').exists(),
@@ -430,7 +431,7 @@ def main():
     parser.add_argument('--grader',choices=GRADERS)
     parser.add_argument('--out',required=True)
     parser.add_argument('--pilot',action='store_true')
-    parser.add_argument('--suite',choices=['reverse','eco2021'])
+    parser.add_argument('--suite',choices=['reverse','eco2021','epfl'])
     parser.add_argument('--case')
     parser.add_argument('--paired-plan', type=Path, help='JSON matched schedule or published result with execution_order')
     args=parser.parse_args()

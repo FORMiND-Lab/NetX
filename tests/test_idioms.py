@@ -120,3 +120,12 @@ def test_aiger_structural_view_is_proved_and_bound_to_the_source(tmp_path):
     assert 'equivalent' in receipt['verdict']
     with pytest.raises(ValueError):
         app.open({'path': str(tmp_path / 'rtl.v'), 'structural_view': True})
+
+
+@pytest.mark.skipif(shutil.which('yosys') is None or shutil.which('yosys-abc') is None, reason='yosys/abc required')
+def test_structural_view_bridge_matches_outputs_by_name_not_order(tmp_path):
+    from netx.circuit.structural_view import aiger_structural_view
+    # Output z = x & y is listed before a = ~x; Yosys emits ports alphabetically.
+    (tmp_path / 'c.aag').write_text('aag 3 2 0 2 1\n2\n4\n6\n3\n6 2 4\ni0 x\ni1 y\no0 z\no1 a\n')
+    text, receipt = aiger_structural_view(tmp_path / 'c.aag')
+    assert 'equivalent' in receipt['verdict'] and 'module top' in text

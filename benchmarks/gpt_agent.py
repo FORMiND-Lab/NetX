@@ -31,6 +31,16 @@ def toml(value):
 
 def public_input(suite,case):
     base=Path(__file__).parent
+    if suite=='epfl':
+        from benchmarks.epfl import CASES,FIXTURES
+        if case not in CASES:raise ValueError('unknown EPFL case')
+        directory=FIXTURES/case;manifest=FIXTURES/'public_provenance.json'
+        if not manifest.exists():raise ValueError('prepare EPFL fixtures with python -m benchmarks.epfl prepare')
+        row=next((r for r in json.loads(manifest.read_text())['cases'] if r['case']==case),None)
+        if row is None or row['aiger_sha256']!=CASES[case][1]:raise ValueError('case lacks pinned EPFL provenance')
+        if hashlib.sha256((directory/'top_primitive.v').read_bytes()).hexdigest()!=row['sha256']:
+            raise ValueError('fixture differs from its proved structural view')
+        return directory,row
     directory=base/('iccad22/testcase' if suite=='reverse' else 'iccad21')/case
     manifest=base/('iccad22' if suite=='reverse' else 'iccad21')/'public_provenance.json'
     provenance=json.loads(manifest.read_text())

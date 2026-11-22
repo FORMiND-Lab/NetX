@@ -13,5 +13,10 @@ PROFILES={
                'source':'https://drive.google.com/file/d/1ekiGoxdkFOyd_NDKRZKdj99foT7Q7aUt/view'},
     'eco2021':{'contest':'ICCAD2021-A','seconds':3600,'platform':'Linux','parallel_computation':False,
                'source':'https://drive.google.com/file/d/1TnLgtNXpMiZfAbxwWvJv3TIiP-d6PZho/view'},
+    # Held-out, non-contest reverse-engineering suite with the same task rules.
+    'epfl':{'contest':'EPFL combinational benchmarks (held-out)','seconds':3600,'platform':'Linux',
+            'parallel_computation':False,'gpu_inference':False,'minimum_reduction':0.7,
+            'source':'https://github.com/lsils/benchmarks/tree/82d8cc6910419298e713a46644ed59fd3df53038'},
 }
+REVERSE_SUITES=('reverse','epfl')
 from netx.domain.patch_cost import eco_patch_cost
