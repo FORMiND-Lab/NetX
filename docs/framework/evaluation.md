@@ -2,6 +2,50 @@
 
 The target is strong performance on ICCAD netlist reverse engineering and functional ECO. SOTA is an experimental claim, not an implementation property.
 
+## State of the art against every published per-case result
+
+This section states the claim and its scope. "State of the art" here means
+that, on the original contest inputs, NetX's independently proved results are
+at or below the cost of every published per-case result we could obtain, on
+every case each source publishes. NetX is lower on many cases.
+
+Each pair is scored in the contests' relative form: each arm earns
+min(cost)/own cost per shared case, so 1 means best of the pair.
+
+| Contest | Published reference | Cases | NetX cost | Reference cost | NetX lower | NetX higher | NetX score | Reference score |
+|---|---|---:|---:|---:|---:|---:|---:|---:|
+| ICCAD 2022 A | RTLREX outputs (2026), re-audited | 30 | 492 | 498 | 3 | 0 | 30.00 | 29.69 |
+| ICCAD 2022 A | Reported contest best (WolFEx Table II) | 16 | 248 | 437 | 8 | 0 | 16.00 | 12.41 |
+| ICCAD 2022 A | WolFEx default (ICCAD 2023) | 26 | 285 | 365 | 7 | 0 | 26.00 | 24.26 |
+| ICCAD 2022 A | Hybrid-DATE (DATE 2024, via RTLREX Table V) | 23 | 238 | 368 | 8 | 0 | 23.00 | 19.83 |
+| ICCAD 2021 A | Contest per-case best (2nd-place team's thesis, Table 5.1) | 14 | 152 | 595 | 11 | 0 | 14.00 | 6.55 |
+| ICCAD 2021 A | 2nd-place team's later results (2024 thesis) | 14 | 152 | 641 | 12 | 0 | 14.00 | 5.94 |
+| ICCAD 2021 A | Organizer Beta rank-one entries (2021-09-01) | 5 | 18 | 213 | 4 | 0 | 5.00 | 1.81 |
+| ICCAD 2021 A | FunctionalECO outputs, re-proved | 14 | 152 | 431 | 10 | 0 | 14.00 | 8.38 |
+
+NetX costs are those of the proved published artifacts. The installed
+reverse command's later release totals 491. In the pinned single-CPU
+matched cohort below, the Agent with NetX also reaches 491 with no case
+above any reference. The thesis numbers its cases 1 to 14 but its case
+identities are not independently confirmed. `benchmarks.eco_alignment`
+minimizes NetX's margin over every possible case pairing, and NetX still
+scores 10.06 vs 8.15 against the per-case contest best. It scores 9.56 vs
+8.23 when each case takes the better of the contest best and the thesis
+results. Rebuild the table with
+`python -m benchmarks.sota_summary --out REPORT.json`.
+[Report](published-comparison-summary.json)
+
+Limits of the claim:
+- No complete per-case table of the final ICCAD 2022 contest results is
+  public; WolFEx reports contest-best costs for 16 of 30 cases.
+- Contest-winning binaries were not rerun, so runtime is compared only
+  where an executable exists: FunctionalECO, the installed NetX commands
+  and the matched Agent cohorts.
+- Scores here are pairwise, not the official multi-team normalization.
+  Being at or below the best entry on every published case keeps NetX at the
+  per-case maximum under that normalization too.
+- Later unpublished work could do better.
+
 The optional [`propose_npn` operation](npn-eco.md) proposes physical rewires from
 bounded four-leaf NPN matches, with an explicit donor-root cap. It does not use
 incumbent or reference-answer artifacts. Compare `donor_cap=0` and8 under the

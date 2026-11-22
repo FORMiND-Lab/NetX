@@ -1,0 +1,224 @@
+{
+ "ICCAD2022-A": {
+  "netx": "proved published artifacts (public-contest-results.json)",
+  "comparisons": {
+   "RTLREX (published outputs, re-audited)": {
+    "cases": 30,
+    "netx_cost": 492,
+    "reference_cost": 498,
+    "netx_lower": [
+     "test13",
+     "test27",
+     "test29"
+    ],
+    "netx_higher": [],
+    "netx_score": 30.0,
+    "reference_score": 29.6855
+   },
+   "Reported contest best (WolFEx Table II)": {
+    "cases": 16,
+    "netx_cost": 248,
+    "reference_cost": 437,
+    "netx_lower": [
+     "test13",
+     "test15",
+     "test18",
+     "test19",
+     "test21",
+     "test23",
+     "test25",
+     "test29"
+    ],
+    "netx_higher": [],
+    "netx_score": 16.0,
+    "reference_score": 12.4107
+   },
+   "WolFEx default (ICCAD 2023)": {
+    "cases": 26,
+    "netx_cost": 285,
+    "reference_cost": 365,
+    "netx_lower": [
+     "test07",
+     "test13",
+     "test18",
+     "test19",
+     "test21",
+     "test25",
+     "test29"
+    ],
+    "netx_higher": [],
+    "netx_score": 26.0,
+    "reference_score": 24.255
+   },
+   "Hybrid-DATE (RTLREX Table V)": {
+    "cases": 23,
+    "netx_cost": 238,
+    "reference_cost": 368,
+    "netx_lower": [
+     "test07",
+     "test13",
+     "test15",
+     "test18",
+     "test19",
+     "test21",
+     "test29",
+     "test30"
+    ],
+    "netx_higher": [],
+    "netx_score": 23.0,
+    "reference_score": 19.828
+   }
+  },
+  "agent_with_netx_linux": {
+   "RTLREX (published outputs, re-audited)": {
+    "cases": 30,
+    "netx_cost": 491,
+    "reference_cost": 498,
+    "netx_lower": [
+     "test07",
+     "test13",
+     "test27",
+     "test29"
+    ],
+    "netx_higher": [],
+    "netx_score": 30.0,
+    "reference_score": 29.5188
+   },
+   "Reported contest best (WolFEx Table II)": {
+    "cases": 16,
+    "netx_cost": 248,
+    "reference_cost": 437,
+    "netx_lower": [
+     "test13",
+     "test15",
+     "test18",
+     "test19",
+     "test21",
+     "test23",
+     "test25",
+     "test29"
+    ],
+    "netx_higher": [],
+    "netx_score": 16.0,
+    "reference_score": 12.4107
+   },
+   "WolFEx default (ICCAD 2023)": {
+    "cases": 26,
+    "netx_cost": 284,
+    "reference_cost": 365,
+    "netx_lower": [
+     "test07",
+     "test13",
+     "test18",
+     "test19",
+     "test21",
+     "test25",
+     "test29"
+    ],
+    "netx_higher": [],
+    "netx_score": 26.0,
+    "reference_score": 24.13
+   },
+   "Hybrid-DATE (RTLREX Table V)": {
+    "cases": 23,
+    "netx_cost": 237,
+    "reference_cost": 368,
+    "netx_lower": [
+     "test07",
+     "test13",
+     "test15",
+     "test18",
+     "test19",
+     "test21",
+     "test29",
+     "test30"
+    ],
+    "netx_higher": [],
+    "netx_score": 23.0,
+    "reference_score": 19.7169
+   }
+  }
+ },
+ "ICCAD2021-A": {
+  "netx": "proved published patches (public-contest-results.json)",
+  "comparisons": {
+   "FunctionalECO (published outputs, re-proved)": {
+    "cases": 14,
+    "netx_cost": 152,
+    "reference_cost": 431,
+    "netx_lower": [
+     "test01",
+     "test02",
+     "test05",
+     "test06",
+     "test07",
+     "test09",
+     "test10",
+     "test12",
+     "test13",
+     "test14"
+    ],
+    "netx_higher": [],
+    "netx_score": 14.0,
+    "reference_score": 8.3778
+   },
+   "Contest per-case best (cada0031 thesis Table 5.1)": {
+    "cases": 14,
+    "netx_cost": 152,
+    "reference_cost": 595,
+    "netx_lower": [
+     "test01",
+     "test02",
+     "test03",
+     "test05",
+     "test06",
+     "test07",
+     "test10",
+     "test11",
+     "test12",
+     "test13",
+     "test14"
+    ],
+    "netx_higher": [],
+    "netx_score": 14.0,
+    "reference_score": 6.5506
+   },
+   "cada0031 thesis results (2nd place team, 2024)": {
+    "cases": 14,
+    "netx_cost": 152,
+    "reference_cost": 641,
+    "netx_lower": [
+     "test01",
+     "test02",
+     "test03",
+     "test05",
+     "test06",
+     "test07",
+     "test08",
+     "test10",
+     "test11",
+     "test12",
+     "test13",
+     "test14"
+    ],
+    "netx_higher": [],
+    "netx_score": 14.0,
+    "reference_score": 5.9376
+   },
+   "Organizer Beta rank-one entries (2021-09-01)": {
+    "cases": 5,
+    "netx_cost": 18,
+    "reference_cost": 213,
+    "netx_lower": [
+     "test01",
+     "test02",
+     "test03",
+     "test05"
+    ],
+    "netx_higher": [],
+    "netx_score": 5.0,
+    "reference_score": 1.8133
+   }
+  }
+ }
+}

@@ -30,6 +30,11 @@ In the [same-environment ECO run](docs/framework/evaluation.md#same-environment-
 both solvers passed 14/14 cases. NetX used 850.403 seconds at total cost 152.
 FunctionalECO used 41.732 seconds at total cost 431.
 
+Against every published per-case result available (RTLREX, the reported
+contest best, WolFEx and Hybrid-DATE for ICCAD 2022; the per-case contest best,
+the Beta rank-one entries and FunctionalECO for ICCAD 2021), NetX is never
+higher on any case. [State-of-the-art scope and caveats](docs/framework/evaluation.md#state-of-the-art-against-every-published-per-case-result)
+
 NetX makes the Agent itself faster and better. In two complete matched
 30-pair ICCAD2022 A cohorts (same model, inputs, deadline and grader), the
 Agent with NetX accepted 30/30 cases at total cost 492 and 491. The Agent
