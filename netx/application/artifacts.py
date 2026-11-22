@@ -164,7 +164,7 @@ def rewrite_input(ledger,session_id,evidence_id,artifact_sha256):
     source_sha=hashlib.sha256(base64.b64decode(target['files'][target['primary']])).hexdigest()
     total = result.get('outputs_total')
     if (target['task']!='reverse'
-            or record['operation'] not in ('check_artifact','check_rewrite','pack_weighted_sum','recover_arithmetic','recover_portfolio')
+            or record['operation'] not in ('check_artifact','check_rewrite','pack_weighted_sum','recover_arithmetic','recover_idioms','recover_portfolio')
             or record['status']!='proved' or result.get('artifact_status')!='proved'
             or result.get('scope')!='combinational-all-original-outputs'
             or result.get('original_source_sha256')!=source_sha

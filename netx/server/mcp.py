@@ -11,9 +11,9 @@ def create_server(workspace=None,response_view='compact',artifact_directory=None
     server=FastMCP('netx',instructions='Inspect operations after opening a target. Candidate and unknown results are never proofs. Every operation has immutable evidence. Use expected_revision to detect concurrent edits. Responses may omit repeated audit metadata; inspect_evidence with no field restores omitted metadata; large result fields may still require pagination. Retained-result-field references carry exact inspect_evidence arguments.')
 
     @server.tool()
-    def open_target(path:str,task:str='reverse',golden:str|None=None,old_spec:str|None=None,weights:str|None=None,seed:int=0)->dict:
-        """Snapshot a reverse/ECO target and bind an explicit provider. Functional ECO (task='eco') needs old_spec and golden; 'eco-weighted' needs golden and optional weights."""
-        return view(app.open(dict(path=path,task=task,golden=golden,old_spec=old_spec,weights=weights,seed=seed)))
+    def open_target(path:str,task:str='reverse',golden:str|None=None,old_spec:str|None=None,weights:str|None=None,seed:int=0,structural_view:bool=False)->dict:
+        """Snapshot a reverse/ECO target and bind an explicit provider. Functional ECO (task='eco') needs old_spec and golden; 'eco-weighted' needs golden and optional weights. structural_view=true analyzes an AIGER target through a primitive-gate Verilog view proved equivalent to it."""
+        return view(app.open(dict(path=path,task=task,golden=golden,old_spec=old_spec,weights=weights,seed=seed,structural_view=structural_view)))
 
     @server.tool()
     def list_sessions()->list[dict]:

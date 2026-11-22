@@ -27,7 +27,7 @@ def status_of(operation,result):
     if result.get('cec')=='equiv':return 'proved'
     if operation == 'prove_eco_bound' and status == 'proved':
         return 'proved'
-    if operation in ('check','commit','replace','recover','verify_ir','finalize','check_artifact','check_rewrite','pack_weighted_sum','recover_arithmetic','recover_portfolio') and status in ('equiv','verified','proved'):return 'proved'
+    if operation in ('check','commit','replace','recover','verify_ir','finalize','check_artifact','check_rewrite','pack_weighted_sum','recover_arithmetic','recover_idioms','recover_portfolio') and status in ('equiv','verified','proved'):return 'proved'
     if operation in ('validate','joint_validate'):
         return 'proved' if result.get('valid') is True else 'refuted' if result.get('valid') is False else 'unknown'
     if result.get('error'):return 'error'
@@ -81,9 +81,18 @@ class Investigation:
             if path.suffix not in ('.v','.aig','.aag'):raise ValueError('expected structural .v or combinational AIGER')
             primary='netlist'+path.suffix
             add(primary,path)
+            if spec.structural_view:
+                if path.suffix not in ('.aig','.aag'):raise ValueError('structural_view applies to AIGER targets')
+                from netx.circuit.structural_view import aiger_structural_view
+                words=path.with_suffix('.words')
+                text,receipt=aiger_structural_view(path,words.read_text() if words.is_file() else None,timeout=max(1.,timeout))
+                files['source'+path.suffix]=files.pop(primary)
+                primary='netlist.v'
+                files[primary]=base64.b64encode(text.encode()).decode('ascii')
+                files['structural_view.json']=base64.b64encode(json.dumps(receipt,sort_keys=True).encode()).decode('ascii')
             for name in ('cells.v','contract.json'):
                 if path.with_name(name).is_file():add(name,path.with_name(name))
-            if path.with_suffix('.words').is_file():add('netlist.words',path.with_suffix('.words'))
+            if path.with_suffix('.words').is_file() and not spec.structural_view:add('netlist.words',path.with_suffix('.words'))
         elif spec.task=='eco-weighted':
             if not spec.golden:raise ValueError('ECO requires golden')
             primary='F.v';add(primary,path);add('G.v',spec.golden)

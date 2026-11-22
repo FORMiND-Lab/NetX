@@ -11,6 +11,7 @@ def main(argv=None):
     commands=p.add_subparsers(dest='command',required=True)
     op=commands.add_parser('open');op.add_argument('path');op.add_argument('--task',choices=['reverse','eco','eco-weighted','eco2017','eco2021'],default='reverse')
     op.add_argument('--golden');op.add_argument('--old-spec');op.add_argument('--weights');op.add_argument('--seed',type=int,default=0)
+    op.add_argument('--structural-view',action='store_true',help='AIGER targets: analyze a primitive-gate Verilog view proved equivalent to the source')
     cp=commands.add_parser('call');cp.add_argument('session_id');cp.add_argument('operation');cp.add_argument('--args',default='{}');cp.add_argument('--timeout',type=float,default=60);cp.add_argument('--revision',type=int)
     bp=commands.add_parser('batch');bp.add_argument('session_id');bp.add_argument('--calls',required=True);bp.add_argument('--timeout',type=float,default=60);bp.add_argument('--revision',type=int)
     catalog=commands.add_parser('operations');catalog.add_argument('session_id');catalog.add_argument('--operation');catalog.add_argument('--summary',action='store_true')
@@ -24,7 +25,7 @@ def main(argv=None):
     commands.add_parser('sessions')
     a=p.parse_args(argv);app=Investigation(a.workspace)
     try:
-        if a.command=='open':result=app.open({k:getattr(a,k) for k in ('path','task','golden','old_spec','weights','seed')})
+        if a.command=='open':result=app.open({k:getattr(a,k) for k in ('path','task','golden','old_spec','weights','seed','structural_view')})
         elif a.command=='call':result=app.call({'session_id':a.session_id,'operation':a.operation,'arguments':json.loads(a.args),'timeout':a.timeout,'expected_revision':a.revision})
         elif a.command=='batch':result=app.batch({'session_id':a.session_id,'calls':json.loads(a.calls),'timeout':a.timeout,'expected_revision':a.revision})
         elif a.command=='operations':result=app.operations(a.session_id,a.operation,a.summary)

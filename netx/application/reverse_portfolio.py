@@ -13,6 +13,7 @@ WEIGHTED_REFINEMENT_MIN_COST = 32
 SPECIALIZED_WEIGHTED_REFINEMENT_SECONDS = 20.
 SHIFTED_PROOF_SECONDS = 300.
 EARLY_HIERARCHY_HEADROOM_SECONDS = 1800.
+IDIOM_SECONDS = 120.
 
 
 def shifted_hierarchy_trial(app, sid, deadline):
@@ -119,6 +120,21 @@ def run_portfolio(app, sid, *, deadline, remaining, proof_timeout, source_size):
             trials.append(hierarchy)
         if verified is not None:
             selected, result = 'shifted-hierarchy', verified
+    left = min(IDIOM_SECONDS, deadline - time.monotonic())
+    if result['status'] != 'proved' and left >= 1.:
+        # Last stage: general control/datapath idioms with the same complete
+        # artifact proof. Earlier strategies and their budgets are unchanged.
+        idioms = app.call(dict(session_id=sid, operation='recover_idioms',
+                               arguments={'abc_timeout': max(.001, min(effective, left / 2)), 'budget_s': left},
+                               timeout=left))
+        if idioms.get('result', {}).get('omitted'):
+            idioms = app.ledger.evidence(idioms['evidence_id'])
+        payload = idioms['result']
+        trials.append({'strategy': 'idioms', 'status': idioms['status'], 'evidence_id': idioms['evidence_id'],
+                       'abstraction': payload.get('abstraction'),
+                       'residual_outputs': len(payload.get('residual_outputs') or [])})
+        if idioms['status'] == payload.get('artifact_status') == 'proved':
+            selected, result = 'idioms', idioms
     return result, {'proof_budget':budget, 'strategy_trials':trials, 'selected_strategy':selected}
 
 

@@ -24,6 +24,10 @@ _ASSIGN = re.compile(r"^assign\s+(\S+)\s*=\s*(\S+)$")
 _LIT = re.compile(r"^(\d+)'([bBdDhH])([0-9a-fA-Fxz_]+)$")
 
 
+# Yosys internal single-bit gate cells with named ports (e.g. write_verilog -noexpr).
+_YOSYS_CELL=re.compile(r'^\\?\$_(AND|OR|XOR|XNOR|NAND|NOR|NOT|BUF|ANDNOT|ORNOT|MUX|NMUX)_\s+(\S+)\s*\((.*)\)\s*$',re.S)
+
+
 def _split_terms(s: str) -> list[str]:
     return [t.strip() for t in s.split(",") if t.strip()]
 
@@ -74,6 +78,13 @@ def parse_verilog_netlist(text: str, *, allow_undriven: bool = False) -> Netlist
 
     inputs=[];outputs=[];declarations={}
     statements=[" ".join(raw.split()) for raw in body.split(";") if raw.strip()]
+    # A net declaration assignment `wire [m:l] x = y` is a declaration plus a
+    # continuous assignment.
+    split=[]
+    for stmt in statements:
+        w=re.match(r'^wire\s*((?:\[\d+\s*:\s*\d+\]\s*)?)(\\\S+|[A-Za-z_$][\w$]*)\s*=\s*(.+)$',stmt)
+        split += [f'wire {w.group(1)}{w.group(2)}'.replace('  ',' '),f'assign {w.group(2)} = {w.group(3)}'] if w else [stmt]
+    statements=split
     def identifier(ref):
         if ref.startswith("\\"):
             return ref[1:].strip()
@@ -148,6 +159,28 @@ def parse_verilog_netlist(text: str, *, allow_undriven: bool = False) -> Netlist
             terms=[connection(ref,i==0) for i,ref in enumerate(refs)]
             if any(len(term)!=1 for term in terms):raise ValueError('vector primitive ports are unsupported')
             nl.add_gate(kind,terms[0][0],tuple(term[0] for term in terms[1:]));continue
+        y=_YOSYS_CELL.match(stmt)
+        if y:
+            kind=y.group(1)
+            pins={}
+            for pin in _split_terms(y.group(3)):
+                m=re.fullmatch(r'\s*\.([ABSY])\s*\((.*)\)\s*',pin,re.S)
+                if not m or m.group(1) in pins:raise ValueError(f'invalid {kind} cell connection')
+                pins[m.group(1)]=connection(m.group(2),m.group(1)=='Y')
+            needed={'NOT':'AY','BUF':'AY','MUX':'ABSY','NMUX':'ABSY'}.get(kind,'ABY')
+            if set(pins)!=set(needed) or any(len(t)!=1 for t in pins.values()):
+                raise ValueError(f'invalid {kind} cell connection')
+            a,b,sel,out=(pins.get(k,[None])[0] for k in 'ABSY')
+            def fresh(gate,ins):
+                n=nl.new_net();nl.add_gate(gate,n,ins);return n
+            if kind in ('NOT','BUF'):nl.add_gate(kind.lower(),out,(a,))
+            elif kind=='ANDNOT':nl.add_gate('and',out,(a,fresh('not',(b,))))
+            elif kind=='ORNOT':nl.add_gate('or',out,(a,fresh('not',(b,))))
+            elif kind in ('MUX','NMUX'):
+                low=fresh('and',(a,fresh('not',(sel,))));high=fresh('and',(b,sel))
+                nl.add_gate('or' if kind=='MUX' else 'nor',out,(low,high))
+            else:nl.add_gate(kind.lower(),out,(a,b))
+            continue
         raise ValueError(f'unparsed statement: {stmt[:120]}')
     for names,is_input in [(inputs,True),(outputs,False)]:
         for name in names:

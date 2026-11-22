@@ -116,7 +116,9 @@ def lower_text(text,aig_path,timeout,top='top',*,max_source_bytes=MAX_SOURCE_BYT
             ) from exc
 
     frontend = (
-        f'read_verilog -sv candidate.v; hierarchy -check -top {top}; '
+        # -icells: Yosys internal single-bit gates ($_AND_, $_MUX_, ...) are
+        # a common structural netlist form. State cells remain rejected below.
+        f'read_verilog -sv -icells candidate.v; hierarchy -check -top {top}; '
         'proc; flatten -noscopeinfo; check -assert'
     )
     with tempfile.TemporaryDirectory(prefix='netx-rtl-text-') as directory:
@@ -128,7 +130,7 @@ def lower_text(text,aig_path,timeout,top='top',*,max_source_bytes=MAX_SOURCE_BYT
         # Retain semantic attributes such as init for the pre-lowering guard.
         # The second pass will reload these exact, width-preserving parameters.
         execute(frontend + '; setattr -unset src; write_json design.json', root)
-        validate_json(design, _COMBINATIONAL, 'elaborated')
+        validate_json(design, _COMBINATIONAL | _PRIMITIVES, 'elaborated')
 
         # Map the validated design in memory, then reuse its scratch file for
         # the mapped-design check so only one JSON netlist occupies disk space.

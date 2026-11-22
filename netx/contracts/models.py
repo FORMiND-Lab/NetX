@@ -26,6 +26,8 @@ class OpenTarget(BaseModel):
     old_spec: str | None = None
     weights: str | None = None
     seed: int = 0
+    # Reverse AIGER targets only: analyze a proved primitive-gate Verilog view.
+    structural_view: bool = False
 
 
 class Call(BaseModel):
