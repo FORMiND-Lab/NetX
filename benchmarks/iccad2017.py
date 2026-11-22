@@ -136,6 +136,18 @@ def run(unit, out, limit=LIMIT):
         report['solver_resource_cost'] = sum(p.get('resource_cost', 0) for p in result['patches'].values())
         report['support_proven_optimal'] = result.get('proven_optimal')
         report['grade'] = grade(unit, patch_v, out_v)
+        # Same support, fewer gates: keep it only if the independent grade still proves it.
+        from netx.eco.patch_minimize import minimize_patch_module
+        smaller, report['patch_minimization'] = minimize_patch_module(patch_v)
+        if smaller != patch_v and time.monotonic() - started < limit - 30:
+            check = grade(unit, smaller, out_v)
+            report['patch_minimization']['grade'] = check
+            if (check['status'] == 'equivalent' and check['resource_cost'] == report['grade']['resource_cost']
+                    and check['patch_size'] < report['grade']['patch_size']):
+                patch_v, report['grade'] = smaller, check
+                (out / 'patch.v').write_text(patch_v)
+        seconds = time.monotonic() - started
+        report['solver_seconds'] = round(seconds, 3)
     else:
         report['reason'] = str(result.get('reason') or record.get('reason'))[:1000]
     report['within_limit'] = seconds <= limit
