@@ -19,3 +19,4 @@ refer/
 # Also ignore a shared virtualenv symlink.
 .venv
 benchmarks/epfl/cases/
+benchmarks/iccad17/cases/

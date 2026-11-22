@@ -31,6 +31,9 @@ def toml(value):
 
 def public_input(suite,case):
     base=Path(__file__).parent
+    if suite=='eco2017':
+        from benchmarks.iccad2017 import public_case
+        return public_case(case)
     if suite=='epfl':
         from benchmarks.epfl import CASES,FIXTURES
         if case not in CASES:raise ValueError('unknown EPFL case')

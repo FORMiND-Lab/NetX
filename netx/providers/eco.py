@@ -47,6 +47,14 @@ def invoke(task, directory, seed, state, operation, arguments):
             else:
                 result['patched_verilog_omitted'] = {'bytes': len(text), 'reason': 'recompose from patches'}
             result['patches'] = {k: asdict(v) for k,v in patches.items()}
+            # The same repair as one gate-level patch module plus the unchanged
+            # implementation with a single instance of it (see netx.eco.patch_module).
+            from netx.eco.patch_module import emit, splice
+            module, instance = emit(result['patches'], [t for t in s.targets if t in patches])
+            result['patch_v'] = module
+            import hashlib
+            result['patch_v_sha256'] = hashlib.sha256(module.encode()).hexdigest()
+            result['implementation_with_patch'] = splice((directory/'F.v').read_text(), instance)
             state = {'solution': result}
         return result, state
     from netx.eco import cli21 as api

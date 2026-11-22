@@ -183,6 +183,11 @@ def export_artifact(ledger,session_id,evidence_id,artifact_sha256,directory,*,de
     revision,target,record,text=select_artifact(ledger,session_id,evidence_id,artifact_sha256)
     task=target['task'];name='candidate.v' if task=='reverse' else 'patch.v';data=text.encode()
     files={name:data}
+    if task=='eco-weighted':
+        # A patch module is only usable with the implementation that instantiates it.
+        companion=record['result'].get('implementation_with_patch')
+        if not isinstance(companion,str) or not companion:raise ValueError('selected evidence has no patched implementation')
+        files['out.v']=companion.encode()
     if task=='reverse':
         hints=_hints(record,artifact_sha256,include_decomposition)
         if hints is not None:files['witnesses.json']=hints

@@ -1,4 +1,4 @@
-"""Merge sharded matched reverse-engineering Agent runs into one paired report.
+"""Merge sharded matched Agent runs (reverse engineering or weighted ECO) into one paired report.
 
 Each shard is an ``agent_only --paired-plan`` output directory. Every planned
 trial stays in the denominator: an unfinished or failed trial counts as not
@@ -42,6 +42,7 @@ def trial_row(trial, report):
     return {'status': report['status'], 'accepted': accepted,
             'workflow_seconds': round(report['seconds'], 3),
             'cost': report.get('cost_audit', {}).get('cost') if accepted else None,
+            'patch_size': report.get('cost_audit', {}).get('patch_size') if accepted else None,
             'tokens': total, 'uncached_tokens': uncached,
             'netx_calls': sum(c.get('server') == 'netx' for c in calls),
             'lab_calls': sum(c.get('server') == 'lab' for c in calls),
@@ -68,6 +69,9 @@ def merge(shards, reference, suite='reverse'):
     if suite == 'epfl':
         from benchmarks.epfl import CASES as EPFL
         expected = tuple(EPFL)
+    elif suite == 'eco2017':
+        from benchmarks.iccad2017 import UNITS
+        expected = tuple(UNITS)
     else:
         expected = SUITES[suite]
     for shard in shards:
@@ -160,7 +164,7 @@ def main():
     parser.add_argument('--reference', default=str(Path(__file__).resolve().parents[1] / 'docs/framework/public-contest-results.json'))
     parser.add_argument('--out', required=True)
     parser.add_argument('--markdown')
-    parser.add_argument('--suite', choices=['reverse', 'epfl'], default='reverse')
+    parser.add_argument('--suite', choices=['reverse', 'epfl', 'eco2017'], default='reverse')
     args = parser.parse_args()
     reference = json.loads(Path(args.reference).read_text()) if args.suite == 'reverse' else None
     report = merge(args.shards, reference, args.suite)

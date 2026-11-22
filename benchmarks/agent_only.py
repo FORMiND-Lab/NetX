@@ -169,6 +169,15 @@ def isolation_probe(anonymous,out,programs,forbidden_source):
 def instructions(suite,budget,netx_policy=None,grader='raw'):
     if suite in REVERSE_SUITES:
         task='Recover compact synthesizable Verilog for every original output of inputs/circuit.v. Write your final module top with exactly the original port names and widths to work/candidate.v. The candidate Appendix A/B source-operator cost must be at most 30 percent of the primitive-gate count in the original input netlist (at least 70 percent reduction). Input pin selectors do not add primitive gates to that denominator. Plainly copying the original gates can be functionally correct but fails the quality threshold.'
+    elif suite=='eco2017':
+        task=('inputs/F.v is a gate-level implementation whose undriven wires t_0, t_1, ... are rectification targets; inputs/G.v is the golden specification; '
+              'inputs/weight.txt gives the resource weight of each implementation signal a patch may read (signals not listed cannot be read). '
+              'Write work/patch.v: exactly one module named patch with a non-ANSI port list, scalar input/output/wire declarations and only and/or/nand/nor/xor/xnor/not/buf gate primitives (constants may appear as 1\'b0/1\'b1 gate inputs). '
+              'Write work/out.v: inputs/F.v unchanged except for exactly one instance of patch inserted before endmodule, with every port connected by name (.port(net)) to a single net. '
+              'Every patch output drives one target, every target is driven by exactly one patch output, and patch inputs connect to existing F signals other than targets. '
+              'out.v with patch.v must be equivalent to G.v on all primary outputs and free of combinational loops. '
+              'Minimize resource cost: the sum of weights of the distinct F signals connected to patch inputs. Break ties by fewer gates in patch.v. '
+              'Save a correct candidate before exploring alternatives, then use remaining time to seek a strictly lower cost with independent proof; retain the correct candidate if an attempted improvement is inconclusive.')
     else:
         task='Repair inputs/G1.v to match inputs/R2.v; inputs/R1.v is the old specification. Write a final scalar-primitive module top_eco to work/patch.v, using original G1 signal names as its scalar input/output ports. Escape vector-bit names as Verilog identifiers. Use a non-ANSI module port list with input/output declarations in the body, matching the published contest format examples. Patch output names identify rectification points; every original fanout uses the new value, including primary-input rectification. A patch input TARGET_in reads the original driver value of rectified TARGET (whose own fanins also receive rectifications). Use primitive and/nand/or/nor/xor/xnor/not/buf gates or scalar wire/constant assignments. Minimize published patch cost: number of declared/used wires including ports plus distinct constant nodes plus sum(gate_input_count - 2); gate count alone is not the objective. Save a correct candidate before exploring alternatives, then use remaining time to seek a strictly lower actual source cost with independent proof; retain that correct candidate if an attempted improvement is inconclusive.'
     prompt=(f'Investigate one anonymous circuit with the lab MCP tools only. {task} '
@@ -212,6 +221,21 @@ def instructions(suite,budget,netx_policy=None,grader='raw'):
                  'This writes the recorded candidate.v or patch.v and compatible untrusted hints into work/; it does not choose a result or grade it. '
                  'You may instead write or edit the final file using lab tools. '
                  'Only the final file is graded, with the same evaluator used for the lab-only arm; earlier proved files are not substituted.')
+        if suite=='eco2017':
+            # The weighted ECO target has its own operations and a two-file submission.
+            for old,new in (('For ECO use propose_patch and combine. After a whole-source proof, improve_patch(evidence_id=SELECTED_ID,artifact_sha256=EXACT_SHA,budget_s=SECONDS) seeks a strictly cheaper independently proved patch and retains the selected incumbent on an inconclusive attempt; it does not stage the returned result. A proof alone does not submit a file. ',
+                             'For this ECO target, a result whose cec is equiv carries patches, resource_cost, patch_v and patch_v_sha256. A proof alone does not submit a file. '),
+                            ('(available in artifact_proof, artifact_application, rtl_cost_audit.candidate_sha256 or retained-field text_sha256)','(patch_v_sha256 of the selected result)'),
+                            ('This writes the recorded candidate.v or patch.v and compatible untrusted hints into work/','This writes the recorded work/patch.v and the matching work/out.v'),
+                            ('You may instead write or edit the final file using lab tools. ','You may instead write or edit the final files using lab tools. '),
+                            ('Only the final file is graded','Only the final files are graded')):
+                if old not in prompt:raise AssertionError('stale NetX prompt text')
+                prompt=prompt.replace(old,new)
+    if netx_policy=='weighted-eco' and suite=='eco2017':
+        prompt+=(' This tool policy adds solve(strategy="sequential", budget_s=SECONDS), which patches every target '
+                 'with weighted support search and checks the whole design. budget_s=1200 leaves time for export and review; '
+                 'give the invoke call an outer timeout about 60 seconds above budget_s. '
+                 'Export a proved result early, then use further tools or your own programs if it is inconclusive or there is evidence for a cheaper patch.')
     if netx_policy=='guided-eco' and suite=='eco2021':
         prompt+=(' This tool policy adds the bounded ECO operation solve(strategy="guided", budget_s=160). '
                  'Give the invoke call an outer timeout of at least 165 seconds if the case deadline permits. '
@@ -244,6 +268,7 @@ def grade(suite,case,anonymous,out,timeout=120,mode='raw'):
         from benchmarks.programming_grade import grade_final_rtl
         return grade_final_rtl(case,anonymous,out,timeout,partitioned=mode in PARTITIONED_GRADERS,
                                extended_witness=mode=='partitioned-extended')
+    if suite=='eco2017':return grade_weighted(case,anonymous,out,timeout)
     from netx.verify.cec import _to_aig,_abc_cec
     from netx.circuit.aiger import parse_aiger
     artifact=anonymous/'work'/('candidate.v' if suite in REVERSE_SUITES else 'patch.v')
@@ -281,10 +306,37 @@ def grade(suite,case,anonymous,out,timeout=120,mode='raw'):
     result['seconds']=time.monotonic()-started;return result
 
 
+def grade_weighted(case,anonymous,out,timeout):
+    """ICCAD 2017 A: work/patch.v + work/out.v, form checks, weighted cost and CEC against G."""
+    from benchmarks.iccad2017 import grade as grade2017
+    texts={}
+    for name in ('patch.v','out.v'):
+        path=anonymous/'work'/name
+        if not path.exists():return {'status':'unknown','reason':f'final {name} missing'}
+        try:
+            with os.fdopen(safe_open(anonymous,'work/'+name),'r') as stream:texts[name]=stream.read()
+        except (OSError,ValueError) as exc:
+            return {'status':'invalid-artifact','reason':f'final {name} must be a readable regular UTF-8 file: '+str(exc)[:1000]}
+        (out/name).write_text(texts[name])
+    result={'status':'unknown','artifact_sha256':hashlib.sha256(texts['patch.v'].encode()).hexdigest(),
+            'out_sha256':hashlib.sha256(texts['out.v'].encode()).hexdigest()}
+    started=time.monotonic()
+    try:
+        graded=grade2017(case,texts['patch.v'],texts['out.v'],timeout=max(timeout,600))
+        result['proof']=graded
+        result['status']={'equivalent':'proved','not-equivalent':'refuted','invalid':'invalid-artifact',
+                          'illegal-support':'invalid-artifact'}.get(graded['status'],'unknown')
+        if graded['status']=='equivalent':
+            result['cost_audit']={'cost':graded['resource_cost'],'patch_size':graded['patch_size'],
+                                  'support':graded['support'],'metric':'ICCAD 2017 A resource cost (weight sum), then gate count'}
+    except Exception as exc:result.update(status='unknown',reason=f'{type(exc).__name__}: {exc}'[:2000])
+    result['seconds']=time.monotonic()-started;return result
+
+
 def run_trial(args,suite,case_name,trial_out,anonymous):
     case,provenance=public_input(suite,case_name);root=Path(__file__).resolve().parents[1]
     netx_policy=getattr(args,'netx_policy',None);grader=getattr(args,'grader','raw')
-    if suite=='epfl' and grader!='raw':raise ValueError('the EPFL suite uses the raw whole-output grader')
+    if suite in ('epfl','eco2017') and grader!='raw':raise ValueError(f'the {suite} suite uses its raw whole-output grader')
     if netx_policy is not None and netx_policy not in POLICIES:raise ValueError('invalid NetX policy')
     trial_out.mkdir(parents=True,exist_ok=False);anonymous.mkdir(parents=True,exist_ok=False)
     for name in ('inputs','work','tmp'):(anonymous/name).mkdir()
@@ -296,7 +348,8 @@ def run_trial(args,suite,case_name,trial_out,anonymous):
         (trial_out/'report.json').write_text(json.dumps(report,indent=2));return report
     if netx_policy or grader in SYMBOLIC_GRADERS:os.environ.update(NETX_ARISCA=programs['arisca'],NETX_ARISCA_MODE='single')
     budget=PROFILES[suite]['seconds'];started=time.monotonic();deadline=time.time()+budget
-    files={'top_primitive.v':'circuit.v'} if suite in REVERSE_SUITES else {'g1.v':'G1.v','r1.v':'R1.v','r2.v':'R2.v'}
+    files=({'top_primitive.v':'circuit.v'} if suite in REVERSE_SUITES else
+           {'F.v':'F.v','G.v':'G.v','weight.txt':'weight.txt'} if suite=='eco2017' else {'g1.v':'G1.v','r1.v':'R1.v','r2.v':'R2.v'})
     for original,anonymous_name in files.items():shutil.copyfile(case/original,anonymous/'inputs'/anonymous_name)
     readme=('Plain file/program tools are available. read_file/list_files/write_file use paths relative to the anonymous root. '
         'Program working directory is work/; inputs are ../inputs/. Python runs with -I -S and only standard library imports initially. '
@@ -311,7 +364,9 @@ def run_trial(args,suite,case_name,trial_out,anonymous):
     if netx_policy:
         from netx.application.service import Investigation
         netx_app=Investigation(trial_out/'netx-runtime/workspace')
-        spec={'path':str(anonymous/'inputs/circuit.v')} if suite in REVERSE_SUITES else {'task':'eco2021','path':str(anonymous/'inputs/G1.v'),'old_spec':str(anonymous/'inputs/R1.v'),'golden':str(anonymous/'inputs/R2.v')}
+        spec=({'path':str(anonymous/'inputs/circuit.v')} if suite in REVERSE_SUITES else
+              {'task':'eco-weighted','path':str(anonymous/'inputs/F.v'),'golden':str(anonymous/'inputs/G.v'),'weights':str(anonymous/'inputs/weight.txt')} if suite=='eco2017' else
+              {'task':'eco2021','path':str(anonymous/'inputs/G1.v'),'old_spec':str(anonymous/'inputs/R1.v'),'golden':str(anonymous/'inputs/R2.v')})
         opened=netx_app.open(spec,timeout=min(60.,max(.001,budget-(time.monotonic()-started))))
         if opened['status']=='error':raise RuntimeError('NetX target opening failed')
         binding={'session_id':opened['session_id'],'policy':netx_policy,'runtime_root':trial_out/'netx-runtime'}
@@ -431,7 +486,7 @@ def main():
     parser.add_argument('--grader',choices=GRADERS)
     parser.add_argument('--out',required=True)
     parser.add_argument('--pilot',action='store_true')
-    parser.add_argument('--suite',choices=['reverse','eco2021','epfl'])
+    parser.add_argument('--suite',choices=['reverse','eco2021','epfl','eco2017'])
     parser.add_argument('--case')
     parser.add_argument('--paired-plan', type=Path, help='JSON matched schedule or published result with execution_order')
     args=parser.parse_args()

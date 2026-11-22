@@ -27,7 +27,7 @@ def evidence_view(record, read_tool='inspect_evidence'):
 # Delivery-only projections. Do not elide arbitrary provider fields: in particular,
 # top-level proof scopes, counterexamples, legal domains and quality stay inline.
 PAGED_PATHS = (
-    ('candidate_verilog',), ('patch_v',), ('patched_verilog',),
+    ('candidate_verilog',), ('patch_v',), ('patched_verilog',), ('implementation_with_patch',),
     ('patch_before_optimization',), ('input_optimization', 'attempts'),
     ('improvement', 'attempts'),
 )

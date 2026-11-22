@@ -258,6 +258,11 @@ class Investigation:
             omitted={'omitted':True,'bytes':len(text),'keys':list(record['result']),
                      'hint':'read evidence/result fields with evidence API'}
             if index is not None:omitted.update(index)
+            # Keep the decision fields of a weighted ECO result inline.
+            if record.get('scope',{}).get('task')=='eco-weighted':
+                source=record['result']
+                omitted.update({k:source[k] for k in ('cec','ok','resource_cost','patch_v_sha256','support','strategy')
+                                if k in source and len(json.dumps(source[k]))<=8192})
             if record.get('operation')=='recover_portfolio':
                 source=record['result']
                 omitted.update({k:source[k] for k in ('artifact_status','proof_input_view','original_source_sha256')
