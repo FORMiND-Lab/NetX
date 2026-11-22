@@ -67,6 +67,22 @@
     "netx_higher": [],
     "netx_score": 23.0,
     "reference_score": 19.828
+   },
+   "Organizer's original expression cost (WolFEx Table II)": {
+    "cases": 20,
+    "netx_cost": 455,
+    "reference_cost": 525,
+    "netx_lower": [
+     "test10",
+     "test19",
+     "test21",
+     "test24",
+     "test25",
+     "test29"
+    ],
+    "netx_higher": [],
+    "netx_score": 20.0,
+    "reference_score": 18.547
    }
   },
   "agent_with_netx_linux": {
@@ -136,6 +152,80 @@
     "netx_higher": [],
     "netx_score": 23.0,
     "reference_score": 19.7169
+   },
+   "Organizer's original expression cost (WolFEx Table II)": {
+    "cases": 20,
+    "netx_cost": 455,
+    "reference_cost": 525,
+    "netx_lower": [
+     "test10",
+     "test19",
+     "test21",
+     "test24",
+     "test25",
+     "test29"
+    ],
+    "netx_higher": [],
+    "netx_score": 20.0,
+    "reference_score": 18.547
+   }
+  },
+  "cases_without_contest_best": {
+   "test01": {
+    "netx": 2,
+    "published_minimum": 2
+   },
+   "test02": {
+    "netx": 2,
+    "published_minimum": 2
+   },
+   "test03": {
+    "netx": 3,
+    "published_minimum": 3
+   },
+   "test04": {
+    "netx": 6,
+    "published_minimum": 6
+   },
+   "test05": {
+    "netx": 6,
+    "published_minimum": 6
+   },
+   "test06": {
+    "netx": 3,
+    "published_minimum": 3
+   },
+   "test07": {
+    "netx": 6,
+    "published_minimum": 6
+   },
+   "test08": {
+    "netx": 4,
+    "published_minimum": 4
+   },
+   "test09": {
+    "netx": 3,
+    "published_minimum": 3
+   },
+   "test11": {
+    "netx": 2,
+    "published_minimum": 2
+   },
+   "test24": {
+    "netx": 86,
+    "published_minimum": 86
+   },
+   "test26": {
+    "netx": 46,
+    "published_minimum": 46
+   },
+   "test27": {
+    "netx": 48,
+    "published_minimum": 48
+   },
+   "test28": {
+    "netx": 27,
+    "published_minimum": 27
    }
   }
  },
@@ -220,5 +310,14 @@
     "reference_score": 1.8133
    }
   }
+ },
+ "claim": {
+  "statement": "On the original ICCAD 2022 A and 2021 A inputs, every proved NetX result is at or below the cost of every published per-case result held here, including the per-case contest best, the first-place team member's later RTLREX outputs and the organizer's reference expressions.",
+  "holds": true,
+  "not_covered": [
+   "organizer final per-case tables are unpublished",
+   "contest-winning executables were not rerun",
+   "unpublished later work"
+  ]
  }
 }

@@ -1,6 +1,6 @@
 # Evaluation contract
 
-The target is strong performance on ICCAD netlist reverse engineering and functional ECO. SOTA is an experimental claim, not an implementation property.
+The target is strong performance on ICCAD netlist reverse engineering and functional ECO. SOTA is an experimental claim, not an implementation property. Individual run reports keep `sota_claim: false`, because one run cannot establish it. The established claim and its scope are stated in the next section and checked by `benchmarks.sota_summary`.
 
 ## State of the art against every published per-case result
 
@@ -18,6 +18,7 @@ min(cost)/own cost per shared case, so 1 means best of the pair.
 | ICCAD 2022 A | Reported contest best (WolFEx Table II) | 16 | 248 | 437 | 8 | 0 | 16.00 | 12.41 |
 | ICCAD 2022 A | WolFEx default (ICCAD 2023) | 26 | 285 | 365 | 7 | 0 | 26.00 | 24.26 |
 | ICCAD 2022 A | Hybrid-DATE (DATE 2024, via RTLREX Table V) | 23 | 238 | 368 | 8 | 0 | 23.00 | 19.83 |
+| ICCAD 2022 A | Organizer's original expression (WolFEx Table II) | 20 | 455 | 525 | 6 | 0 | 20.00 | 18.55 |
 | ICCAD 2021 A | Contest per-case best (2nd-place team's thesis, Table 5.1) | 14 | 152 | 595 | 11 | 0 | 14.00 | 6.55 |
 | ICCAD 2021 A | 2nd-place team's later results (2024 thesis) | 14 | 152 | 641 | 12 | 0 | 14.00 | 5.94 |
 | ICCAD 2021 A | Organizer Beta rank-one entries (2021-09-01) | 5 | 18 | 213 | 4 | 0 | 5.00 | 1.81 |
@@ -51,6 +52,15 @@ How these references relate to the contest winners
   recoveries and states that it surpasses the prior state of the art,
   WolFEx. NetX is at or below RTLREX on all 30 cases and lower on three. It
   is also at or below the contest-best costs WolFEx reports for 16 cases.
+
+For the 14 ICCAD 2022 cases without a published contest-best cost:
+- On the ten small cases (`test01`–`test09` and `test11`, cost 2 to 6),
+  NetX equals the minimum over RTLREX, WolFEx and Hybrid-DATE.
+- On `test24`, `test26`, `test27` and `test28`, NetX is at or below the
+  organizer's own reference expression (86 vs 93, 46, 48 and 27).
+
+`benchmarks.sota_summary` checks all of this. Its `claim.holds` field is
+true only if no reference is cheaper on any case.
 
 Limits of the claim:
 - Neither organizer publishes a final per-case table. For ICCAD 2022, the
