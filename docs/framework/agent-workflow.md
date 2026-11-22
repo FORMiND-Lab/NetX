@@ -23,6 +23,17 @@ the current analysis state intact. On a hierarchy result, the trace also
 carries the bound `partition_plan`. Export saves that plan and decomposition
 hints alongside the RTL for separate rechecking. Export the selected artifact with its SHA-256.
 
+For control and datapath logic that is not arithmetic, call `recover_idioms`.
+It covers shifts and rotations, decoders, priority encoders, popcount
+thresholds, reductions, min/max with index, multiplexers, grants and lookup
+tables over at most 12 support bits. The portfolio also tries it as its last
+stage. Read `idiom_outputs` and `residual_outputs` before deciding what to
+investigate next. A `partial` abstraction is a complete proved module that
+keeps some original gates. For an AIGER target, open with
+`structural_view=true` to give Verilog-only proof backends a proved
+primitive-gate view. Check `structural_view.json` in the target for the
+bridge receipt.
+
 When direct recovery ends without a proof, the portfolio can try a proposed
 hierarchy while preserving its weighted arithmetic budget. This order applies
 to sources below 8 MiB with at least 2,400 seconds available outside that

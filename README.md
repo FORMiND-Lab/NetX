@@ -30,6 +30,23 @@ In the [same-environment ECO run](docs/framework/evaluation.md#same-environment-
 both solvers passed 14/14 cases. NetX used 850.403 seconds at total cost 152.
 FunctionalECO used 41.732 seconds at total cost 431.
 
+NetX makes the Agent itself faster and better. In two complete matched
+30-pair ICCAD2022 A cohorts (same model, inputs, deadline and grader), the
+Agent with NetX accepted 30/30 cases at total cost 492 and 491. The Agent
+without NetX accepted 28 and 25. NetX cut workflow time by 49% and 46% and
+uncached tokens by about a third. On ICCAD2021 A, the matched guided-ECO
+cohort passed 14/14 in both arms, and the NetX arm used 38% less time.
+[Matched Agent cohorts](docs/framework/evaluation.md#complete-matched-reverse-agent-cohorts-with-the-portfolio-policy-2026-11-22)
+
+The MCP surface is kept problem-generic rather than contest-specific: generic
+task names, general RTL idiom recovery, more netlist front ends and a
+held-out EPFL benchmark suite. On the 20 EPFL netlists, the fixed portfolio
+went from 1 to 9 proved recoveries. In a matched 20-pair EPFL Agent cohort,
+the Agent with NetX accepted 15 cases and the Agent without NetX accepted 10.
+On jointly solved cases, cost was 653 vs 2,800 and NetX was 11% faster. NetX
+spent more total time, because it pursued and solved harder cases.
+[Generality beyond the contests](docs/framework/generality.md)
+
 ## Install
 
 Use Python 3.12+ for all extras, `uv`, and Yosys with `yosys-abc` on PATH:
@@ -119,7 +136,14 @@ artifact, not a drop-in module preserving original output port names.
 
 `recover_portfolio` runs the fixed arithmetic and hierarchical recovery
 portfolio through the shared CLI and MCP API. It starts from the original
-snapshot and publishes one selected artifact with its proof.
+snapshot and publishes one selected artifact with its proof. If no
+arithmetic or hierarchy strategy proves, its last stage is `recover_idioms`.
+`recover_idioms` is also an operation of its own. It matches general RTL
+idioms per output: shifts and rotations, decoders, priority and leading-zero
+encoders, popcount thresholds, reductions, min/max with index, multiplexers,
+grants, and lookup tables for small supports. It keeps unmatched outputs as
+their original gates and admits the module only through the whole-artifact
+check.
 
 ```sh
 .venv/bin/netx --workspace .netx call SESSION_ID recover_portfolio --timeout 28800
@@ -148,8 +172,11 @@ new evidence ID and artifact SHA-256.
 rechecks output expressions and, before declaring success, the emitted full RTL.
 The WolFEx policy is a local reproduction, not author-provided reference software.
 
-Supported inputs: structural gate-level Verilog and combinational AIGER;
-cell-library inputs with the existing explicit step-view contract can be analyzed
+Supported inputs: structural gate-level Verilog (Verilog primitives or Yosys
+internal gate cells) and combinational AIGER. For AIGER,
+`open --structural-view` analyzes a primitive-gate Verilog view, proved
+equivalent to the AIGER by name-matched ABC `cec`, so Verilog-only proof
+backends also apply. Cell-library inputs with the existing explicit step-view contract can be analyzed
 as arbitrary-state transition relations. Two-state combinational/step equivalence
 does not establish reset-based sequential equivalence. Clocked RTL recovery,
 multiple clock domains and four-state X/Z semantics are not certified here.

@@ -73,14 +73,64 @@ def prepare(source, out=FIXTURES, cases=None, timeout=600.0):
     return manifest
 
 
+def summarize(run):
+    """One row per case from `netx call ... recover_portfolio` outputs (portfolio.json, seconds)."""
+    rows = []
+    for case in CASES:
+        directory = Path(run) / case
+        try:
+            record = json.loads((directory / 'portfolio.json').read_text())
+        except (OSError, ValueError):
+            rows.append({'case': case, 'category': CASES[case][0], 'status': 'missing'})
+            continue
+        result = record.get('result', {})
+        fields = directory / 'evidence-fields.json'
+        if result.get('omitted') and fields.exists():
+            # Large results are compacted in call output; individual evidence
+            # fields read back with `netx evidence ID --field NAME` fill them in.
+            result = dict(result, **json.loads(fields.read_text()))
+        trials = result.get('portfolio', {}).get('strategy_trials', [])
+        selected = result.get('portfolio', {}).get('selected_strategy') or result.get('selected_strategy')
+        rows.append({'case': case, 'category': CASES[case][0], 'status': record.get('status'),
+                     'selected_strategy': selected if record.get('status') == 'proved' else None,
+                     'residual_outputs': (len(result['residual_outputs']) if 'residual_outputs' in result else None)
+                     if selected == 'idioms' else None,
+                     'idioms': {o: d['idiom'] for o, d in (result.get('idiom_outputs') or {}).items()}
+                     if selected == 'idioms' else None,
+                     'source_cost': ((result.get('rtl_cost_audit') or {}).get('candidate_cost', result.get('candidate_cost'))
+                                     if record.get('status') == 'proved' else None),
+                     'artifact_sha256': ((result.get('artifact_proof') or {}).get('artifact_sha256', result.get('artifact_sha256'))
+                                         if record.get('status') == 'proved' else None),
+                     'compacted': bool(result.get('omitted')),
+                     'strategies': [(t.get('strategy'), t.get('status')) for t in trials],
+                     'reason': record.get('reason') if record.get('status') == 'error' else None,
+                     'seconds': float((directory / 'seconds').read_text()) if (directory / 'seconds').exists() else None,
+                     'revision': (directory / 'revision').read_text().strip() if (directory / 'revision').exists() else None})
+    proved = [r for r in rows if r['status'] == 'proved']
+    return {'proved': len(proved), 'cases': len(rows),
+            'complete_abstraction': sum(r['selected_strategy'] not in ('idioms', None) or r['residual_outputs'] == 0
+                                        for r in proved),
+            'by_category': {c: sum(r['category'] == c for r in proved) for c in ('arithmetic', 'random_control')},
+            'rows': rows}
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     sub = parser.add_subparsers(dest='command', required=True)
+    s = sub.add_parser('summarize')
+    s.add_argument('runs', nargs='+')
+    s.add_argument('--out', required=True)
     p = sub.add_parser('prepare')
     p.add_argument('--source', required=True, help=f'checkout of {REPOSITORY} at {COMMIT}')
     p.add_argument('--out', default=str(FIXTURES))
     p.add_argument('--cases', nargs='+', choices=sorted(CASES))
     args = parser.parse_args()
+    if args.command == 'summarize':
+        report = {'schema': 'netx.epfl-fixed-policy.v1', 'commit': COMMIT,
+                  'runs': {Path(r).name: summarize(r) for r in args.runs}}
+        Path(args.out).write_text(json.dumps(report, indent=1) + '\n')
+        print(json.dumps({k: {f: v[f] for f in ('proved', 'cases', 'by_category')} for k, v in report['runs'].items()}))
+        return
     manifest = prepare(args.source, args.out, args.cases)
     print(json.dumps({'cases': len(manifest['cases']), 'out': args.out}))
 
