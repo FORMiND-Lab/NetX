@@ -52,6 +52,9 @@ def test_emitted_submission_has_the_contest_form(unit):
     module, out = _submission()
     support, gates = structure(unit, module, out)
     assert support == ['n1', 'b', 'c'] and gates == 2
+    # Keywords may touch their parentheses, and declarations may share a line.
+    tight = module.replace('or (o1, i1, i2)', 'or(o1,i1,i2)').replace('  input i1;\n  input i2;', '  input i1,i2;')
+    assert structure(unit, tight, out) == (support, gates)
 
 
 @pytest.mark.parametrize('mutate, message', [

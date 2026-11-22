@@ -136,7 +136,8 @@ def structure(unit, patch_v, out_v):
     for statement in (s.strip() for s in header.group(2).split(';')):
         if not statement:
             continue
-        word = statement.split()[0]
+        word = re.match(r'[A-Za-z_][A-Za-z0-9_$]*', statement)
+        word = word.group(0) if word else statement[:20]
         if word in ('input', 'output', 'wire'):
             if '[' in statement or '=' in statement:
                 raise ValueError('patch.v must use scalar declarations')
@@ -292,9 +293,97 @@ def compare(run_dir, official):
             'points': total, 'rows': rows}
 
 
+def compare_agents(cohort, official):
+    """Rank both arms of a matched Agent cohort with the published top three, per unit.
+
+    `cohort` is a `benchmarks.agent_reverse_cohort --suite eco2017` report. Agent
+    runtime is whole-workflow time including model inference, so it only breaks
+    ties and is not comparable with the teams' published program runtimes.
+    """
+    doc = json.loads(Path(official).read_text())
+    by_unit = {r['case']: r for r in json.loads(Path(cohort).read_text())['rows']}
+    arms = {'netx_agent': 'netx', 'pure_agent': 'pure'}
+    total = {**{a: 0 for a in arms}, **{t: 0 for t in doc['teams']}}
+    rows = []
+    for k, unit in enumerate(doc['units']):
+        row = by_unit[unit]
+        entries = [(name, (row[arm]['cost'], row[arm]['patch_size'], row[arm]['workflow_seconds']))
+                   for name, arm in arms.items() if row[arm]['accepted']]
+        for team, data in doc['teams'].items():
+            if data['cost'][k] is not None:
+                entries.append((team, (data['cost'][k], data['patch_size'][k], data['seconds'][k])))
+        entries.sort(key=lambda e: e[1])
+        scores = {name: (RANK_SCORES[i] if i < len(RANK_SCORES) else 1) for i, (name, _) in enumerate(entries)}
+        for name in total:
+            total[name] += scores.get(name, 0)
+        rows.append({'unit': unit, 'ranking': [e[0] for e in entries],
+                     'best_top3_cost': min((d['cost'][k] for d in doc['teams'].values() if d['cost'][k] is not None),
+                                           default=None),
+                     **{f'{name}_cost': row[arm]['cost'] for name, arm in arms.items()},
+                     **{f'{name}_patch_size': row[arm]['patch_size'] for name, arm in arms.items()},
+                     **{f'{name}_points': scores.get(name, 0) for name in arms}})
+    return {'scope': 'Both Agent arms inserted into the published top-three table; points are relative '
+                     'to these five entries, not the official 14-team scores.',
+            'points': total, 'rows': rows}
+
+
+def regrade(shards, out):
+    """Replay the trusted grader on the exact saved files of every Agent trial.
+
+    Writes a parallel shard tree under `out` (plan, summary rows and per-trial
+    reports); originals are untouched and each report keeps its
+    `original_evaluation`. Only grader-derived fields change.
+    """
+    import shutil
+    out = Path(out)
+    for shard in map(Path, shards):
+        target = out / shard.name
+        target.mkdir(parents=True, exist_ok=False)
+        shutil.copyfile(shard / 'plan.json', target / 'plan.json')
+        summary = json.loads((shard / 'summary.json').read_text())
+        for identifier, report in summary['rows'].items():
+            trial = shard / 'trials' / identifier
+            unit = identifier.split('-')[2]
+            original = report.get('evaluation', {})
+            if (trial / 'patch.v').is_file() and (trial / 'out.v').is_file():
+                graded = grade(public_case(unit)[0], (trial / 'patch.v').read_text(), (trial / 'out.v').read_text())
+                status = {'equivalent': 'proved', 'not-equivalent': 'refuted', 'invalid': 'invalid-artifact',
+                          'illegal-support': 'invalid-artifact'}.get(graded['status'], 'unknown')
+                evaluation = {**{k: original.get(k) for k in ('artifact_sha256', 'out_sha256')},
+                              'status': status, 'proof': graded}
+                if status == 'proved':
+                    evaluation['cost_audit'] = {'cost': graded['resource_cost'], 'patch_size': graded['patch_size'],
+                                                'support': graded['support']}
+                grader_states = ('proved', 'refuted', 'invalid-artifact', 'unknown')
+                if report.get('policy_violations'):
+                    new_status = 'invalid-policy'
+                elif status in ('refuted', 'invalid-artifact'):
+                    new_status = status
+                elif status == 'proved':
+                    new_status = 'timeout' if report.get('timed_out') else 'proved'
+                else:
+                    new_status = 'unknown' if report['status'] in grader_states else report['status']
+                report = {**report, 'original_status': report['status'], 'original_evaluation': original,
+                          'status': new_status, 'evaluation': evaluation,
+                          'cost_audit': evaluation.get('cost_audit', {}),
+                          'quality_accepted': new_status == 'proved' and isinstance(
+                              evaluation.get('cost_audit', {}).get('cost'), int),
+                          'regraded_with': 'benchmarks.iccad2017.grade'}
+                summary['rows'][identifier] = report
+            (target / 'trials' / identifier).mkdir(parents=True)
+            (target / 'trials' / identifier / 'report.json').write_text(json.dumps(report, indent=1))
+        (target / 'summary.json').write_text(json.dumps(summary, indent=1))
+    return out
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     sub = parser.add_subparsers(dest='command', required=True)
+    g = sub.add_parser('regrade', help='replay the grader on matched Agent shards')
+    g.add_argument('shards', nargs='+'); g.add_argument('--out', required=True)
+    a = sub.add_parser('compare-agents'); a.add_argument('cohort'); a.add_argument('--out')
+    a.add_argument('--official', default=str(Path(__file__).resolve().parents[1]
+                                             / 'docs/framework/literature/iccad2017-a-final.json'))
     r = sub.add_parser('run'); r.add_argument('unit'); r.add_argument('--out', required=True)
     r.add_argument('--limit', type=float, default=LIMIT)
     r.add_argument('--strategy', choices=('sequential', 'joint', 'best'), default='sequential')
@@ -306,6 +395,13 @@ def main():
     args = parser.parse_args()
     if args.command == 'prepare':
         print(prepare(args.source))
+    elif args.command == 'regrade':
+        print(regrade(args.shards, args.out))
+    elif args.command == 'compare-agents':
+        report = compare_agents(args.cohort, args.official)
+        if args.out:
+            Path(args.out).write_text(json.dumps(report, indent=1))
+        print(json.dumps(report['points']))
     elif args.command == 'run':
         print(json.dumps(run(args.unit, args.out, args.limit, args.strategy), indent=1))
     else:
