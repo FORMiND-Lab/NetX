@@ -105,6 +105,26 @@ def test_linux_profile_binds_only_case_and_trusted_runtime(tmp_path):
         linux_sandbox(case, {'arisca':case/'work'/'tool'})
 
 
+def test_linux_profile_accepts_user_bwrap_and_out_of_runtime_yosys(tmp_path, monkeypatch):
+    case = tmp_path/'case'
+    prefix = tmp_path/'local'
+    (prefix/'bin').mkdir(parents=True)
+    (prefix/'share'/'yosys').mkdir(parents=True)
+    yosys, abc = prefix/'bin'/'yosys', prefix/'bin'/'yosys-abc'
+    monkeypatch.setenv('NETX_LAB_BWRAP', '/opt/bwrap-0.11/bin/bwrap')
+    command, programs = linux_sandbox(case, {'yosys':yosys,'abc':abc})
+    assert command[0] == '/opt/bwrap-0.11/bin/bwrap' and '--disable-userns' in command
+    mounts = {(option, command[i+1], command[i+2]) for i, option in enumerate(command)
+              if option in ('--bind','--ro-bind','--ro-bind-try')}
+    share = str(prefix/'share'/'yosys')
+    assert ('--ro-bind', share, share) in mounts
+    assert ('--ro-bind', str(abc), '/tools/yosys-abc') in mounts
+    assert programs == {'yosys':'/tools/yosys','abc':'/tools/abc'}
+    monkeypatch.setenv('NETX_LAB_BWRAP', 'bwrap')
+    with pytest.raises(ValueError):
+        linux_sandbox(case, {'yosys':yosys})
+
+
 def test_fifo_and_other_nonregular_artifacts_cannot_block_file_tools_or_grader(tmp_path):
     import os
     from benchmarks.agent_only import grade

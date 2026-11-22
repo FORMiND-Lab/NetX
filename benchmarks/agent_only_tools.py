@@ -30,10 +30,19 @@ def sandbox_profile(root: Path, executable_paths=()):
         '(allow file-ioctl)'])+'\n'
 
 
-def linux_sandbox(root: Path, programs):
-    """Build a Bubblewrap command with a private root and fixed tool mounts."""
+def linux_sandbox(root: Path, programs, bwrap=None):
+    """Build a Bubblewrap command with a private root and fixed tool mounts.
+
+    ``NETX_LAB_BWRAP`` may name a user-installed Bubblewrap (0.8 or newer, for
+    ``--disable-userns``). The isolation probes still run through it and fail
+    closed. A Yosys outside the distribution runtime gets its own read-only
+    share directory and its ABC at the sibling name Yosys's ``abc`` pass uses.
+    """
+    bwrap = Path(bwrap or os.environ.get('NETX_LAB_BWRAP') or '/usr/bin/bwrap')
+    if not bwrap.is_absolute():
+        raise ValueError('Bubblewrap path must be absolute')
     command = [
-        '/usr/bin/bwrap', '--unshare-user', '--disable-userns', '--unshare-pid',
+        str(bwrap), '--unshare-user', '--disable-userns', '--unshare-pid',
         '--unshare-ipc', '--unshare-net', '--unshare-uts', '--die-with-parent',
         '--new-session', '--cap-drop', 'ALL',
     ]
@@ -62,6 +71,12 @@ def linux_sandbox(root: Path, programs):
         else:
             sandbox_programs[name] = '/tools/'+name
             command.extend(['--ro-bind', str(binary), sandbox_programs[name]])
+    if sandbox_programs.get('yosys') == '/tools/yosys':
+        share = Path(programs['yosys']).resolve().parent.parent/'share'/'yosys'
+        if share.is_dir() and not share.is_relative_to(root):
+            command.extend(['--ro-bind', str(share), str(share)])
+        if sandbox_programs.get('abc') == '/tools/abc':
+            command.extend(['--ro-bind', str(Path(programs['abc']).resolve()), '/tools/yosys-abc'])
     command.extend([
         '--proc', '/proc', '--dev', '/dev',
         '--ro-bind', str(root), '/case',
