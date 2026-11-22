@@ -9,7 +9,7 @@ import time
 from netx.circuit.verilog import parse_verilog_netlist
 from netx.domain.patch_cost import eco_patch_cost
 from netx.eco.patch_artifact import apply,verify,logical
-from netx.eco.iccad21 import _forward_reachable,vid
+from netx.eco.functional import _forward_reachable,vid
 from netx.sat.structural_match import verified_matches
 
 

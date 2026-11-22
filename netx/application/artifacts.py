@@ -145,8 +145,8 @@ def improvement_input(ledger,session_id,evidence_id,artifact_sha256):
     import base64
     revision,target,record,text=select_artifact(ledger,session_id,evidence_id,artifact_sha256)
     proof=record['result'].get('artifact_application',{});raw=proof.get('raw_source',{})
-    sources={n:hashlib.sha256(base64.b64decode(target['files'][n])).hexdigest() for n in ('g1.v','r2.v')} if target['task']=='eco2021' else {}
-    if (target['task']!='eco2021' or record['status']!='proved' or record['result'].get('cec')!='equiv'
+    sources={n:hashlib.sha256(base64.b64decode(target['files'][n])).hexdigest() for n in ('g1.v','r2.v')} if target['task']=='eco' else {}
+    if (target['task']!='eco' or record['status']!='proved' or record['result'].get('cec')!='equiv'
         or proof.get('status')!='proved' or proof.get('artifact_sha256')!=artifact_sha256
         or raw.get('status')!='proved' or raw.get('artifact_sha256')!=artifact_sha256
         or raw.get('source_sha256')!=sources):

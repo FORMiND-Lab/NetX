@@ -157,7 +157,7 @@ multiple clock domains and four-state X/Z semantics are not certified here.
 ## ECO
 
 ```sh
-.venv/bin/netx --workspace .netx open /case/g1.v --task eco2021 \
+.venv/bin/netx --workspace .netx open /case/g1.v --task eco \
   --old-spec /case/r1.v --golden /case/r2.v
 .venv/bin/netx --workspace .netx call SESSION_ID solve \
   --args '{"strategy":"guided","budget_s":160}' --timeout 165
@@ -185,7 +185,10 @@ counterexamples. A satisfiable fixed bank records an unknown partition.
 
 The ECO2021 provider also exposes `rectify`, `rectify_all`, `combine`, `status`
 and `overview`. ECO2017 resource-aware support search is available through
-`--task eco2017 --golden G.v --weights weight.txt` with `F.v` as the input.
+`--task eco-weighted --golden G.v --weights weight.txt` with `F.v` as the input.
+Task names are generic: `eco` is functional ECO (implementation, old spec,
+new spec) and `eco-weighted` is resource-aware rectification. The earlier
+`eco2021` and `eco2017` spellings are still accepted as aliases.
 A support proof is distinct from patch correctness. Only final whole-patch CEC
 certifies a patch; returned evidence retains its Verilog artifact.
 

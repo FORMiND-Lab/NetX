@@ -116,7 +116,7 @@ def conditional_orders(cnf,nl,targets,options,choices,selected,*,node_limit=512,
     are represented. Bounded omitted edges weaken this necessary filter only;
     exact actual-graph cycle rejection remains mandatory after selection.
     """
-    from .iccad21 import _forward_reachable
+    from .functional import _forward_reachable
     driver=nl.driver_map();target_set=set(targets);sources=set(target_set)&set(driver)
     for option in options:sources.update(option['inputs'])
     needed=nl.fanin_cone(list(sources))[0] if sources else set();old=set(driver)&set(needed)&_forward_reachable(nl,target_set)

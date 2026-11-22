@@ -11,7 +11,7 @@ from ..circuit.netlist import Gate,Word
 from ..circuit.sim import sim_words,simulate
 from ..sat.engine import Cnf,Tseitin,SatSolver
 from ..sat.equiv import _shared_pi,sample_differences,differing_outputs
-from .iccad21 import vid
+from .functional import vid
 from .patch_artifact import apply
 
 def _program(nl,targets):

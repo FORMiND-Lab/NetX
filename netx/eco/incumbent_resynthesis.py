@@ -15,7 +15,7 @@ import numpy as np
 from netx.circuit.verilog import parse_verilog_netlist
 from netx.domain.patch_cost import eco_patch_cost
 from netx.eco.patch_artifact import apply,logical
-from netx.eco.iccad21 import vid
+from netx.eco.functional import vid
 from netx.eco.joint_resubstitution import _gate,_prefix,_FAMILY
 from netx.eco.constant_repair import _atmost,_values
 from netx.eco.cut_cycles import new_orders

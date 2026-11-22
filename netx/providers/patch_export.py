@@ -11,7 +11,7 @@ import subprocess
 import tempfile
 import time
 from netx.domain.patch_cost import eco_patch_cost
-from netx.eco.iccad21 import vid
+from netx.eco.functional import vid
 from netx.verify.cec import YOSYS,ABC,_to_aig
 from netx.circuit.aiger import parse_aiger
 

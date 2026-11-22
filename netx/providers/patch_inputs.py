@@ -12,7 +12,7 @@ from netx.circuit.verilog import parse_verilog_netlist
 from netx.circuit.netlist import Gate
 from netx.circuit.sim import simulate
 from netx.domain.patch_cost import eco_patch_cost
-from netx.eco.iccad21 import vid
+from netx.eco.functional import vid
 from netx.eco.patch_artifact import apply, verify, logical
 from netx.verify.source_patch import verify as verify_source
 

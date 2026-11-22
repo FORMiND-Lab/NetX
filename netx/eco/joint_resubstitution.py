@@ -11,7 +11,7 @@ import time
 from ..sat.engine import Cnf,Tseitin,SatSolver
 from ..sat.equiv import _shared_pi,differing_outputs,sample_differences
 from .constant_repair import _atmost,_values
-from .iccad21 import vid
+from .functional import vid
 from .patch_artifact import apply,logical
 from ..circuit.verilog import parse_verilog_netlist
 from ..domain.patch_cost import eco_patch_cost

@@ -125,7 +125,7 @@ def operations(task):
                                   'description':'Optional backend limit for the NetX right-shifted polynomial witness only. Defaults to abc_timeout.'},
                               'egraph':{'type':'boolean'}},'additionalProperties':False}}
         return specs
-    if task == 'eco2017':
+    if task == 'eco-weighted':
         from netx.eco import joint_cli as api
         names = ['overview','candidates','feasible','validate','greedy_support','min_support','probe_synthesizable','synthesize']
         specs = {name:{'description':inspect.getdoc(getattr(api,name)) or name,'schema':function_schema(getattr(api,name))} for name in names}

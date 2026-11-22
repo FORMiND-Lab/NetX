@@ -16,7 +16,7 @@ from netx.circuit.verilog import parse_verilog_netlist
 from netx.circuit.sim import simulate
 from netx.domain.patch_cost import eco_patch_cost
 from netx.eco.patch_artifact import apply,logical
-from netx.eco.iccad21 import vid,_forward_reachable
+from netx.eco.functional import vid,_forward_reachable
 from netx.eco.joint_resubstitution import _FAMILY,_gate
 from netx.sat.engine import Tseitin,SatSolver
 

@@ -9,7 +9,7 @@ def main(argv=None):
     p=argparse.ArgumentParser(prog='netx')
     p.add_argument('--workspace',default=None)
     commands=p.add_subparsers(dest='command',required=True)
-    op=commands.add_parser('open');op.add_argument('path');op.add_argument('--task',choices=['reverse','eco2017','eco2021'],default='reverse')
+    op=commands.add_parser('open');op.add_argument('path');op.add_argument('--task',choices=['reverse','eco','eco-weighted','eco2017','eco2021'],default='reverse')
     op.add_argument('--golden');op.add_argument('--old-spec');op.add_argument('--weights');op.add_argument('--seed',type=int,default=0)
     cp=commands.add_parser('call');cp.add_argument('session_id');cp.add_argument('operation');cp.add_argument('--args',default='{}');cp.add_argument('--timeout',type=float,default=60);cp.add_argument('--revision',type=int)
     bp=commands.add_parser('batch');bp.add_argument('session_id');bp.add_argument('--calls',required=True);bp.add_argument('--timeout',type=float,default=60);bp.add_argument('--revision',type=int)

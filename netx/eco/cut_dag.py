@@ -6,7 +6,7 @@ logic across selected functions; cost keys exactly count the emitted primitive
 patch, including shared supports and constants. This module admits no proof.
 """
 from functools import lru_cache
-from .iccad21 import vid
+from .functional import vid
 from .patch_artifact import apply,logical
 from .joint_resubstitution import _gate
 from .constant_repair import _atmost

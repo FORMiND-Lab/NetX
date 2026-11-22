@@ -4,7 +4,7 @@ primary inputs.
 This is one operation wearing several names depending on where it's used:
 resubstitution ("does some existing signal already compute this node?"),
 technology mapping, logic-sharing / don't-care-based simplification, and --
-the use this was extracted from (`netx.eco.iccad21.frontier_copy_solve`) --
+the use this was extracted from (`netx.eco.functional.frontier_copy_solve`) --
 finding the frontier of provably-equivalent wires between an implementation
 netlist and a golden/reference netlist so a structural patch can stop
 recursing into the reference and splice onto the implementation's own,

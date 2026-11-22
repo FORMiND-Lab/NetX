@@ -25,7 +25,7 @@ import os
 import pickle
 import sys
 
-from .iccad21 import (Case2021, _differing_bits, _forward_reachable, solve_bit,
+from .functional import (Case2021, _differing_bits, _forward_reachable, solve_bit,
                       emit_full, emit_patch_multi, emit_patched_full,
                       _joint_patch_aig)
 
@@ -330,7 +330,7 @@ def solve(st, budget_s: float = 60.0, strategy: str = "bitwise") -> dict:
     Strategy comparison is coordinated outside the worker so an earlier
     verified result survives a later timeout."""
     if strategy == "frontier":
-        from .iccad21 import frontier_copy_solve
+        from .functional import frontier_copy_solve
         return frontier_copy_solve(_case(st))
     if strategy != "bitwise":raise ValueError('strategy must be bitwise or frontier')
     rectify_all(st, budget_s)
@@ -361,7 +361,7 @@ def rectify_target(st, g1_bit: int, budget_s: float = 60.0) -> dict:
     """Try one gate or primary-input rectification point against all R2 outputs. A successful
     trial replaces pending bit patches; call combine to validate the exported
     patch on the original G1. This is a bounded single-target tactic."""
-    from .iccad21 import solve_target
+    from .functional import solve_target
     case=_case(st)
     if g1_bit not in set(case.g1.driver_map())|set(case.g1.pis):raise ValueError('choose an original gate output or primary input')
     result=solve_target(case,g1_bit,budget_s)
@@ -507,7 +507,7 @@ def select_targets(st, g1_bits: list[int]) -> dict:
 def _joint_session(st):
     import tempfile
     from .session import EcoSession
-    from .iccad21 import _support_original_name
+    from .functional import _support_original_name
     from .joint import JointRectify
     targets=getattr(st,'joint_targets',[])
     if not targets:raise ValueError('select_targets before a joint operation')

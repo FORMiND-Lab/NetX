@@ -1,5 +1,7 @@
 from __future__ import annotations
 import json
+
+from netx.contracts.models import canonical_task
 import sqlite3
 import time
 from contextlib import contextmanager
@@ -69,7 +71,10 @@ class Ledger:
         state = json.loads(state)
         if digest(state) != state_hash:
             raise ValueError('session snapshot integrity failure')
-        return rev, json.loads(data), state
+        data = json.loads(data)
+        if 'task' in data:
+            data['task'] = canonical_task(data['task'])
+        return rev, data, state
 
     def create(self, session_id, data):
         with self.connect() as c:
@@ -146,7 +151,7 @@ class Ledger:
     def sessions(self):
         with self.connect() as c:
             rows = c.execute('SELECT id,revision,data FROM sessions ORDER BY rowid').fetchall()
-        return [{'session_id': i, 'revision': r, 'task': json.loads(d)['task'],
+        return [{'session_id': i, 'revision': r, 'task': canonical_task(json.loads(d)['task']),
                  'target_digest': json.loads(d)['target_digest']} for i, r, d in rows]
 
 

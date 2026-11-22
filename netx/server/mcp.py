@@ -12,7 +12,7 @@ def create_server(workspace=None,response_view='compact',artifact_directory=None
 
     @server.tool()
     def open_target(path:str,task:str='reverse',golden:str|None=None,old_spec:str|None=None,weights:str|None=None,seed:int=0)->dict:
-        """Snapshot a reverse/ECO target and bind an explicit provider. ECO2021 needs old_spec and golden."""
+        """Snapshot a reverse/ECO target and bind an explicit provider. Functional ECO (task='eco') needs old_spec and golden; 'eco-weighted' needs golden and optional weights."""
         return view(app.open(dict(path=path,task=task,golden=golden,old_spec=old_spec,weights=weights,seed=seed)))
 
     @server.tool()

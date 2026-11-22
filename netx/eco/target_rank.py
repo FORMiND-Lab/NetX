@@ -55,7 +55,7 @@ def rank(case, patterns=512, max_targets=256, limit=20, include_inputs=False, sy
     pool=([n for w in a.in_words for n in w.bits] if include_inputs else [])+[g.out for g in reversed(topo)]
     eligible=[n for n in pool if reach.get(n,0)&required==required] if required else []
     tested=eligible[:max_targets];rows=[];zero=np.zeros(lanes,dtype=np.uint64)
-    from netx.eco.iccad21 import _forward_reachable
+    from netx.eco.functional import _forward_reachable
     for target in tested:
         # simulate(forced=...) overrides gate outputs only. A PI repair must
         # replace its stimulus while reference inputs keep their original values.

@@ -4,10 +4,10 @@ from pathlib import Path
 
 
 def invoke(task, directory, seed, state, operation, arguments):
-    if task == 'eco2017':
+    if task == 'eco-weighted':
         from netx.eco.session import EcoSession
         from netx.eco import joint_cli as api
-        from netx.eco.iccad21 import emit_patch, emit_full
+        from netx.eco.functional import emit_patch, emit_full
         s = EcoSession(str(directory/'F.v'), str(directory/'G.v'), seed=seed)
         allowed = {'overview','candidates','feasible','validate','greedy_support','min_support','probe_synthesizable','synthesize'}
         if operation == 'solve':
@@ -29,7 +29,7 @@ def invoke(task, directory, seed, state, operation, arguments):
         return result, state
     from netx.eco import cli21 as api
     from netx.eco.session import Patch
-    from netx.eco.iccad21 import Case2021, multi_solve_case, frontier_copy_solve
+    from netx.eco.functional import Case2021, multi_solve_case, frontier_copy_solve
     st = api._St(str(directory))
     st.bits = state.get('bits')
     st.joint_targets = state.get('joint_targets',[])

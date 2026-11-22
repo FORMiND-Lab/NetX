@@ -13,7 +13,7 @@ from netx.domain.patch_cost import eco_patch_cost
 from netx.sat.engine import SatSolver, Tseitin
 from netx.sat.equiv import _shared_pi, sample_differences
 
-from .iccad21 import _forward_reachable
+from .functional import _forward_reachable
 from .joint_resubstitution import _FAMILY, _gate
 from .npn_rewire import _probe_all
 from .patch_artifact import apply, logical

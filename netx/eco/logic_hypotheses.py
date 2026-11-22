@@ -16,7 +16,7 @@ _FAMILY = (("and",False,False),("nand",False,False),
 
 
 def _patch(target, inputs, kind, inverted):
-    from .iccad21 import vid
+    from .functional import vid
     from ..domain.patch_cost import eco_patch_cost
     names=[item['signal'] for item in inputs]
     if len(set([target]+names))!=3:
@@ -45,7 +45,7 @@ def propose(nl,target,values,onset,offset,pool_size,limit=8):
     stable nets. A selected PI can read its original value through target_in;
     its descendants cannot feed the patch. This is single-target only.
     """
-    from .iccad21 import _forward_reachable
+    from .functional import _forward_reachable
     driver=nl.driver_map();forbidden=_forward_reachable(nl,{target})
     preferred=list(driver[target].ins) if target in driver else []
     second=[n for parent in preferred if parent in driver for n in driver[parent].ins]

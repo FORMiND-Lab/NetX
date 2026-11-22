@@ -17,16 +17,16 @@ def main():
     for name,text in target['files'].items(): (inputs/name).write_bytes(base64.b64decode(text))
     op,args=request['operation'],request['arguments']
     try:
-        if request.get('internal_job') == 'eco-unit-cost-bound' and target['task']=='eco2021':
+        if request.get('internal_job') == 'eco-unit-cost-bound' and target['task']=='eco':
             from netx.eco.unit_bound import prove
             result = prove(inputs, args['budget_s'], request['worker_deadline_monotonic'])
-        elif op == 'prove_eco_bound' and target['task'] == 'eco2021':
+        elif op == 'prove_eco_bound' and target['task'] == 'eco':
             from netx.eco.material_bound import prove
             # Leave time to collect a timed-out solver and return completed partitions.
             margin = .15 if args.get('solver', 'cegis') == 'cegis' else .5
             result = prove(inputs, request['worker_deadline_monotonic'] - margin, **args)
-        elif request.get('internal_job') in ('eco-improvement-search','eco-incumbent-resub','eco-incumbent-component','eco-incumbent-sharing','eco-incumbent-material','eco-incumbent-relocate') and target['task']=='eco2021':
-            from netx.eco.iccad21 import Case2021
+        elif request.get('internal_job') in ('eco-improvement-search','eco-incumbent-resub','eco-incumbent-component','eco-incumbent-sharing','eco-incumbent-material','eco-incumbent-relocate') and target['task']=='eco':
+            from netx.eco.functional import Case2021
             if request['internal_job']=='eco-incumbent-resub':
                 from netx.eco.incumbent_resubstitution import propose
                 result=propose(Case2021(str(inputs)),request['selected_artifact']['patch_v'],**args)
@@ -45,7 +45,7 @@ def main():
             else:
                 from netx.eco.joint_resubstitution import search
                 result=search(Case2021(str(inputs)),**args)
-        elif op=='solve' and target['task']=='eco2021' and args.get('strategy')=='guided':
+        elif op=='solve' and target['task']=='eco' and args.get('strategy')=='guided':
             from hashlib import sha256
             from netx.application.eco_portfolio import guided
             from netx.application.process import run
@@ -61,7 +61,7 @@ def main():
             source_hashes = {name:sha256((inputs/name).read_bytes()).hexdigest() for name in ('g1.v','r2.v')}
             result = guided(run_tactic, source_hashes, budget_s=args.get('budget_s',60.),
                             deadline_monotonic=request['worker_deadline_monotonic'], certify_unit=True)
-        elif op=='improve_patch' and target['task']=='eco2021':
+        elif op=='improve_patch' and target['task']=='eco':
             from netx.providers.patch_improvement import improve
             from netx.application.process import run
             def search_runner(settings,seconds):

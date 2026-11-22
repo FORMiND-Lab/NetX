@@ -75,7 +75,7 @@ def externalize(case,text,canonical_outputs=False):
     Only call at the known emitter boundary. Never repair arbitrary imported
     patch names by guessing IDs during verification.
     """
-    from netx.eco.iccad21 import _support_original_name,vid
+    from netx.eco.functional import _support_original_name,vid
     patch=parse_verilog_netlist(text)
     needed,_=patch.fanin_cone(patch.pos)
     used=needed & set(patch.pis)
@@ -106,7 +106,7 @@ def externalize(case,text,canonical_outputs=False):
 def verify(case,text,timeout=30):
     import hashlib,tempfile,time
     from pathlib import Path
-    from netx.eco.iccad21 import emit_full
+    from netx.eco.functional import emit_full
     from netx.verify.cec import _to_aig,_abc_cec
     start=time.monotonic()
     def remaining():

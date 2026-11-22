@@ -18,7 +18,7 @@ from netx.sat.equiv import differing_outputs, _shared_pi, sample_differences
 from netx.circuit.verilog import parse_verilog_netlist
 from netx.domain.patch_cost import eco_patch_cost
 from netx.eco.patch_artifact import apply, logical
-from netx.eco.iccad21 import vid
+from netx.eco.functional import vid
 
 
 def _selectors(c, a, known, targets, max_cost, max_targets, allowed):

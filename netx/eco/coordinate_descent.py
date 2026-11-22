@@ -145,7 +145,7 @@ def _session_with_others_patched(session, patches: dict, exclude: str):
     """A fresh EcoSession whose impl is `session.impl` with every patch in
     `patches` (except `exclude`) spliced in, so only `exclude` remains
     undriven -- single-target rectification tools then apply unchanged."""
-    from .iccad21 import emit_full
+    from .functional import emit_full
     from .session import EcoSession
     nl = session.impl
     for t, p in patches.items():
@@ -183,7 +183,7 @@ def _write_translated_weights(session, nl, tmp):
 
 
 def _joint_cec(session, patches: dict) -> str:
-    from .iccad21 import emit_full
+    from .functional import emit_full
     from ..verify.cec import _to_aig, _abc_cec
     nl = session.impl
     for t, p in patches.items():

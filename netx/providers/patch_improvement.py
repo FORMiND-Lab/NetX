@@ -11,7 +11,7 @@ from pathlib import Path
 from netx.domain.patch_cost import eco_patch_cost
 from netx.circuit.verilog import parse_verilog_netlist
 from netx.eco.patch_artifact import logical
-from netx.eco.iccad21 import Case2021
+from netx.eco.functional import Case2021
 from .eco_proof import prove
 
 

@@ -84,13 +84,13 @@ class Investigation:
             for name in ('cells.v','contract.json'):
                 if path.with_name(name).is_file():add(name,path.with_name(name))
             if path.with_suffix('.words').is_file():add('netlist.words',path.with_suffix('.words'))
-        elif spec.task=='eco2017':
+        elif spec.task=='eco-weighted':
             if not spec.golden:raise ValueError('ECO requires golden')
             primary='F.v';add(primary,path);add('G.v',spec.golden)
             weights=Path(spec.weights) if spec.weights else path.with_name('weight.txt')
             if weights.is_file():add('weight.txt',weights)
         else:
-            if not spec.golden or not spec.old_spec:raise ValueError('ECO2021 requires golden R2 and old_spec R1')
+            if not spec.golden or not spec.old_spec:raise ValueError('functional ECO requires golden (new spec) and old_spec')
             primary='g1.v';add(primary,path);add('r2.v',spec.golden);add('r1.v',spec.old_spec)
         target={'task':spec.task,'seed':spec.seed,'primary':primary,'files':files,
                 'target_digest':digest(files),'implementation':implementation_id(),'tools':tool_versions(),

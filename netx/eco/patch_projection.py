@@ -1,5 +1,5 @@
 """Render a scalar patch after removing a set of output cuts."""
-from netx.eco.iccad21 import vid
+from netx.eco.functional import vid
 
 
 def project(patch, retained):

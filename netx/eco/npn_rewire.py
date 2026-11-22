@@ -13,7 +13,7 @@ from .search_limits import validate_limits
 from netx.circuit.netlist import Word
 from netx.poly.adders import _snapshot
 from netx.sat.structural_match import verified_matches
-from netx.eco.iccad21 import vid,_forward_reachable
+from netx.eco.functional import vid,_forward_reachable
 from netx.eco.patch_artifact import apply,logical
 from netx.domain.patch_cost import eco_patch_cost
 

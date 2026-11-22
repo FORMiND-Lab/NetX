@@ -21,7 +21,7 @@ import numpy as np
 
 from ..sat.engine import Tseitin
 from ..sat.learn import JointFreeInstance, JointResynthesizer
-from .iccad21 import _forward_reachable
+from .functional import _forward_reachable
 
 
 class JointRectifyCare:
