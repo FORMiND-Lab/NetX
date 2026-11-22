@@ -87,3 +87,30 @@ def test_unweighted_signals_are_never_read(tmp_path):
     assert r['ok']
     used = {n for p in r['_patches'].values() for n in p.support}
     assert used <= {'a', 'b', 'c', 'd'}
+
+
+CONST_GOLDEN = """module top (a, b, c, y);
+input a, b, c;
+output y;
+wire g1, g2;
+and (g1, a, 1'b1);
+xor (g2, g1, b);
+or (y, g2, c);
+endmodule
+"""
+CONST_IMPL = """module top (a, b, c, y);
+input a, b, c;
+output y;
+wire t_0;
+or (y, t_0, c);
+endmodule
+"""
+
+
+def test_golden_constants_reach_the_patched_netlist(tmp_path):
+    from netx.providers.eco import invoke
+    s = _case(tmp_path, CONST_IMPL, CONST_GOLDEN, {'a': 1, 'b': 1, 'c': 1})
+    result, _state = invoke('eco-weighted', tmp_path, 0, {}, 'solve', {'budget_s': 30})
+    assert result['cec'] == 'equiv' and result['strategy'] == 'sequential'
+    assert 'patched_verilog' in result
+    assert set(s.candidate_nets('t_0')) >= set(result['support'])

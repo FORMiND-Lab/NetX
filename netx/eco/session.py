@@ -784,31 +784,8 @@ class EcoSession:
         the multi-target generalization of `_patched_netlist`, one net-name
         scope shared across all splices (so a later patch may not accidentally
         reuse an earlier patch's fresh internal names)."""
-        import copy
-        nl = copy.deepcopy(self.impl)
-        name2net: dict[str, int] = {}
-
-        def net_of(nm: str) -> int:
-            if nm in name2net:
-                return name2net[nm]
-            return self._net_by_name(nl, nm)
-        for target, patch in patches.items():
-            tnet = self._net_by_name(nl, target)
-            nl.gates = [g for g in nl.gates if g.out != tnet]
-            if patch.kind == "const":
-                nl.add_gate("buf", tnet, (nl.get_const(patch.const),))
-            elif patch.kind == "wire":
-                nl.add_gate("buf", tnet, (net_of(patch.expr),))
-            else:
-                for k, ins, out in patch.ops[:-1]:
-                    nid = nl.new_net(out)
-                    name2net[out] = nid
-                    nl.add_gate(k, nid, tuple(net_of(i) for i in ins))
-                k, ins, _out = patch.ops[-1]
-                nl.add_gate(k, tnet, tuple(net_of(i) for i in ins))
-        object.__setattr__(nl, "_topo_cache", None)
-        object.__setattr__(nl, "_driver_map", None)
-        return nl
+        from .joint import apply_patches
+        return apply_patches(self, self.impl, patches)
 
     def verify_multi(self, patches: dict[str, Patch],
                      abc_timeout: float = 60.0) -> dict:
