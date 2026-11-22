@@ -28,6 +28,28 @@ def pairwise(netx, reference):
             'netx_score': round(float(a), 4), 'reference_score': round(float(b), 4)}
 
 
+def iccad2017(results='iccad2017-a-results-0ae28d8.json'):
+    """NetX against each published top-three team: per-unit cost pairs and the
+    contest rank points among these four entries (not the 14-team scores)."""
+    doc = json.loads((FRAMEWORK / results).read_text())
+    official = json.loads((FRAMEWORK / 'literature/iccad2017-a-final.json').read_text())
+    netx = {u['unit']: u['resource_cost'] for u in doc['units']
+            if u['status'] == 'equivalent' and u['within_limit']}
+    teams = {team: {unit: data['cost'][k] for k, unit in enumerate(official['units'])
+                    if data['cost'][k] is not None}
+             for team, data in official['teams'].items()}
+    points = doc['compare']['points']
+    return {'netx': f'proved contest outputs ({results})', 'valid_units': len(netx),
+            'comparisons': {team: pairwise(netx, costs) for team, costs in teams.items()},
+            'points_among_netx_and_top_three': points,
+            'claim': {'statement': ('With the contest ranking (cost, patch size, runtime) applied to NetX and '
+                                    'the published top three, NetX scores the most points.'),
+                      'holds': all(points['netx'] > v for k, v in points.items() if k != 'netx'),
+                      'not_covered': ['the other eleven teams are unpublished',
+                                      'runtimes come from different hardware',
+                                      'contest executables were not rerun']}}
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--out')
@@ -80,6 +102,7 @@ def main():
         'not_covered': ['organizer final per-case tables are unpublished',
                         'contest-winning executables were not rerun',
                         'unpublished later work']}
+    report['ICCAD2017-A'] = iccad2017()
     text = json.dumps(report, indent=1)
     if args.out:
         Path(args.out).write_text(text + '\n')

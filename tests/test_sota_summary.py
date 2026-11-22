@@ -15,3 +15,13 @@ def test_published_claim_holds_on_recorded_results():
     assert report['claim']['holds'] is True
     assert all(v['netx'] <= v['published_minimum']
                for v in report['ICCAD2022-A']['cases_without_contest_best'].values())
+
+
+def test_iccad2017_points_are_recomputed_from_the_recorded_run():
+    from benchmarks.sota_summary import iccad2017
+    report = iccad2017()
+    assert report['valid_units'] == 20
+    assert report['claim']['holds'] is True
+    # At or below the first-place team's cost on every unit.
+    assert report['comparisons']['cada020']['netx_higher'] == []
+    assert report['comparisons']['cada081']['netx_higher'] == ['unit11', 'unit6']

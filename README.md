@@ -44,10 +44,12 @@ cohort passed 14/14 in both arms, and the NetX arm used 38% less time.
 [Matched Agent cohorts](docs/framework/evaluation.md#complete-matched-reverse-agent-cohorts-with-the-portfolio-policy-2026-11-22)
 
 On ICCAD 2017 Problem A (resource-aware patch generation; all 20 units,
-1,800 s each), NetX produced 11 independently proved patches. It ranked
-first against the published top three on unit2 and unit16, and tied the
-best cost on seven more. It fails nine multi-target units, so it is not
-state of the art on that contest.
+1,800 s each), NetX produces an independently proved patch for every unit.
+Its cost is below every published top-three entry on 4 units and equals the
+best on 14. It ranks first on 11 units. Applying the contest's rank scoring to
+NetX and the published top three gives NetX 154 points, against 137 for the
+first-place team, 111 for the second and 97 for the third. The other eleven
+teams' results are unpublished.
 [ICCAD 2017 evaluation](docs/framework/iccad2017.md)
 
 The MCP surface is kept problem-generic rather than contest-specific: generic
@@ -223,8 +225,12 @@ the call deadline. The default CEGIS solver can extend the bank with
 counterexamples. A satisfiable fixed bank records an unknown partition.
 
 The ECO2021 provider also exposes `rectify`, `rectify_all`, `combine`, `status`
-and `overview`. ECO2017 resource-aware support search is available through
+and `overview`. Resource-aware rectification is available through
 `--task eco-weighted --golden G.v --weights weight.txt` with `F.v` as the input.
+Its `solve` patches targets one at a time with later targets free, using
+golden-cone transplants and weighted SAT supports (`strategy: sequential`, the
+default). `joint` searches one shared support, and `rectify_sequential` runs
+one ordered pass.
 Task names are generic: `eco` is functional ECO (implementation, old spec,
 new spec) and `eco-weighted` is resource-aware rectification. The earlier
 `eco2021` and `eco2017` spellings are still accepted as aliases.

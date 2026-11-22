@@ -319,5 +319,82 @@
    "contest-winning executables were not rerun",
    "unpublished later work"
   ]
+ },
+ "ICCAD2017-A": {
+  "netx": "proved contest outputs (iccad2017-a-results-0ae28d8.json)",
+  "valid_units": 20,
+  "comparisons": {
+   "cada020": {
+    "cases": 20,
+    "netx_cost": 24149,
+    "reference_cost": 517106,
+    "netx_lower": [
+     "unit11",
+     "unit13",
+     "unit14",
+     "unit15",
+     "unit16",
+     "unit19",
+     "unit20",
+     "unit4",
+     "unit6"
+    ],
+    "netx_higher": [],
+    "netx_score": 20.0,
+    "reference_score": 16.0105
+   },
+   "cada081": {
+    "cases": 19,
+    "netx_cost": 5487,
+    "reference_cost": 6742,
+    "netx_lower": [
+     "unit13",
+     "unit14",
+     "unit16",
+     "unit17",
+     "unit18",
+     "unit20",
+     "unit4",
+     "unit8"
+    ],
+    "netx_higher": [
+     "unit11",
+     "unit6"
+    ],
+    "netx_score": 18.7315,
+    "reference_score": 17.2105
+   },
+   "cada047": {
+    "cases": 16,
+    "netx_cost": 4162,
+    "reference_cost": 4711,
+    "netx_lower": [
+     "unit14",
+     "unit16",
+     "unit20",
+     "unit9"
+    ],
+    "netx_higher": [
+     "unit6"
+    ],
+    "netx_score": 15.831,
+    "reference_score": 14.1191
+   }
+  },
+  "points_among_netx_and_top_three": {
+   "netx": 154,
+   "cada020": 137,
+   "cada081": 111,
+   "cada047": 97
+  },
+  "claim": {
+   "statement": "With the contest ranking (cost, patch size, runtime) applied to NetX and the published top three, NetX scores the most points.",
+   "holds": true,
+   "not_covered": [
+    "the other eleven teams are unpublished",
+    "runtimes come from different hardware",
+    "contest executables were not rerun"
+   ]
+  }
  }
 }
