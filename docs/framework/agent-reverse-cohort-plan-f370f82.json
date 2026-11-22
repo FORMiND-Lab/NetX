@@ -1,0 +1,528 @@
+{
+ "schema": "netx.matched-reverse-agent-plan.v1",
+ "frozen_revision": "f370f82f6adcfe4be8f81a7fc6f21f844d7838dc",
+ "client": "codex-cli 0.165.0",
+ "platform": "macOS arm64, 12 logical CPUs, three shards concurrently, no CPU pinning",
+ "workflow_case_limit_seconds": 28800,
+ "arm_order": "NetX first on odd case numbers, pure first on even",
+ "shards": [
+  [
+   "test01",
+   "test04",
+   "test07",
+   "test10",
+   "test13",
+   "test16",
+   "test19",
+   "test22",
+   "test25",
+   "test28"
+  ],
+  [
+   "test02",
+   "test05",
+   "test08",
+   "test11",
+   "test14",
+   "test17",
+   "test20",
+   "test23",
+   "test26",
+   "test29"
+  ],
+  [
+   "test03",
+   "test06",
+   "test09",
+   "test12",
+   "test15",
+   "test18",
+   "test21",
+   "test24",
+   "test27",
+   "test30"
+  ]
+ ],
+ "execution_order": [
+  {
+   "suite": "reverse",
+   "case": "test01",
+   "netx_policy": "reverse-portfolio",
+   "grader": "partitioned",
+   "model": "gpt-6-astra",
+   "reasoning": "high"
+  },
+  {
+   "suite": "reverse",
+   "case": "test01",
+   "netx_policy": null,
+   "grader": "partitioned",
+   "model": "gpt-6-astra",
+   "reasoning": "high"
+  },
+  {
+   "suite": "reverse",
+   "case": "test04",
+   "netx_policy": null,
+   "grader": "partitioned",
+   "model": "gpt-6-astra",
+   "reasoning": "high"
+  },
+  {
+   "suite": "reverse",
+   "case": "test04",
+   "netx_policy": "reverse-portfolio",
+   "grader": "partitioned",
+   "model": "gpt-6-astra",
+   "reasoning": "high"
+  },
+  {
+   "suite": "reverse",
+   "case": "test07",
+   "netx_policy": "reverse-portfolio",
+   "grader": "partitioned",
+   "model": "gpt-6-astra",
+   "reasoning": "high"
+  },
+  {
+   "suite": "reverse",
+   "case": "test07",
+   "netx_policy": null,
+   "grader": "partitioned",
+   "model": "gpt-6-astra",
+   "reasoning": "high"
+  },
+  {
+   "suite": "reverse",
+   "case": "test10",
+   "netx_policy": null,
+   "grader": "partitioned",
+   "model": "gpt-6-astra",
+   "reasoning": "high"
+  },
+  {
+   "suite": "reverse",
+   "case": "test10",
+   "netx_policy": "reverse-portfolio",
+   "grader": "partitioned",
+   "model": "gpt-6-astra",
+   "reasoning": "high"
+  },
+  {
+   "suite": "reverse",
+   "case": "test13",
+   "netx_policy": "reverse-portfolio",
+   "grader": "partitioned",
+   "model": "gpt-6-astra",
+   "reasoning": "high"
+  },
+  {
+   "suite": "reverse",
+   "case": "test13",
+   "netx_policy": null,
+   "grader": "partitioned",
+   "model": "gpt-6-astra",
+   "reasoning": "high"
+  },
+  {
+   "suite": "reverse",
+   "case": "test16",
+   "netx_policy": null,
+   "grader": "partitioned",
+   "model": "gpt-6-astra",
+   "reasoning": "high"
+  },
+  {
+   "suite": "reverse",
+   "case": "test16",
+   "netx_policy": "reverse-portfolio",
+   "grader": "partitioned",
+   "model": "gpt-6-astra",
+   "reasoning": "high"
+  },
+  {
+   "suite": "reverse",
+   "case": "test19",
+   "netx_policy": "reverse-portfolio",
+   "grader": "partitioned",
+   "model": "gpt-6-astra",
+   "reasoning": "high"
+  },
+  {
+   "suite": "reverse",
+   "case": "test19",
+   "netx_policy": null,
+   "grader": "partitioned",
+   "model": "gpt-6-astra",
+   "reasoning": "high"
+  },
+  {
+   "suite": "reverse",
+   "case": "test22",
+   "netx_policy": null,
+   "grader": "partitioned",
+   "model": "gpt-6-astra",
+   "reasoning": "high"
+  },
+  {
+   "suite": "reverse",
+   "case": "test22",
+   "netx_policy": "reverse-portfolio",
+   "grader": "partitioned",
+   "model": "gpt-6-astra",
+   "reasoning": "high"
+  },
+  {
+   "suite": "reverse",
+   "case": "test25",
+   "netx_policy": "reverse-portfolio",
+   "grader": "partitioned",
+   "model": "gpt-6-astra",
+   "reasoning": "high"
+  },
+  {
+   "suite": "reverse",
+   "case": "test25",
+   "netx_policy": null,
+   "grader": "partitioned",
+   "model": "gpt-6-astra",
+   "reasoning": "high"
+  },
+  {
+   "suite": "reverse",
+   "case": "test28",
+   "netx_policy": null,
+   "grader": "partitioned",
+   "model": "gpt-6-astra",
+   "reasoning": "high"
+  },
+  {
+   "suite": "reverse",
+   "case": "test28",
+   "netx_policy": "reverse-portfolio",
+   "grader": "partitioned",
+   "model": "gpt-6-astra",
+   "reasoning": "high"
+  },
+  {
+   "suite": "reverse",
+   "case": "test02",
+   "netx_policy": null,
+   "grader": "partitioned",
+   "model": "gpt-6-astra",
+   "reasoning": "high"
+  },
+  {
+   "suite": "reverse",
+   "case": "test02",
+   "netx_policy": "reverse-portfolio",
+   "grader": "partitioned",
+   "model": "gpt-6-astra",
+   "reasoning": "high"
+  },
+  {
+   "suite": "reverse",
+   "case": "test05",
+   "netx_policy": "reverse-portfolio",
+   "grader": "partitioned",
+   "model": "gpt-6-astra",
+   "reasoning": "high"
+  },
+  {
+   "suite": "reverse",
+   "case": "test05",
+   "netx_policy": null,
+   "grader": "partitioned",
+   "model": "gpt-6-astra",
+   "reasoning": "high"
+  },
+  {
+   "suite": "reverse",
+   "case": "test08",
+   "netx_policy": null,
+   "grader": "partitioned",
+   "model": "gpt-6-astra",
+   "reasoning": "high"
+  },
+  {
+   "suite": "reverse",
+   "case": "test08",
+   "netx_policy": "reverse-portfolio",
+   "grader": "partitioned",
+   "model": "gpt-6-astra",
+   "reasoning": "high"
+  },
+  {
+   "suite": "reverse",
+   "case": "test11",
+   "netx_policy": "reverse-portfolio",
+   "grader": "partitioned",
+   "model": "gpt-6-astra",
+   "reasoning": "high"
+  },
+  {
+   "suite": "reverse",
+   "case": "test11",
+   "netx_policy": null,
+   "grader": "partitioned",
+   "model": "gpt-6-astra",
+   "reasoning": "high"
+  },
+  {
+   "suite": "reverse",
+   "case": "test14",
+   "netx_policy": null,
+   "grader": "partitioned",
+   "model": "gpt-6-astra",
+   "reasoning": "high"
+  },
+  {
+   "suite": "reverse",
+   "case": "test14",
+   "netx_policy": "reverse-portfolio",
+   "grader": "partitioned",
+   "model": "gpt-6-astra",
+   "reasoning": "high"
+  },
+  {
+   "suite": "reverse",
+   "case": "test17",
+   "netx_policy": "reverse-portfolio",
+   "grader": "partitioned",
+   "model": "gpt-6-astra",
+   "reasoning": "high"
+  },
+  {
+   "suite": "reverse",
+   "case": "test17",
+   "netx_policy": null,
+   "grader": "partitioned",
+   "model": "gpt-6-astra",
+   "reasoning": "high"
+  },
+  {
+   "suite": "reverse",
+   "case": "test20",
+   "netx_policy": null,
+   "grader": "partitioned",
+   "model": "gpt-6-astra",
+   "reasoning": "high"
+  },
+  {
+   "suite": "reverse",
+   "case": "test20",
+   "netx_policy": "reverse-portfolio",
+   "grader": "partitioned",
+   "model": "gpt-6-astra",
+   "reasoning": "high"
+  },
+  {
+   "suite": "reverse",
+   "case": "test23",
+   "netx_policy": "reverse-portfolio",
+   "grader": "partitioned",
+   "model": "gpt-6-astra",
+   "reasoning": "high"
+  },
+  {
+   "suite": "reverse",
+   "case": "test23",
+   "netx_policy": null,
+   "grader": "partitioned",
+   "model": "gpt-6-astra",
+   "reasoning": "high"
+  },
+  {
+   "suite": "reverse",
+   "case": "test26",
+   "netx_policy": null,
+   "grader": "partitioned",
+   "model": "gpt-6-astra",
+   "reasoning": "high"
+  },
+  {
+   "suite": "reverse",
+   "case": "test26",
+   "netx_policy": "reverse-portfolio",
+   "grader": "partitioned",
+   "model": "gpt-6-astra",
+   "reasoning": "high"
+  },
+  {
+   "suite": "reverse",
+   "case": "test29",
+   "netx_policy": "reverse-portfolio",
+   "grader": "partitioned",
+   "model": "gpt-6-astra",
+   "reasoning": "high"
+  },
+  {
+   "suite": "reverse",
+   "case": "test29",
+   "netx_policy": null,
+   "grader": "partitioned",
+   "model": "gpt-6-astra",
+   "reasoning": "high"
+  },
+  {
+   "suite": "reverse",
+   "case": "test03",
+   "netx_policy": "reverse-portfolio",
+   "grader": "partitioned",
+   "model": "gpt-6-astra",
+   "reasoning": "high"
+  },
+  {
+   "suite": "reverse",
+   "case": "test03",
+   "netx_policy": null,
+   "grader": "partitioned",
+   "model": "gpt-6-astra",
+   "reasoning": "high"
+  },
+  {
+   "suite": "reverse",
+   "case": "test06",
+   "netx_policy": null,
+   "grader": "partitioned",
+   "model": "gpt-6-astra",
+   "reasoning": "high"
+  },
+  {
+   "suite": "reverse",
+   "case": "test06",
+   "netx_policy": "reverse-portfolio",
+   "grader": "partitioned",
+   "model": "gpt-6-astra",
+   "reasoning": "high"
+  },
+  {
+   "suite": "reverse",
+   "case": "test09",
+   "netx_policy": "reverse-portfolio",
+   "grader": "partitioned",
+   "model": "gpt-6-astra",
+   "reasoning": "high"
+  },
+  {
+   "suite": "reverse",
+   "case": "test09",
+   "netx_policy": null,
+   "grader": "partitioned",
+   "model": "gpt-6-astra",
+   "reasoning": "high"
+  },
+  {
+   "suite": "reverse",
+   "case": "test12",
+   "netx_policy": null,
+   "grader": "partitioned",
+   "model": "gpt-6-astra",
+   "reasoning": "high"
+  },
+  {
+   "suite": "reverse",
+   "case": "test12",
+   "netx_policy": "reverse-portfolio",
+   "grader": "partitioned",
+   "model": "gpt-6-astra",
+   "reasoning": "high"
+  },
+  {
+   "suite": "reverse",
+   "case": "test15",
+   "netx_policy": "reverse-portfolio",
+   "grader": "partitioned",
+   "model": "gpt-6-astra",
+   "reasoning": "high"
+  },
+  {
+   "suite": "reverse",
+   "case": "test15",
+   "netx_policy": null,
+   "grader": "partitioned",
+   "model": "gpt-6-astra",
+   "reasoning": "high"
+  },
+  {
+   "suite": "reverse",
+   "case": "test18",
+   "netx_policy": null,
+   "grader": "partitioned",
+   "model": "gpt-6-astra",
+   "reasoning": "high"
+  },
+  {
+   "suite": "reverse",
+   "case": "test18",
+   "netx_policy": "reverse-portfolio",
+   "grader": "partitioned",
+   "model": "gpt-6-astra",
+   "reasoning": "high"
+  },
+  {
+   "suite": "reverse",
+   "case": "test21",
+   "netx_policy": "reverse-portfolio",
+   "grader": "partitioned",
+   "model": "gpt-6-astra",
+   "reasoning": "high"
+  },
+  {
+   "suite": "reverse",
+   "case": "test21",
+   "netx_policy": null,
+   "grader": "partitioned",
+   "model": "gpt-6-astra",
+   "reasoning": "high"
+  },
+  {
+   "suite": "reverse",
+   "case": "test24",
+   "netx_policy": null,
+   "grader": "partitioned",
+   "model": "gpt-6-astra",
+   "reasoning": "high"
+  },
+  {
+   "suite": "reverse",
+   "case": "test24",
+   "netx_policy": "reverse-portfolio",
+   "grader": "partitioned",
+   "model": "gpt-6-astra",
+   "reasoning": "high"
+  },
+  {
+   "suite": "reverse",
+   "case": "test27",
+   "netx_policy": "reverse-portfolio",
+   "grader": "partitioned",
+   "model": "gpt-6-astra",
+   "reasoning": "high"
+  },
+  {
+   "suite": "reverse",
+   "case": "test27",
+   "netx_policy": null,
+   "grader": "partitioned",
+   "model": "gpt-6-astra",
+   "reasoning": "high"
+  },
+  {
+   "suite": "reverse",
+   "case": "test30",
+   "netx_policy": null,
+   "grader": "partitioned",
+   "model": "gpt-6-astra",
+   "reasoning": "high"
+  },
+  {
+   "suite": "reverse",
+   "case": "test30",
+   "netx_policy": "reverse-portfolio",
+   "grader": "partitioned",
+   "model": "gpt-6-astra",
+   "reasoning": "high"
+  }
+ ]
+}
