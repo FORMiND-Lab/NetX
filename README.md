@@ -43,6 +43,13 @@ uncached tokens by about a third. On ICCAD2021 A, the matched guided-ECO
 cohort passed 14/14 in both arms, and the NetX arm used 38% less time.
 [Matched Agent cohorts](docs/framework/evaluation.md#complete-matched-reverse-agent-cohorts-with-the-portfolio-policy-2026-11-22)
 
+On ICCAD 2017 Problem A (resource-aware patch generation; all 20 units,
+1,800 s each), NetX produced 11 independently proved patches. It ranked
+first against the published top three on unit2 and unit16, and tied the
+best cost on seven more. It fails nine multi-target units, so it is not
+state of the art on that contest.
+[ICCAD 2017 evaluation](docs/framework/iccad2017.md)
+
 The MCP surface is kept problem-generic rather than contest-specific: generic
 task names, general RTL idiom recovery, more netlist front ends and a
 held-out EPFL benchmark suite. On the 20 EPFL netlists, the fixed portfolio

@@ -1,0 +1,682 @@
+{
+ "schema": "netx.iccad2017-a-results.v1",
+ "revision": "0f6c9f5",
+ "platform": "Linux x86-64, one pinned logical CPU per unit, 1800 s per unit (timeout 1900 s for the wrapper)",
+ "inputs": "ispras/hdl-benchmarks iccad-2017 at 10c3fb5 (20 units)",
+ "grader": "benchmarks.iccad2017.grade: Yosys lowering of out.v+patch.v and G.v, ABC cec by name; cost from weight.txt; unweighted base nodes are illegal",
+ "comparison": {
+  "scope": "NetX inserted into the published top-three per-unit table; other teams omitted, so points are relative to these four entries, not the official 14-team scores.",
+  "points": {
+   "netx": 63,
+   "cada020": 159,
+   "cada081": 127,
+   "cada047": 108
+  },
+  "rows": [
+   {
+    "unit": "unit1",
+    "netx_cost": 4,
+    "netx_patch_size": 1,
+    "netx_seconds": 22.964,
+    "netx_valid": true,
+    "best_top3_cost": 4,
+    "rank_among_top3_and_netx": [
+     "cada020",
+     "cada081",
+     "cada047",
+     "netx"
+    ],
+    "netx_points": 4
+   },
+   {
+    "unit": "unit2",
+    "netx_cost": 17,
+    "netx_patch_size": 3,
+    "netx_seconds": 246.203,
+    "netx_valid": true,
+    "best_top3_cost": 17,
+    "rank_among_top3_and_netx": [
+     "netx",
+     "cada020",
+     "cada047",
+     "cada081"
+    ],
+    "netx_points": 10
+   },
+   {
+    "unit": "unit3",
+    "netx_cost": 80,
+    "netx_patch_size": 3,
+    "netx_seconds": 211.65,
+    "netx_valid": true,
+    "best_top3_cost": 80,
+    "rank_among_top3_and_netx": [
+     "cada020",
+     "cada081",
+     "cada047",
+     "netx"
+    ],
+    "netx_points": 4
+   },
+   {
+    "unit": "unit4",
+    "netx_cost": 32,
+    "netx_patch_size": 2,
+    "netx_seconds": 23.061,
+    "netx_valid": true,
+    "best_top3_cost": 32,
+    "rank_among_top3_and_netx": [
+     "cada047",
+     "netx",
+     "cada081",
+     "cada020"
+    ],
+    "netx_points": 7
+   },
+   {
+    "unit": "unit5",
+    "netx_cost": null,
+    "netx_patch_size": null,
+    "netx_seconds": 1513.933,
+    "netx_valid": false,
+    "best_top3_cost": 47,
+    "rank_among_top3_and_netx": [
+     "cada020",
+     "cada081"
+    ],
+    "netx_points": 0
+   },
+   {
+    "unit": "unit6",
+    "netx_cost": null,
+    "netx_patch_size": null,
+    "netx_seconds": 1740.16,
+    "netx_valid": false,
+    "best_top3_cost": 118,
+    "rank_among_top3_and_netx": [
+     "cada081",
+     "cada047",
+     "cada020"
+    ],
+    "netx_points": 0
+   },
+   {
+    "unit": "unit7",
+    "netx_cost": 348,
+    "netx_patch_size": 4,
+    "netx_seconds": 610.743,
+    "netx_valid": true,
+    "best_top3_cost": 284,
+    "rank_among_top3_and_netx": [
+     "cada020",
+     "cada047",
+     "cada081",
+     "netx"
+    ],
+    "netx_points": 4
+   },
+   {
+    "unit": "unit8",
+    "netx_cost": 306,
+    "netx_patch_size": 8883,
+    "netx_seconds": 884.752,
+    "netx_valid": true,
+    "best_top3_cost": 78,
+    "rank_among_top3_and_netx": [
+     "cada020",
+     "cada047",
+     "cada081",
+     "netx"
+    ],
+    "netx_points": 4
+   },
+   {
+    "unit": "unit9",
+    "netx_cost": null,
+    "netx_patch_size": null,
+    "netx_seconds": 1350.82,
+    "netx_valid": false,
+    "best_top3_cost": 50,
+    "rank_among_top3_and_netx": [
+     "cada020",
+     "cada081",
+     "cada047"
+    ],
+    "netx_points": 0
+   },
+   {
+    "unit": "unit10",
+    "netx_cost": null,
+    "netx_patch_size": null,
+    "netx_seconds": 1553.481,
+    "netx_valid": false,
+    "best_top3_cost": 135,
+    "rank_among_top3_and_netx": [
+     "cada047",
+     "cada081",
+     "cada020"
+    ],
+    "netx_points": 0
+   },
+   {
+    "unit": "unit11",
+    "netx_cost": null,
+    "netx_patch_size": null,
+    "netx_seconds": 1218.507,
+    "netx_valid": false,
+    "best_top3_cost": 760,
+    "rank_among_top3_and_netx": [
+     "cada081",
+     "cada020"
+    ],
+    "netx_points": 0
+   },
+   {
+    "unit": "unit12",
+    "netx_cost": 104,
+    "netx_patch_size": 1,
+    "netx_seconds": 101.324,
+    "netx_valid": true,
+    "best_top3_cost": 104,
+    "rank_among_top3_and_netx": [
+     "cada020",
+     "cada081",
+     "cada047",
+     "netx"
+    ],
+    "netx_points": 4
+   },
+   {
+    "unit": "unit13",
+    "netx_cost": 2656,
+    "netx_patch_size": 18,
+    "netx_seconds": 83.846,
+    "netx_valid": true,
+    "best_top3_cost": 2656,
+    "rank_among_top3_and_netx": [
+     "cada047",
+     "netx",
+     "cada020",
+     "cada081"
+    ],
+    "netx_points": 7
+   },
+   {
+    "unit": "unit14",
+    "netx_cost": null,
+    "netx_patch_size": null,
+    "netx_seconds": 1731.919,
+    "netx_valid": false,
+    "best_top3_cost": 95,
+    "rank_among_top3_and_netx": [
+     "cada020",
+     "cada081",
+     "cada047"
+    ],
+    "netx_points": 0
+   },
+   {
+    "unit": "unit15",
+    "netx_cost": 191,
+    "netx_patch_size": 13,
+    "netx_seconds": 612.876,
+    "netx_valid": true,
+    "best_top3_cost": 168,
+    "rank_among_top3_and_netx": [
+     "cada047",
+     "cada081",
+     "cada020",
+     "netx"
+    ],
+    "netx_points": 4
+   },
+   {
+    "unit": "unit16",
+    "netx_cost": 236,
+    "netx_patch_size": 25,
+    "netx_seconds": 674.381,
+    "netx_valid": true,
+    "best_top3_cost": 260,
+    "rank_among_top3_and_netx": [
+     "netx",
+     "cada081",
+     "cada047",
+     "cada020"
+    ],
+    "netx_points": 10
+   },
+   {
+    "unit": "unit17",
+    "netx_cost": null,
+    "netx_patch_size": null,
+    "netx_seconds": 1740.243,
+    "netx_valid": false,
+    "best_top3_cost": 434,
+    "rank_among_top3_and_netx": [
+     "cada020",
+     "cada081"
+    ],
+    "netx_points": 0
+   },
+   {
+    "unit": "unit18",
+    "netx_cost": 18,
+    "netx_patch_size": 1,
+    "netx_seconds": 131.374,
+    "netx_valid": true,
+    "best_top3_cost": 18,
+    "rank_among_top3_and_netx": [
+     "cada020",
+     "cada047",
+     "netx",
+     "cada081"
+    ],
+    "netx_points": 5
+   },
+   {
+    "unit": "unit19",
+    "netx_cost": null,
+    "netx_patch_size": null,
+    "netx_seconds": 1333.367,
+    "netx_valid": false,
+    "best_top3_cost": 501804,
+    "rank_among_top3_and_netx": [
+     "cada020"
+    ],
+    "netx_points": 0
+   },
+   {
+    "unit": "unit20",
+    "netx_cost": null,
+    "netx_patch_size": null,
+    "netx_seconds": 1303.024,
+    "netx_valid": false,
+    "best_top3_cost": 120,
+    "rank_among_top3_and_netx": [
+     "cada081",
+     "cada020",
+     "cada047"
+    ],
+    "netx_points": 0
+   }
+  ]
+ },
+ "units": {
+  "unit1": {
+   "netx_status": "proved",
+   "solver_seconds": 22.964,
+   "within_limit": true,
+   "grade": {
+    "status": "equivalent",
+    "verdict": "Networks are equivalent.  Time =     0.01 sec",
+    "resource_cost": 4,
+    "patch_size": 1,
+    "support": [
+     "g1",
+     "g2"
+    ],
+    "unweighted_support": []
+   },
+   "patch_minimization": {
+    "original_gates": 7,
+    "gates": 1
+   },
+   "reason": null
+  },
+  "unit2": {
+   "netx_status": "proved",
+   "solver_seconds": 246.203,
+   "within_limit": true,
+   "grade": {
+    "status": "equivalent",
+    "verdict": "Networks are equivalent.  Time =     0.03 sec",
+    "resource_cost": 17,
+    "patch_size": 3,
+    "support": [
+     "n125",
+     "n321",
+     "n322",
+     "n435"
+    ],
+    "unweighted_support": []
+   },
+   "patch_minimization": {
+    "original_gates": 15,
+    "gates": 3
+   },
+   "reason": null
+  },
+  "unit3": {
+   "netx_status": "proved",
+   "solver_seconds": 211.65,
+   "within_limit": true,
+   "grade": {
+    "status": "equivalent",
+    "verdict": "Networks are equivalent.  Time =     0.02 sec",
+    "resource_cost": 80,
+    "patch_size": 3,
+    "support": [
+     "g453",
+     "n1826",
+     "n720"
+    ],
+    "unweighted_support": []
+   },
+   "patch_minimization": {
+    "original_gates": 14,
+    "gates": 3
+   },
+   "reason": null
+  },
+  "unit4": {
+   "netx_status": "proved",
+   "solver_seconds": 23.061,
+   "within_limit": true,
+   "grade": {
+    "status": "equivalent",
+    "verdict": "Networks are equivalent.  Time =     0.01 sec",
+    "resource_cost": 32,
+    "patch_size": 2,
+    "support": [
+     "g1",
+     "n29",
+     "n42"
+    ],
+    "unweighted_support": []
+   },
+   "patch_minimization": {
+    "original_gates": 8,
+    "gates": 2
+   },
+   "reason": null
+  },
+  "unit5": {
+   "netx_status": "unknown",
+   "solver_seconds": 1513.933,
+   "within_limit": true,
+   "grade": null,
+   "patch_minimization": {
+    "original_gates": null,
+    "gates": null
+   },
+   "reason": "synth timed out / support unrealizable in budget"
+  },
+  "unit6": {
+   "netx_status": "unknown",
+   "solver_seconds": 1740.16,
+   "within_limit": true,
+   "grade": null,
+   "patch_minimization": {
+    "original_gates": null,
+    "gates": null
+   },
+   "reason": "wall-clock deadline exceeded; state not applied"
+  },
+  "unit7": {
+   "netx_status": "proved",
+   "solver_seconds": 610.743,
+   "within_limit": true,
+   "grade": {
+    "status": "equivalent",
+    "verdict": "Networks are equivalent.  Time =     0.22 sec",
+    "resource_cost": 348,
+    "patch_size": 4,
+    "support": [
+     "n2371",
+     "n2386",
+     "n555",
+     "n819"
+    ],
+    "unweighted_support": []
+   },
+   "patch_minimization": {
+    "original_gates": 26,
+    "gates": 4
+   },
+   "reason": null
+  },
+  "unit8": {
+   "netx_status": "proved",
+   "solver_seconds": 884.752,
+   "within_limit": true,
+   "grade": {
+    "status": "equivalent",
+    "verdict": "Networks are equivalent.  Time =     1.84 sec",
+    "resource_cost": 306,
+    "patch_size": 8883,
+    "support": [
+     "g209",
+     "g227",
+     "n152",
+     "n1853",
+     "n1960",
+     "n2068",
+     "n2169",
+     "n2174",
+     "n2198",
+     "n2203",
+     "n2278",
+     "n233",
+     "n2354",
+     "n2389",
+     "n318",
+     "n323",
+     "n995"
+    ],
+    "unweighted_support": []
+   },
+   "patch_minimization": {
+    "original_gates": 62892,
+    "gates": 8883
+   },
+   "reason": null
+  },
+  "unit9": {
+   "netx_status": "unknown",
+   "solver_seconds": 1350.82,
+   "within_limit": true,
+   "grade": null,
+   "patch_minimization": {
+    "original_gates": null,
+    "gates": null
+   },
+   "reason": "synth timed out / support unrealizable in budget"
+  },
+  "unit10": {
+   "netx_status": "unknown",
+   "solver_seconds": 1553.481,
+   "within_limit": true,
+   "grade": null,
+   "patch_minimization": {
+    "original_gates": null,
+    "gates": null
+   },
+   "reason": "synth timed out / support unrealizable in budget"
+  },
+  "unit11": {
+   "netx_status": "unknown",
+   "solver_seconds": 1218.507,
+   "within_limit": true,
+   "grade": null,
+   "patch_minimization": {
+    "original_gates": null,
+    "gates": null
+   },
+   "reason": "no valid support found in budget"
+  },
+  "unit12": {
+   "netx_status": "proved",
+   "solver_seconds": 101.324,
+   "within_limit": true,
+   "grade": {
+    "status": "equivalent",
+    "verdict": "Networks are equivalent.  Time =     3.10 sec",
+    "resource_cost": 104,
+    "patch_size": 1,
+    "support": [
+     "n12834"
+    ],
+    "unweighted_support": []
+   },
+   "patch_minimization": {
+    "original_gates": 1,
+    "gates": 1
+   },
+   "reason": null
+  },
+  "unit13": {
+   "netx_status": "proved",
+   "solver_seconds": 83.846,
+   "within_limit": true,
+   "grade": {
+    "status": "equivalent",
+    "verdict": "Networks are equivalent.  Time =     0.01 sec",
+    "resource_cost": 2656,
+    "patch_size": 18,
+    "support": [
+     "g28",
+     "n118",
+     "n129",
+     "n17",
+     "n181",
+     "n202",
+     "n43",
+     "n52"
+    ],
+    "unweighted_support": []
+   },
+   "patch_minimization": {
+    "original_gates": 145,
+    "gates": 18
+   },
+   "reason": null
+  },
+  "unit14": {
+   "netx_status": "unknown",
+   "solver_seconds": 1731.919,
+   "within_limit": true,
+   "grade": null,
+   "patch_minimization": {
+    "original_gates": null,
+    "gates": null
+   },
+   "reason": "no valid support found in budget"
+  },
+  "unit15": {
+   "netx_status": "proved",
+   "solver_seconds": 612.876,
+   "within_limit": true,
+   "grade": {
+    "status": "equivalent",
+    "verdict": "Networks are equivalent.  Time =     0.07 sec",
+    "resource_cost": 191,
+    "patch_size": 13,
+    "support": [
+     "n1830",
+     "n1833",
+     "n1836",
+     "n249",
+     "n648",
+     "n651",
+     "n665",
+     "n668",
+     "n681",
+     "n684",
+     "n694",
+     "n697",
+     "n712"
+    ],
+    "unweighted_support": []
+   },
+   "patch_minimization": {
+    "original_gates": 2324,
+    "gates": 13
+   },
+   "reason": null
+  },
+  "unit16": {
+   "netx_status": "proved",
+   "solver_seconds": 674.381,
+   "within_limit": true,
+   "grade": {
+    "status": "equivalent",
+    "verdict": "Networks are equivalent.  Time =     2.85 sec",
+    "resource_cost": 236,
+    "patch_size": 25,
+    "support": [
+     "g343",
+     "g566",
+     "g586",
+     "n1190",
+     "n1411",
+     "n1492",
+     "n1601",
+     "n1947",
+     "n391",
+     "n403",
+     "n890"
+    ],
+    "unweighted_support": []
+   },
+   "patch_minimization": {
+    "original_gates": 336,
+    "gates": 25
+   },
+   "reason": null
+  },
+  "unit17": {
+   "netx_status": "unknown",
+   "solver_seconds": 1740.243,
+   "within_limit": true,
+   "grade": null,
+   "patch_minimization": {
+    "original_gates": null,
+    "gates": null
+   },
+   "reason": "wall-clock deadline exceeded; state not applied"
+  },
+  "unit18": {
+   "netx_status": "proved",
+   "solver_seconds": 131.374,
+   "within_limit": true,
+   "grade": {
+    "status": "equivalent",
+    "verdict": "Networks are equivalent.  Time =     0.20 sec",
+    "resource_cost": 18,
+    "patch_size": 1,
+    "support": [
+     "n2026",
+     "n2392"
+    ],
+    "unweighted_support": []
+   },
+   "patch_minimization": {
+    "original_gates": 3,
+    "gates": 1
+   },
+   "reason": null
+  },
+  "unit19": {
+   "netx_status": "unknown",
+   "solver_seconds": 1333.367,
+   "within_limit": true,
+   "grade": null,
+   "patch_minimization": {
+    "original_gates": null,
+    "gates": null
+   },
+   "reason": "no valid support found in budget"
+  },
+  "unit20": {
+   "netx_status": "unknown",
+   "solver_seconds": 1303.024,
+   "within_limit": true,
+   "grade": null,
+   "patch_minimization": {
+    "original_gates": null,
+    "gates": null
+   },
+   "reason": "no valid support found in budget"
+  }
+ }
+}
