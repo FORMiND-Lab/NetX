@@ -1,0 +1,89 @@
+"""Sequential multi-target rectification and golden-cone transplant."""
+import pytest
+
+pytest.importorskip('pysat')
+
+from netx.eco.session import EcoSession
+from netx.eco.sequential import rectify
+
+GOLDEN = """module top (a, b, c, d, y, z);
+input a, b, c, d;
+output y, z;
+wire g1, g2;
+and (g1, a, b);
+xor (g2, g1, c);
+or (y, g2, d);
+or (z, b, c);
+endmodule
+"""
+
+# t_0 must be a&b (an implementation net n1 already computes it); t_1 must be b|c.
+IMPL = """module top (a, b, c, d, y, z);
+input a, b, c, d;
+output y, z;
+wire t_0, t_1, n1, n2, n3;
+and (n1, a, b);
+xor (n2, t_0, c);
+or (y, n2, d);
+buf (z, t_1);
+not (n3, n1);
+endmodule
+"""
+
+# Only t_0 ^ t_1 is observable: the targets are interdependent.
+XOR_GOLDEN = """module top (a, b, y);
+input a, b;
+output y;
+xor (y, a, b);
+endmodule
+"""
+XOR_IMPL = """module top (a, b, y);
+input a, b;
+output y;
+wire t_0, t_1;
+xor (y, t_0, t_1);
+endmodule
+"""
+
+
+def _case(tmp_path, impl, golden, weights):
+    (tmp_path / 'F.v').write_text(impl)
+    (tmp_path / 'G.v').write_text(golden)
+    (tmp_path / 'weight.txt').write_text(''.join(f'{k} {v}\n' for k, v in weights.items()))
+    return EcoSession(str(tmp_path / 'F.v'), str(tmp_path / 'G.v'))
+
+
+@pytest.mark.parametrize('use_golden', [True, False])
+def test_two_targets_are_patched_and_proved(tmp_path, use_golden):
+    s = _case(tmp_path, IMPL, GOLDEN, {'a': 5, 'b': 5, 'c': 5, 'd': 5, 'n1': 1, 'n3': 1})
+    r = rectify(s, order=['t_0', 't_1'], budget_s=120, use_golden=use_golden)
+    assert r['ok'] and r['cec'] == 'equiv'
+    patches = r['_patches']
+    # The cheapest reading of a&b is the existing net n1 (or its complement n3).
+    assert set(patches['t_0'].support) <= {'n1', 'n3'}
+    assert set(patches['t_1'].support) == {'b', 'c'}
+    assert r['resource_cost'] == 11
+
+
+def test_golden_transplant_uses_proved_equal_leaf(tmp_path):
+    s = _case(tmp_path, IMPL, GOLDEN, {'a': 5, 'b': 5, 'c': 5, 'd': 5, 'n1': 1})
+    r = rectify(s, order=['t_0', 't_1'], budget_s=120)
+    assert [e['method'] for e in r['targets']] == ['golden-transplant', 'golden-transplant']
+    assert r['_patches']['t_0'].support == ('n1',)
+
+
+def test_interdependent_targets_need_no_shared_support(tmp_path):
+    s = _case(tmp_path, XOR_IMPL, XOR_GOLDEN, {'a': 1, 'b': 1})
+    for use_golden in (True, False):
+        r = rectify(s, order=['t_0', 't_1'], budget_s=120, use_golden=use_golden)
+        assert r['ok'] and r['cec'] == 'equiv'
+        assert r['resource_cost'] <= 2
+
+
+def test_unweighted_signals_are_never_read(tmp_path):
+    # n1 is not listed in weight.txt, so it is not a legal base node.
+    s = _case(tmp_path, IMPL, GOLDEN, {'a': 5, 'b': 5, 'c': 5, 'd': 5})
+    r = rectify(s, order=['t_0', 't_1'], budget_s=120)
+    assert r['ok']
+    used = {n for p in r['_patches'].values() for n in p.support}
+    assert used <= {'a', 'b', 'c', 'd'}

@@ -112,7 +112,7 @@ def grade(unit, patch_v, out_v, timeout=600.0):
             'support': [s.strip() for _, s in ins], 'unweighted_support': missing}
 
 
-def run(unit, out, limit=LIMIT):
+def run(unit, out, limit=LIMIT, strategy='sequential'):
     from netx.application.service import Investigation
     unit, out = Path(unit).resolve(), Path(out).resolve()
     out.mkdir(parents=True, exist_ok=False)
@@ -121,15 +121,18 @@ def run(unit, out, limit=LIMIT):
     opened = app.open({'path': str(unit / 'F.v'), 'task': 'eco-weighted', 'golden': str(unit / 'G.v'),
                        'weights': str(unit / 'weight.txt')}, timeout=60)
     left = limit - (time.monotonic() - started) - 60
-    # solve = weight-minimal support (else greedy), then synthesis; each stage gets this budget.
+    # The solver keeps ~3 minutes for its final CEC, the patch minimizer and the grade.
+    arguments = {'budget_s': max(1., min(1800., left - 180)), 'strategy': strategy}
     record = app.call({'session_id': opened['session_id'], 'operation': 'solve',
-                       'arguments': {'budget_s': max(1., min(1800., left / 3))}, 'timeout': max(1., left)})
+                       'arguments': arguments, 'timeout': max(1., left)})
     if record.get('result', {}).get('omitted'):
         record = app.ledger.evidence(record['evidence_id'])
     seconds = time.monotonic() - started
     report = {'unit': unit.name, 'netx_status': record['status'], 'solver_seconds': round(seconds, 3),
-              'evidence_id': record.get('evidence_id')}
+              'evidence_id': record.get('evidence_id'), 'strategy': strategy}
     result = record.get('result', {})
+    report['solver'] = {k: result.get(k) for k in ('strategy', 'orders_tried', 'order_costs', 'order',
+                                                   'improvement_passes') if k in result}
     if result.get('cec') == 'equiv' and result.get('patches'):
         names = targets(unit)
         patch_v, instance = emit(result['patches'], names)
@@ -191,12 +194,13 @@ def main():
     sub = parser.add_subparsers(dest='command', required=True)
     r = sub.add_parser('run'); r.add_argument('unit'); r.add_argument('--out', required=True)
     r.add_argument('--limit', type=float, default=LIMIT)
+    r.add_argument('--strategy', choices=('sequential', 'joint', 'best'), default='sequential')
     c = sub.add_parser('compare'); c.add_argument('run_dir'); c.add_argument('--out')
     c.add_argument('--official', default=str(Path(__file__).resolve().parents[1]
                                              / 'docs/framework/literature/iccad2017-a-final.json'))
     args = parser.parse_args()
     if args.command == 'run':
-        print(json.dumps(run(args.unit, args.out, args.limit), indent=1))
+        print(json.dumps(run(args.unit, args.out, args.limit, args.strategy), indent=1))
     else:
         report = compare(args.run_dir, args.official)
         if args.out:

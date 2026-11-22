@@ -11,10 +11,27 @@ def invoke(task, directory, seed, state, operation, arguments):
         s = EcoSession(str(directory/'F.v'), str(directory/'G.v'), seed=seed)
         allowed = {'overview','candidates','feasible','validate','greedy_support','min_support','probe_synthesizable','synthesize'}
         if operation == 'solve':
-            support = api.min_support(s, **arguments)
-            if not support.get('ok'):
-                support = api.greedy_support(s, **arguments)
-            result = api.synthesize(s, support['support'], arguments.get('budget_s',60)) if support.get('ok') else support
+            options = dict(arguments)
+            strategy = options.pop('strategy', 'sequential')
+            budget = float(options.get('budget_s', 60))
+            result = None
+            if strategy in ('sequential', 'best'):
+                from netx.eco.sequential import search
+                share = budget if strategy == 'sequential' else budget / 2
+                result = search(s, budget_s=share, seed=seed)
+                result['strategy'] = 'sequential'
+            if strategy == 'joint' or (strategy == 'best') or (result is not None and result.get('cec') != 'equiv'):
+                support = api.min_support(s, budget_s=budget / 3)
+                if not support.get('ok'):
+                    support = api.greedy_support(s, budget_s=budget / 3)
+                joint = api.synthesize(s, support['support'], budget / 3) if support.get('ok') else support
+                joint['strategy'] = 'joint'
+                if result is None or result.get('cec') != 'equiv' or (
+                        joint.get('cec') == 'equiv' and joint['resource_cost'] < result['resource_cost']):
+                    result = joint
+        elif operation == 'rectify_sequential':
+            from netx.eco.sequential import rectify
+            result = rectify(s, **arguments)
         elif operation in allowed:
             result = getattr(api, operation)(s, **arguments)
         else:

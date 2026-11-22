@@ -169,30 +169,33 @@ class Tseitin:
         for g in self._topo(nl):
             if g.out in forced:
                 continue
-            ins = [lit[i] for i in g.ins]
-            y = cnf.new_var()
-            k = g.kind
-            if k == "buf":
-                cnf.eq(y, ins[0])
-            elif k == "not":
-                cnf.eq(y, -ins[0])
-            elif k == "and":
-                cnf.gate_and(y, ins)
-            elif k == "nand":
-                t = cnf.new_var(); cnf.gate_and(t, ins); cnf.eq(y, -t)
-            elif k == "or":
-                cnf.gate_or(y, ins)
-            elif k == "nor":
-                t = cnf.new_var(); cnf.gate_or(t, ins); cnf.eq(y, -t)
-            elif k in ("xor", "xnor"):
-                acc = ins[0]
-                for x in ins[1:]:
-                    t = cnf.new_var(); cnf.gate_xor2(t, acc, x); acc = t
-                cnf.eq(y, acc if k == "xor" else -acc)
-            else:
-                raise ValueError(f"unsupported gate kind {k}")
-            lit[g.out] = y
+            lit[g.out] = self.gate(g.kind, [lit[i] for i in g.ins])
         return lit
+
+    def gate(self, k: str, ins: list[int]) -> int:
+        """Encode one gate over existing literals; return its output literal."""
+        cnf = self.cnf
+        y = cnf.new_var()
+        if k == "buf":
+            cnf.eq(y, ins[0])
+        elif k == "not":
+            cnf.eq(y, -ins[0])
+        elif k == "and":
+            cnf.gate_and(y, ins)
+        elif k == "nand":
+            t = cnf.new_var(); cnf.gate_and(t, ins); cnf.eq(y, -t)
+        elif k == "or":
+            cnf.gate_or(y, ins)
+        elif k == "nor":
+            t = cnf.new_var(); cnf.gate_or(t, ins); cnf.eq(y, -t)
+        elif k in ("xor", "xnor"):
+            acc = ins[0]
+            for x in ins[1:]:
+                t = cnf.new_var(); cnf.gate_xor2(t, acc, x); acc = t
+            cnf.eq(y, acc if k == "xor" else -acc)
+        else:
+            raise ValueError(f"unsupported gate kind {k}")
+        return y
 
 
 # --------------------------------------------------------------------------- #

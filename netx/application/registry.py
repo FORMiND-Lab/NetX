@@ -132,8 +132,21 @@ def operations(task):
         from netx.eco import joint_cli as api
         names = ['overview','candidates','feasible','validate','greedy_support','min_support','probe_synthesizable','synthesize']
         specs = {name:{'description':inspect.getdoc(getattr(api,name)) or name,'schema':function_schema(getattr(api,name))} for name in names}
-        specs['solve']={'description':'Joint support search, synthesis and whole-design CEC.',
-                        'schema':{'type':'object','properties':{'budget_s':{'type':'number','minimum':0.001,'maximum':1800}},'additionalProperties':False}}
+        specs['solve']={'description':('Patch every target and check the whole design by CEC. sequential (default) '
+                                       'patches one target at a time with later targets free, using golden-cone '
+                                       'transplants cut at proved-equal signals and weighted SAT support search, over '
+                                       'several target orders. joint searches one shared support. best runs both on '
+                                       'half the budget each and keeps the cheaper proved patch.'),
+                        'schema':{'type':'object','properties':{'budget_s':{'type':'number','minimum':0.001,'maximum':1800},
+                                                               'strategy':{'enum':['sequential','joint','best']}},
+                                  'additionalProperties':False}}
+        from netx.eco import sequential
+        specs['rectify_sequential']={'description':inspect.getdoc(sequential.rectify),
+                                     'schema':{'type':'object','properties':{
+                                         'order':{'type':'array','items':{'type':'string'}},
+                                         'budget_s':{'type':'number','minimum':0.001,'maximum':1800},
+                                         'use_golden':{'type':'boolean'},'improve':{'type':'boolean'}},
+                                         'additionalProperties':False}}
         return specs
     from netx.eco import cli21 as api
     specs = {name:{'description':inspect.getdoc(fn) or name,'schema':function_schema(fn)} for name,fn in api._OPS.items()}

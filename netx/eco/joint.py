@@ -235,32 +235,57 @@ class JointRectify:
                 "resource_cost": sum(self.s.w(n) for n in supn)}
 
     def _verify(self, patches):
-        from ..verify.cec import netlist_to_verilog, _to_aig, _abc_cec
-        nl = copy.deepcopy(self.s.impl)
-        for t, p in patches.items():
-            tnet = self.s._net_by_name(nl, t)
-            nl.gates = [g for g in nl.gates if g.out != tnet]
-            name2net = {}
+        return verify_patches(self.s, patches)
 
-            def net_of(nm):
-                return name2net[nm] if nm in name2net else self.s._net_by_name(nl, nm)
-            if p.kind == "const":
-                nl.add_gate("buf", tnet, (nl.get_const(p.const),))
-            elif p.kind == "wire":
-                nl.add_gate("buf", tnet, (net_of(p.expr),))
-            else:
-                for k, ins, out in p.ops[:-1]:
-                    nid = nl.new_net(out); name2net[out] = nid
-                    nl.add_gate(k, nid, tuple(net_of(i) for i in ins))
-                k, ins, _o = p.ops[-1]
-                nl.add_gate(k, tnet, tuple(net_of(i) for i in ins))
-        object.__setattr__(nl, "_topo_cache", None)
-        object.__setattr__(nl, "_driver_map", None)
-        tmp = tempfile.mkdtemp(prefix="netxjoint_")
-        pv = os.path.join(tmp, "p.v"); gv = os.path.join(tmp, "g.v")
-        open(pv, "w").write(netlist_to_verilog(nl, nl.out_words, "top"))
-        open(gv, "w").write(netlist_to_verilog(self.s.golden,
-                                               self.s.golden.out_words, "top"))
-        pa = os.path.join(tmp, "pa.aig"); ga = os.path.join(tmp, "ga.aig")
-        _to_aig(pv, pa, "top", 240); _to_aig(gv, ga, "top", 240)
-        return _abc_cec(pa, ga, 180)[0]
+
+def net_names(nl):
+    """Name -> net id, ports by bit name, matching EcoSession._net_by_name."""
+    names = {}
+    for w in nl.in_words + nl.out_words:
+        for i, b in enumerate(w.bits):
+            names.setdefault(w.name if w.width == 1 else f"{w.name}[{i}]", b)
+    for nid, nm in nl.net_names.items():
+        names[nm] = nid
+    return names
+
+
+def apply_patches(session, nl, patches):
+    """A copy of `nl` with each patched target driven by its patch gates."""
+    nl = copy.deepcopy(nl)
+    names = net_names(nl)
+    for t, p in patches.items():
+        tnet = names[t]
+        nl.gates = [g for g in nl.gates if g.out != tnet]
+        name2net = {}
+
+        def net_of(nm):
+            if nm in ("1'b0", "1'b1"):
+                return nl.get_const(int(nm[-1]))
+            return name2net[nm] if nm in name2net else names[nm]
+        if p.kind == "const":
+            nl.add_gate("buf", tnet, (nl.get_const(p.const),))
+        elif p.kind == "wire":
+            nl.add_gate("buf", tnet, (net_of(p.expr),))
+        else:
+            for k, ins, out in p.ops[:-1]:
+                nid = nl.new_net(out); name2net[out] = nid
+                nl.add_gate(k, nid, tuple(net_of(i) for i in ins))
+            k, ins, _o = p.ops[-1]
+            nl.add_gate(k, tnet, tuple(net_of(i) for i in ins))
+    object.__setattr__(nl, "_topo_cache", None)
+    object.__setattr__(nl, "_driver_map", None)
+    return nl
+
+
+def verify_patches(session, patches):
+    """ABC CEC of the implementation with every patch applied against golden."""
+    from ..verify.cec import netlist_to_verilog, _to_aig, _abc_cec
+    nl = apply_patches(session, session.impl, patches)
+    tmp = tempfile.mkdtemp(prefix="netxjoint_")
+    pv = os.path.join(tmp, "p.v"); gv = os.path.join(tmp, "g.v")
+    open(pv, "w").write(netlist_to_verilog(nl, nl.out_words, "top"))
+    open(gv, "w").write(netlist_to_verilog(session.golden,
+                                           session.golden.out_words, "top"))
+    pa = os.path.join(tmp, "pa.aig"); ga = os.path.join(tmp, "ga.aig")
+    _to_aig(pv, pa, "top", 240); _to_aig(gv, ga, "top", 240)
+    return _abc_cec(pa, ga, 180)[0]
