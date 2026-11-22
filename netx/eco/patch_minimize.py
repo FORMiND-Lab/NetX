@@ -119,9 +119,13 @@ def minimize_patch_module(text, module='patch', timeout=120.0):
         (root / 'patch.v').write_text(text)
         for script in SCRIPTS:
             out = root / 'min.json'
-            done = subprocess.run([YOSYS, '-Q', '-q', '-p', f'read_verilog patch.v; hierarchy -top {module}; '
-                                   f'proc; flatten; opt -full; techmap; opt -fast; {script}; opt_clean -purge; write_json min.json'],
-                                  cwd=root, capture_output=True, text=True, timeout=timeout)
+            # A script file, not -p: some Yosys builds split -p command text at commas.
+            (root / 'min.ys').write_text('\n'.join([
+                'read_verilog patch.v', f'hierarchy -top {module}', 'proc', 'flatten', 'opt -full', 'techmap',
+                'opt -fast', script, 'opt_clean -purge', 'write_json min.json']) + '\n')
+            out.unlink(missing_ok=True)
+            done = subprocess.run([YOSYS, '-Q', '-q', '-s', 'min.ys'], cwd=root, capture_output=True, text=True,
+                                  timeout=timeout)
             if done.returncode or not out.exists():
                 tried.append({'script': script, 'status': 'failed'})
                 continue

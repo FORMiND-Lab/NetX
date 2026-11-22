@@ -51,3 +51,15 @@ def test_iccad2017_emit_and_compare_rank_with_contest_rules(tmp_path):
     report = compare(tmp_path, tmp_path / 'official.json')
     assert report['rows'][0]['rank_among_top3_and_netx'] == ['A', 'netx', 'B']
     assert report['points'] == {'netx': 7, 'A': 10, 'B': 5}
+
+
+def test_weight_file_lists_the_only_legal_base_nodes(tmp_path):
+    import shutil as sh
+    from netx.eco.session import EcoSession
+    unit = tmp_path / 'unit1'
+    sh.copytree('benchmarks/eco/iccad2017/unit1', unit)
+    (unit / 'weight.txt').write_text('\n'.join(l for l in (unit / 'weight.txt').read_text().splitlines()
+                                               if not l.startswith('g3')) + '\n')
+    session = EcoSession(str(unit / 'F.v'), str(unit / 'G.v'))
+    names = session.candidate_nets('t_0')
+    assert 'g3' not in names and {'a', 'g1', 'g2'} <= set(names)

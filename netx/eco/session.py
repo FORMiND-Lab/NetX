@@ -287,7 +287,9 @@ class EcoSession:
 
     def candidate_nets(self, target: str) -> list[str]:
         """Impl nets usable as patch inputs: every net not in the target's
-        transitive fanout (avoids combinational loops)."""
+        transitive fanout (avoids combinational loops). When a weight file is
+        given, it lists the usable base nodes; an unlisted net has infinite
+        cost (ICCAD 2017 marks such nets W:INF) and is not a candidate."""
         tnet = self._net_by_name(self.impl, target)
         fanout = self._fanout(tnet)
         names = []
@@ -300,6 +302,8 @@ class EcoSession:
             if g.out not in fanout and g.out not in seen and \
                     g.out in self._name_net:
                 names.append(self._name_net[g.out]); seen.add(g.out)
+        if self.weights:
+            names = [n for n in names if n in self.weights]
         return names
 
     def _fanout(self, net: int) -> set[int]:

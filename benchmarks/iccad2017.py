@@ -105,6 +105,9 @@ def grade(unit, patch_v, out_v, timeout=600.0):
     verdict = (done.stdout + done.stderr).strip().splitlines()[-1:] or ['']
     status = 'equivalent' if 'Networks are equivalent' in verdict[0] else (
         'not-equivalent' if 'NOT EQUIVALENT' in verdict[0].upper() else 'unknown')
+    if missing:
+        # Nets absent from weight.txt have infinite weight (W:INF): not legal base nodes.
+        status = 'illegal-support'
     return {'status': status, 'verdict': verdict[0][:300], 'resource_cost': cost, 'patch_size': gates,
             'support': [s.strip() for _, s in ins], 'unweighted_support': missing}
 

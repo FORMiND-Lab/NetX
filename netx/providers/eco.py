@@ -23,7 +23,12 @@ def invoke(task, directory, seed, state, operation, arguments):
         if patches and result.get('cec') == 'equiv':
             # The same patches that passed joint CEC are serialized; no re-synthesis.
             from netx.eco.patchgen import _patch_module
-            result['patched_verilog'] = emit_full(s._patched_netlist_multi(patches))
+            text = emit_full(s._patched_netlist_multi(patches))
+            # The patches alone define the solution; keep evidence within the response limit.
+            if len(text) <= 4_000_000:
+                result['patched_verilog'] = text
+            else:
+                result['patched_verilog_omitted'] = {'bytes': len(text), 'reason': 'recompose from patches'}
             result['patches'] = {k: asdict(v) for k,v in patches.items()}
             state = {'solution': result}
         return result, state
