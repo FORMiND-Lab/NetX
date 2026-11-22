@@ -1,0 +1,27 @@
+{
+ "schema": "netx.contest-placements.v1",
+ "inspected": "2026-11-22",
+ "ICCAD2022-A": {
+  "title": "Learning Arithmetic Operations from Gate-Level Circuit",
+  "source": "http://iccad-contest.org/2022/Winners.html",
+  "placements": {"1": {"team": "cada0016", "members": ["Wuqian Tang", "Yi-Ting Li", "Kuan-Ling Chou", "Kai-Po Hsu"]},
+                 "2": {"team": "cada0015", "members": ["You-Cheng Lin", "Chia-Feng Chien"]},
+                 "3": {"team": "cada1012", "members": ["Tzu-Li Hsu"]},
+                 "honorable_mention": {"team": "cada1021", "members": ["Zi-Wei Huang"]}},
+  "per_case_results_published": false,
+  "later_work_by_first_place_member": {"title": "RTLREX: LLM-Guided Framework for Exact High-Level RTL Recovery",
+    "url": "https://arxiv.org/abs/2611.10798", "corresponding_author": "Wuqian Tang",
+    "claims": "recovers all 30 PA-30 benchmarks; surpasses the state-of-the-art method WolFEx in recovery coverage",
+    "netx_reaudited_total_typed_cost": 498}
+ },
+ "ICCAD2021-A": {
+  "title": "Functional ECO",
+  "source": "https://www.iccad-contest.org/2021/Winners.html",
+  "placements": {"1": {"team": "cada0019", "members": ["He-Teng Zhang", "Yu-Liang Wu", "Xing Wei", "Tak-Kei Lam", "Yi Diao", "Alan Mishchenko"]},
+                 "2": {"team": "cada0031", "members": ["Yen-Ju Lee", "Pin-Chun Yu", "Meng-Hung Chen", "Guo-Wei Ho"]},
+                 "3": {"team": "cada0032", "members": ["Yong-Fong Chang", "Yu-Cheng Lee", "Hsiao-Lun Liu", "Yu-Chuan Yen"]},
+                 "honorable_mention": {"team": "cada0097", "members": ["Yukio Miyasaka"]}},
+  "per_case_results_published_by_organizer": false,
+  "per_case_best_across_teams": "Reported in Table 5.1 of the 2024 NTU thesis by Yen-Ju Lee (2nd-place team cada0031); see ntu2024-eco.json"
+ }
+}

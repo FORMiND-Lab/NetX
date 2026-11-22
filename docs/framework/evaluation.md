@@ -35,9 +35,28 @@ results. Rebuild the table with
 `python -m benchmarks.sota_summary --out REPORT.json`.
 [Report](published-comparison-summary.json)
 
+How these references relate to the contest winners
+([official placements](literature/iccad-contest-placements.json)):
+
+- **ICCAD 2021 A.** The organizer lists placements (first place team
+  cada0019, which includes ABC's author) but no per-case table. The
+  second-place team's thesis reports, per case, the best patch cost across
+  all teams. That entry is at or below the first-place team's patch on every
+  case. NetX is at or below it on all 14 cases and lower on 11, so it is at
+  or below the winner case by case. The margin also holds under the
+  worst-case alignment above.
+- **ICCAD 2022 A.** The organizer lists placements (first place team
+  cada0016) but no per-case table. RTLREX's corresponding author, Wuqian
+  Tang, is a member of that first-place team. The paper reports 30/30
+  recoveries and states that it surpasses the prior state of the art,
+  WolFEx. NetX is at or below RTLREX on all 30 cases and lower on three. It
+  is also at or below the contest-best costs WolFEx reports for 16 cases.
+
 Limits of the claim:
-- No complete per-case table of the final ICCAD 2022 contest results is
-  public; WolFEx reports contest-best costs for 16 of 30 cases.
+- Neither organizer publishes a final per-case table. For ICCAD 2022, the
+  first-place submission's own per-case costs are known only through the
+  16 contest-best entries in WolFEx and through its team member's later
+  RTLREX results.
 - Contest-winning binaries were not rerun, so runtime is compared only
   where an executable exists: FunctionalECO, the installed NetX commands
   and the matched Agent cohorts.
