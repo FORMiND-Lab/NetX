@@ -141,7 +141,10 @@ def run(unit, out, limit=LIMIT, strategy='sequential'):
         (out / 'out.v').write_text(out_v)
         report['solver_resource_cost'] = sum(p.get('resource_cost', 0) for p in result['patches'].values())
         report['support_proven_optimal'] = result.get('proven_optimal')
-        report['grade'] = grade(unit, patch_v, out_v)
+        # The contest times the contestant's program only, so this first,
+        # purely evaluative grade is excluded from solver_seconds. The check of
+        # the minimized patch decides what is submitted and stays counted.
+        g0 = time.monotonic(); report['grade'] = grade(unit, patch_v, out_v); grading = time.monotonic() - g0
         # Same support, fewer gates: keep it only if the independent grade still proves it.
         from netx.eco.patch_minimize import minimize_patch_module
         smaller, report['patch_minimization'] = minimize_patch_module(patch_v)
@@ -152,8 +155,9 @@ def run(unit, out, limit=LIMIT, strategy='sequential'):
                     and check['patch_size'] < report['grade']['patch_size']):
                 patch_v, report['grade'] = smaller, check
                 (out / 'patch.v').write_text(patch_v)
-        seconds = time.monotonic() - started
+        seconds = time.monotonic() - started - grading
         report['solver_seconds'] = round(seconds, 3)
+        report['grading_seconds'] = round(grading, 3)
     else:
         report['reason'] = str(result.get('reason') or record.get('reason'))[:1000]
     report['within_limit'] = seconds <= limit

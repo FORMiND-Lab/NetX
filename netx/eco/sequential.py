@@ -72,6 +72,8 @@ class TargetProblem:
         self.vectors = []
         self.refinements = 0
         self.shrink_conflicts = 20000
+        self.beat_conflicts = 200000
+        self.admit_conflicts = 400000
         # main solver: two inputs p (requires 1) and q (requires 0)
         self.solver = SatSolver(Cnf())
         self.enc = Tseitin(sink=self.solver)
@@ -183,7 +185,9 @@ class TargetProblem:
                 return None, False
             if cost(picked) >= upper - 1e-9:
                 return None, opt
-            ok, got = self.validate(picked, shrink=shrink)
+            ok, got = self.validate(picked, shrink=shrink, conflicts=self.beat_conflicts)
+            if ok is None:
+                return None, False
             if ok:
                 return got, opt
             note(got)
@@ -207,11 +211,14 @@ class TargetProblem:
             return {n for n, net in self.read_net.items()
                     if self.solver.value(p['lit'][net]) != self.solver.value(q['lit'][net])}
 
-    def validate(self, support, shrink=0):
-        """(True, the part of `support` in the unsat core) or (False, separating
-        signals of a genuine conflict). With `shrink`, up to that many extra
-        queries look for a conflict pair that differs on fewer signals."""
-        cover = self._conflict(support)
+    def validate(self, support, shrink=0, conflicts=None):
+        """(True, the part of `support` in the unsat core), (False, separating
+        signals of a genuine conflict) or, past a conflict budget, (None, None).
+        With `shrink`, up to that many extra queries look for a conflict pair
+        that differs on fewer signals."""
+        cover = self._conflict(support, conflicts)
+        if cover is False:
+            return None, None
         if cover is None:
             core = set(self.solver.core() or ())
             kept = [n for n in support if self.sel[n] in core]
@@ -306,17 +313,20 @@ class TargetProblem:
         can0, can1 = self.fixer(x, 0) is not None, self.fixer(x, 1) is not None
         return None if can0 == can1 else int(can1)
 
-    def admits(self, literal):
+    def admits(self, literal, conflicts=None):
         """Does the function `literal(side)` lie inside the target's interval?
-        Returns (True, None) or (False, (golden values at the counterexample, required value))."""
+        Returns (True, None), (False, (golden values at the counterexample,
+        required value)) or, when a conflict budget runs out, (None, None)."""
         p, q = self.sides
         for side, b in ((p, 0), (q, 1)):
             while True:
                 lit = literal(side)
-                r = self.solve([side['ng'][b], lit if b else -lit])
+                r = self.solve([side['ng'][b], lit if b else -lit], conflicts)
                 if r is False:
                     break
                 if r is None:
+                    if conflicts:
+                        return None, None
                     raise _Deadline
                 if self._refine(side, b):
                     continue
@@ -398,14 +408,24 @@ def _transplant(session, problem, match, cost, samples=256, max_candidates=48):
         if got is not None:
             scored.append((got[0], g, inv, got[1]))
     scored.sort(key=lambda c: c[0])
+    provisional = None
     for value, g, inv, cut in scored:
         if not consistent(g, inv):
             continue
-        ok, cex = problem.admits(lambda side: side['gold'][g] if not inv else -side['gold'][g])
+        ok, cex = problem.admits(lambda side: side['gold'][g] if not inv else -side['gold'][g],
+                                 problem.admit_conflicts)
         _trace('golden', g, inv, 'cut cost', round(value, 3), 'leaves', len(cut), 'valid', ok)
+        if ok is None:
+            # Undecided within the budget: keep it provisionally; the final
+            # whole-design CEC is the check that decides.
+            provisional = provisional or (g, inv, cut, value)
+            continue
         if ok:
-            return transplant_patch(session, problem_target(problem), g, inv, cut), value
+            return transplant_patch(session, problem_target(problem), g, inv, cut), value, True
         extra.append(cex)
+    if provisional:
+        g, inv, cut, value = provisional
+        return transplant_patch(session, problem_target(problem), g, inv, cut), value, False
     return None
 
 
@@ -436,6 +456,7 @@ def _patch_target(session, nl, target, later, candidates, used, match, deadline,
             got = _transplant(session, problem, match, weight)
             if got is not None:
                 patch, upper, entry['method'] = got[0], got[1], 'golden-transplant'
+                entry['interval_proved'] = got[2]
             elif require_golden:
                 return None, entry
         if time.monotonic() < sat_until or patch is None:

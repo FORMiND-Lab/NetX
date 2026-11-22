@@ -23,7 +23,7 @@ SCRIPTS = (
     f'abc -g {GATE_SET}',
     f'abc -g {GATE_SET} -script "+strash;dch;dc2;map"',
     f'abc -g {GATE_SET} -script "+strash;dc2;resub -K 8;dc2;dch -f;map"',
-    f'abc -g {GATE_SET} -script "+strash;&get -n;&deepsyn -T 20;&put;dch -f;map"',
+    f'abc -g {GATE_SET} -script "+strash;&get -n;&deepsyn -T {{deepsyn}};&put;dch -f;map"',
     'abc -g AND,OR,XOR',
 )
 
@@ -114,10 +114,14 @@ def _emit(design, module):
 def minimize_patch_module(text, module='patch', timeout=120.0):
     """Return (best_text, report). best_text may be the input when nothing is smaller."""
     best, best_gates, tried = text, gate_count(text), []
+    if best_gates <= 1:
+        return best, {'original_gates': best_gates, 'gates': best_gates, 'tried': [], 'skipped': 'already minimal'}
+    # deepsyn's time limit grows with the patch: a few gates need a second or two.
+    deepsyn = min(20, max(2, best_gates))
     with tempfile.TemporaryDirectory(prefix='netx-patch-min-') as directory:
         root = Path(directory)
         (root / 'patch.v').write_text(text)
-        for script in SCRIPTS:
+        for script in (x.replace('{deepsyn}', str(deepsyn)) for x in SCRIPTS):
             out = root / 'min.json'
             # A script file, not -p: some Yosys builds split -p command text at commas.
             (root / 'min.ys').write_text('\n'.join([
