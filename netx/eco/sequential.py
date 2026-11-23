@@ -484,7 +484,8 @@ def _patch_target(session, nl, target, later, candidates, used, match, deadline,
     return patch, entry
 
 
-def _eliminate(session, patches, targets, candidates, match, deadline, sat_share, use_golden, total):
+def _eliminate(session, patches, targets, candidates, match, deadline, sat_share, use_golden, total,
+               reads=lambda patched: []):
     """Ban each costly support signal in turn and re-patch every target that
     reads it with the others fixed; keep the change when the total drops."""
     log, tried = [], set()
@@ -498,11 +499,11 @@ def _eliminate(session, patches, targets, candidates, match, deadline, sat_share
         trial, entries = dict(patches), []
         for t in [t for t in targets if n in patches[t].support]:
             others = {k: v for k, v in trial.items() if k != t}
-            used = {x for p in others.values() for x in p.support}
+            used = {x for p in others.values() for x in p.support} | set(reads(others))
             rest = apply_patches(session, session.impl, others)
             left = max(0.0, deadline - time.monotonic())
             try:
-                patch, entry = _patch_target(session, rest, t, [], candidates, used, match, deadline,
+                patch, entry = _patch_target(session, rest, t, [], candidates + reads(others), used, match, deadline,
                                              time.monotonic() + sat_share * left / len(targets), use_golden,
                                              banned={n})
             except ValueError:               # the target needs the banned signal
@@ -520,7 +521,7 @@ def _eliminate(session, patches, targets, candidates, match, deadline, sat_share
     return log
 
 
-def _joint_cover(session, patches, targets, candidates, deadline, total, shrink=16):
+def _joint_cover(session, patches, targets, candidates, deadline, total, shrink=16, reads=lambda patched: []):
     """Choose one shared support for all targets by set cover over every
     target's conflicts, then re-patch the targets in order over it, earlier
     ones with their new patches and later ones free. Conflicts depend on the
@@ -528,9 +529,12 @@ def _joint_cover(session, patches, targets, candidates, deadline, total, shrink=
     is accepted only when every target is re-patched over it and the total
     cost drops."""
     from .session import Patch
-    pool = sorted(candidates, key=session.w)
+    # A target re-patched earlier in the order may be read by later ones at
+    # no cost; TargetProblem drops the ones that would close a loop.
+    free = set(reads(dict.fromkeys(targets)))
+    weight = lambda n: 0.0 if n in free else float(session.w(n))
+    pool = sorted(list(candidates) + sorted(free), key=weight)
     index = {n: i for i, n in enumerate(pool)}
-    weight = lambda n: float(session.w(n))
     covers, log, rounds = [], [], 0
     while time.monotonic() < deadline:
         rounds += 1
@@ -541,7 +545,8 @@ def _joint_cover(session, patches, targets, candidates, deadline, total, shrink=
         chosen, trial, entries, nl = set(picked), {}, [], session.impl
         for i, t in enumerate(targets):
             # Earlier targets carry their new patches, later targets are free.
-            problem = TargetProblem(session, nl, t, targets[i + 1:], candidates, deadline)
+            problem = TargetProblem(session, nl, t, targets[i + 1:],
+                                    candidates + [x for x in targets[:i] if x in free], deadline)
             support = [n for n in problem.cands if n in chosen]
             ok, got = problem.validate(support, shrink=shrink, conflicts=problem.beat_conflicts)
             if not ok:
@@ -656,9 +661,9 @@ def rectify(session, order=None, budget_s=600.0, sat_share=0.5, verify=True, use
             polish = deadline if polish_share is None else min(deadline, time.monotonic() + polish_share * budget_s)
             try:
                 eliminated = _eliminate(session, patches, targets, candidates, match, polish, sat_share,
-                                        use_golden, total)
+                                        use_golden, total, reads)
                 log.extend(eliminated)
-                log.extend(_joint_cover(session, patches, targets, candidates, polish, total))
+                log.extend(_joint_cover(session, patches, targets, candidates, polish, total, reads=reads))
             except _Deadline:
                 pass
     except _Deadline:

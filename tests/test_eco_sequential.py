@@ -145,3 +145,35 @@ def test_reads_fanout_of_an_earlier_patched_target_without_loops(tmp_path):
     assert r['_patches']['t_1'].support == ('n2',) and r['resource_cost'] == 2
     closed = rectify(s, order=['t_0', 't_1'], budget_s=120, fanout_reads=False)
     assert closed['ok'] and closed['resource_cost'] > 2
+
+
+def test_polish_stages_may_read_repaired_targets(tmp_path):
+    # Elimination and joint cover get the same target reads as the first pass:
+    # a later target may read an earlier repaired one, and the result is proved.
+    import time
+    from netx.eco.sequential import _eliminate, _joint_cover, _all_signals, verify_patches
+    from netx.eco.transplant import GoldenMatch
+    s = _case(tmp_path, IMPL, GOLDEN, {'a': 5, 'b': 5, 'c': 5, 'd': 5, 'n1': 1, 'n3': 1})
+    r = rectify(s, order=['t_0', 't_1'], budget_s=60, improve=False)
+    patches, targets = dict(r['_patches']), ['t_0', 't_1']
+    tset = set(s.targets)
+    total = lambda ps: sum(s.w(n) for n in {x for p in ps.values() for x in p.support} if n not in tset)
+    reads = lambda patched: [x for x in patched if x in tset]
+    seen = []
+    import netx.eco.sequential as seq
+    real = seq.TargetProblem
+
+    class Spy(real):
+        def __init__(self, session, nl, target, later, candidates, deadline, **kw):
+            seen.append((target, [c for c in candidates if c in tset]))
+            super().__init__(session, nl, target, later, candidates, deadline, **kw)
+    seq.TargetProblem = Spy
+    try:
+        before = total(patches)
+        match = GoldenMatch(s, _all_signals(s), set(s.weights))
+        _eliminate(s, patches, targets, _all_signals(s), match, time.monotonic() + 20, 0.5, True, total, reads)
+        _joint_cover(s, patches, targets, _all_signals(s), time.monotonic() + 20, total, reads=reads)
+    finally:
+        seq.TargetProblem = real
+    assert total(patches) <= before and verify_patches(s, patches) == 'equiv'
+    assert any(t == 't_1' and 't_0' in got for t, got in seen)
