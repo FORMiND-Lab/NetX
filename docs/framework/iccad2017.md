@@ -258,21 +258,26 @@ protocol as `0ae28d8`. Defaults turn on lemmas and target reads, and leave
 the polish stage unbounded.
 [Per-unit report and ablation](iccad2017-a-results-6083e31.json)
 
-| | `6083e31` defaults | lemmas and reads off |
-|---|---:|---:|
-| Cost, 20 units | **23,911** | 24,149 |
-| unit11 | **598** | 844 |
-| unit5 | 55 | **47** |
-| Patch gates, 20 units | 510 | 510 |
-| Points among NetX + top three | 152 | 152 |
+`5555ef4` then let elimination and joint cover read repaired targets as well,
+as the first pass already did. It was measured the same way.
+
+| | `5555ef4` | `6083e31` defaults | lemmas and reads off |
+|---|---:|---:|---:|
+| Cost, 20 units | **23,909** | 23,911 | 24,149 |
+| unit11 | **598** | **598** | 844 |
+| unit5 | 53 | 55 | **47** |
+| Patch gates, 20 units | 512 | 510 | 510 |
+| Points among NetX + top three | 152 | 152 | 152 |
 
 - **unit11** moves from second to first among the four entries (best
   top-three cost 760).
-- **unit5** moves from first to third (best top-three cost 47). Lemmas alone or target reads alone
-  each give 53. Traces show that every variant reaches 55 after the first
-  ordered pass. The 47 comes from the elimination and joint-cover stage that
-  follows, and the stage's outcome depends on which search path the time
-  allows. It is not a soundness issue: all 20 patches are proved and valid.
+- **unit5** moves from first to third (best top-three cost 47). The 47 is
+  timing-sensitive rather than lost to the new features. Lemmas alone or
+  target reads alone each give 53. Run alone on the host with a 1,690 s
+  budget, the base code and `5555ef4` both end at 53. The 47 appeared only
+  in the 20-process runs, from the elimination and joint-cover stage, whose
+  outcome depends on how much of the search the time allows. Every patch is
+  proved and valid.
 - **Bounding polish to 25% of the order budget** (`NETX_SEQ_POLISH=0.25`)
   did not buy more target orders on unit5, unit11 or unit19, and it cost 12
   on unit16. It stays off.
