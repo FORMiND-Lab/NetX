@@ -49,8 +49,16 @@ def invoke(task, directory, seed, state, operation, arguments):
             result['patches'] = {k: asdict(v) for k,v in patches.items()}
             # The same repair as one gate-level patch module plus the unchanged
             # implementation with a single instance of it (see netx.eco.patch_module).
-            from netx.eco.patch_module import emit, splice
+            from netx.eco.patch_module import emit, minimized, prune_inputs, splice
             module, instance = emit(result['patches'], [t for t in s.targets if t in patches])
+            # Same ports and function with fewer gates, proved module-to-module.
+            module, result['patch_minimization'] = minimized(module)
+            module, instance, unread = prune_inputs(module, instance)
+            if unread:
+                # Inputs the smaller module no longer reads are no longer support.
+                result['patch_minimization']['unread_inputs'] = unread
+                result['support'] = [n for n in result.get('support', []) if n not in set(unread)]
+                result['resource_cost'] = sum(s.w(n) for n in result['support'])
             result['patch_v'] = module
             import hashlib
             result['patch_v_sha256'] = hashlib.sha256(module.encode()).hexdigest()

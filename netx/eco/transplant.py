@@ -56,6 +56,10 @@ class GoldenMatch:
         self.flit = enc.encode(impl, {b: pis[(w.name, i)] for w in impl.in_words for i, b in enumerate(w.bits)},
                                {t: False for t in tnets})
         self.glit = enc.encode(golden, {b: pis[(w.name, i)] for w in golden.in_words for i, b in enumerate(w.bits)})
+        from .sweep import add_equalities, proved_equalities
+        from .sequential import LEMMAS
+        if LEMMAS:
+            add_equalities(self.solver, self.flit, self.glit, proved_equalities(session))
         self.fnet = names
 
     def options(self, g):
@@ -77,6 +81,7 @@ class GoldenMatch:
         self.solver.gate_xor2(d, a, -b if inv else b)
         r = self.solver.solve([d])
         if r is False:
+            self.solver.add([-d])          # keep the proved equality as a lemma
             self.proved[(g, option)] = True
             return True
         self.refuted.add((g, option))

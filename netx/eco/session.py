@@ -428,7 +428,9 @@ class EcoSession:
 
     def _finish(self, patch: Patch) -> Patch:
         patch.support = tuple(sorted(set(patch.support)))
-        patch.resource_cost = sum(self.w(s) for s in patch.support)
+        # Reading another target's repaired value costs nothing by itself: that
+        # target's own support is already paid for.
+        patch.resource_cost = sum(self.w(s) for s in patch.support if s not in self.targets)
         return patch
 
     def synthesize(self, target: str, candidates: list[str] | None = None,

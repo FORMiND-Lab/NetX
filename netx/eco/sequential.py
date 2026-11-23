@@ -37,8 +37,12 @@ from ..sat.engine import SatSolver, Tseitin, Cnf
 from ..sat.learn import _set_cover
 from .functional import _forward_reachable
 from .joint import apply_patches, net_names, verify_patches
+from .sweep import add_equalities, proved_equalities
 
 REUSED = 1e-3          # cost of a signal an earlier target already reads
+# Ablation switches for evaluation runs; both default on.
+LEMMAS = os.environ.get('NETX_SEQ_LEMMAS', '1') != '0'
+TARGET_READS = os.environ.get('NETX_SEQ_TARGET_READS', '1') != '0'
 
 
 TRACE = bool(os.environ.get('NETX_SEQ_TRACE'))
@@ -56,13 +60,16 @@ class _Deadline(Exception):
 class TargetProblem:
     """Care model and solvers for one target given earlier patches."""
 
-    def __init__(self, session, nl, target, later, candidates, deadline):
+    def __init__(self, session, nl, target, later, candidates, deadline, use_lemmas=LEMMAS):
         self.s, self.nl, self.deadline = session, nl, deadline
         names = net_names(nl)
         self.t = names[target]
         self.target_name = target
         self.later = [names[x] for x in later]
         tfo = _forward_reachable(nl, {self.t, *self.later})
+        self.tfo = tfo
+        # Proved impl/golden equalities outside every target's fanout (SAT lemmas).
+        self.lemmas = proved_equalities(session) if use_lemmas else []
         self.cone = [g for g in Tseitin._topo(nl) if g.out in tfo]
         gold = {w.name: w for w in session.golden.out_words}
         self.outs = [(bi, bg) for w in nl.out_words for bi, bg in zip(w.bits, gold[w.name].bits)
@@ -106,7 +113,9 @@ class TargetProblem:
         ipi = {b: pis[(w.name, i)] for w in impl.in_words for i, b in enumerate(w.bits)}
         gpi = {b: pis[(w.name, i)] for w in golden.in_words for i, b in enumerate(w.bits)}
         lit = enc.encode(impl, ipi, {n: False for n in (self.t, *self.later)})
-        return {'pis': pis, 'lit': lit, 'gold': enc.encode(golden, gpi),
+        gold = enc.encode(golden, gpi)
+        add_equalities(enc.cnf, lit, gold, self.lemmas, self.tfo)
+        return {'pis': pis, 'lit': lit, 'gold': gold,
                 'ng': [enc.cnf.new_var(), enc.cnf.new_var()]}
 
     def _match(self, enc, side, b, u):
@@ -480,7 +489,7 @@ def _eliminate(session, patches, targets, candidates, match, deadline, sat_share
     reads it with the others fixed; keep the change when the total drops."""
     log, tried = [], set()
     while time.monotonic() < deadline:
-        union = {x for p in patches.values() for x in p.support}
+        union = {x for p in patches.values() for x in p.support} - set(session.targets)
         order = sorted((n for n in union if n not in tried), key=session.w, reverse=True)
         if not order:
             return log
@@ -575,7 +584,7 @@ def _all_signals(session):
 
 
 def rectify(session, order=None, budget_s=600.0, sat_share=0.5, verify=True, use_golden=True,
-            improve=True, fanout_reads=True):
+            improve=True, fanout_reads=True, target_reads=TARGET_READS, polish_share=None):
     """Patch every target of `session` in `order`, then re-patch each target with
     the others fixed while that lowers the total cost. Returns patches, support,
     cost and the CEC verdict of the final patched design."""
@@ -594,7 +603,12 @@ def rectify(session, order=None, budget_s=600.0, sat_share=0.5, verify=True, use
     # is exactly what would close a combinational loop.
     candidates = _all_signals(session) if fanout_reads else independent
     match = GoldenMatch(session, independent, set(session.weights) or set(independent)) if use_golden else None
-    total = lambda ps: sum(session.w(n) for n in {x for p in ps.values() for x in p.support})
+    tset = set(session.targets)
+    # A repaired target is a signal like any other: a patch may read it (inside
+    # the patch module) at no cost of its own. TargetProblem drops a target from
+    # the candidates when reading it would close a loop.
+    reads = (lambda patched: [x for x in patched if x in tset]) if target_reads else (lambda patched: [])
+    total = lambda ps: sum(session.w(n) for n in {x for p in ps.values() for x in p.support} if n not in tset)
     nl, patches, log, passes = session.impl, {}, [], 0
     try:
         # A target with no valid golden net is retried after the others; SAT
@@ -602,10 +616,10 @@ def rectify(session, order=None, budget_s=600.0, sat_share=0.5, verify=True, use
         queue, deferred, done = list(targets), set(), []
         while queue:
             t = queue.pop(0)
-            used = {x for p in patches.values() for x in p.support}
+            used = {x for p in patches.values() for x in p.support} | set(reads(patches))
             share = (deadline - time.monotonic()) / (len(queue) + 1)
             only_golden = use_golden and bool(queue) and not set(queue) <= deferred
-            patch, entry = _patch_target(session, nl, t, queue, candidates, used, match, deadline,
+            patch, entry = _patch_target(session, nl, t, queue, candidates + reads(patches), used, match, deadline,
                                          time.monotonic() + sat_share * share, use_golden, only_golden)
             if patch is None:
                 deferred.add(t)
@@ -624,10 +638,10 @@ def rectify(session, order=None, budget_s=600.0, sat_share=0.5, verify=True, use
                 if time.monotonic() >= deadline:
                     break
                 others = {k: v for k, v in patches.items() if k != t}
-                used = {x for p in others.values() for x in p.support}
+                used = {x for p in others.values() for x in p.support} | set(reads(others))
                 rest = apply_patches(session, session.impl, others)
                 share = (deadline - time.monotonic()) / (len(targets) - i)
-                patch, entry = _patch_target(session, rest, t, [], candidates, used, match, deadline,
+                patch, entry = _patch_target(session, rest, t, [], candidates + reads(others), used, match, deadline,
                                              time.monotonic() + sat_share * share, use_golden)
                 if total({**others, t: patch}) < total(patches):
                     patches[t] = patch
@@ -637,15 +651,21 @@ def rectify(session, order=None, budget_s=600.0, sat_share=0.5, verify=True, use
             if total(patches) >= before:
                 break
         if improve and len(targets) > 1:
-            eliminated = _eliminate(session, patches, targets, candidates, match, deadline, sat_share,
-                                    use_golden, total)
-            log.extend(eliminated)
-            log.extend(_joint_cover(session, patches, targets, candidates, deadline, total))
+            # Elimination and joint cover run until their deadline; bounding them
+            # leaves time for other target orders in `search`.
+            polish = deadline if polish_share is None else min(deadline, time.monotonic() + polish_share * budget_s)
+            try:
+                eliminated = _eliminate(session, patches, targets, candidates, match, polish, sat_share,
+                                        use_golden, total)
+                log.extend(eliminated)
+                log.extend(_joint_cover(session, patches, targets, candidates, polish, total))
+            except _Deadline:
+                pass
     except _Deadline:
         if len(patches) < len(targets):
             return {'ok': False, 'reason': 'sequential rectification exceeded its budget',
                     'targets': log, 'seconds': round(time.monotonic() - started, 3)}
-    support = sorted({x for p in patches.values() for x in p.support})
+    support = sorted({x for p in patches.values() for x in p.support} - tset)
     out = {'ok': True, 'order': targets, 'support': support, 'resource_cost': total(patches),
            'improvement_passes': passes, 'targets': log, '_patches': patches}
     if verify:
@@ -655,7 +675,8 @@ def rectify(session, order=None, budget_s=600.0, sat_share=0.5, verify=True, use
     return out
 
 
-def search(session, budget_s=1200.0, seed=0, first_share=0.5, max_orders=64, patience=4):
+def search(session, budget_s=1200.0, seed=0, first_share=0.5, max_orders=64, patience=4,
+           polish_share=float(os.environ['NETX_SEQ_POLISH']) if os.environ.get('NETX_SEQ_POLISH') else None):
     """Rectify under several target orders and keep the cheapest proved result.
 
     The first order (as given) gets `first_share` of the budget; the reversed
@@ -680,7 +701,7 @@ def search(session, budget_s=1200.0, seed=0, first_share=0.5, max_orders=64, pat
             break
         budget = left * first_share if not k else left - 30
         t0 = time.monotonic()
-        r = rectify(session, order=order, budget_s=budget, verify=False)
+        r = rectify(session, order=order, budget_s=budget, verify=False, polish_share=polish_share)
         slowest = max(slowest, time.monotonic() - t0)
         runs.append(r)
         _trace('order', k, r.get('resource_cost'), round(time.monotonic() - t0, 1))

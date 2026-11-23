@@ -57,6 +57,21 @@ def test_emitted_submission_has_the_contest_form(unit):
     assert structure(unit, tight, out) == (support, gates)
 
 
+def test_a_patch_may_read_another_repaired_target(unit):
+    # t_1 reads t_0's repaired value through the module's own output o0;
+    # no input port reads a target net.
+    patches = {'t_0': PATCHES['t_0'],
+               't_1': {'kind': 'gate', 'ops': [('or', ['b', 'c'], 'x'), ('and', ['x', 't_0'], 'y'),
+                                               ('or', ['y', 'x'], 'z')],
+                       'support': ['b', 'c', 't_0'], 'const': None}}
+    module, instance = emit(patches, ['t_0', 't_1'])
+    assert 'input' in module and '.i' in instance and 't_0)' in instance
+    assert '(t_0)' in instance and instance.count('(t_0)') == 1      # only as the o0 output
+    assert 'and (n_o1_1, n_o1_0, o0);' in module
+    support, _ = structure(unit, module, splice(F, instance))
+    assert set(support) == {'n1', 'b', 'c'}
+
+
 @pytest.mark.parametrize('mutate, message', [
     (lambda m, o: (m, o.replace('and (n1, a, b);', 'and (n1, a, a);')), 'equal F.v'),
     (lambda m, o: (m.replace('  buf (o0, i0);', '  assign o0 = i0;'), o), 'only declarations'),
@@ -77,6 +92,38 @@ def test_grade_proves_and_prices_the_submission(unit):
     report = grade(unit, module, out)
     assert report['status'] == 'equivalent' and report['resource_cost'] == 11 and report['patch_size'] == 2
     assert grade(unit, module, out.replace('.i1(b)', '.i1(a)'))['status'] == 'not-equivalent'
+
+
+REDUNDANT = {'t_0': {'kind': 'gate', 'ops': [('and', ['a', 'b'], 'x1'), ('not', ['x1'], 'x2'),
+                                             ('and', ['x2', 'c'], 'x3'), ('or', ['x3', 'a'], 'x4')],
+                     'support': ['a', 'b', 'c'], 'const': None},
+             't_1': {'kind': 'const', 'ops': [], 'support': [], 'const': 1}}
+
+
+@pytest.mark.skipif(shutil.which('yosys') is None, reason='needs Yosys')
+def test_minimized_patch_is_proved_and_unread_inputs_are_pruned():
+    from netx.circuit.verilog import parse_verilog_netlist
+    from netx.eco.patch_module import minimized, prune_inputs
+    from netx.sat.equiv import equivalent
+    module, instance = emit(REDUNDANT, ['t_0', 't_1'])
+    smaller, report = minimized(module)
+    # (~(a&b)&c)|a is a|c: fewer gates, proved, and b is no longer read.
+    assert report['status'] == 'proved-equivalent' and report['gates'] < report['original_gates']
+    assert equivalent(parse_verilog_netlist(module), parse_verilog_netlist(smaller))
+    pruned, inst, removed = prune_inputs(smaller, instance)
+    assert removed == ['b'] and '.i1(b)' not in inst and 'input i1;' not in pruned
+    assert prune_inputs(pruned, inst)[2] == []
+
+
+def test_a_refuted_minimization_keeps_the_original(monkeypatch):
+    import netx.eco.patch_minimize as pm
+    from netx.eco.patch_module import minimized
+    module, _ = emit(REDUNDANT, ['t_0', 't_1'])
+    # Fewer gates but o0 = a, not a|c.
+    wrong = module.split('  wire')[0] + "  buf (o0, i0);\n  buf (o1, 1'b1);\nendmodule\n"
+    monkeypatch.setattr(pm, 'minimize_patch_module', lambda text, *a: (wrong, {'tried': []}))
+    text, report = minimized(module)
+    assert text == module and report['status'] == 'refuted'
 
 
 def test_weighted_prompt_names_both_files_and_the_policy_solver():
