@@ -169,6 +169,72 @@ the 2017 winners.
 - **Remaining gaps:** cost on unit6 and unit11, and patch size on unit4,
   unit15 and unit18.
 
+## Matched Agent cohort at `6b287fe`
+
+This cohort ran 20 pairs, one per unit: a pure Agent against the same Agent
+with NetX. Both arms used `gpt-6-astra` with high reasoning on Codex CLI
+0.165.0. Each arm had the same anonymous case directory and lab tools, one
+pinned CPU, and a 1,800 s limit that includes model inference. The NetX arm
+adds the `weighted-eco` policy. Its only solver is
+`solve(strategy="sequential")`, and `export_artifact` writes `patch.v` and
+`out.v`. The pair order alternates by unit.
+
+The trusted grader (`benchmarks.iccad2017.grade`) checks the contest form and
+prices the support. It then proves `out.v` against `G.v` with ABC `cec`.
+[Cohort report](agent-eco2017-cohort-6b287fe.json) ·
+[Ranking with the top three](agent-eco2017-vs-top3-6b287fe.json)
+
+**Grader fix and regrade:** the grader used during the run rejected gate
+keywords that touch their parenthesis, such as `and(w0,i5,i7)`. That marked
+the NetX arm on unit13 invalid. `7487aad` fixes the form check. `regrade`
+then replayed it on the exact saved files of all 40 trials, and the original
+grade is kept in each report. Only unit13 changed: it is proved, with cost
+2,656.
+
+| | NetX Agent | Pure Agent |
+|---|---:|---:|
+| Accepted units | 19 / 20 | **20 / 20** |
+| Cost on the 19 joint units | 19,269 | **17,095** |
+| Units with lower cost | 0 | 2 (unit11 456 → 344, unit19 14,398 → 12,336) |
+| Patch gates on joint units | 460 | **359** |
+| Workflow time, joint units | **19,923 s** | 22,972 s |
+| Faster arm (of 20 pairs) | **12** | 8 |
+| Tokens incl. cached input, joint | **53.0 M** | 65.1 M |
+| Uncached input + output, joint | **1.69 M** | 1.91 M |
+| Lab tool calls, joint | **1,051** | 1,419 |
+
+The NetX arm on unit16 had valid files with cost 204, the same as pure. The
+Agent was still running at the deadline and was killed at 1,800.08 s. A trial
+past the case deadline is never accepted, as in every other suite.
+
+Points use the contest's per-rank scale among these five entries. Cost comes
+first, then gate count, then runtime. Agent runtime includes inference, so it
+is not comparable with the teams' program runtimes; it only breaks ties.
+
+| Entry | Points among both Agents + published top three |
+|---|---:|
+| Pure Agent | **159** |
+| NetX Agent | 124 |
+| cada020 (1st place) | 110 |
+| cada081 (2nd place) | 85 |
+| cada047 (3rd place) | 83 |
+
+- **Quality against the contest:** both arms match or beat the best
+  top-three cost on every unit they solved. Both are below it on unit11,
+  unit14, unit19 and unit20, and the pure Agent also on unit16.
+- **Against the standalone solver:** the NetX Agent improved on the solver's
+  0ae28d8 result on unit6 (142 → 118), unit11 (844 → 456) and unit19
+  (18,662 → 14,398).
+- **Efficiency:** NetX cut joint workflow time by 13%, tokens by 19%,
+  uncached tokens by 11% and lab calls by 26%.
+- **Effectiveness:** NetX did not improve quality here. The pure Agent found
+  lower costs on unit11 and unit19, solved unit16 within the limit, and won
+  most gate-count ties. The NetX arm exports the solver's patch module as it
+  is, and that module is not gate-minimized. For example, unit10 has 286
+  gates against 196, and the standalone minimized result was 238.
+- **One run per arm per unit.** The quality differences rest on three units
+  and on tie-breaks.
+
 ## History
 
 At `0f6c9f5` the joint solver produced 11 valid patches and failed nine of

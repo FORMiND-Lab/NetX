@@ -1,0 +1,346 @@
+{
+ "scope": "Both Agent arms inserted into the published top-three table; points are relative to these five entries, not the official 14-team scores.",
+ "points": {
+  "netx_agent": 124,
+  "pure_agent": 159,
+  "cada020": 110,
+  "cada081": 85,
+  "cada047": 83
+ },
+ "rows": [
+  {
+   "unit": "unit1",
+   "ranking": [
+    "cada020",
+    "cada081",
+    "cada047",
+    "netx_agent",
+    "pure_agent"
+   ],
+   "best_top3_cost": 4,
+   "netx_agent_cost": 4,
+   "pure_agent_cost": 4,
+   "netx_agent_patch_size": 1,
+   "pure_agent_patch_size": 1,
+   "netx_agent_points": 4,
+   "pure_agent_points": 3
+  },
+  {
+   "unit": "unit2",
+   "ranking": [
+    "pure_agent",
+    "cada020",
+    "cada047",
+    "netx_agent",
+    "cada081"
+   ],
+   "best_top3_cost": 17,
+   "netx_agent_cost": 17,
+   "pure_agent_cost": 17,
+   "netx_agent_patch_size": 4,
+   "pure_agent_patch_size": 3,
+   "netx_agent_points": 4,
+   "pure_agent_points": 10
+  },
+  {
+   "unit": "unit3",
+   "ranking": [
+    "netx_agent",
+    "pure_agent",
+    "cada020",
+    "cada081",
+    "cada047"
+   ],
+   "best_top3_cost": 80,
+   "netx_agent_cost": 80,
+   "pure_agent_cost": 80,
+   "netx_agent_patch_size": 2,
+   "pure_agent_patch_size": 2,
+   "netx_agent_points": 10,
+   "pure_agent_points": 7
+  },
+  {
+   "unit": "unit4",
+   "ranking": [
+    "cada047",
+    "netx_agent",
+    "pure_agent",
+    "cada081",
+    "cada020"
+   ],
+   "best_top3_cost": 32,
+   "netx_agent_cost": 32,
+   "pure_agent_cost": 32,
+   "netx_agent_patch_size": 1,
+   "pure_agent_patch_size": 1,
+   "netx_agent_points": 7,
+   "pure_agent_points": 5
+  },
+  {
+   "unit": "unit5",
+   "ranking": [
+    "pure_agent",
+    "netx_agent",
+    "cada020",
+    "cada081"
+   ],
+   "best_top3_cost": 47,
+   "netx_agent_cost": 47,
+   "pure_agent_cost": 47,
+   "netx_agent_patch_size": 21,
+   "pure_agent_patch_size": 14,
+   "netx_agent_points": 7,
+   "pure_agent_points": 10
+  },
+  {
+   "unit": "unit6",
+   "ranking": [
+    "pure_agent",
+    "netx_agent",
+    "cada081",
+    "cada047",
+    "cada020"
+   ],
+   "best_top3_cost": 118,
+   "netx_agent_cost": 118,
+   "pure_agent_cost": 118,
+   "netx_agent_patch_size": 4,
+   "pure_agent_patch_size": 4,
+   "netx_agent_points": 7,
+   "pure_agent_points": 10
+  },
+  {
+   "unit": "unit7",
+   "ranking": [
+    "cada020",
+    "cada047",
+    "cada081",
+    "netx_agent",
+    "pure_agent"
+   ],
+   "best_top3_cost": 284,
+   "netx_agent_cost": 284,
+   "pure_agent_cost": 284,
+   "netx_agent_patch_size": 2,
+   "pure_agent_patch_size": 2,
+   "netx_agent_points": 4,
+   "pure_agent_points": 3
+  },
+  {
+   "unit": "unit8",
+   "ranking": [
+    "netx_agent",
+    "pure_agent",
+    "cada020",
+    "cada047",
+    "cada081"
+   ],
+   "best_top3_cost": 78,
+   "netx_agent_cost": 78,
+   "pure_agent_cost": 78,
+   "netx_agent_patch_size": 2,
+   "pure_agent_patch_size": 2,
+   "netx_agent_points": 10,
+   "pure_agent_points": 7
+  },
+  {
+   "unit": "unit9",
+   "ranking": [
+    "pure_agent",
+    "netx_agent",
+    "cada020",
+    "cada081",
+    "cada047"
+   ],
+   "best_top3_cost": 50,
+   "netx_agent_cost": 50,
+   "pure_agent_cost": 50,
+   "netx_agent_patch_size": 20,
+   "pure_agent_patch_size": 11,
+   "netx_agent_points": 7,
+   "pure_agent_points": 10
+  },
+  {
+   "unit": "unit10",
+   "ranking": [
+    "pure_agent",
+    "cada047",
+    "netx_agent",
+    "cada081",
+    "cada020"
+   ],
+   "best_top3_cost": 135,
+   "netx_agent_cost": 135,
+   "pure_agent_cost": 135,
+   "netx_agent_patch_size": 286,
+   "pure_agent_patch_size": 196,
+   "netx_agent_points": 5,
+   "pure_agent_points": 10
+  },
+  {
+   "unit": "unit11",
+   "ranking": [
+    "pure_agent",
+    "netx_agent",
+    "cada081",
+    "cada020"
+   ],
+   "best_top3_cost": 760,
+   "netx_agent_cost": 456,
+   "pure_agent_cost": 344,
+   "netx_agent_patch_size": 16,
+   "pure_agent_patch_size": 23,
+   "netx_agent_points": 7,
+   "pure_agent_points": 10
+  },
+  {
+   "unit": "unit12",
+   "ranking": [
+    "cada020",
+    "cada081",
+    "cada047",
+    "netx_agent",
+    "pure_agent"
+   ],
+   "best_top3_cost": 104,
+   "netx_agent_cost": 104,
+   "pure_agent_cost": 104,
+   "netx_agent_patch_size": 1,
+   "pure_agent_patch_size": 1,
+   "netx_agent_points": 4,
+   "pure_agent_points": 3
+  },
+  {
+   "unit": "unit13",
+   "ranking": [
+    "pure_agent",
+    "netx_agent",
+    "cada047",
+    "cada020",
+    "cada081"
+   ],
+   "best_top3_cost": 2656,
+   "netx_agent_cost": 2656,
+   "pure_agent_cost": 2656,
+   "netx_agent_patch_size": 8,
+   "pure_agent_patch_size": 6,
+   "netx_agent_points": 7,
+   "pure_agent_points": 10
+  },
+  {
+   "unit": "unit14",
+   "ranking": [
+    "netx_agent",
+    "pure_agent",
+    "cada020",
+    "cada081",
+    "cada047"
+   ],
+   "best_top3_cost": 95,
+   "netx_agent_cost": 94,
+   "pure_agent_cost": 94,
+   "netx_agent_patch_size": 30,
+   "pure_agent_patch_size": 32,
+   "netx_agent_points": 10,
+   "pure_agent_points": 7
+  },
+  {
+   "unit": "unit15",
+   "ranking": [
+    "pure_agent",
+    "cada047",
+    "netx_agent",
+    "cada081",
+    "cada020"
+   ],
+   "best_top3_cost": 168,
+   "netx_agent_cost": 168,
+   "pure_agent_cost": 168,
+   "netx_agent_patch_size": 3,
+   "pure_agent_patch_size": 1,
+   "netx_agent_points": 5,
+   "pure_agent_points": 10
+  },
+  {
+   "unit": "unit16",
+   "ranking": [
+    "pure_agent",
+    "cada081",
+    "cada047",
+    "cada020"
+   ],
+   "best_top3_cost": 260,
+   "netx_agent_cost": null,
+   "pure_agent_cost": 204,
+   "netx_agent_patch_size": null,
+   "pure_agent_patch_size": 8,
+   "netx_agent_points": 0,
+   "pure_agent_points": 10
+  },
+  {
+   "unit": "unit17",
+   "ranking": [
+    "pure_agent",
+    "netx_agent",
+    "cada020",
+    "cada081"
+   ],
+   "best_top3_cost": 434,
+   "netx_agent_cost": 434,
+   "pure_agent_cost": 434,
+   "netx_agent_patch_size": 43,
+   "pure_agent_patch_size": 42,
+   "netx_agent_points": 7,
+   "pure_agent_points": 10
+  },
+  {
+   "unit": "unit18",
+   "ranking": [
+    "cada020",
+    "cada047",
+    "netx_agent",
+    "pure_agent",
+    "cada081"
+   ],
+   "best_top3_cost": 18,
+   "netx_agent_cost": 18,
+   "pure_agent_cost": 18,
+   "netx_agent_patch_size": 1,
+   "pure_agent_patch_size": 1,
+   "netx_agent_points": 5,
+   "pure_agent_points": 4
+  },
+  {
+   "unit": "unit19",
+   "ranking": [
+    "pure_agent",
+    "netx_agent",
+    "cada020"
+   ],
+   "best_top3_cost": 501804,
+   "netx_agent_cost": 14398,
+   "pure_agent_cost": 12336,
+   "netx_agent_patch_size": 9,
+   "pure_agent_patch_size": 11,
+   "netx_agent_points": 7,
+   "pure_agent_points": 10
+  },
+  {
+   "unit": "unit20",
+   "ranking": [
+    "pure_agent",
+    "netx_agent",
+    "cada081",
+    "cada020",
+    "cada047"
+   ],
+   "best_top3_cost": 120,
+   "netx_agent_cost": 96,
+   "pure_agent_cost": 96,
+   "netx_agent_patch_size": 6,
+   "pure_agent_patch_size": 6,
+   "netx_agent_points": 7,
+   "pure_agent_points": 10
+  }
+ ]
+}

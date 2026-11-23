@@ -139,7 +139,7 @@ records the exact inputs, patch hashes and executable fingerprints.
 
 - ICCAD 2022 Problem A: 30 testcase circuits for learning arithmetic operations from gate-level circuits. Reverse agents receive only the implementation and declared input/output interface. Release/testcase duplicates are not counted twice.
 - ICCAD 2021 Problem A: 14 local public/hidden ECO cases, with implementation G1, old specification R1 and new specification R2 as authorized problem inputs.
-- ICCAD 2017 ECO: the two committed units are integration fixtures. The complete 20-unit evaluation against the organizer's top-three table is in [iccad2017.md](iccad2017.md). At `0ae28d8` every unit has a proved patch, and NetX scores 154 points against the winners' 137, 111 and 97 under the contest's rank scoring among those four entries.
+- ICCAD 2017 ECO: the two committed units are integration fixtures. The complete 20-unit evaluation against the organizer's top-three table is in [iccad2017.md](iccad2017.md). At `0ae28d8` every unit has a proved patch, and NetX scores 154 points against the winners' 137, 111 and 97 under the contest's rank scoring among those four entries. The matched Agent cohort at `6b287fe` (also in [iccad2017.md](iccad2017.md)) accepted 19/20 units with NetX and 20/20 without. NetX cut joint time by 13% and tokens by 19%, but the pure Agent had lower cost on two units and smaller patches.
 
 ## Required comparisons
 
