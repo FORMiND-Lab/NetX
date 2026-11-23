@@ -86,6 +86,22 @@ when none are given), and every result is checked by whole-design CEC.
   The weight files list such signals and the rules require only equivalence.
   Golden matches use signals outside every target's fanout, because they are
   proved on the unpatched implementation.
+- **Proved equalities as lemmas** (from `6083e31`). Simulation pairs golden
+  nets with F signals of equal signature, using only signals outside every
+  target's fanout. A miter proves each pair, and every proved pair becomes
+  two binary clauses in each care query and in the transplant miter. Such a
+  pair does not depend on the targets, so the lemmas are sound in every
+  query. This is SAT sweeping applied to the rectification queries. On
+  unit11, 1,303 pairs are proved in 0.23 s, and a support check that took
+  85 s and 2 M conflicts now takes 0.5 s.
+- **Reading repaired targets** (from `6083e31`). A patch may read another
+  target's repaired value at no cost. In the submission it reads the patch
+  module's own output port, so no input pin reads a target net. Targets whose
+  read would close a loop are dropped like any other fanout signal.
+- **Proved gate minimization of the exported module** (from `6083e31`).
+  `eco-weighted` export re-synthesizes the patch module with Yosys/ABC. It
+  keeps the result only when SAT proves it equal port for port, then drops
+  input ports the body no longer reads. Cost can only fall.
 
 The same operations are on the agent surface. `solve` takes
 `strategy: sequential | joint | best`, and `rectify_sequential` exposes one
@@ -234,6 +250,35 @@ is not comparable with the teams' program runtimes; it only breaks ties.
   gates against 196, and the standalone minimized result was 238.
 - **One run per arm per unit.** The quality differences rest on three units
   and on tie-breaks.
+
+## Standalone solver at `6083e31`
+
+This run followed the cohort's quality gap and used the same host and
+protocol as `0ae28d8`. Defaults turn on lemmas and target reads, and leave
+the polish stage unbounded.
+[Per-unit report and ablation](iccad2017-a-results-6083e31.json)
+
+| | `6083e31` defaults | lemmas and reads off |
+|---|---:|---:|
+| Cost, 20 units | **23,911** | 24,149 |
+| unit11 | **598** | 844 |
+| unit5 | 55 | **47** |
+| Patch gates, 20 units | 510 | 510 |
+| Points among NetX + top three | 152 | 152 |
+
+- **unit11** moves from second to first among the four entries (best
+  top-three cost 760).
+- **unit5** moves from first to third (best top-three cost 47). Lemmas alone or target reads alone
+  each give 53. Traces show that every variant reaches 55 after the first
+  ordered pass. The 47 comes from the elimination and joint-cover stage that
+  follows, and the stage's outcome depends on which search path the time
+  allows. It is not a soundness issue: all 20 patches are proved and valid.
+- **Bounding polish to 25% of the order budget** (`NETX_SEQ_POLISH=0.25`)
+  did not buy more target orders on unit5, unit11 or unit19, and it cost 12
+  on unit16. It stays off.
+- **unit19 is unchanged at 18,662.** The NetX Agent's 14,398 and the pure
+  Agent's 12,336 both came from hand-chosen supports that the automatic
+  search does not reach. This is the largest remaining gap.
 
 ## History
 
