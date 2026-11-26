@@ -143,6 +143,8 @@ def test_linux_profile_mounts_self_contained_eda_suite_prefix_read_only(tmp_path
               if option in ('--bind','--ro-bind','--ro-bind-try')}
     assert ('--ro-bind', str(suite), str(suite)) in mounts
     assert programs['yosys'] == str(yosys)
+    symlinks = {(command[i+1], command[i+2]) for i, option in enumerate(command) if option == '--symlink'}
+    assert (str(yosys), '/tools/yosys') in symlinks
 
 
 def test_fifo_and_other_nonregular_artifacts_cannot_block_file_tools_or_grader(tmp_path):

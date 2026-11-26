@@ -11,9 +11,12 @@ import pytest
 from exp.rtl_cost import source_cost
 from netx.api.session import Session
 from netx.application.service import Investigation
+from netx.circuit.aiger import parse_aiger
 from netx.providers import rtl_artifact
 from netx.verify.cache import VerifyStore, canonical_cone_digest
+from netx.verify.kernel import adaptive_cec_prove
 from netx.verify.rtl_text import lower_text
+from netx.verify.strategy import execute_strategy
 from netx.verify.telemetry import collect_timeout_telemetry
 
 
@@ -434,3 +437,61 @@ def test_export_artifact_and_hybrid_grader_roundtrip_with_strategy(tmp_path):
     graded = grade("epfl", case, anonymous, out, timeout=30.0, mode="hybrid")
     assert graded["status"] == "proved", graded
     assert graded["witnesses"]["strategy_kind"] == "cuts"
+
+
+def test_cuts_retain_non_pi_bits_when_word_contains_pi_or_const_bits(tmp_path):
+    """Proved cuts whose LSB aliases a PI (e.g. a*a bit 0 == a[0], bit 1 == 0) still cut upper bits."""
+    rtl = (
+        "module top(input [31:0] a, b, output [63:0] y);\n"
+        "  wire [63:0] sq_a = a * a;\n"
+        "  wire [63:0] sq_b = b * b;\n"
+        "  wire [63:0] sum = sq_a + sq_b;\n"
+        "  assign y = sum ^ {sum[31:0], sum[63:32]};\n"
+        "endmodule\n"
+    )
+    aig = tmp_path / "sqsum.aig"
+    lower_text(rtl, aig, 15.0, "top")
+    nl = parse_aiger(str(aig))
+    res = execute_strategy(
+        nl, nl, rtl, aig, aig,
+        {"cuts": [
+            {"candidate_signal": "sq_a", "inputs": ["a"], "spec": "a*a"},
+            {"candidate_signal": "sq_b", "inputs": ["b"], "spec": "b*b"},
+            {"candidate_signal": "sum"},
+        ]},
+        timeout=30.0,
+    )
+    assert res["status"] == "proved", res
+    by_name = {c["name"]: c for c in res["cuts"]}
+    assert by_name["sq_a"]["active_cut_bits"] >= 60
+    assert by_name["sq_b"]["active_cut_bits"] >= 60
+    assert set(by_name["sum"]["upstream_cuts"]) == {"sq_a", "sq_b"}
+
+
+def test_single_output_adaptive_cec_tries_whole_aig_path(tmp_path):
+    """Single-output designs must execute whole-AIG CEC (and &dc2 fallback) instead of skipping it."""
+    rtl = (
+        "module top(input [31:0] a, b, output [31:0] y);\n"
+        "  assign y = (a + b) ^ (a - b);\n"
+        "endmodule\n"
+    )
+    a1, a2 = tmp_path / "o.aig", tmp_path / "c.aig"
+    lower_text(rtl, a1, 10.0, "top")
+    lower_text(rtl, a2, 10.0, "top")
+    nl1, nl2 = parse_aiger(str(a1)), parse_aiger(str(a2))
+    res = adaptive_cec_prove(nl1, nl2, a1, a2, timeout=10.0)
+    assert res["status"] == "proved"
+    assert res["method"] == "direct-whole-aig-cec"
+
+
+def test_polynomial_rtl_handles_verilog2005_priority_port():
+    """_lower_polynomial_module falls back cleanly to IEEE 1364-2005 for SV-keyword port names."""
+    from netx.verify.polynomial_rtl import _lower_polynomial_module
+
+    rtl = (
+        "module top(input [3:0] priority, input [3:0] req, output [3:0] g);\n"
+        "  assign g = priority & req;\n"
+        "endmodule\n"
+    )
+    mod = _lower_polynomial_module(rtl, timeout=10.0)
+    assert "priority" in mod["ports"]

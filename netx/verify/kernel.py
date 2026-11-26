@@ -557,13 +557,18 @@ def _abc_run_cec(a1: str, a2: str, timeout: float, *, normalize_dc2: bool = Fals
                     return "error", f"abc &dc2 failed: {(r.stdout + r.stderr)[-400:]}"
             except subprocess.TimeoutExpired:
                 return "presumed", "abc &dc2 timeout"
-            # Independently verify normalization preserves exact semantics
+            # Independently verify normalization preserves exact semantics using fast &cec
             left = deadline - time.monotonic()
             if left <= 0.1:
                 return "presumed", "dc2 bridge timeout"
-            st_b, det_b = _abc_cec(src, dst, left)
-            if st_b != "equiv":
-                return "presumed", f"dc2 bridge unproved: {det_b[-300:]}"
+            try:
+                rb = subprocess.run([ABC, "-c", f"&cec {src} {dst}"],
+                                    capture_output=True, text=True, timeout=left)
+                b_out = rb.stdout + rb.stderr
+                if rb.returncode != 0 or "Networks are equivalent" not in b_out:
+                    return "presumed", f"dc2 bridge unproved: {b_out[-300:]}"
+            except subprocess.TimeoutExpired:
+                return "presumed", "dc2 bridge timeout"
         left = deadline - time.monotonic()
         if left <= 0.1:
             return "presumed", "dc2 cec timeout"
@@ -652,12 +657,16 @@ def adaptive_cec_prove(
         orig_aig is not None
         and cand_aig is not None
         and not legal
-        and len(unproved) >= max(2, len(orig.out_words) // 2)
+        and (len(orig.out_words) == 1 or len(unproved) >= max(2, len(orig.out_words) // 2))
         and left() > 0.2
     ):
         whole_tried = True
-        # Reserve half the budget for Disch'07 per-output proving on multi-output designs
-        whole_budget = left() if len(orig.out_words) == 1 else min(left() * 0.45, 25.0)
+        # Reserve 35% for &dc2-normalized CEC on single-output designs (when budget > 6s),
+        # and reserve 55% for Disch'07 per-output proving on multi-output designs.
+        if len(orig.out_words) == 1:
+            whole_budget = left() if left() <= 6.0 else left() * 0.65
+        else:
+            whole_budget = min(left() * 0.45, 25.0)
         st, det = _abc_run_cec(str(orig_aig), str(cand_aig), whole_budget, normalize_dc2=False)
         if st == "equiv" and left() > 0:
             for w in unproved:

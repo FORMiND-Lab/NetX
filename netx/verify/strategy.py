@@ -527,7 +527,7 @@ def _prove_local_obligation(
             "seconds": time.monotonic() - started,
         }
 
-    # 3. L1 Complete-Domain EPS when support PIs <= 22 (fast in local obligations!)
+    # 3. L1 Complete-Domain EPS when support PIs <= 24 (fast in local obligations!)
     sup_o = orig_view.support_pis(all_o_bits)
     sup_c = cand_view.support_pis(all_c_bits)
     used_names = (
@@ -535,7 +535,8 @@ def _prove_local_obligation(
         | {w.name for w in cand_view.in_words if set(w.bits) & sup_c}
     )
     used_in = [w for w in orig_view.in_words if w.name in used_names]
-    if sum(w.width for w in used_in) <= 22 and not legal and left() > 0.3:
+    eps_bit_cap = 24 if left() >= 12.0 else 22
+    if sum(w.width for w in used_in) <= eps_bit_cap and not legal and left() > 0.3:
         c_in_map = {w.name: w for w in cand_view.in_words}
         c_used = [c_in_map[w.name] for w in used_in]
         sub_o = Netlist(orig_view.name, orig_view.n_nets, dict(orig_view.net_names),
@@ -544,7 +545,8 @@ def _prove_local_obligation(
         sub_c = Netlist(cand_view.name, cand_view.n_nets, dict(cand_view.net_names),
                         cand_view.fanin_cone(all_c_bits)[1], [b for w in c_used for b in w.bits],
                         all_c_bits, c_used, cand_view.out_words, cand_view.const0, cand_view.const1)
-        eps = eps_prove_pair(sub_o, sub_c, min(left(), 5.0), max_bits=22)
+        eps_cap_s = min(left(), 25.0 if sum(w.width for w in used_in) > 22 else 5.0)
+        eps = eps_prove_pair(sub_o, sub_c, eps_cap_s, max_bits=eps_bit_cap)
         if eps["status"] == "proved" and left() > 0:
             if ckey is not None:
                 store.put_proved_cert(ckey, "local-eps")
@@ -947,15 +949,55 @@ def _execute_cuts(
             if o_bits is None:
                 continue
 
-            # Brugger'26 Assume-and-Continue: add this cut as a free cut for downstream obligations
-            # (strictly tracked as JUST if proved, ASME if unproved — admission requires ZERO ASME!)
+            # Brugger'26 Assume-and-Continue: add every non-PI, non-constant, non-aliasing bit pair
+            # of this cut as a free cut for downstream obligations (skipping trivial PI/const/duplicate
+            # bits is strictly sound — those bits stay driven by their exact PI/const/earlier cut,
+            # while all internal non-trivial cut bits properly decouple downstream cones!).
+            o_drv_map = orig_work.driver_map()
+            c_drv_map = cand_nl.driver_map()
             existing_o = set(orig_work.pis) | {b for _, bs in active_orig_cuts for b in bs}
+            existing_o_raw = set(orig_work.pis) | {orig_tap_map.get(b, b) for _, bs in active_orig_cuts for b in bs}
             existing_c = set(cand_nl.pis) | {b for _, bs in active_cand_cuts for b in bs}
-            if (len(set(o_bits)) == len(o_bits) and len(set(c_bits)) == len(c_bits)
-                    and not (set(o_bits) & existing_o) and not (set(c_bits) & existing_c)):
-                active_orig_cuts.append((cname, o_bits))
-                active_cand_cuts.append((cname, c_bits))
+            o_consts = {b for b in (orig_work.const0, orig_work.const1) if b is not None}
+            c_consts = {b for b in (cand_nl.const0, cand_nl.const1) if b is not None}
+            kept_o: list[int] = []
+            kept_c: list[int] = []
+            seen_o: set[int] = set()
+            seen_o_raw: set[int] = set()
+            seen_c: set[int] = set()
+            def _sim_is_const(arr_map, nid):
+                if arr_map is None or tail_mask is None or nid not in arr_map:
+                    return False
+                a = arr_map[nid].copy()
+                a[-1] &= tail_mask
+                if not np.any(a):
+                    return True
+                neg = arr_map[nid] ^ np.uint64(0xFFFFFFFFFFFFFFFF)
+                neg[-1] &= tail_mask
+                return not np.any(neg)
+
+            for ob, cb in zip(o_bits, c_bits):
+                ob_raw = orig_tap_map.get(ob, ob)
+                if (
+                    ob in existing_o or ob_raw in existing_o_raw or ob in o_consts or ob_raw in o_consts
+                    or cb in existing_c or cb in c_consts
+                    or ob_raw not in o_drv_map or cb not in c_drv_map
+                    or ob in seen_o or ob_raw in seen_o_raw or cb in seen_c
+                    or not orig_work.support_pis([ob_raw]) or not cand_nl.support_pis([cb])
+                    or _sim_is_const(v_cand, cb) or _sim_is_const(v_orig, ob_raw)
+                ):
+                    continue
+                kept_o.append(ob)
+                kept_c.append(cb)
+                seen_o.add(ob)
+                seen_o_raw.add(ob_raw)
+                seen_c.add(cb)
+            if kept_o:
+                active_orig_cuts.append((cname, kept_o))
+                active_cand_cuts.append((cname, kept_c))
                 cut_sig_map[cname] = sig_name
+                if final_row is not None:
+                    final_row["active_cut_bits"] = len(kept_o)
 
         # Final public-output residual check with all active cuts abstracted as free PIs
         rem = deadline - time.monotonic()
@@ -1133,7 +1175,7 @@ def _execute_split(
             proved_cases += 1
             reused_cases += 1
             continue
-        leaf_budget = min(rem, max(0.5, rem / max(1, total - case_idx) * 2.0))
+        leaf_budget = min(rem, max(2.0, rem / max(1, total - case_idx) * 2.5))
         res = _prove_local_obligation(o_cf, c_cf, leaf_budget, legal=legal, store=store)
         if res["status"] == "proved":
             proved_cofactors[(o_sha, c_sha)] = case_idx
@@ -1227,18 +1269,24 @@ def _bitwuzla_rtl_equiv(rtl_a: str, rtl_b: str, in_words: list[Word], out_words:
             "endmodule",
         ])
         (root / "miter.v").write_text(miter)
-        ys = (
-            "read_verilog -sv left.v; hierarchy -check -top top; proc; flatten; rename top m_left; "
-            "design -stash left; "
-            "read_verilog -sv right.v; hierarchy -check -top top; proc; flatten; rename top m_right; "
-            "design -stash right; "
-            "design -copy-from left -as m_left m_left; design -copy-from right -as m_right m_right; "
-            "read_verilog -sv -formal miter.v; hierarchy -check -top __miter; proc; flatten; opt_clean; "
-            "write_smt2 -wires miter.smt2"
-        )
         try:
-            r = subprocess.run([YOSYS, "-Q", "-q", "-p", ys], cwd=root, capture_output=True, text=True, timeout=min(timeout * 0.4, 8.0))
-            if r.returncode != 0 or not (root / "miter.smt2").is_file():
+            r = None
+            for flag in ("-sv", ""):
+                ys = (
+                    f"read_verilog {flag} left.v; hierarchy -check -top top; proc; flatten; rename top m_left; "
+                    "design -stash left; "
+                    f"read_verilog {flag} right.v; hierarchy -check -top top; proc; flatten; rename top m_right; "
+                    "design -stash right; "
+                    "design -copy-from left -as m_left m_left; design -copy-from right -as m_right m_right; "
+                    "read_verilog -sv -formal miter.v; hierarchy -check -top __miter; proc; flatten; opt_clean; "
+                    "write_smt2 -wires miter.smt2"
+                )
+                r = subprocess.run([YOSYS, "-Q", "-q", "-p", ys], cwd=root, capture_output=True, text=True, timeout=min(timeout * 0.4, 8.0))
+                if r.returncode == 0 and (root / "miter.smt2").is_file():
+                    break
+                if "syntax error" not in (r.stderr + r.stdout) and "unexpected TOK_" not in (r.stderr + r.stdout):
+                    break
+            if r is None or r.returncode != 0 or not (root / "miter.smt2").is_file():
                 return {"status": "unknown", "reason": "yosys smt2 export failed"}
             smt_txt = (root / "miter.smt2").read_text()
             # Append concrete check for assertion violation on state s0

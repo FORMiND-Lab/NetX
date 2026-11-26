@@ -100,6 +100,9 @@ def linux_sandbox(root: Path, programs, bwrap=None):
             if str(suite_prefix) not in bound_prefixes:
                 command.extend(['--ro-bind', str(suite_prefix), str(suite_prefix)])
                 bound_prefixes.add(str(suite_prefix))
+            command.extend(['--symlink', str(suite_target), '/tools/' + name])
+            if name == 'abc':
+                command.extend(['--symlink', str(suite_target), '/tools/yosys-abc'])
             sandbox_programs[name] = str(suite_target)
         elif any(binary.is_relative_to(directory) for directory in runtime):
             sandbox_programs[name] = str(binary)
