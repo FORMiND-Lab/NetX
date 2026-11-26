@@ -661,10 +661,11 @@ def adaptive_cec_prove(
         and left() > 0.2
     ):
         whole_tried = True
-        # Reserve 35% for &dc2-normalized CEC on single-output designs (when budget > 6s),
-        # and reserve 55% for Disch'07 per-output proving on multi-output designs.
+        # Reserve up to 15% (at most 20s) for &dc2-normalized CEC on single-output designs
+        # (when budget > 35s), avoiding premature timeout of direct whole-AIG CEC;
+        # reserve 55% for Disch'07 per-output proving on multi-output designs.
         if len(orig.out_words) == 1:
-            whole_budget = left() if left() <= 6.0 else left() * 0.65
+            whole_budget = left() if left() <= 35.0 else max(left() * 0.85, left() - 20.0)
         else:
             whole_budget = min(left() * 0.45, 25.0)
         st, det = _abc_run_cec(str(orig_aig), str(cand_aig), whole_budget, normalize_dc2=False)

@@ -164,13 +164,19 @@ def _to_aig(vpath: str, apath: str, module: str, timeout: float, *, source_forma
     if source_format not in {"verilog", "json"}:
         raise ValueError("unsupported Yosys input format")
     from .power import CONSTANT_POWER_MAP
+    from .rtl_text import CONSTANT_SHR_BMUX_MAP
     with tempfile.TemporaryDirectory(prefix="netx-power-map-") as directory:
         mapping = Path(directory) / "constant_power.v"
         mapping.write_text(CONSTANT_POWER_MAP)
+        shr_map = Path(directory) / "shr_bmux.v"
+        shr_map.write_text(CONSTANT_SHR_BMUX_MAP)
+        vsize = Path(vpath).stat().st_size if Path(vpath).is_file() else 0
+        opt_step = "opt_expr; opt_clean" if vsize > 150_000 else "opt"
         cmd = [YOSYS, "-q", "-p",
                f"read_{source_format} {vpath}; hierarchy -top {module}; proc; flatten; "
-               f"opt_expr; opt_clean; techmap -autoproc -map {mapping}; opt_expr; opt_clean; "
-               f"techmap; opt; aigmap; write_aiger -symbols {apath}"]
+               f"wreduce; peepopt; opt_expr; opt_clean; techmap -autoproc -map {mapping}; "
+               f"techmap -map {shr_map}; opt_expr; opt_clean; "
+               f"techmap; {opt_step}; aigmap; write_aiger -symbols {apath}"]
         subprocess.run(cmd, check=True, capture_output=True, timeout=timeout)
 
 

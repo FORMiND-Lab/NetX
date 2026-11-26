@@ -332,7 +332,7 @@ def check_artifact(
                             )
                         elif proof["status"] == "unknown":
                             unp = [o["po"] for o in proof.get("outputs", []) if o.get("status") != "proved"]
-                            tel_budget = min(3.0, max(0.5, (deadline_monotonic - time.monotonic()) - 0.2) if deadline_monotonic else 3.0)
+                            tel_budget = min(5.5, max(0.5, (deadline_monotonic - time.monotonic()) - 0.2) if deadline_monotonic else 5.5)
                             if tel_budget >= 0.5:
                                 timeout_tel = collect_timeout_telemetry(
                                     original, candidate, verilog, unp, tel_budget,
@@ -341,7 +341,8 @@ def check_artifact(
                     else:
                         # Unified L1 (EPS) -> L2 (Auto-Poly + &dc2-SCA) -> L3 (Adaptive CEC + Cache)
                         outer_left = remaining(abc_timeout)
-                        work_deadline = time.monotonic() + max(0.5, outer_left - (2.5 if outer_left > 8.0 else 0.0))
+                        reserve_tel = 5.0 if outer_left > 25.0 else (2.5 if outer_left > 8.0 else 0.0)
+                        work_deadline = time.monotonic() + max(0.5, outer_left - reserve_tel)
                         # L1: Complete-domain SIMD EPS when total legal patterns <= 2^24 (e.g. 24-bit `sin`)
                         eps = eps_prove_pair(original, candidate, max(0.1, work_deadline - time.monotonic()), legal=session.legal)
                         if eps["status"] == "proved":
@@ -403,7 +404,7 @@ def check_artifact(
                                 )
                             elif proof["status"] == "unknown":
                                 unp = [o["po"] for o in proof.get("outputs", []) if o.get("status") != "proved"]
-                                tel_budget = min(3.0, max(0.5, (deadline_monotonic - time.monotonic()) - 0.2) if deadline_monotonic else 3.0)
+                                tel_budget = min(5.5, max(0.5, (deadline_monotonic - time.monotonic()) - 0.2) if deadline_monotonic else 5.5)
                                 if tel_budget >= 0.5:
                                     timeout_tel = collect_timeout_telemetry(
                                         original, candidate, verilog, unp, tel_budget,
@@ -547,7 +548,7 @@ def check_rewrite(session, baseline, verilog, abc_timeout=30., *, deadline_monot
                             fault_loc = localize_candidate_fault(reference, candidate, verilog, [{'inputs': equivalence['counterexample']}], min(2.0, max(0.3, (deadline_monotonic - time.monotonic()) * 0.5)))
                         elif equivalence['status'] == 'unknown' and (deadline_monotonic - time.monotonic()) > 0.6:
                             unp = [o['po'] for o in equivalence.get('outputs', []) if o.get('status') != 'proved']
-                            timeout_tel = collect_timeout_telemetry(reference, candidate, verilog, unp, min(2.5, deadline_monotonic - time.monotonic() - 0.2), legal=session.legal)
+                            timeout_tel = collect_timeout_telemetry(reference, candidate, verilog, unp, min(5.0, deadline_monotonic - time.monotonic() - 0.2), legal=session.legal)
     status = equivalence['status']
     if (equivalence['artifact_sha256']!=artifact_sha
             or hashlib.sha256(path.read_bytes()).hexdigest()!=source_sha

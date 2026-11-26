@@ -30,15 +30,18 @@ def elaborate_named_gates(cand_verilog: str, timeout: float, *, top: str = "top"
     """Elaborate candidate RTL into single-bit primitive gates while preserving named wires & src lines."""
     if timeout <= 0.2:
         return None
+    from .rtl_text import CONSTANT_SHR_BMUX_MAP
     with tempfile.TemporaryDirectory(prefix="netx-named-elab-") as td:
         root = Path(td)
         (root / "candidate.v").write_text(cand_verilog)
-        # Mark user-named wires (* keep *) so `opt_expr; opt_clean` constant-folds
-        # zero-extended loops/adders (cutting 10-100x junk gates) without dropping
+        (root / "shr_bmux.v").write_text(CONSTANT_SHR_BMUX_MAP)
+        # Mark user-named wires (* keep *) so `wreduce; peepopt; opt_expr; opt_clean`
+        # collapses constant-table shifts and zero-extended loops without dropping
         # any user-named internal wire or source line attribute!
         tail = (
             f"hierarchy -check -top {top}; proc; flatten -noscopeinfo; "
             "setattr -set keep 1 w:* w:$* %d; "
+            "wreduce; peepopt; opt_expr; opt_clean; techmap -map shr_bmux.v; "
             "opt_expr; opt_clean; techmap; opt_expr; opt_clean; aigmap; opt_clean; "
             "write_json named.json"
         )
@@ -187,7 +190,7 @@ def cross_aig_cut_frontier(
     """
     started = time.monotonic()
     deadline = started + timeout
-    mod = elaborate_named_gates(cand_verilog, min(timeout * 0.7, 3.0))
+    mod = elaborate_named_gates(cand_verilog, min(timeout * 0.75, 4.0))
     if mod is None:
         return {"available": False, "reason": "named elaboration unavailable"}
     parsed = _yosys_mod_to_netlist(mod)
@@ -522,30 +525,31 @@ def bit_cliff_sweep(orig: Netlist, cand: Netlist, po_name: str, timeout: float =
     if w <= 1:
         return {"po": po_name, "width": w, "cliff_bit": 0, "proved_sample_bits": [], "stalled_sample_bits": [0]}
 
-    # Probe up to 6 evenly spaced bits from LSB & MSB to detect progression direction
-    sample_indices = sorted({0, w - 1, w // 4, w // 2, (3 * w) // 4, min(w - 1, 7), max(0, w - 8)})[:6]
+    # Probe up to 6 evenly spaced bits ordered by ascending fanin cone size so cheap bits
+    # certify in milliseconds before hitting the hard cliff cone!
+    from . import sca
+    sample_indices = sorted(
+        {0, w - 1, w // 4, w // 2, (3 * w) // 4, min(w - 1, 7), max(0, w - 8)},
+        key=lambda idx: (len(orig.fanin_cone([o_po.bits[idx]])[1]), idx),
+    )[:6]
     proved_bits = []
     stalled_bits = []
     with tempfile.TemporaryDirectory(prefix="netx-cliff-") as td:
         root = Path(td)
         for idx in sample_indices:
             left = deadline - time.monotonic()
-            if left <= 0.15:
+            if left <= 0.12:
                 break
             ob = Word("bit", [o_po.bits[idx]], False)
             cb = Word("bit", [c_po.bits[idx]], False)
-            if len(orig.fanin_cone(ob.bits)[1]) > 40000:
+            if len(orig.fanin_cone(ob.bits)[1]) > 60000:
                 stalled_bits.append(idx)
                 continue
             try:
-                ov, cv = root / f"o{idx}.v", root / f"c{idx}.v"
                 oa, ca = root / f"o{idx}.aig", root / f"c{idx}.aig"
-                ov.write_text(netlist_to_verilog(orig, [ob], "top"))
-                cv.write_text(netlist_to_verilog(cand, [cb], "top"))
-                t_sub = min(left * 0.45, 0.5)
-                _to_aig(str(ov), str(oa), "top", max(0.2, t_sub))
-                _to_aig(str(cv), str(ca), "top", max(0.2, t_sub))
-                st, _ = _abc_cec(str(oa), str(ca), max(0.1, min(0.25, deadline - time.monotonic())))
+                sca.write_named_aig(orig, orig.in_words, [ob], oa)
+                sca.write_named_aig(cand, cand.in_words, [cb], ca)
+                st, _ = _abc_cec(str(oa), str(ca), max(0.1, min(0.35, deadline - time.monotonic())))
                 if st == "equiv":
                     proved_bits.append(idx)
                 else:
@@ -576,7 +580,7 @@ def collect_timeout_telemetry(
 ) -> dict:
     """Bounded white-box diagnostic bundle returned automatically on timeout/unknown."""
     started = time.monotonic()
-    deadline = started + max(0.5, min(timeout, 4.0))
+    deadline = started + max(0.5, min(timeout, 6.0))
     report: dict = {
         "schema": "netx.timeout-telemetry.v1",
         "unproved_outputs": list(unproved_outputs[:16]),
@@ -590,7 +594,7 @@ def collect_timeout_telemetry(
     # 1. Cross-AIG simulation-equivalence cut frontier (Mishchenko'06 + Semenov'22)
     left = deadline - time.monotonic()
     if left > 0.4:
-        frontier = cross_aig_cut_frontier(orig, cand_verilog, min(left * 0.65, 2.8), legal=legal)
+        frontier = cross_aig_cut_frontier(orig, cand_verilog, min(left * 0.72, 4.2), legal=legal)
         report["cut_frontier"] = frontier
     else:
         frontier = {"available": False}

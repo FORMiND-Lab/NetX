@@ -1,6 +1,8 @@
 """Closed, two-state combinational RTL text lowering for external candidates."""
 from __future__ import annotations
+import hashlib
 import json
+import os
 from pathlib import Path
 import re
 import shutil
@@ -10,6 +12,34 @@ import time
 from .cec import YOSYS
 from .power import CONSTANT_POWER_MAP
 from netx.circuit.aiger import parse_aiger
+
+
+# Sound, width-exact techmap for 1-bit-output unsigned constant right shifts (`CONST >> sel`),
+# collapsing wide LUT/ROM bit-planes directly into `$bmux` instead of N-bit barrel shifters.
+# IEEE 1364 `$shr` is zero-extended for all `B >= A_WIDTH`, matching zero-padded `PAD`.
+CONSTANT_SHR_BMUX_MAP = r"""
+(* techmap_celltype = "$shr" *)
+module _const_shr_1bit (A, B, Y);
+  parameter A_SIGNED = 0;
+  parameter B_SIGNED = 0;
+  parameter A_WIDTH = 1;
+  parameter B_WIDTH = 1;
+  parameter Y_WIDTH = 1;
+  input [A_WIDTH-1:0] A;
+  input [B_WIDTH-1:0] B;
+  output [Y_WIDTH-1:0] Y;
+  parameter _TECHMAP_CONSTMSK_A_ = 0;
+  generate
+    if (Y_WIDTH == 1 && !A_SIGNED && !B_SIGNED && &_TECHMAP_CONSTMSK_A_ && B_WIDTH >= 2 && B_WIDTH <= 12 && A_WIDTH <= (1 << B_WIDTH)) begin
+      wire [(1<<B_WIDTH)-1:0] PAD = A;
+      \$bmux #(.WIDTH(1), .S_WIDTH(B_WIDTH)) _TECHMAP_REPLACE_ (.A(PAD), .S(B), .Y(Y));
+    end else begin
+      wire _TECHMAP_FAIL_ = 1;
+    end
+  endgenerate
+endmodule
+"""
+_RTL_AIG_CACHE_VER = "rtl-aig-v2"
 
 
 MAX_SOURCE_BYTES = 2_000_000
@@ -119,6 +149,17 @@ def lower_text(text,aig_path,timeout,top='top',*,max_source_bytes=MAX_SOURCE_BYT
     """
     validate_text(text,max_source_bytes)
     if not re.fullmatch(r'[A-Za-z_$][\w$]*',top):raise ValueError('unsupported top module identifier')
+    cache_dir = os.environ.get('NETX_VERIFY_CACHE_DIR')
+    cache_file = None
+    if cache_dir:
+        ckey = hashlib.sha256(f'{_RTL_AIG_CACHE_VER}:{top}:'.encode() + text.encode()).hexdigest()
+        cache_file = Path(cache_dir) / 'rtl_aig' / f'{ckey}.aig'
+        if cache_file.is_file():
+            try:
+                Path(aig_path).write_bytes(cache_file.read_bytes())
+                return parse_aiger(str(aig_path))
+            except (OSError, ValueError):
+                pass
     deadline=time.monotonic()+timeout
     def execute(script,cwd):
         left=deadline-time.monotonic()
@@ -146,6 +187,7 @@ def lower_text(text,aig_path,timeout,top='top',*,max_source_bytes=MAX_SOURCE_BYT
         design = root / 'design.json'
         (root / 'candidate.v').write_text(text)
         (root / 'power.v').write_text(CONSTANT_POWER_MAP)
+        (root / 'shr_bmux.v').write_text(CONSTANT_SHR_BMUX_MAP)
         # Source coordinates are irrelevant to the closed-design checks.
         # Retain semantic attributes such as init for the pre-lowering guard.
         # The second pass will reload these exact, width-preserving parameters.
@@ -159,16 +201,26 @@ def lower_text(text,aig_path,timeout,top='top',*,max_source_bytes=MAX_SOURCE_BYT
 
         # Map the validated design in memory, then reuse its scratch file for
         # the mapped-design check so only one JSON netlist occupies disk space.
-        # For large designs (either large gate-level text or large elaborated JSON),
-        # avoid O(N^2) multi-pass `opt` (opt_share/opt_muxtree) after techmap while
-        # keeping exact constant-folding, clean, assert, and mapped-JSON validation.
+        # `wreduce; peepopt` + `shr_bmux.v` collapse constant-table `$shiftx`/`$shr`
+        # directly into `$bmux` trees before generic `techmap`, avoiding barrel-shifter
+        # blowups while preserving all four-state X/Z checks on the mapped JSON.
         opt_step = 'opt_expr; opt_clean' if (len(text) > 500_000 or design.stat().st_size > 200_000) else 'opt'
         execute(
-            'read_json design.json; opt_expr; opt_clean; techmap -autoproc -map power.v; '
+            'read_json design.json; wreduce; peepopt; opt_expr; opt_clean; '
+            'techmap -autoproc -map power.v; techmap -map shr_bmux.v; '
             f'opt_expr; opt_clean; techmap; {opt_step}; check -assert; setattr -unset src; '
             'write_json -compat-int design.json; aigmap; check -assert; write_aiger -symbols candidate.aig',
             root,
         )
         validate_json(design, _PRIMITIVES, 'mapped')
-        Path(aig_path).write_bytes((root / 'candidate.aig').read_bytes())
+        aig_bytes = (root / 'candidate.aig').read_bytes()
+        Path(aig_path).write_bytes(aig_bytes)
+        if cache_file is not None:
+            try:
+                cache_file.parent.mkdir(parents=True, exist_ok=True)
+                tmp = cache_file.with_suffix(f'.tmp.{os.getpid()}')
+                tmp.write_bytes(aig_bytes)
+                tmp.replace(cache_file)
+            except OSError:
+                pass
     return parse_aiger(str(aig_path))

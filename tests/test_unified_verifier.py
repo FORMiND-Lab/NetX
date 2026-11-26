@@ -553,3 +553,63 @@ def test_export_artifact_on_check_rewrite_emits_transitive_bridge_and_grades(tmp
     graded = grade("epfl", case, anonymous, out, timeout=20.0, mode="hybrid")
     assert graded["status"] == "proved", graded
     assert graded["witnesses"]["strategy_kind"] == "bridge"
+
+
+def test_const_shr_bmux_exact_semantics_and_shiftx_xz_rejection(tmp_path):
+    """Constant-$shr-to-$bmux preserves exact zero-extension and never masks out-of-bounds $shiftx X/Z."""
+    # 1. Exact zero-extension when B >= A_WIDTH (A is 5-bit constant, B is 3-bit index 0..7)
+    rtl_shr = (
+        "module top(input [2:0] idx, output y);\n"
+        "  assign y = (5'b10110 >> idx);\n"
+        "endmodule\n"
+    )
+    aig = tmp_path / "shr.aig"
+    nl = lower_text(rtl_shr, aig, 10.0, "top")
+    from netx.circuit.sim import pack_word_values, simulate
+    vals = list(range(8))
+    v = simulate(nl, pack_word_values(nl.in_words[0], vals, 1), 1)
+    bits = [(int(v[nl.out_words[0].bits[0]][0]) >> i) & 1 for i in range(8)]
+    expected = [(0b10110 >> i) & 1 for i in range(8)]
+    assert bits == expected, (bits, expected)
+
+    # 2. Out-of-bounds indexed part-select ($shiftx) MUST still be rejected as four-state X/Z!
+    rtl_oob = (
+        "module top(input [2:0] idx, output [3:0] y);\n"
+        "  localparam [15:0] TBL = 16'hCAFE;\n"
+        "  assign y = TBL[idx * 4 +: 4];\n"
+        "endmodule\n"
+    )
+    with pytest.raises(ValueError, match="four-state|contains 'x' or 'z'"):
+        lower_text(rtl_oob, tmp_path / "oob.aig", 10.0, "top")
+
+
+def test_strategy_cuts_plus_split_composition(tmp_path):
+    """strategy allows composing cuts + split soundly (proves cuts, then splits residual)."""
+    rtl = (
+        "module top(input [1:0] sel, input [7:0] a, b, output [7:0] y);\n"
+        "  wire [7:0] prod = a * b;\n"
+        "  assign y = (sel == 2'd0) ? {prod[3:0], prod[7:4]} :\n"
+        "             (sel == 2'd1) ? (prod ^ 8'h55) :\n"
+        "             (sel == 2'd2) ? (prod ^ {prod[6:0], prod[7]}) : (~prod);\n"
+        "endmodule\n"
+    )
+    aig = tmp_path / "cs.aig"
+    nl = lower_text(rtl, aig, 10.0, "top")
+    res = execute_strategy(
+        nl, nl, rtl, aig, aig,
+        {"cuts": [{"candidate_signal": "prod"}], "split": {"controls": ["sel"], "max_cases": 4}},
+        timeout=20.0,
+    )
+    assert res["status"] == "proved", res
+    assert res["residual_check"]["method"] == "exhaustive-control-split"
+
+    # Soundness: corrupted residual branch must NOT prove!
+    bad_rtl = rtl.replace("~prod", "prod")
+    bad_aig = tmp_path / "cs_bad.aig"
+    bad_nl = lower_text(bad_rtl, bad_aig, 10.0, "top")
+    res_bad = execute_strategy(
+        nl, bad_nl, bad_rtl, aig, bad_aig,
+        {"cuts": [{"candidate_signal": "prod"}], "split": {"controls": ["sel"], "max_cases": 4}},
+        timeout=20.0,
+    )
+    assert res_bad["status"] != "proved", res_bad

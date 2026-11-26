@@ -113,8 +113,9 @@ def validate_strategy(strategy: dict) -> dict:
     unknown = set(strategy) - {"cuts", "split", "bridge"}
     if unknown:
         raise ValueError(f"unsupported strategy keys: {sorted(unknown)}")
-    if sum(k in strategy for k in ("cuts", "split", "bridge")) != 1:
-        raise ValueError("specify exactly one top-level tactic per strategy object: cuts, split, or bridge (nest inside bridge.strategy to compose)")
+    keys = {k for k in ("cuts", "split", "bridge") if k in strategy}
+    if keys not in ({"cuts"}, {"split"}, {"bridge"}, {"cuts", "split"}):
+        raise ValueError("specify cuts, split, bridge, or cuts+split (nest inside bridge.strategy to compose with bridge)")
     if "cuts" in strategy:
         cuts = strategy["cuts"]
         if not isinstance(cuts, list) or not 1 <= len(cuts) <= 128:
@@ -127,11 +128,11 @@ def validate_strategy(strategy: dict) -> dict:
             if nm in seen_names:
                 raise ValueError(f"duplicate cut name: {nm}")
             seen_names.add(nm)
-    elif "split" in strategy:
+    if "split" in strategy:
         sp = strategy["split"]
         if not isinstance(sp, dict) or not isinstance(sp.get("controls"), list) or not sp["controls"]:
             raise ValueError("strategy.split requires non-empty controls list")
-    elif "bridge" in strategy:
+    if "bridge" in strategy:
         br = strategy["bridge"]
         if not isinstance(br, dict) or not isinstance(br.get("verilog"), str) or not br["verilog"]:
             raise ValueError("strategy.bridge requires non-empty verilog string")
@@ -750,6 +751,7 @@ def _execute_cuts(
     *,
     legal: dict[str, list[int]] | None = None,
     store: VerifyStore | None = None,
+    residual_split: dict | None = None,
 ) -> dict:
     """Execute compositional cut DAG with Assume-and-Continue (Brugger'26)."""
     started = time.monotonic()
@@ -1015,9 +1017,12 @@ def _execute_cuts(
                         nm for (nm, ob), (_, cb) in zip(active_orig_cuts, active_cand_cuts)
                         if (set(ob) & o_sup) or (set(cb) & c_sup)
                     }
-                res_check = _prove_local_obligation(
-                    o_res, c_res, rem, legal=legal, store=store, workdir=workdir
-                )
+                if residual_split is not None:
+                    res_check = _execute_split(o_res, c_res, residual_split, rem, legal=legal, store=store)
+                else:
+                    res_check = _prove_local_obligation(
+                        o_res, c_res, rem, legal=legal, store=store, workdir=workdir
+                    )
                 if res_check["status"] == "proved":
                     residual_outputs = [{"po": w.name, "width": w.width, "status": "proved", "method": res_check["method"]} for w in orig.out_words]
                 else:
@@ -1329,7 +1334,10 @@ def execute_strategy(
     """Execute one untrusted `netx.proof_strategy.v1` object with strict independent certification."""
     validate_strategy(strategy)
     if "cuts" in strategy:
-        return _execute_cuts(orig, cand_verilog, strategy["cuts"], timeout, legal=legal, store=store)
+        return _execute_cuts(
+            orig, cand_verilog, strategy["cuts"], timeout,
+            legal=legal, store=store, residual_split=strategy.get("split"),
+        )
     if "split" in strategy:
         return _execute_split(orig, cand, strategy["split"], timeout, legal=legal, store=store)
 
@@ -1366,26 +1374,31 @@ def execute_strategy(
                 max(0.5, left1), legal=legal, store=store,
             )
         else:
-            leg1 = auto_poly_sca_prove(orig, bridge_rtl, min(left1 * 0.4, 20.0)) or {}
+            leg1 = (
+                auto_poly_sca_prove(orig, bridge_rtl, min(left1 * 0.25, 10.0))
+                if len(bridge_rtl) <= 32_000 else None
+            ) or {}
             if leg1.get("status") != "proved":
                 leg1 = adaptive_cec_prove(orig, br_nl, orig_aig, br_aig, max(0.5, left1), legal=legal, store=store)
 
-        # Step 2: Prove Bridge ≡ Cand (even if leg1 unknown, check leg2? Only if budget allows, for Assume-and-Continue diagnostics!)
+        # Step 2: Prove Bridge ≡ Cand (cap diagnostic leg2 if leg1 already failed so outer deadline stays crisp)
         left2 = deadline - time.monotonic()
+        if leg1.get("status") != "proved":
+            left2 = min(left2, 15.0)
         leg2 = {"status": "unknown", "reason": "deadline"}
         if left2 > 0.4:
-            # Try polynomial pair, then Bitwuzla word-level SMT, then adaptive CEC!
+            leg2_deadline = time.monotonic() + left2
             from .polynomial_pair import matching_outputs
             matched = matching_outputs(bridge_rtl, cand_verilog, orig.in_words, orig.out_words, min(left2 * 0.25, 5.0)) if not legal else {}
             if len(matched) == len(orig.out_words):
                 leg2 = {"status": "proved", "method": "bridge-polynomial-pair"}
             else:
-                if not legal:
-                    bw = _bitwuzla_rtl_equiv(bridge_rtl, cand_verilog, orig.in_words, orig.out_words, min(left2 * 0.4, 15.0))
+                if not legal and len(bridge_rtl) <= 32_000 and len(cand_verilog) <= 32_000:
+                    bw = _bitwuzla_rtl_equiv(bridge_rtl, cand_verilog, orig.in_words, orig.out_words, min(left2 * 0.35, 10.0))
                     if bw["status"] in ("proved", "refuted"):
                         leg2 = bw
-                if leg2.get("status") != "proved" and (deadline - time.monotonic()) > 0.2:
-                    leg2 = adaptive_cec_prove(br_nl, cand, br_aig, cand_aig, deadline - time.monotonic(), legal=legal, store=store)
+                if leg2.get("status") != "proved" and (leg2_deadline - time.monotonic()) > 0.2:
+                    leg2 = adaptive_cec_prove(br_nl, cand, br_aig, cand_aig, leg2_deadline - time.monotonic(), legal=legal, store=store)
 
         if leg1.get("status") == "proved" and leg2.get("status") == "proved" and time.monotonic() < deadline:
             return {
