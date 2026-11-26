@@ -74,6 +74,8 @@ def configuration(root,anonymous,out,deadline,programs,reasoning,suite=None,star
                 'AGENT_ONLY_LOG':str(out/'tool-events.jsonl'),
                 'AGENT_ONLY_ARTIFACT':('candidate.v' if suite in REVERSE_SUITES else 'patch.v') if suite else '',
                 'AGENT_ONLY_STARTED_MONOTONIC':str(started) if started is not None else ''}}
+    if os.environ.get('NETX_LAB_BWRAP'):
+        config['mcp_servers.lab.env']['NETX_LAB_BWRAP']=os.environ['NETX_LAB_BWRAP']
     for tool in TOOLS:config[f'mcp_servers.lab.tools.{tool}.approval_mode']='approve'
     if netx_binding is not None:
         from benchmarks.gpt_agent import configuration as netx_configuration
