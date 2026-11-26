@@ -64,11 +64,17 @@ def _install(directory,files,deadline,clean_hints):
         os.close(fd)
 
 
-def _rewrite_bridge_strategy(ledger, record, *, max_depth=4, max_bytes=850_000):
-    """Build an untrusted transitive bridge strategy from an authenticated check_rewrite chain."""
+def _rewrite_bridge_strategy(ledger, record, *, max_depth=64, max_raw_bytes=850_000):
+    """Build an untrusted transitive bridge strategy from an authenticated check_rewrite chain.
+
+    For short chains whose raw RTLs fit well under 1 MB, emits a plain nested `bridge.verilog`.
+    For multi-step chains (e.g. 5..64 incremental rewrites), emits a lossless zlib+base64
+    reverse-delta chain anchored to the exported `candidate.v`, fitting 16+ MB of intermediate
+    netlists cleanly inside the 1 MB `witnesses.json` envelope!
+    """
     chain = []
     cur = record
-    total = 0
+    total_raw = 0
     seen = {record.get('evidence_id')}
     for _ in range(max_depth):
         if cur.get('operation') != 'check_rewrite':
@@ -87,24 +93,44 @@ def _rewrite_bridge_strategy(ledger, record, *, max_depth=4, max_bytes=850_000):
         base_rtl = (base.get('result') or {}).get('candidate_verilog')
         if not isinstance(base_rtl, str) or not base_rtl:
             break
-        total += len(base_rtl.encode())
-        if total > max_bytes:
-            break
+        total_raw += len(base_rtl.encode())
         chain.append((base_rtl, base))
         cur = base
     if not chain:
         return None
-    # Build innermost -> outermost: V_root -> ... -> V_prev (-> candidate.v)
-    root_rtl, root_rec = chain[-1]
+    # Ordered root -> ... -> immediate predecessor of record
+    ordered = list(reversed(chain))
+    root_rtl, root_rec = ordered[0]
     root_strat = None
     if root_rec.get('operation') == 'check_artifact':
         cand_strat = (root_rec.get('arguments') or {}).get('strategy')
         if isinstance(cand_strat, dict) and cand_strat:
             root_strat = cand_strat
-    strat = {'bridge': {'verilog': root_rtl, **({'strategy': root_strat} if root_strat else {})}}
-    for rtl, _ in reversed(chain[:-1]):
-        strat = {'bridge': {'verilog': rtl, 'strategy': strat}}
-    return strat
+
+    # Single small hop: plain human-readable `bridge.verilog`
+    if len(ordered) == 1 and total_raw <= 300_000:
+        return {'bridge': {'verilog': root_rtl, **({'strategy': root_strat} if root_strat else {})}}
+    if len(ordered) <= 3 and total_raw <= max_raw_bytes:
+        strat = {'bridge': {'verilog': root_rtl, **({'strategy': root_strat} if root_strat else {})}}
+        for rtl, _ in ordered[1:]:
+            strat = {'bridge': {'verilog': rtl, 'strategy': strat}}
+        return strat
+
+    # Multi-step or large rewrite chain: compact lossless reverse-delta chain from final candidate.v
+    final_rtl = (record.get('result') or {}).get('candidate_verilog')
+    if not isinstance(final_rtl, str) or not final_rtl:
+        return None
+    from netx.verify.strategy import encode_reverse_delta_chain
+    try:
+        encoded = encode_reverse_delta_chain([rtl for rtl, _ in ordered], final_rtl)
+    except ValueError:
+        return None
+    if len(encoded['reverse_deltas_b64']) > 900_000:
+        return None
+    bridge_obj = dict(encoded)
+    if root_strat is not None:
+        bridge_obj['strategy'] = root_strat
+    return {'bridge': bridge_obj}
 
 
 def _hints(record,sha,include_decomposition,ledger=None):

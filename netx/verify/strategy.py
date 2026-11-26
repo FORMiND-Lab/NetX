@@ -16,6 +16,8 @@ free-cut mismatch ever promotes to `proved` (or falsely refutes the whole artifa
 """
 from __future__ import annotations
 
+import base64
+import difflib
 import hashlib
 import json
 import re
@@ -23,6 +25,7 @@ import shutil
 import subprocess
 import tempfile
 import time
+import zlib
 from pathlib import Path
 
 import numpy as np
@@ -97,14 +100,111 @@ STRATEGY_SCHEMA = {
             "type": "object",
             "properties": {
                 "verilog": {"type": "string", "minLength": 1, "maxLength": 2000000},
+                "reverse_deltas_b64": {"type": "string", "minLength": 1, "maxLength": 950000},
+                "steps": {"type": "integer", "minimum": 1, "maximum": 64},
                 "strategy": {"type": "object"},
             },
-            "required": ["verilog"],
             "additionalProperties": False,
         },
     },
     "additionalProperties": False,
 }
+
+
+_MAX_BRIDGE_STEPS = 64
+_MAX_BRIDGE_DELTA_ZLIB_BYTES = 16_000_000
+_MAX_BRIDGE_TOTAL_RTL_BYTES = 32_000_000
+
+
+def encode_reverse_delta_chain(intermediates: list[str], final_verilog: str) -> dict:
+    """Encode an ordered intermediate bridge chain `[V_0, ..., V_{k-1}]` backwards from `final_verilog`.
+
+    Returns `{"reverse_deltas_b64": ..., "steps": len(intermediates)}` with 100% lossless line-level
+    reconstruction. Each intermediate stays untrusted and is validated + proved fresh during replay.
+    """
+    if not intermediates or len(intermediates) > _MAX_BRIDGE_STEPS:
+        raise ValueError(f"bridge chain requires 1..{_MAX_BRIDGE_STEPS} intermediate RTLs")
+    full = list(intermediates) + [final_verilog]
+    deltas: list[list] = []
+    for i in range(len(full) - 1, 0, -1):
+        a = full[i].splitlines(keepends=True)
+        b = full[i - 1].splitlines(keepends=True)
+        ops = []
+        for tag, i1, i2, j1, j2 in difflib.SequenceMatcher(None, a, b, autojunk=False).get_opcodes():
+            if tag == "equal":
+                continue
+            if tag == "delete":
+                ops.append(["d", i1, i2])
+            elif tag == "insert":
+                ops.append(["i", i1, "".join(b[j1:j2])])
+            elif tag == "replace":
+                ops.append(["r", i1, i2, "".join(b[j1:j2])])
+        deltas.append(ops)
+    raw = json.dumps(deltas, separators=(",", ":"), ensure_ascii=False).encode("utf-8")
+    b64 = base64.b64encode(zlib.compress(raw, level=9)).decode("ascii")
+    return {"reverse_deltas_b64": b64, "steps": len(intermediates)}
+
+
+def decode_reverse_delta_chain(b64_payload: str, final_verilog: str) -> list[str]:
+    """Safely reconstruct `[V_0, ..., V_{k-1}]` backwards from `final_verilog` with strict zip-bomb bounds."""
+    if not isinstance(b64_payload, str) or not 1 <= len(b64_payload) <= 950_000:
+        raise ValueError("invalid reverse_deltas_b64 payload size")
+    try:
+        comp = base64.b64decode(b64_payload.encode("ascii"), validate=True)
+        decomp = zlib.decompressobj()
+        raw = decomp.decompress(comp, _MAX_BRIDGE_DELTA_ZLIB_BYTES + 1)
+        if len(raw) > _MAX_BRIDGE_DELTA_ZLIB_BYTES or decomp.unconsumed_tail:
+            raise ValueError("bridge delta payload exceeds decompressed size bound")
+        deltas = json.loads(raw.decode("utf-8"))
+    except (ValueError, zlib.error, UnicodeDecodeError) as exc:
+        raise ValueError(f"invalid bridge delta encoding: {exc}") from exc
+    if not isinstance(deltas, list) or not 1 <= len(deltas) <= _MAX_BRIDGE_STEPS:
+        raise ValueError(f"bridge delta chain must have 1..{_MAX_BRIDGE_STEPS} steps")
+
+    reconstructed_rev: list[str] = []
+    cur = final_verilog
+    total_bytes = 0
+    for step_idx, ops in enumerate(deltas):
+        if not isinstance(ops, list):
+            raise ValueError(f"bridge delta step {step_idx} must be a list")
+        lines = cur.splitlines(keepends=True)
+        out: list[str] = []
+        pos = 0
+        for op in ops:
+            if not isinstance(op, list) or not op:
+                raise ValueError("malformed bridge delta opcode")
+            kind = op[0]
+            if kind == "d" and len(op) == 3 and isinstance(op[1], int) and isinstance(op[2], int):
+                i1, i2 = op[1], op[2]
+                if i1 < pos or i2 < i1 or i2 > len(lines):
+                    raise ValueError("bridge delete indices out of range")
+                out.extend(lines[pos:i1])
+                pos = i2
+            elif kind == "i" and len(op) == 3 and isinstance(op[1], int) and isinstance(op[2], str):
+                i1 = op[1]
+                if i1 < pos or i1 > len(lines):
+                    raise ValueError("bridge insert index out of range")
+                out.extend(lines[pos:i1])
+                out.append(op[2])
+                pos = i1
+            elif kind == "r" and len(op) == 4 and isinstance(op[1], int) and isinstance(op[2], int) and isinstance(op[3], str):
+                i1, i2 = op[1], op[2]
+                if i1 < pos or i2 < i1 or i2 > len(lines):
+                    raise ValueError("bridge replace indices out of range")
+                out.extend(lines[pos:i1])
+                out.append(op[3])
+                pos = i2
+            else:
+                raise ValueError("unsupported bridge delta opcode")
+        out.extend(lines[pos:])
+        cur = "".join(out)
+        validate_text(cur)
+        total_bytes += len(cur.encode("utf-8"))
+        if total_bytes > _MAX_BRIDGE_TOTAL_RTL_BYTES:
+            raise ValueError("reconstructed bridge chain exceeds total size bound")
+        reconstructed_rev.append(cur)
+    reconstructed_rev.reverse()
+    return reconstructed_rev
 
 
 def validate_strategy(strategy: dict) -> dict:
@@ -134,9 +234,20 @@ def validate_strategy(strategy: dict) -> dict:
             raise ValueError("strategy.split requires non-empty controls list")
     if "bridge" in strategy:
         br = strategy["bridge"]
-        if not isinstance(br, dict) or not isinstance(br.get("verilog"), str) or not br["verilog"]:
-            raise ValueError("strategy.bridge requires non-empty verilog string")
-        validate_text(br["verilog"])
+        if not isinstance(br, dict):
+            raise ValueError("strategy.bridge must be a JSON object")
+        has_v = isinstance(br.get("verilog"), str) and bool(br["verilog"])
+        has_d = isinstance(br.get("reverse_deltas_b64"), str) and bool(br["reverse_deltas_b64"])
+        if has_v == has_d:
+            raise ValueError("strategy.bridge requires exactly one of 'verilog' or 'reverse_deltas_b64'")
+        if has_v:
+            validate_text(br["verilog"])
+        else:
+            if len(br["reverse_deltas_b64"]) > 950_000:
+                raise ValueError("strategy.bridge.reverse_deltas_b64 exceeds 950000 bytes")
+            steps = br.get("steps")
+            if steps is not None and (type(steps) is not int or not 1 <= steps <= _MAX_BRIDGE_STEPS):
+                raise ValueError(f"strategy.bridge.steps must be 1..{_MAX_BRIDGE_STEPS}")
         if "strategy" in br and br["strategy"] is not None:
             validate_strategy(br["strategy"])
     return strategy
@@ -1313,10 +1424,163 @@ def _bitwuzla_rtl_equiv(rtl_a: str, rtl_b: str, in_words: list[Word], out_words:
 
 
 def bridge_leg_count(strategy: dict | None, _depth: int = 0) -> int:
-    """Count total equivalence legs in a (possibly nested) bridge strategy."""
+    """Count total equivalence legs in a (possibly nested or delta-chained) bridge strategy."""
     if not isinstance(strategy, dict) or "bridge" not in strategy or _depth >= 6:
         return 1
-    return 1 + bridge_leg_count(strategy["bridge"].get("strategy"), _depth + 1)
+    br = strategy["bridge"]
+    if isinstance(br, dict) and "reverse_deltas_b64" in br:
+        steps = br.get("steps")
+        if type(steps) is not int or steps < 1:
+            steps = 2
+        return min(_MAX_BRIDGE_STEPS, steps) + bridge_leg_count(br.get("strategy"), _depth + 1)
+    return 1 + bridge_leg_count(br.get("strategy") if isinstance(br, dict) else None, _depth + 1)
+
+
+def _execute_bridge_chain(
+    orig: Netlist,
+    cand: Netlist,
+    cand_verilog: str,
+    orig_aig: Path | None,
+    cand_aig: Path | None,
+    bridge: dict,
+    timeout: float,
+    *,
+    legal: dict[str, list[int]] | None = None,
+    store: VerifyStore | None = None,
+) -> dict:
+    """Independently certify an untrusted multi-step rewrite chain `Orig ≡ V_0 ≡ ... ≡ V_{k-1} ≡ Cand`."""
+    started = time.monotonic()
+    deadline = started + timeout
+    try:
+        intermediates = decode_reverse_delta_chain(bridge["reverse_deltas_b64"], cand_verilog)
+    except ValueError as exc:
+        return {
+            "status": "unknown", "method": "transitive-rtl-bridge-chain",
+            "reason": str(exc)[:400],
+            "outputs": [{"po": w.name, "width": w.width, "status": "unknown"} for w in orig.out_words],
+        }
+
+    iface = lambda nl: {(w.name, w.width, w.is_input) for w in nl.in_words + nl.out_words}
+    orig_iface = iface(orig)
+    n_legs = len(intermediates) + 1
+    leg_reports: list[dict] = []
+
+    with tempfile.TemporaryDirectory(prefix="netx-bridge-chain-") as td:
+        root = Path(td)
+        prev_nl = orig
+        prev_aig = orig_aig
+        prev_rtl = None
+
+        for step_idx in range(n_legs):
+            rem = deadline - time.monotonic()
+            if rem <= 0.3:
+                return {
+                    "status": "unknown", "method": "transitive-rtl-bridge-chain",
+                    "legs_total": n_legs, "legs_proved": len(leg_reports),
+                    "legs": leg_reports, "reason": f"deadline before leg {step_idx}/{n_legs}",
+                    "outputs": [{"po": w.name, "width": w.width, "status": "unknown"} for w in orig.out_words],
+                    "seconds": round(time.monotonic() - started, 4),
+                }
+            is_final = step_idx == len(intermediates)
+            cur_rtl = cand_verilog if is_final else intermediates[step_idx]
+            if is_final:
+                cur_nl = cand
+                cur_aig = cand_aig
+            else:
+                cur_aig = root / f"step_{step_idx}.aig"
+                try:
+                    cur_nl = lower_text(cur_rtl, cur_aig, min(rem * 0.5, 45.0))
+                except (OSError, ValueError, TimeoutError, subprocess.SubprocessError) as exc:
+                    return {
+                        "status": "unknown", "method": "transitive-rtl-bridge-chain",
+                        "legs_total": n_legs, "legs_proved": len(leg_reports),
+                        "legs": leg_reports, "reason": f"bridge step {step_idx} lowering failed: {exc}"[:400],
+                        "outputs": [{"po": w.name, "width": w.width, "status": "unknown"} for w in orig.out_words],
+                        "seconds": round(time.monotonic() - started, 4),
+                    }
+                if iface(cur_nl) != orig_iface:
+                    return {
+                        "status": "unknown", "method": "transitive-rtl-bridge-chain",
+                        "legs_total": n_legs, "legs_proved": len(leg_reports),
+                        "legs": leg_reports, "reason": f"bridge step {step_idx} interface mismatch",
+                        "outputs": [{"po": w.name, "width": w.width, "status": "unknown"} for w in orig.out_words],
+                        "seconds": round(time.monotonic() - started, 4),
+                    }
+
+            rem = deadline - time.monotonic()
+            rem_legs = n_legs - step_idx
+            # Work-conserving dynamic slack sharing: each leg may borrow up to 120s (leaving >= 2s/remaining leg),
+            # and unused time immediately rolls forward to harder legs!
+            reserve_tail = max(0.0, (rem_legs - 1) * 2.0)
+            leg_budget = max(0.5, min(rem - reserve_tail, max(120.0 if rem_legs > 1 else rem, (rem / rem_legs) * 3.0)))
+            if leg_budget > rem:
+                leg_budget = max(0.2, rem)
+
+            t_leg = time.monotonic()
+            if step_idx == 0 and bridge.get("strategy"):
+                res = execute_strategy(
+                    orig, cur_nl, cur_rtl, orig_aig, cur_aig, bridge["strategy"],
+                    leg_budget, legal=legal, store=store,
+                )
+            else:
+                res = {}
+                if step_idx == 0 and len(cur_rtl) <= 32_000:
+                    res = auto_poly_sca_prove(orig, cur_rtl, min(leg_budget * 0.25, 10.0)) or {}
+                elif prev_rtl is not None and not legal and len(prev_rtl) <= 64_000 and len(cur_rtl) <= 64_000:
+                    from .polynomial_pair import matching_outputs
+                    matched = matching_outputs(prev_rtl, cur_rtl, orig.in_words, orig.out_words, min(leg_budget * 0.25, 5.0))
+                    if len(matched) == len(orig.out_words):
+                        res = {"status": "proved", "method": "bridge-polynomial-pair"}
+                if res.get("status") != "proved":
+                    res = adaptive_cec_prove(
+                        prev_nl, cur_nl, prev_aig, cur_aig,
+                        max(0.2, min(leg_budget, deadline - time.monotonic())),
+                        legal=legal, store=store, deadline_monotonic=deadline,
+                    )
+
+            row = {
+                "leg": step_idx,
+                "status": res.get("status", "unknown"),
+                "method": res.get("method", "unknown"),
+                "seconds": round(time.monotonic() - t_leg, 3),
+            }
+            leg_reports.append(row)
+            if row["status"] != "proved":
+                # Sound refutation ONLY if all earlier legs proved AND the final leg (V_{k-1} vs Cand) refuted!
+                final_status = "refuted" if (is_final and row["status"] == "refuted") else "unknown"
+                out_dict = {
+                    "status": final_status,
+                    "method": "transitive-rtl-bridge-chain",
+                    "legs_total": n_legs,
+                    "legs_proved": step_idx,
+                    "legs": leg_reports,
+                    "reason": f"bridge leg {step_idx}/{n_legs} {row['status']}",
+                    "outputs": [{"po": w.name, "width": w.width, "status": "unknown"} for w in orig.out_words],
+                    "seconds": round(time.monotonic() - started, 4),
+                }
+                if final_status == "refuted" and res.get("counterexample"):
+                    out_dict["counterexample"] = res["counterexample"]
+                return out_dict
+
+            prev_nl, prev_aig, prev_rtl = cur_nl, cur_aig, cur_rtl
+
+    if time.monotonic() < deadline:
+        return {
+            "status": "proved",
+            "method": "transitive-rtl-bridge-chain",
+            "legs_total": n_legs,
+            "legs_proved": n_legs,
+            "legs": leg_reports,
+            "outputs": [{"po": w.name, "width": w.width, "status": "proved", "method": "transitive-rtl-bridge-chain"} for w in orig.out_words],
+            "seconds": round(time.monotonic() - started, 4),
+        }
+    return {
+        "status": "unknown", "method": "transitive-rtl-bridge-chain",
+        "legs_total": n_legs, "legs_proved": n_legs, "legs": leg_reports,
+        "reason": "deadline",
+        "outputs": [{"po": w.name, "width": w.width, "status": "unknown"} for w in orig.out_words],
+        "seconds": round(time.monotonic() - started, 4),
+    }
 
 
 def execute_strategy(
@@ -1341,10 +1605,15 @@ def execute_strategy(
     if "split" in strategy:
         return _execute_split(orig, cand, strategy["split"], timeout, legal=legal, store=store)
 
-    # `bridge`: transitive intermediate RTL proof Orig ≡ Bridge ≡ Cand
+    # `bridge`: transitive intermediate RTL proof Orig ≡ Bridge ≡ Cand (single-hop or delta chain)
+    bridge = strategy["bridge"]
+    if "reverse_deltas_b64" in bridge:
+        return _execute_bridge_chain(
+            orig, cand, cand_verilog, orig_aig, cand_aig, bridge, timeout,
+            legal=legal, store=store,
+        )
     started = time.monotonic()
     deadline = started + timeout
-    bridge = strategy["bridge"]
     bridge_rtl = bridge["verilog"]
     n_legs = bridge_leg_count(strategy)
     with tempfile.TemporaryDirectory(prefix="netx-bridge-") as td:

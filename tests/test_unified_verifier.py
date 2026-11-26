@@ -613,3 +613,57 @@ def test_strategy_cuts_plus_split_composition(tmp_path):
         timeout=20.0,
     )
     assert res_bad["status"] != "proved", res_bad
+
+
+def test_reverse_delta_bridge_chain_soundness_and_grading(tmp_path):
+    """Multi-step check_rewrite chains export lossless reverse-delta bridges and grade independently."""
+    from benchmarks.agent_only import grade
+    from netx.circuit.structural_view import aiger_structural_view
+    from netx.verify.strategy import encode_reverse_delta_chain, decode_reverse_delta_chain
+
+    v0 = "module top(input [7:0] a, b, output [7:0] y); wire [7:0] t = (a & b) | (a & ~b); assign y = t ^ (~a & b); endmodule\n"
+    v1 = "module top(input [7:0] a, b, output [7:0] y); wire [7:0] t = a; assign y = t ^ (~a & b); endmodule\n"
+    v2 = "module top(input [7:0] a, b, output [7:0] y); assign y = a | (a ^ b); endmodule\n"
+    v3 = "module top(input [7:0] a, b, output [7:0] y); assign y = (a | b) & 8'hFF; endmodule\n"
+    v4 = "module top(input [7:0] a, b, output [7:0] y); assign y = a | b; endmodule\n"
+
+    # Lossless encode/decode round-trip
+    enc = encode_reverse_delta_chain([v0, v1, v2, v3], v4)
+    assert enc["steps"] == 4
+    assert decode_reverse_delta_chain(enc["reverse_deltas_b64"], v4) == [v0, v1, v2, v3]
+
+    # Independent hybrid grading across 5-leg chain (v0 -> v1 -> v2 -> v3 -> v4)
+    case = tmp_path / "case"
+    case.mkdir()
+    aig = tmp_path / "orig.aig"
+    lower_text(v0, aig, 10.0, "top")
+    prim_text, _ = aiger_structural_view(aig, timeout=20.0)
+    (case / "top_primitive.v").write_text(prim_text)
+
+    anonymous = tmp_path / "anonymous"
+    work = anonymous / "work"
+    work.mkdir(parents=True)
+    (work / "candidate.v").write_text(v4)
+    sha4 = hashlib.sha256(v4.encode()).hexdigest()
+    (work / "witnesses.json").write_text(json.dumps({
+        "artifact_sha256": sha4, "outputs": {}, "strategy": {"bridge": enc},
+    }))
+    out = tmp_path / "grade"
+    out.mkdir()
+    graded = grade("epfl", case, anonymous, out, timeout=20.0, mode="hybrid")
+    assert graded["status"] == "proved", graded
+    assert graded["proof"]["method"] == "transitive-rtl-bridge-chain"
+    assert graded["proof"]["legs_proved"] == 5
+
+    # Soundness: corrupting final candidate breaks the final leg and MUST NOT prove!
+    bad_v4 = "module top(input [7:0] a, b, output [7:0] y); assign y = a & b; endmodule\n"
+    enc_bad = encode_reverse_delta_chain([v0, v1, v2, v3], bad_v4)
+    (work / "candidate.v").write_text(bad_v4)
+    (work / "witnesses.json").write_text(json.dumps({
+        "artifact_sha256": hashlib.sha256(bad_v4.encode()).hexdigest(),
+        "outputs": {}, "strategy": {"bridge": enc_bad},
+    }))
+    out_bad = tmp_path / "grade_bad"
+    out_bad.mkdir()
+    graded_bad = grade("epfl", case, anonymous, out_bad, timeout=20.0, mode="hybrid")
+    assert graded_bad["status"] == "refuted", graded_bad

@@ -501,9 +501,10 @@ def check_rewrite(session, baseline, verilog, abc_timeout=30., *, deadline_monot
         left = min(abc_timeout, deadline_monotonic - time.monotonic())
         if left <= 0:
             raise TimeoutError('rewrite lowering consumed the deadline')
-        # Fast-path polynomial-pair equivalence (preserves exact existing method names)
+        # Fast-path polynomial-pair equivalence on compact RTLs (skip on large gate-level netlists)
         from netx.verify.polynomial_pair import matching_outputs
-        matched = matching_outputs(baseline['verilog'], verilog, reference.in_words, reference.out_words, min(left / 4, 5.0)) if not session.legal else {}
+        can_poly_pair = not session.legal and len(baseline['verilog']) <= 64_000 and len(verilog) <= 64_000
+        matched = matching_outputs(baseline['verilog'], verilog, reference.in_words, reference.out_words, min(left / 4, 5.0)) if can_poly_pair else {}
         if len(matched) == len(reference.out_words):
             equivalence = {
                 'status': 'proved',
