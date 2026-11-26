@@ -495,3 +495,61 @@ def test_polynomial_rtl_handles_verilog2005_priority_port():
     )
     mod = _lower_polynomial_module(rtl, timeout=10.0)
     assert "priority" in mod["ports"]
+
+
+def test_export_artifact_on_check_rewrite_emits_transitive_bridge_and_grades(tmp_path):
+    """export_artifact on a check_rewrite record attaches untrusted strategy.bridge for independent grading."""
+    from benchmarks.agent_only import grade
+    from netx.circuit.structural_view import aiger_structural_view
+
+    orig_rtl = (
+        "module top(input [7:0] a, b, output [7:0] y);\n"
+        "  assign y = (a & b) | (a & ~b) ^ b;\n"
+        "endmodule\n"
+    )
+    v1_rtl = (
+        "module top(input [7:0] a, b, output [7:0] y);\n"
+        "  assign y = a | (a ^ b);\n"
+        "endmodule\n"
+    )
+    v2_rtl = (
+        "module top(input [7:0] a, b, output [7:0] y);\n"
+        "  assign y = a | b;\n"
+        "endmodule\n"
+    )
+    case = tmp_path / "case"
+    case.mkdir()
+    aig = tmp_path / "orig.aig"
+    lower_text(orig_rtl, aig, 10.0, "top")
+    prim_text, _ = aiger_structural_view(aig, timeout=20.0)
+    (case / "top_primitive.v").write_text(prim_text)
+
+    app = Investigation(tmp_path / "db")
+    sid = app.open({"path": str(case / "top_primitive.v")})["session_id"]
+    c1 = app.call({
+        "session_id": sid, "operation": "check_artifact",
+        "arguments": {"verilog": v1_rtl, "abc_timeout": 10.0}, "timeout": 20.0,
+    })
+    assert c1["status"] == "proved", c1
+    sha1 = hashlib.sha256(v1_rtl.encode()).hexdigest()
+    c2 = app.call({
+        "session_id": sid, "operation": "check_rewrite",
+        "arguments": {"verilog": v2_rtl, "evidence_id": c1["evidence_id"], "artifact_sha256": sha1, "abc_timeout": 10.0},
+        "timeout": 20.0,
+    })
+    assert c2["status"] == "proved", c2
+    sha2 = hashlib.sha256(v2_rtl.encode()).hexdigest()
+
+    anonymous = tmp_path / "anonymous"
+    work = anonymous / "work"
+    work.mkdir(parents=True)
+    app.export_artifact(sid, c2["evidence_id"], sha2, work)
+    hints = json.loads((work / "witnesses.json").read_text())
+    assert hints["artifact_sha256"] == sha2
+    assert hints["strategy"]["bridge"]["verilog"] == v1_rtl
+
+    out = tmp_path / "grade"
+    out.mkdir()
+    graded = grade("epfl", case, anonymous, out, timeout=20.0, mode="hybrid")
+    assert graded["status"] == "proved", graded
+    assert graded["witnesses"]["strategy_kind"] == "bridge"

@@ -1307,6 +1307,13 @@ def _bitwuzla_rtl_equiv(rtl_a: str, rtl_b: str, in_words: list[Word], out_words:
     return {"status": "unknown", "reason": "bitwuzla undecided", "seconds": round(time.monotonic() - started, 4)}
 
 
+def bridge_leg_count(strategy: dict | None, _depth: int = 0) -> int:
+    """Count total equivalence legs in a (possibly nested) bridge strategy."""
+    if not isinstance(strategy, dict) or "bridge" not in strategy or _depth >= 6:
+        return 1
+    return 1 + bridge_leg_count(strategy["bridge"].get("strategy"), _depth + 1)
+
+
 def execute_strategy(
     orig: Netlist,
     cand: Netlist,
@@ -1331,11 +1338,12 @@ def execute_strategy(
     deadline = started + timeout
     bridge = strategy["bridge"]
     bridge_rtl = bridge["verilog"]
+    n_legs = bridge_leg_count(strategy)
     with tempfile.TemporaryDirectory(prefix="netx-bridge-") as td:
         root = Path(td)
         br_aig = root / "bridge.aig"
         try:
-            br_nl = lower_text(bridge_rtl, br_aig, min(timeout * 0.25, 20.0))
+            br_nl = lower_text(bridge_rtl, br_aig, min(timeout * 0.25, 45.0))
         except (OSError, ValueError, TimeoutError, subprocess.SubprocessError) as exc:
             return {
                 "status": "unknown", "method": "transitive-rtl-bridge",
@@ -1350,17 +1358,17 @@ def execute_strategy(
                 "outputs": [{"po": w.name, "width": w.width, "status": "unknown"} for w in orig.out_words],
             }
 
-        # Step 1: Prove Orig ≡ Bridge
-        left1 = (deadline - time.monotonic()) * 0.6
+        # Step 1: Prove Orig ≡ Bridge (fair share across remaining transitive legs)
+        left1 = (deadline - time.monotonic()) * max(0.5, (n_legs - 1) / max(1, n_legs))
         if bridge.get("strategy"):
             leg1 = execute_strategy(
                 orig, br_nl, bridge_rtl, orig_aig, br_aig, bridge["strategy"],
                 max(0.5, left1), legal=legal, store=store,
             )
         else:
-            leg1 = auto_poly_sca_prove(orig, bridge_rtl, min(left1 * 0.5, 20.0)) or {}
+            leg1 = auto_poly_sca_prove(orig, bridge_rtl, min(left1 * 0.4, 20.0)) or {}
             if leg1.get("status") != "proved":
-                leg1 = adaptive_cec_prove(orig, br_nl, orig_aig, br_aig, max(0.5, deadline - time.monotonic()) * 0.6, legal=legal, store=store)
+                leg1 = adaptive_cec_prove(orig, br_nl, orig_aig, br_aig, max(0.5, left1), legal=legal, store=store)
 
         # Step 2: Prove Bridge ≡ Cand (even if leg1 unknown, check leg2? Only if budget allows, for Assume-and-Continue diagnostics!)
         left2 = deadline - time.monotonic()

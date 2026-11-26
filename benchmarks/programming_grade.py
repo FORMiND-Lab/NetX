@@ -63,6 +63,9 @@ def _submission_arguments(case, anonymous, text, sha, timeout, witness_path, *,
     backend_timeout = timeout
     if extended_witness and witnesses and decomposition is None:
         backend_timeout = max(timeout, EXTENDED_WITNESS_SECONDS)
+    if isinstance(strategy, dict) and 'bridge' in strategy:
+        from netx.verify.strategy import bridge_leg_count
+        backend_timeout = min(900., backend_timeout * bridge_leg_count(strategy))
     arguments={'verilog':text,'witnesses':witnesses,'abc_timeout':backend_timeout}
     if decomposition is not None:
         arguments['decomposition']=decomposition

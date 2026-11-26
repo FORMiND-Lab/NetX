@@ -64,13 +64,60 @@ def _install(directory,files,deadline,clean_hints):
         os.close(fd)
 
 
-def _hints(record,sha,include_decomposition):
+def _rewrite_bridge_strategy(ledger, record, *, max_depth=4, max_bytes=850_000):
+    """Build an untrusted transitive bridge strategy from an authenticated check_rewrite chain."""
+    chain = []
+    cur = record
+    total = 0
+    seen = {record.get('evidence_id')}
+    for _ in range(max_depth):
+        if cur.get('operation') != 'check_rewrite':
+            break
+        base_id = (cur.get('arguments') or {}).get('evidence_id')
+        if not isinstance(base_id, str) or base_id in seen:
+            break
+        seen.add(base_id)
+        try:
+            base = ledger.evidence(base_id)
+        except (KeyError, ValueError):
+            break
+        if (base.get('session_id') != record.get('session_id')
+                or base.get('target_digest') != record.get('target_digest')):
+            break
+        base_rtl = (base.get('result') or {}).get('candidate_verilog')
+        if not isinstance(base_rtl, str) or not base_rtl:
+            break
+        total += len(base_rtl.encode())
+        if total > max_bytes:
+            break
+        chain.append((base_rtl, base))
+        cur = base
+    if not chain:
+        return None
+    # Build innermost -> outermost: V_root -> ... -> V_prev (-> candidate.v)
+    root_rtl, root_rec = chain[-1]
+    root_strat = None
+    if root_rec.get('operation') == 'check_artifact':
+        cand_strat = (root_rec.get('arguments') or {}).get('strategy')
+        if isinstance(cand_strat, dict) and cand_strat:
+            root_strat = cand_strat
+    strat = {'bridge': {'verilog': root_rtl, **({'strategy': root_strat} if root_strat else {})}}
+    for rtl, _ in reversed(chain[:-1]):
+        strat = {'bridge': {'verilog': rtl, 'strategy': strat}}
+    return strat
+
+
+def _hints(record,sha,include_decomposition,ledger=None):
     result=record['result'];hints=result.get('verification_hints')
     if hints is None and record['operation']=='check_artifact':
         arguments=record['arguments']
         hints={'artifact_sha256':sha,'outputs':arguments.get('witnesses',{})}
         if 'decomposition' in arguments:hints['decomposition']=arguments['decomposition']
         if 'strategy' in arguments:hints['strategy']=arguments['strategy']
+    elif hints is None and record['operation']=='check_rewrite' and ledger is not None:
+        bridge = _rewrite_bridge_strategy(ledger, record)
+        if bridge is not None:
+            hints={'artifact_sha256':sha,'outputs':{},'strategy':bridge}
     if hints is None:return None
     if (not isinstance(hints,dict) or set(hints)-{'artifact_sha256','outputs','decomposition','strategy'}
             or hints.get('artifact_sha256')!=sha):raise ValueError('verification hint artifact binding mismatch')
@@ -87,7 +134,9 @@ def _hints(record,sha,include_decomposition):
         value['strategy']=validate_strategy(hints['strategy'])
     if not outputs and 'decomposition' not in value and 'strategy' not in value:return None
     data=(json.dumps(value,sort_keys=True,ensure_ascii=False)+'\n').encode()
-    if len(data)>1_000_000:raise ValueError('verification hints exceed1MB')
+    if len(data)>1_000_000:
+        if record['operation']=='check_rewrite':return None
+        raise ValueError('verification hints exceed1MB')
     return data
 
 
@@ -193,7 +242,7 @@ def export_artifact(ledger,session_id,evidence_id,artifact_sha256,directory,*,de
         if not isinstance(companion,str) or not companion:raise ValueError('selected evidence has no patched implementation')
         files['out.v']=companion.encode()
     if task=='reverse':
-        hints=_hints(record,artifact_sha256,include_decomposition)
+        hints=_hints(record,artifact_sha256,include_decomposition,ledger=ledger)
         if hints is not None:files['witnesses.json']=hints
         if (record['operation']=='recover_portfolio' and record['status']=='proved' and include_decomposition
                 and record['result'].get('portfolio', {}).get('selected_strategy')=='shifted-hierarchy'):
