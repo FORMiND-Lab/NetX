@@ -17,6 +17,7 @@ free-cut mismatch ever promotes to `proved` (or falsely refutes the whole artifa
 from __future__ import annotations
 
 import base64
+from concurrent.futures import ThreadPoolExecutor
 import difflib
 import hashlib
 import json
@@ -24,6 +25,7 @@ import re
 import shutil
 import subprocess
 import tempfile
+import threading
 import time
 import zlib
 from pathlib import Path
@@ -45,7 +47,7 @@ from .kernel import (
     multi_density_sim_refute,
 )
 from .rtl_text import lower_text, validate_text
-from .telemetry import _yosys_mod_to_netlist, elaborate_named_gates
+from .telemetry import _yosys_mod_to_netlist, elaborate_named_gates, elaborate_word_frontier_gates
 
 
 STRATEGY_SCHEMA = {
@@ -1699,3 +1701,937 @@ def execute_strategy(
             "outputs": [{"po": w.name, "width": w.width, "status": "unknown"} for w in orig.out_words],
             "seconds": round(time.monotonic() - started, 4),
         }
+
+
+# ---------------------------------------------------------------------------
+# Automatic Topological Word-Frontier Compositional CEC (zero hints, 100% sound)
+# ---------------------------------------------------------------------------
+
+_MULTI_WIRE_DECL_RE = re.compile(r"\bwire\s+(?:signed\s+)?\[(\d+):(\d+)\]\s+([A-Za-z_]\w*)")
+
+
+def has_multi_word_candidates(cand_verilog: str, *, min_wires: int = 4, min_width: int = 4) -> bool:
+    """Fast O(n) pre-screen: does candidate RTL declare >= min_wires internal multi-bit buses?"""
+    found: set[str] = set()
+    for hi, lo, nm in _MULTI_WIRE_DECL_RE.findall(cand_verilog):
+        if abs(int(hi) - int(lo)) + 1 >= min_width:
+            found.add(nm)
+            if len(found) >= min_wires:
+                return True
+    return False
+
+
+class _SignedUF:
+    """Signed Union-Find for merging overlapping proved (orig, cand, polarity) cut classes."""
+
+    def __init__(self) -> None:
+        self.parent: dict[tuple[str, int], tuple[str, int]] = {}
+        self.parity: dict[tuple[str, int], int] = {}
+
+    def find(self, x: tuple[str, int]) -> tuple[tuple[str, int], int]:
+        if x not in self.parent:
+            self.parent[x] = x
+            self.parity[x] = 0
+            return x, 0
+        path: list[tuple[str, int]] = []
+        cur = x
+        while self.parent[cur] != cur:
+            path.append(cur)
+            cur = self.parent[cur]
+        root_n = cur
+        acc = 0
+        for node in reversed(path):
+            acc ^= self.parity[node]
+            self.parent[node] = root_n
+            self.parity[node] = acc
+        return root_n, (self.parity[x] if x != root_n else 0)
+
+    def union(self, x: tuple[str, int], y: tuple[str, int], pol: int) -> bool:
+        rx, px = self.find(x)
+        ry, py = self.find(y)
+        if rx == ry:
+            return (px ^ py) == (pol & 1)
+        self.parent[ry] = rx
+        self.parity[ry] = px ^ py ^ (pol & 1)
+        return True
+
+
+def _merge_cut_groups(
+    up_names: list[str],
+    proved_o: dict[str, list[list[tuple[int, bool]]]],
+    proved_c: dict[str, list[int]],
+) -> tuple[list[tuple[str, list[list[tuple[int, bool]]]]], list[tuple[str, list[list[tuple[int, bool]]]]]]:
+    """Merge overlapping proved cuts into signed equivalence classes so shared nodes get one free PI."""
+    uf = _SignedUF()
+    active_nodes: set[tuple[str, int]] = set()
+    for u in up_names:
+        for o_targets, cb in zip(proved_o.get(u, ()), proved_c.get(u, ())):
+            c_key = ("c", cb)
+            active_nodes.add(c_key)
+            for onid, inv in o_targets:
+                o_key = ("o", onid)
+                active_nodes.add(o_key)
+                if not uf.union(c_key, o_key, 1 if inv else 0):
+                    return [], []
+    comps: dict[tuple[str, int], tuple[list[tuple[int, bool]], list[tuple[int, bool]]]] = {}
+    for node in sorted(active_nodes):
+        r, p = uf.find(node)
+        comps.setdefault(r, ([], []))[0 if node[0] == "o" else 1].append((node[1], bool(p)))
+    o_list: list[list[tuple[int, bool]]] = []
+    c_list: list[list[tuple[int, bool]]] = []
+    for r in sorted(comps):
+        os_l, cs_l = comps[r]
+        if os_l and cs_l:
+            o_list.append(os_l)
+            c_list.append(cs_l)
+    return ([("merged", o_list)] if o_list else []), ([("merged", c_list)] if c_list else [])
+
+
+def _build_multi_cut_view(
+    nl: Netlist,
+    target_words: list[Word],
+    cut_groups: list[tuple[str, list[list[tuple[int, bool]]]]],
+    exact_subs: dict[int, tuple] | None = None,
+    *,
+    drv: dict[int, Gate] | None = None,
+    pi_words_ordered: list[Word] | None = None,
+) -> Netlist:
+    """Build an abstract miter view substituting proved cut equivalence classes and exact const/PIs."""
+    if drv is None:
+        drv = nl.driver_map()
+    next_nid = nl.n_nets
+    c0 = nl.const0 if nl.const0 is not None else next_nid
+    if nl.const0 is None:
+        next_nid += 1
+    c1 = nl.const1 if nl.const1 is not None else next_nid
+    if nl.const1 is None:
+        next_nid += 1
+    base_in_words = pi_words_ordered if pi_words_ordered is not None else nl.in_words
+    in_words = [Word(w.name, list(w.bits), True) for w in base_in_words]
+    node_to_cut: dict[int, tuple[int, bool]] = {}
+    for nm, bit_targets in cut_groups:
+        cut_pis: list[int] = []
+        for targets in bit_targets:
+            fpi = next_nid
+            next_nid += 1
+            cut_pis.append(fpi)
+            for nid, inv in targets:
+                if nid not in node_to_cut:
+                    node_to_cut[nid] = (fpi, inv)
+        in_words.append(Word(f"__cut_{nm}", cut_pis, True))
+    exact_subs = exact_subs or {}
+    state: dict[int, int] = {}
+    local_gates: list[Gate] = []
+    cut_needed: set[int] = set()
+    exact_needed: set[int] = set()
+    for w in target_words:
+        for b in w.bits:
+            if b in node_to_cut:
+                cut_needed.add(b)
+                continue
+            if b in exact_subs:
+                exact_needed.add(b)
+                continue
+            if state.get(b, 0) == 2 or b not in drv:
+                continue
+            stack = [b]
+            while stack:
+                u = stack[-1]
+                st = state.get(u, 0)
+                if st == 2:
+                    stack.pop()
+                    continue
+                if st == 0:
+                    state[u] = 1
+                    for inp in drv[u].ins:
+                        if inp in node_to_cut:
+                            cut_needed.add(inp)
+                        elif inp in exact_subs:
+                            exact_needed.add(inp)
+                        elif state.get(inp, 0) == 0 and inp in drv:
+                            stack.append(inp)
+                else:
+                    stack.pop()
+                    state[u] = 2
+                    local_gates.append(drv[u])
+    extra_gates: list[Gate] = [
+        Gate("not" if node_to_cut[n][1] else "buf", n, (node_to_cut[n][0],))
+        for n in sorted(cut_needed)
+    ]
+    for n in sorted(exact_needed):
+        sub = exact_subs[n]
+        if sub[0] == "const":
+            extra_gates.append(Gate("buf", n, (c1 if sub[1] else c0,)))
+        else:
+            extra_gates.append(Gate("not" if sub[2] else "buf", n, (sub[1],)))
+    pis = [b for w in in_words for b in w.bits]
+    pos = [b for w in target_words for b in w.bits]
+    return Netlist(
+        "mcut", next_nid, dict(nl.net_names), extra_gates + local_gates,
+        pis, pos, in_words, target_words, c0, c1,
+    )
+
+
+def _strip_not_buf(nid: int, drv: dict[int, Gate]) -> tuple[int, bool]:
+    inv = False
+    cur = nid
+    while True:
+        g = drv.get(cur)
+        if g is None:
+            break
+        if g.kind == "not":
+            inv = not inv
+            cur = g.ins[0]
+        elif g.kind == "buf":
+            cur = g.ins[0]
+        else:
+            break
+    return cur, inv
+
+
+def _dedup_not_buf(hits: list[tuple[int, bool]], drv: dict[int, Gate]) -> list[tuple[int, bool]]:
+    canon: dict[int, bool] = {}
+    for nid, inv in hits:
+        base, binv = _strip_not_buf(nid, drv)
+        canon.setdefault(base, inv ^ binv)
+    return list(canon.items())
+
+
+def _filter_support_bounded(
+    proved_hits: list[tuple[int, bool]],
+    ov_ref: Netlist,
+    orig_drv: dict[int, Gate],
+    orig_level: dict[int, int],
+) -> list[tuple[int, bool]]:
+    """Retain Pareto-minimal support copies; discard downstream don't-care/cancellation ghosts."""
+    canon = dict(_dedup_not_buf(proved_hits, orig_drv))
+    if len(canon) <= 1:
+        return list(canon.items())
+    sups = {b: ov_ref.support_pis([b]) for b in canon}
+    min_lvl = min(orig_level.get(b, 0) for b in canon)
+    bases = sorted(canon.keys(), key=lambda b: (len(sups[b]), orig_level.get(b, 0)))
+    kept: list[tuple[int, bool]] = []
+    kept_set: set[int] = set()
+    for b in bases:
+        # Pareto-minimal support: drop if another proved copy computes the exact same function
+        # on a strict subset of inputs (eliminates downstream algebraic-cancellation ghosts).
+        if any(sups[u] < sups[b] for u in kept_set):
+            continue
+        if kept_set:
+            drop = False
+            seen = {b}
+            stk = [b]
+            while stk and not drop:
+                u = stk.pop()
+                g = orig_drv.get(u)
+                if g is None:
+                    continue
+                for inp in g.ins:
+                    if inp in kept_set:
+                        if not (sups[b] <= sups[inp]):
+                            drop = True
+                            break
+                    elif inp not in seen and orig_level.get(inp, 0) >= min_lvl:
+                        seen.add(inp)
+                        stk.append(inp)
+            if drop:
+                continue
+        kept.append((b, canon[b]))
+        kept_set.add(b)
+    return kept
+
+
+def auto_word_frontier_cec(
+    orig: Netlist,
+    cand_verilog: str,
+    timeout: float,
+    *,
+    legal: dict[str, list[int]] | None = None,
+    store: VerifyStore | None = None,
+    deadline_monotonic: float | None = None,
+    cancel_event=None,
+) -> dict:
+    """Automatic zero-hint topological word-frontier compositional CEC.
+
+    Discovers candidate multi-bit internal buses (`width >= 4`), orders them
+    topologically by candidate DAG depth, formally proves equivalence classes of
+    live PO-reaching bits against `orig` in local free-cut space (with Signed-UF
+    merging, Pareto-minimal support filtering, exact global-const/PI promotion,
+    pure-PI/trivial-cone filtering, and topological layer peel-back CEGAR), and
+    certifies every public output bit strictly from formally proved cuts.
+
+    Soundness invariant: returns `proved` ONLY if EVERY single public output bit
+    is formally proved `equiv` by ABC `cec` using exclusively formally proved cuts
+    and formally proved exact invariants within deadline. Never returns false
+    `proved` or false `refuted`.
+    """
+    started = time.monotonic()
+    deadline = started + timeout
+    if deadline_monotonic is not None:
+        deadline = min(deadline, deadline_monotonic)
+
+    def left() -> float:
+        if cancel_event is not None and cancel_event.is_set():
+            return 0.0
+        return deadline - time.monotonic()
+
+    def _unknown(reason: str, proved_n: int = 0, total_n: int = 0) -> dict:
+        return {
+            "status": "unknown",
+            "method": "auto-word-frontier-cec",
+            "reason": reason,
+            "proved_cuts": proved_n,
+            "total_candidate_cuts": total_n,
+            "outputs": [{"po": w.name, "width": w.width, "status": "unknown"} for w in orig.out_words],
+            "seconds": round(time.monotonic() - started, 4),
+        }
+
+    if legal:
+        return _unknown("legal domain active")
+    if left() < 3.0:
+        return _unknown("insufficient budget")
+
+    mod = elaborate_word_frontier_gates(
+        cand_verilog, min(left() * 0.40, 35.0), cancel_event=cancel_event
+    )
+    if mod is None:
+        return _unknown("word-frontier elaboration unavailable or fewer than 2 multi-bit wires")
+    parsed = _yosys_mod_to_netlist(mod)
+    if parsed is None:
+        return _unknown("candidate elaborated cells unsupported for word-frontier extraction")
+    cand, nw = parsed
+
+    cand_in_by_name = {w.name: w for w in cand.in_words}
+    cand_out_by_name = {w.name: w for w in cand.out_words}
+    if any(w.name not in cand_in_by_name or cand_in_by_name[w.name].width != w.width for w in orig.in_words):
+        return _unknown("input interface mismatch")
+    if any(w.name not in cand_out_by_name or cand_out_by_name[w.name].width != w.width for w in orig.out_words):
+        return _unknown("output interface mismatch")
+    cand_in_ordered = [cand_in_by_name[w.name] for w in orig.in_words]
+    orig_pos_aligned = [b for w in orig.out_words for b in w.bits]
+    cand_pos_aligned = [b for w in orig.out_words for b in cand_out_by_name[w.name].bits]
+
+    po_nets, _ = cand.fanin_cone(cand_pos_aligned)
+    multi = {k: v["bits"] for k, v in nw.items() if len(v["bits"]) >= 4 and (set(v["bits"]) & po_nets)}
+    if len(multi) < 2 or left() < 2.0:
+        return _unknown("fewer than 2 live multi-bit candidate wires")
+
+    orig_drv = orig.driver_map()
+    cand_drv = cand.driver_map()
+    orig_level: dict[int, int] = {p: 0 for p in orig.pis}
+    if orig.const0 is not None:
+        orig_level[orig.const0] = 0
+    if orig.const1 is not None:
+        orig_level[orig.const1] = 0
+    for g in orig.gates:
+        orig_level[g.out] = 1 + max((orig_level.get(i, 0) for i in g.ins), default=0)
+
+    # Global multi-density simulation for candidate wire screening & global constant detection
+    pats = generate_multi_density_patterns(orig.in_words, n_random=1024, seed=27182)
+    lanes = (len(pats) + 63) // 64
+    pv_orig: dict[int, np.ndarray] = {}
+    pv_cand: dict[int, np.ndarray] = {}
+    for w in orig.in_words:
+        vals = [pt[w.name] for pt in pats]
+        pv_orig.update(pack_word_values(w, vals, lanes))
+        pv_cand.update(pack_word_values(cand_in_by_name[w.name], vals, lanes))
+    vo_glob = simulate(orig, pv_orig, lanes)
+    all_cb = [b for bs in multi.values() for b in bs]
+    c_ext = Netlist(
+        cand.name, cand.n_nets, cand.net_names, cand.gates, cand.pis,
+        list(dict.fromkeys(list(cand_pos_aligned) + all_cb)),
+        cand.in_words, cand.out_words, cand.const0, cand.const1,
+    )
+    vc_glob = simulate(c_ext, pv_cand, lanes)
+    gmask = np.uint64((1 << (len(pats) % 64)) - 1) if len(pats) % 64 else np.uint64(0xFFFFFFFFFFFFFFFF)
+    gmvec = np.array([0xFFFFFFFFFFFFFFFF] * (lanes - 1) + [int(gmask)], dtype=np.uint64)
+
+    def const_val_vec(arr: np.ndarray, mv: np.ndarray) -> int | None:
+        a = arr & mv
+        if not np.any(a):
+            return 0
+        if not np.any(a ^ mv):
+            return 1
+        return None
+
+    g_pi_sig: dict[bytes, tuple[int, int, bool]] = {}
+    for w in orig.in_words:
+        cw = cand_in_by_name[w.name]
+        for ob, cb in zip(w.bits, cw.bits):
+            a = vo_glob[ob] & gmvec
+            g_pi_sig[a.tobytes()] = (ob, cb, False)
+            g_pi_sig[(a ^ gmvec).tobytes()] = (ob, cb, True)
+
+    orig_po_nets, _ = orig.fanin_cone(orig_pos_aligned)
+    orig_pis = set(orig.pis)
+    orig_sig_glob: dict[bytes, list[tuple[int, bool]]] = {}
+    for nid, arr in vo_glob.items():
+        if nid not in orig_po_nets or nid in orig_pis or const_val_vec(arr, gmvec) is not None:
+            continue
+        a = arr & gmvec
+        kb = a.tobytes()
+        if kb in g_pi_sig:
+            continue
+        orig_sig_glob.setdefault(kb, []).append((nid, False))
+        orig_sig_glob.setdefault((a ^ gmvec).tobytes(), []).append((nid, True))
+
+    cand_pis = set(cand.pis)
+    cand_consts = {cand.const0, cand.const1}
+    cand_wires: dict[str, list[int]] = {}
+    for nm, bits in multi.items():
+        live_bits = [b for b in bits if b in po_nets and b not in cand_pis and b not in cand_consts]
+        non_triv = [
+            b for b in live_bits
+            if b in vc_glob
+            and const_val_vec(vc_glob[b], gmvec) is None
+            and (vc_glob[b] & gmvec).tobytes() not in g_pi_sig
+        ]
+        if len(non_triv) < 4:
+            continue
+        hits = sum(1 for b in non_triv if (vc_glob[b] & gmvec).tobytes() in orig_sig_glob)
+        if hits * 10 >= len(non_triv) * 7:
+            cand_wires[nm] = live_bits
+
+    if len(cand_wires) < 2 or left() < 1.5:
+        return _unknown("fewer than 2 matched multi-bit candidate wires", 0, len(cand_wires))
+
+    # Build candidate wire dependency DAG and topological layers
+    bit_owner: dict[int, set[str]] = {}
+    for nm, bs in cand_wires.items():
+        for b in bs:
+            bit_owner.setdefault(b, set()).add(nm)
+    deps: dict[str, set[str]] = {nm: set() for nm in cand_wires}
+    for nm, bs in cand_wires.items():
+        cone_nets, _ = cand.fanin_cone(bs)
+        for n in cone_nets:
+            for owner in bit_owner.get(n, ()):
+                if owner != nm:
+                    deps[nm].add(owner)
+
+    order: list[str] = []
+    rem = dict(deps)
+    while rem:
+        ready = sorted(k for k, ds in rem.items() if not (ds & rem.keys()))
+        if not ready:
+            ready = [min(rem.keys(), key=lambda k: len(rem[k] & rem.keys()))]
+        for k in ready:
+            order.append(k)
+            del rem[k]
+
+    dag_layer: dict[str, int] = {}
+    for nm in order:
+        parent_layers = [dag_layer[d] for d in deps[nm] if d in dag_layer]
+        dag_layer[nm] = (1 + max(parent_layers)) if parent_layers else 0
+    layer_groups: dict[int, list[str]] = {}
+    for nm in order:
+        layer_groups.setdefault(dag_layer[nm], []).append(nm)
+
+    orig_work = Netlist(
+        orig.name, orig.n_nets, dict(orig.net_names), list(orig.gates),
+        list(orig.pis), list(orig.pos), list(orig.in_words), list(orig.out_words),
+        orig.const0, orig.const1,
+    )
+    if orig_work.const0 is None:
+        orig_work.get_const(0)
+    if orig_work.const1 is None:
+        orig_work.get_const(1)
+    orig_work_drv = orig_work.driver_map()
+    orig_pi_names = {w.name for w in orig.in_words}
+
+    proved_o: dict[str, list[list[tuple[int, bool]]]] = {}
+    proved_c: dict[str, list[int]] = {}
+    proved_exact_c: dict[str, dict[int, tuple]] = {}
+    proved_exact_o: dict[str, dict[int, tuple]] = {}
+    local_sim_cache: dict[tuple[tuple[str, ...], int], tuple] = {}
+    cache_lock = threading.Lock()
+
+    def direct_proved_deps(target_bits: list[int]) -> set[str]:
+        cut_b: dict[int, str] = {}
+        for u in order:
+            if u in proved_c:
+                for b in proved_c[u]:
+                    cut_b[b] = u
+                for b in proved_exact_c.get(u, ()):
+                    cut_b[b] = u
+        found: set[str] = set()
+        seen: set[int] = set()
+        stk: list[int] = []
+        for b in target_bits:
+            g = cand_drv.get(b)
+            if g:
+                for inp in g.ins:
+                    if inp not in seen:
+                        seen.add(inp)
+                        stk.append(inp)
+        while stk:
+            u = stk.pop()
+            if u in cut_b:
+                found.add(cut_b[u])
+                continue
+            g = cand_drv.get(u)
+            if g:
+                for inp in g.ins:
+                    if inp not in seen:
+                        seen.add(inp)
+                        stk.append(inp)
+        return found
+
+    def eval_one_cex(nl: Netlist, cex_dict: dict[str, int]) -> dict[int, np.ndarray]:
+        pv: dict[int, np.ndarray] = {}
+        for w in nl.in_words:
+            pv.update(pack_word_values(w, [int(cex_dict.get(w.name, 0))], 1))
+        return simulate(nl, pv, 1)
+
+    def get_local_sigs(
+        up_names: list[str],
+        use_o: list[tuple[str, list[list[tuple[int, bool]]]]],
+        o_exact_subs: dict[int, tuple],
+    ) -> tuple:
+        key = (tuple(up_names), len(o_exact_subs))
+        with cache_lock:
+            cached = local_sim_cache.get(key)
+        if cached is not None:
+            return cached
+        if not up_names and not o_exact_subs:
+            res_t = (pats, lanes, gmvec, g_pi_sig, orig_sig_glob)
+        else:
+            o_full = _build_multi_cut_view(
+                orig_work, orig_work.out_words, use_o, o_exact_subs, drv=orig_work_drv
+            )
+            lpats = generate_multi_density_patterns(o_full.in_words, n_random=512, seed=31415 + len(up_names))
+            llanes = (len(lpats) + 63) // 64
+            pv: dict[int, np.ndarray] = {}
+            for w in o_full.in_words:
+                pv.update(pack_word_values(w, [p[w.name] for p in lpats], llanes))
+            vo_loc = simulate(o_full, pv, llanes)
+            lmask = np.uint64((1 << (len(lpats) % 64)) - 1) if len(lpats) % 64 else np.uint64(0xFFFFFFFFFFFFFFFF)
+            lmvec = np.array([0xFFFFFFFFFFFFFFFF] * (llanes - 1) + [int(lmask)], dtype=np.uint64)
+            l_pi_sig: dict[bytes, tuple[int, int, bool]] = {}
+            for w in orig.in_words:
+                cw = cand_in_by_name[w.name]
+                for ob, cb in zip(w.bits, cw.bits):
+                    a = vo_loc[ob] & lmvec
+                    l_pi_sig[a.tobytes()] = (ob, cb, False)
+                    l_pi_sig[(a ^ lmvec).tobytes()] = (ob, cb, True)
+            cut_onids = {n for _, grp in use_o for targets in grp for n, _ in targets} | set(o_exact_subs) | set(orig.pis)
+            o_sig: dict[bytes, list[tuple[int, bool]]] = {}
+            for nid, arr in vo_loc.items():
+                if nid not in orig_po_nets or nid in cut_onids:
+                    continue
+                if const_val_vec(arr, lmvec) is not None:
+                    continue
+                a = arr & lmvec
+                kb = a.tobytes()
+                if kb in l_pi_sig:
+                    continue
+                o_sig.setdefault(kb, []).append((nid, False))
+                o_sig.setdefault((a ^ lmvec).tobytes(), []).append((nid, True))
+            res_t = (lpats, llanes, lmvec, l_pi_sig, o_sig)
+        with cache_lock:
+            local_sim_cache.setdefault(key, res_t)
+            return local_sim_cache[key]
+
+    with tempfile.TemporaryDirectory(prefix="netx-wfront-") as td:
+        root = Path(td)
+
+        def try_prove_local(
+            cut_tag: str, nm: str, raw_cbits: list[int], up_names: list[str], cec_to: float = 12.0
+        ) -> tuple[bool, list | None, list | None, dict | None, dict | None, int]:
+            if left() <= 0.3:
+                return False, None, None, None, None, 0
+            use_o, use_c = _merge_cut_groups(up_names, proved_o, proved_c)
+            c_exact_subs: dict[int, tuple] = {}
+            o_exact_subs: dict[int, tuple] = {}
+            for u in up_names:
+                for cb, sub in proved_exact_c.get(u, {}).items():
+                    c_exact_subs.setdefault(cb, sub)
+                for on, sub in proved_exact_o.get(u, {}).items():
+                    o_exact_subs.setdefault(on, sub)
+            cut_cnids = {n for _, grp in use_c for targets in grp for n, _ in targets} | set(c_exact_subs) | set(cand.pis)
+            target_cb = [b for b in raw_cbits if b not in cut_cnids]
+            if not target_cb:
+                return False, None, None, None, None, 0
+
+            lpats, llanes, lmvec, l_pi_sig, l_orig_sig = get_local_sigs(up_names, use_o, o_exact_subs)
+
+            pure_pi_cbs: set[int] = set()
+            if not up_names and not c_exact_subs:
+                vc_loc = vc_glob
+            else:
+                c_sim_view = _build_multi_cut_view(
+                    cand, [Word(nm, target_cb, False)], use_c, c_exact_subs,
+                    drv=cand_drv, pi_words_ordered=cand_in_ordered,
+                )
+                pv_c: dict[int, np.ndarray] = {}
+                for w in c_sim_view.in_words:
+                    pv_c.update(pack_word_values(w, [p[w.name] for p in lpats], llanes))
+                vc_loc = simulate(c_sim_view, pv_c, llanes)
+                if use_c:
+                    # Skip bits semantically independent of ALL upstream free cuts (__cut_*):
+                    # abstracting a pure-PI function f(a) destroys its algebraic link to PIs.
+                    dep_pats = generate_multi_density_patterns(c_sim_view.in_words, n_random=128, seed=99173)
+                    dep_pats2 = generate_multi_density_patterns(c_sim_view.in_words, n_random=128, seed=19937)
+                    n_dp = min(len(dep_pats), len(dep_pats2))
+                    d_lanes = (n_dp + 63) // 64
+                    dmask = np.uint64((1 << (n_dp % 64)) - 1) if n_dp % 64 else np.uint64(0xFFFFFFFFFFFFFFFF)
+                    dmvec = np.array([0xFFFFFFFFFFFFFFFF] * (d_lanes - 1) + [int(dmask)], dtype=np.uint64)
+                    pv_a: dict[int, np.ndarray] = {}
+                    pv_b: dict[int, np.ndarray] = {}
+                    for w in c_sim_view.in_words:
+                        va = [dep_pats[i][w.name] for i in range(n_dp)]
+                        vb = va if w.name in orig_pi_names else [dep_pats2[i][w.name] for i in range(n_dp)]
+                        pv_a.update(pack_word_values(w, va, d_lanes))
+                        pv_b.update(pack_word_values(w, vb, d_lanes))
+                    vd_a = simulate(c_sim_view, pv_a, d_lanes)
+                    vd_b = simulate(c_sim_view, pv_b, d_lanes)
+                    for cb in target_cb:
+                        if cb in vd_a and cb in vd_b and not np.any((vd_a[cb] ^ vd_b[cb]) & dmvec):
+                            pure_pi_cbs.add(cb)
+
+            pairs: list[tuple] = []
+            for cb in target_cb:
+                if cb not in vc_loc:
+                    continue
+                cv_val = const_val_vec(vc_loc[cb], lmvec)
+                if cv_val is not None:
+                    pairs.append(("const", cb, cv_val, False))
+                    continue
+                sk = (vc_loc[cb] & lmvec).tobytes()
+                if sk in l_pi_sig:
+                    opi, cpi, pinv = l_pi_sig[sk]
+                    pairs.append(("pi", cb, (opi, cpi), pinv))
+                    continue
+                if cb in pure_pi_cbs:
+                    continue
+                hits = l_orig_sig.get(sk) or []
+                if hits and len(hits) <= 32:
+                    for n, inv in _dedup_not_buf(hits, orig_drv):
+                        pairs.append(("o", cb, n, inv))
+            if not pairs:
+                return False, None, None, None, None, len(target_cb)
+
+            for rnd in range(15):
+                if not pairs or left() <= 0.25:
+                    return False, None, None, None, None, len(target_cb)
+                o_nl = Netlist(
+                    orig_work.name, orig_work.n_nets, dict(orig_work.net_names), list(orig_work.gates),
+                    list(orig_work.pis), list(orig_work.pos), list(orig_work.in_words), list(orig_work.out_words),
+                    orig_work.const0, orig_work.const1,
+                )
+                o_drv_local = dict(orig_work_drv)
+                o_bits: list[int] = []
+                c_bits: list[int] = []
+                for kind, cb, val, inv in pairs:
+                    if kind == "const":
+                        o_bits.append(o_nl.const1 if val else o_nl.const0)
+                    elif kind == "pi":
+                        opi, _cpi = val
+                        if inv:
+                            t = o_nl.new_net()
+                            g = Gate("not", t, (opi,))
+                            o_nl.gates.append(g)
+                            o_drv_local[t] = g
+                            o_bits.append(t)
+                        else:
+                            o_bits.append(opi)
+                    else:
+                        if inv:
+                            t = o_nl.new_net()
+                            g = Gate("not", t, (val,))
+                            o_nl.gates.append(g)
+                            o_drv_local[t] = g
+                            o_bits.append(t)
+                        else:
+                            o_bits.append(val)
+                    c_bits.append(cb)
+                ov = _build_multi_cut_view(
+                    o_nl, [Word(nm, o_bits, False)], use_o, o_exact_subs, drv=o_drv_local
+                )
+                cv = _build_multi_cut_view(
+                    cand, [Word(nm, c_bits, False)], use_c, c_exact_subs,
+                    drv=cand_drv, pi_words_ordered=cand_in_ordered,
+                )
+                sim = multi_density_sim_refute(ov, cv, n_random=128, max_cexs=2)
+                det = ""
+                if sim["status"] == "cex":
+                    cex = sim["cexs"][0]["inputs"]
+                    st = "refuted"
+                else:
+                    oa = root / f"o_{cut_tag}_{len(up_names)}_{rnd}.aig"
+                    ca = root / f"c_{cut_tag}_{len(up_names)}_{rnd}.aig"
+                    sca.write_named_aig(ov, ov.in_words, ov.out_words, oa)
+                    sca.write_named_aig(cv, cv.in_words, cv.out_words, ca)
+                    abc_st, det = _abc_cec(
+                        str(oa), str(ca), min(cec_to, max(0.1, left())), cancel_event=cancel_event
+                    )
+                    st = "proved" if abc_st == "equiv" else ("refuted" if abc_st == "cex" else "unknown")
+                    cex = _parse_cex(det, ov.in_words) if st == "refuted" else None
+                if st == "proved" and left() > 0:
+                    by_cb: dict[int, list[tuple[int, bool]]] = {}
+                    ex_c: dict[int, tuple] = {}
+                    ex_o: dict[int, tuple] = {}
+                    for kind, cb, val, inv in pairs:
+                        if kind == "const":
+                            ex_c[cb] = ("const", int(val))
+                        elif kind == "pi":
+                            ex_c[cb] = ("pi", val[1], bool(inv))
+                        else:
+                            by_cb.setdefault(cb, []).append((val, inv))
+                    # Global constant invariant promotion (100% sound):
+                    # if a proved cut bit is constant on global PI sim, prove `orig(n)^oinv == gcv`
+                    # after peeling shallow-support upstream cuts so both sides get exact const!
+                    glob_const_cbs = [
+                        (cb, const_val_vec(vc_glob[cb], gmvec))
+                        for cb in list(by_cb.keys())
+                        if cb in vc_glob and const_val_vec(vc_glob[cb], gmvec) is not None
+                    ]
+                    if glob_const_cbs and up_names and left() > 0.5:
+                        up_sups = {
+                            u: len(orig.support_pis([n for ts in proved_o[u] for n, _ in ts]))
+                            for u in up_names if proved_o.get(u)
+                        }
+                        distinct_sups = sorted(set(up_sups.values()))
+                        cand_kept_sets: list[list[str]] = []
+                        for thresh in distinct_sups[:3]:
+                            ku = [u for u in up_names if up_sups.get(u, 0) > thresh]
+                            if ku not in cand_kept_sets:
+                                cand_kept_sets.append(ku)
+                        if [] not in cand_kept_sets:
+                            cand_kept_sets.append([])
+                        o_chk_nl = Netlist(
+                            orig_work.name, orig_work.n_nets, dict(orig_work.net_names), list(orig_work.gates),
+                            list(orig_work.pis), list(orig_work.pos), list(orig_work.in_words), list(orig_work.out_words),
+                            orig_work.const0, orig_work.const1,
+                        )
+                        o_chk_drv = dict(orig_work_drv)
+                        for cb, gcv in glob_const_cbs:
+                            if left() <= 0.3:
+                                break
+                            o_copies = _filter_support_bounded(by_cb[cb], ov, orig_drv, orig_level)
+                            if not o_copies:
+                                continue
+                            on0, inv0 = o_copies[0]
+                            if inv0:
+                                t_lhs = o_chk_nl.new_net()
+                                g = Gate("not", t_lhs, (on0,))
+                                o_chk_nl.gates.append(g)
+                                o_chk_drv[t_lhs] = g
+                            else:
+                                t_lhs = on0
+                            t_rhs = o_chk_nl.const1 if gcv else o_chk_nl.const0
+                            for ku in cand_kept_sets:
+                                if left() <= 0.25:
+                                    break
+                                u_o2, _ = _merge_cut_groups(ku, proved_o, proved_c)
+                                oe2: dict[int, tuple] = {}
+                                for u in ku:
+                                    for onn, sub in proved_exact_o.get(u, {}).items():
+                                        oe2.setdefault(onn, sub)
+                                ov_lhs = _build_multi_cut_view(
+                                    o_chk_nl, [Word(f"k_{cb}", [t_lhs], False)], u_o2, oe2, drv=o_chk_drv
+                                )
+                                ov_rhs = _build_multi_cut_view(
+                                    o_chk_nl, [Word(f"k_{cb}", [t_rhs], False)], u_o2, oe2, drv=o_chk_drv
+                                )
+                                if multi_density_sim_refute(ov_lhs, ov_rhs, n_random=64, max_cexs=1)["status"] != "no-cex":
+                                    continue
+                                ok_a = root / f"ok_{cut_tag}_{cb}_{len(ku)}.aig"
+                                ck_a = root / f"ck_{cut_tag}_{cb}_{len(ku)}.aig"
+                                sca.write_named_aig(ov_lhs, ov_lhs.in_words, ov_lhs.out_words, ok_a)
+                                sca.write_named_aig(ov_rhs, ov_rhs.in_words, ov_rhs.out_words, ck_a)
+                                st_k, _ = _abc_cec(
+                                    str(ok_a), str(ck_a), min(4.0, max(0.1, left())), cancel_event=cancel_event
+                                )
+                                if st_k == "equiv" and left() > 0:
+                                    ex_c[cb] = ("const", int(gcv))
+                                    for onid, oinv in o_copies:
+                                        ex_o[onid] = ("const", int(gcv) ^ (1 if oinv else 0))
+                                    del by_cb[cb]
+                                    break
+                    cbs: list[int] = []
+                    os_min: list[list[tuple[int, bool]]] = []
+                    for cb in by_cb.keys():
+                        oc = _filter_support_bounded(by_cb[cb], ov, orig_drv, orig_level)
+                        if not oc:
+                            continue
+                        # Never abstract trivial <=4-PI Stage-0 subfunctions (zero SAT savings,
+                        # risks severing PI correlations if the same small f(a) appears elsewhere).
+                        if not up_names and min(len(orig.support_pis([n])) for n, _ in oc) <= 4:
+                            continue
+                        cbs.append(cb)
+                        os_min.append(oc)
+                    return True, os_min, cbs, ex_c, ex_o, len(target_cb)
+                if st == "refuted":
+                    kept = list(pairs)
+                    if cex:
+                        v_o1 = eval_one_cex(ov, cex)
+                        v_c1 = eval_one_cex(cv, cex)
+                        kept = [
+                            p for p, ob, cb in zip(pairs, o_bits, c_bits)
+                            if (int(v_o1[ob][0]) & 1) == (int(v_c1[cb][0]) & 1)
+                        ]
+                    if len(kept) == len(pairs) and det:
+                        m_out = re.search(r"Output\s+\S+\[(\d+)\]", det)
+                        if m_out:
+                            bad_idx = int(m_out.group(1))
+                            if 0 <= bad_idx < len(pairs):
+                                kept = [p for idx, p in enumerate(pairs) if idx != bad_idx]
+                    if len(kept) == len(pairs) or (use_o and len(kept) * 2 < len(pairs)):
+                        return False, None, None, None, None, len(target_cb)
+                    pairs = kept
+                    continue
+                return False, None, None, None, None, len(target_cb)
+            return False, None, None, None, None, len(target_cb)
+
+        def solve_one_cut(cut_idx: int, nm: str, direct_ups: list[str]) -> tuple[str, bool, list | None, list | None, dict | None, dict | None]:
+            if left() <= 0.4:
+                return nm, False, None, None, None, None
+            raw_cbits = cand_wires[nm]
+            ok, fo, fc, fex_c, fex_o, n_tgt = try_prove_local(f"c{cut_idx}a", nm, raw_cbits, direct_ups)
+            cov = (len(fc or []) + len(fex_c or {})) if ok else 0
+            # Topological Peel-Back: if multi-layer direct_ups left unmatched live bits,
+            # peel the shallowest DAG layer to remove early-stage free-cut over-approximation.
+            if direct_ups and (not ok or cov < n_tgt) and left() > 1.0:
+                layers = sorted({dag_layer[u] for u in direct_ups})
+                if len(layers) > 1:
+                    peeled_ups = [u for u in direct_ups if dag_layer[u] > layers[0]]
+                    ok2, fo2, fc2, fex_c2, fex_o2, _ = try_prove_local(f"c{cut_idx}p", nm, raw_cbits, peeled_ups)
+                    cov2 = (len(fc2 or []) + len(fex_c2 or {})) if ok2 else 0
+                    if ok2 and cov2 > cov:
+                        ok, fo, fc, fex_c, fex_o = ok2, fo2, fc2, fex_c2, fex_o2
+            if not ok and direct_ups and left() > 1.0:
+                ok, fo, fc, fex_c, fex_o, _ = try_prove_local(f"c{cut_idx}f", nm, raw_cbits, [], cec_to=8.0)
+            return nm, ok, fo, fc, fex_c, fex_o
+
+        cut_counter = 0
+        for lyr in sorted(layer_groups):
+            if left() <= 0.5:
+                break
+            names_in_layer = layer_groups[lyr]
+            jobs = []
+            for nm in names_in_layer:
+                cut_counter += 1
+                dups = [u for u in order if u in direct_proved_deps(cand_wires[nm])]
+                jobs.append((cut_counter, nm, dups))
+            if len(jobs) == 1:
+                _, nm, dups = jobs[0]
+                _, ok, fo, fc, fex_c, fex_o = solve_one_cut(jobs[0][0], nm, dups)
+                if ok and (fo or fex_c):
+                    proved_o[nm] = fo or []
+                    proved_c[nm] = fc or []
+                    proved_exact_c[nm] = fex_c or {}
+                    proved_exact_o[nm] = fex_o or {}
+            else:
+                # Pre-warm shared local orig sim cache once before parallel layer execution
+                warmed_keys: set[tuple[str, ...]] = set()
+                for _, _, dups in jobs:
+                    tk = tuple(dups)
+                    if tk not in warmed_keys and left() > 0.5:
+                        warmed_keys.add(tk)
+                        uo_w, _ = _merge_cut_groups(dups, proved_o, proved_c)
+                        oe_w: dict[int, tuple] = {}
+                        for u in dups:
+                            for on, sub in proved_exact_o.get(u, {}).items():
+                                oe_w.setdefault(on, sub)
+                        get_local_sigs(dups, uo_w, oe_w)
+                with ThreadPoolExecutor(max_workers=min(4, len(jobs))) as pool:
+                    futs = [pool.submit(solve_one_cut, ci, nm, dups) for ci, nm, dups in jobs]
+                    for fut in futs:
+                        nm, ok, fo, fc, fex_c, fex_o = fut.result()
+                        if ok and (fo or fex_c):
+                            proved_o[nm] = fo or []
+                            proved_c[nm] = fc or []
+                            proved_exact_c[nm] = fex_c or {}
+                            proved_exact_o[nm] = fex_o or {}
+
+        if not proved_o or left() <= 0.3:
+            return _unknown("no cuts proved or deadline reached", len(proved_o), len(order))
+
+        # Final residual with Topological-Layer Peel-Back (100% sound: every PO bit formally proved!)
+        remaining = list(range(len(orig_pos_aligned)))
+        active_ups = [u for u in order if u in direct_proved_deps(cand_pos_aligned)]
+        step_idx = 0
+        while remaining and active_ups and left() > 0.3:
+            ro, rc = _merge_cut_groups(active_ups, proved_o, proved_c)
+            rexc: dict[int, tuple] = {}
+            rexo: dict[int, tuple] = {}
+            for u in active_ups:
+                for cb, sub in proved_exact_c.get(u, {}).items():
+                    rexc.setdefault(cb, sub)
+                for on, sub in proved_exact_o.get(u, {}).items():
+                    rexo.setdefault(on, sub)
+            o_sub = _build_multi_cut_view(
+                orig_work, [Word("r", [orig_pos_aligned[i] for i in remaining], False)],
+                ro, rexo, drv=orig_work_drv,
+            )
+            c_sub = _build_multi_cut_view(
+                cand, [Word("r", [cand_pos_aligned[i] for i in remaining], False)],
+                rc, rexc, drv=cand_drv, pi_words_ordered=cand_in_ordered,
+            )
+            rpats = generate_multi_density_patterns(o_sub.in_words, n_random=256, seed=7777 + step_idx)
+            rlanes = (len(rpats) + 63) // 64
+            rmask = np.uint64((1 << (len(rpats) % 64)) - 1) if len(rpats) % 64 else np.uint64(0xFFFFFFFFFFFFFFFF)
+            rmvec = np.array([0xFFFFFFFFFFFFFFFF] * (rlanes - 1) + [int(rmask)], dtype=np.uint64)
+            pv_ro: dict[int, np.ndarray] = {}
+            pv_rc: dict[int, np.ndarray] = {}
+            c_sub_in = {w.name: w for w in c_sub.in_words}
+            for wo in o_sub.in_words:
+                vals = [p[wo.name] for p in rpats]
+                pv_ro.update(pack_word_values(wo, vals, rlanes))
+                pv_rc.update(pack_word_values(c_sub_in[wo.name], vals, rlanes))
+            vo_r = simulate(o_sub, pv_ro, rlanes)
+            vc_r = simulate(c_sub, pv_rc, rlanes)
+            clean = [
+                idx for idx, ob, cb in zip(remaining, o_sub.pos, c_sub.pos)
+                if not np.any((vo_r[ob] ^ vc_r[cb]) & rmvec)
+            ]
+            if clean and left() > 0.3:
+                o_cl = o_sub if len(clean) == len(remaining) else _build_multi_cut_view(
+                    orig_work, [Word("rc", [orig_pos_aligned[i] for i in clean], False)],
+                    ro, rexo, drv=orig_work_drv,
+                )
+                c_cl = c_sub if len(clean) == len(remaining) else _build_multi_cut_view(
+                    cand, [Word("rc", [cand_pos_aligned[i] for i in clean], False)],
+                    rc, rexc, drv=cand_drv, pi_words_ordered=cand_in_ordered,
+                )
+                oa = root / f"o_res_{step_idx}.aig"
+                ca = root / f"c_res_{step_idx}.aig"
+                sca.write_named_aig(o_cl, o_cl.in_words, o_cl.out_words, oa)
+                sca.write_named_aig(c_cl, c_cl.in_words, c_cl.out_words, ca)
+                st_r, _ = _abc_cec(
+                    str(oa), str(ca), min(25.0, max(0.1, left())), cancel_event=cancel_event
+                )
+                if st_r == "equiv" and left() > 0:
+                    clean_set = set(clean)
+                    remaining = [i for i in remaining if i not in clean_set]
+                    if not remaining:
+                        break
+            layers = sorted({dag_layer[u] for u in active_ups})
+            if len(layers) <= 1:
+                break
+            active_ups = [u for u in active_ups if dag_layer[u] > layers[0]]
+            step_idx += 1
+
+        if not remaining and left() > 0:
+            if store is not None and store._db_path is not None:
+                for w in orig.out_words:
+                    o_sha = canonical_cone_digest(orig, w.bits)
+                    c_sha = canonical_cone_digest(cand, cand_out_by_name[w.name].bits)
+                    ckey = store.cert_key(o_sha, c_sha, {}, scope="po")
+                    store.put_proved_cert(ckey, "auto-word-frontier-cec")
+            return {
+                "status": "proved",
+                "method": "auto-word-frontier-cec",
+                "proved_cuts": len(proved_o),
+                "total_candidate_cuts": len(order),
+                "outputs": [
+                    {"po": w.name, "width": w.width, "status": "proved", "method": "auto-word-frontier-cec"}
+                    for w in orig.out_words
+                ],
+                "seconds": round(time.monotonic() - started, 4),
+            }
+        return _unknown(
+            f"residual unproved ({len(remaining)}/{len(orig_pos_aligned)} output bits remaining)",
+            len(proved_o),
+            len(order),
+        )

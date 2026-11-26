@@ -667,3 +667,99 @@ def test_reverse_delta_bridge_chain_soundness_and_grading(tmp_path):
     out_bad.mkdir()
     graded_bad = grade("epfl", case, anonymous, out_bad, timeout=20.0, mode="hybrid")
     assert graded_bad["status"] == "refuted", graded_bad
+
+
+def test_parse_cex_prefers_untruncated_hex_input_line():
+    """ABC truncates `Input pattern:` on wide (>100 PI) miters; `_parse_cex` must prefer `INPUT:` hex."""
+    from netx.circuit.netlist import Word
+    from netx.verify.cec import _parse_cex
+
+    w_cut = Word("__cut_merged", list(range(128)), True)
+    w_a = Word("a", list(range(128, 160)), True)
+    full_hex = "DEADBEEF0123456789ABCDEF01234567"
+    text = (
+        "Networks are NOT EQUIVALENT.  Time = 0.50 sec\n"
+        f"INPUT: __cut_merged = 128'h{full_hex}, a = 32'h019BC37C.  OUTPUT: y = 8'hFF\n"
+        "Input pattern: __cut_merged[0]=1 __cut_merged[1]=1\n"
+    )
+    cex = _parse_cex(text, [w_a, w_cut])
+    assert cex is not None
+    assert cex["a"] == 0x019BC37C
+    assert cex["__cut_merged"] == int(full_hex, 16)
+
+
+def test_signed_uf_and_filter_support_bounded():
+    """SignedUF merges overlapping signed cut classes; _filter_support_bounded drops Pareto-dominated ghosts."""
+    from netx.circuit.netlist import Netlist, Word
+    from netx.verify.strategy import _SignedUF, _filter_support_bounded, _merge_cut_groups
+
+    # 1. SignedUF merges overlapping multi-copy cuts across stages with consistent polarities
+    uf = _SignedUF()
+    assert uf.union(("c", 10), ("o", 100), 0)
+    assert uf.union(("c", 10), ("o", 101), 1)
+    assert uf.union(("c", 20), ("o", 101), 0)  # implies c20 == ~c10
+    assert uf.union(("c", 20), ("o", 100), 1)  # consistent!
+    assert not uf.union(("c", 20), ("o", 100), 0)  # inconsistent polarity MUST fail!
+
+    o_grps, c_grps = _merge_cut_groups(
+        ["u1", "u2"],
+        {"u1": [[(100, False), (101, True)]], "u2": [[(101, False)]]},
+        {"u1": [10], "u2": [20]},
+    )
+    assert len(o_grps) == 1 and len(o_grps[0][1]) == 1  # collapsed into 1 shared cut PI!
+    assert len(o_grps[0][1][0]) == 2 and len(c_grps[0][1][0]) == 2
+
+    # 2. _filter_support_bounded keeps same-stage minimal-support duplicates, drops wider-support ghost
+    nl = Netlist("t")
+    p0, p1, p2 = nl.new_net("p0"), nl.new_net("p1"), nl.new_net("p2")
+    nl.pis = [p0, p1, p2]
+    nl.in_words = [Word("x", [p0, p1, p2], True)]
+    dup1 = nl.new_net("d1"); nl.add_gate("and", dup1, (p0, p1))
+    dup2 = nl.new_net("d2"); nl.add_gate("and", dup2, (p0, p1))
+    # Ghost node with strictly wider support {p0, p1, p2} (not even in dup1's fanout!)
+    t1 = nl.new_net("t1"); nl.add_gate("and", t1, (p0, p2))
+    t2 = nl.new_net("t2"); nl.add_gate("not", t2, (p2,))
+    t3 = nl.new_net("t3"); nl.add_gate("and", t3, (p0, t2))
+    t4 = nl.new_net("t4"); nl.add_gate("or", t4, (t1, t3))
+    ghost = nl.new_net("gh"); nl.add_gate("and", ghost, (t4, p1))
+    drv = nl.driver_map()
+    lvls = {p0: 0, p1: 0, p2: 0, dup1: 1, dup2: 1, t1: 1, t2: 1, t3: 2, t4: 3, ghost: 4}
+    kept = _filter_support_bounded([(dup1, False), (dup2, False), (ghost, False)], nl, drv, lvls)
+    kept_ids = {n for n, _ in kept}
+    assert dup1 in kept_ids and dup2 in kept_ids
+    assert ghost not in kept_ids
+
+
+def test_auto_word_frontier_cec_staged_dag_and_soundness(tmp_path):
+    """auto_word_frontier_cec proves a staged multi-word DAG with zero hints and rejects 1-bit bugs."""
+    from netx.verify.strategy import auto_word_frontier_cec
+
+    # 3-stage 8-bit arithmetic DAG where orig and cand have completely different gate structures
+    # (and orig duplicates intermediate subexpressions!)
+    orig_rtl = (
+        "module top(input [7:0] a, input [7:0] b, output [7:0] y);\n"
+        "  wire [7:0] s0_a = (a ^ b) + (a & 8'h5A);\n"
+        "  wire [7:0] s0_b = (b ^ a) + (8'h5A & a);\n"
+        "  wire [7:0] s1 = (s0_a * 8'd3) ^ {s0_b[6:0], s0_b[7]};\n"
+        "  wire [7:0] s2 = (s1 + (s0_a << 1)) ^ (b + 8'h33);\n"
+        "  assign y = (s2 ^ (s1 << 1)) + s0_b;\n"
+        "endmodule\n"
+    )
+    cand_rtl = (
+        "module top(input [7:0] a, input [7:0] b, output [7:0] y);\n"
+        "  wire [7:0] stage0 = (a ^ b) + (a & 8'h5A);\n"
+        "  wire [7:0] stage1 = ((stage0 << 1) + stage0) ^ {stage0[6:0], stage0[7]};\n"
+        "  wire [7:0] stage2 = (stage1 + (stage0 << 1)) ^ (b + 8'h33);\n"
+        "  assign y = (stage2 ^ (stage1 << 1)) + stage0;\n"
+        "endmodule\n"
+    )
+    orig_nl = lower_text(orig_rtl, tmp_path / "wf_orig.aig", 15.0, "top")
+    res = auto_word_frontier_cec(orig_nl, cand_rtl, 30.0)
+    assert res["status"] == "proved", res
+    assert res["method"] == "auto-word-frontier-cec"
+    assert res["proved_cuts"] >= 2
+
+    # Soundness: 1-bit bug in final stage MUST NEVER return proved!
+    bad_rtl = cand_rtl.replace("+ stage0;", "+ stage0 ^ 8'h80;")
+    res_bad = auto_word_frontier_cec(orig_nl, bad_rtl, 20.0)
+    assert res_bad["status"] != "proved", res_bad

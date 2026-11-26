@@ -180,16 +180,49 @@ def _to_aig(vpath: str, apath: str, module: str, timeout: float, *, source_forma
         subprocess.run(cmd, check=True, capture_output=True, timeout=timeout)
 
 
-def _abc_cec(a1: str, a2: str, timeout: float) -> tuple[str, str]:
+def _abc_cec(a1: str, a2: str, timeout: float, *, cancel_event=None) -> tuple[str, str]:
     """Returns (status in equiv|cex|presumed|error, abc stdout)."""
     cmd = [ABC, "-c", f"cec {a1} {a2}"]
-    try:
-        r = subprocess.run(cmd, capture_output=True, text=True, timeout=timeout)
-    except subprocess.TimeoutExpired:
-        return "presumed", "abc timeout"
-    out = r.stdout + r.stderr
-    if r.returncode != 0:
-        return "error", f"ABC exit {r.returncode}: {out}"
+    if cancel_event is None:
+        try:
+            r = subprocess.run(cmd, capture_output=True, text=True, timeout=timeout)
+        except subprocess.TimeoutExpired:
+            return "presumed", "abc timeout"
+        out = r.stdout + r.stderr
+        rc = r.returncode
+    else:
+        if cancel_event.is_set() or timeout <= 0:
+            return "presumed", "cancelled"
+        deadline = time.monotonic() + timeout
+        proc = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+        try:
+            while proc.poll() is None:
+                if cancel_event.is_set():
+                    proc.kill()
+                    proc.communicate()
+                    return "presumed", "cancelled"
+                rem = deadline - time.monotonic()
+                if rem <= 0:
+                    proc.kill()
+                    proc.communicate()
+                    return "presumed", "abc timeout"
+                try:
+                    stdout, stderr = proc.communicate(timeout=min(0.05, rem))
+                    out = stdout + stderr
+                    rc = proc.returncode
+                    break
+                except subprocess.TimeoutExpired:
+                    continue
+            else:
+                stdout, stderr = proc.communicate()
+                out = stdout + stderr
+                rc = proc.returncode
+        except Exception:
+            proc.kill()
+            proc.communicate()
+            raise
+    if rc != 0:
+        return "error", f"ABC exit {rc}: {out}"
     if "Networks are equivalent" in out:
         return "equiv", out
     if "Networks are NOT EQUIVALENT" in out:
@@ -198,17 +231,31 @@ def _abc_cec(a1: str, a2: str, timeout: float) -> tuple[str, str]:
 
 
 _CEX_BIT = re.compile(r"([A-Za-z_$][\w$.]*(?:\[\d+\])?)\s*=\s*([01])")
+_CEX_RADIX = re.compile(r"([A-Za-z_$][\w$.]*)\s*=\s*(\d+)'([hb])([0-9A-Fa-f]+)")
 
 
 def _parse_cex(text: str, in_words: list[Word]) -> dict[str, int] | None:
+    original = {verilog_name(w.name): w.name for w in in_words}
+    # Prefer ABC's untruncated word-level `INPUT: w = N'hHEX, ...` line first:
+    # on wide (>100 PI) miters, `Input pattern:` is truncated by ABC at ~1024 chars!
+    m_in = re.search(r"INPUT:(.*?)(?:OUTPUT:|\n|$)", text, re.S)
+    if m_in:
+        parsed_hex = {w.name: 0 for w in in_words}
+        found_hex = False
+        for name, _width, base, digits in _CEX_RADIX.findall(m_in.group(1)):
+            wn = original.get(name)
+            if wn is not None:
+                parsed_hex[wn] = int(digits, 16 if base == "h" else 2)
+                found_hex = True
+        if found_hex:
+            return parsed_hex
     m = re.search(r"Input pattern:([^\n]*)", text)
     if not m:
         return None
     vals: dict[str, dict[int, int]] = {w.name: {} for w in in_words}
-    original = {verilog_name(w.name): w.name for w in in_words}
     for name, bit in _CEX_BIT.findall(m.group(1)):
-        m = re.match(r"^(.*)\[(\d+)\]$", name)
-        base, idx = (m.group(1), int(m.group(2))) if m else (name, 0)
+        mb = re.match(r"^(.*)\[(\d+)\]$", name)
+        base, idx = (mb.group(1), int(mb.group(2))) if mb else (name, 0)
         if original.get(base) in vals:
             vals[original[base]][idx] = int(bit)
     if not any(vals.values()):

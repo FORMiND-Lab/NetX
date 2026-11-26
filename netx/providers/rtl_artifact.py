@@ -385,13 +385,75 @@ def check_artifact(
                                         artifact_sha256=artifact_sha,
                                     )
 
-                        # L3: Adaptive Multi-Engine CEC + Disch'07 Ordered Per-Output + Cone Certificate Cache
+                        # L3: Adaptive Multi-Engine CEC + Automatic Word-Frontier Compositional Portfolio
                         if proof is None:
                             cec_left = max(0.2, work_deadline - time.monotonic())
-                            proof = adaptive_cec_prove(
-                                original, candidate, orig_aig_path, cand_aig_path, cec_left,
-                                legal=session.legal, store=store, deadline_monotonic=work_deadline,
+                            from netx.verify.strategy import auto_word_frontier_cec, has_multi_word_candidates
+                            use_wfront_race = (
+                                not session.legal
+                                and len(original.gates) >= 1000
+                                and cec_left >= 20.0
+                                and has_multi_word_candidates(verilog, min_wires=4, min_width=4)
                             )
+                            if not use_wfront_race:
+                                proof = adaptive_cec_prove(
+                                    original, candidate, orig_aig_path, cand_aig_path, cec_left,
+                                    legal=session.legal, store=store, deadline_monotonic=work_deadline,
+                                )
+                            else:
+                                from concurrent.futures import FIRST_COMPLETED, ThreadPoolExecutor, wait as cf_wait
+                                import threading
+                                cancel_ev = threading.Event()
+
+                                def _run_mono():
+                                    return adaptive_cec_prove(
+                                        original, candidate, orig_aig_path, cand_aig_path, cec_left,
+                                        legal=session.legal, store=store,
+                                        deadline_monotonic=work_deadline, cancel_event=cancel_ev,
+                                    )
+
+                                def _run_wfront():
+                                    # Wait 1.5s before spawning Yosys so easy monolithic proofs incur zero overhead
+                                    if cancel_ev.wait(1.5):
+                                        return {"status": "unknown", "method": "auto-word-frontier-cec", "reason": "cancelled"}
+                                    rem_wf = work_deadline - time.monotonic()
+                                    if rem_wf < 5.0:
+                                        return {"status": "unknown", "method": "auto-word-frontier-cec", "reason": "deadline"}
+                                    return auto_word_frontier_cec(
+                                        original, verilog, rem_wf,
+                                        legal=session.legal, store=None,
+                                        deadline_monotonic=work_deadline, cancel_event=cancel_ev,
+                                    )
+
+                                with ThreadPoolExecutor(max_workers=2) as pool:
+                                    fut_mono = pool.submit(_run_mono)
+                                    fut_wf = pool.submit(_run_wfront)
+                                    pending = {fut_mono, fut_wf}
+                                    mono_res = None
+                                    wf_res = None
+                                    winner = None
+                                    while pending:
+                                        done, pending = cf_wait(pending, return_when=FIRST_COMPLETED)
+                                        for f in done:
+                                            res = f.result()
+                                            if f is fut_mono:
+                                                mono_res = res
+                                            else:
+                                                wf_res = res
+                                            if winner is None and res.get("status") in ("proved", "refuted"):
+                                                winner = res
+                                                cancel_ev.set()
+                                if winner is not None:
+                                    proof = winner
+                                    if winner is wf_res and winner.get("status") == "proved" and store is not None and store._db_path is not None:
+                                        from netx.verify.cache import canonical_cone_digest
+                                        c_outs = {w.name: w for w in candidate.out_words}
+                                        for w in original.out_words:
+                                            o_sha = canonical_cone_digest(original, w.bits)
+                                            c_sha = canonical_cone_digest(candidate, c_outs[w.name].bits)
+                                            store.put_proved_cert(store.cert_key(o_sha, c_sha, {}, scope="po"), "auto-word-frontier-cec")
+                                else:
+                                    proof = mono_res if mono_res is not None else wf_res
                             proof["artifact_sha256"] = artifact_sha
                             if proof["status"] == "proved":
                                 proof["kernel_method"] = proof.get("method", "adaptive-cec")

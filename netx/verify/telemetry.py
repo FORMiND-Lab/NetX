@@ -26,6 +26,125 @@ from .cec import YOSYS, _abc_cec, _to_aig, netlist_to_verilog
 from .kernel import generate_multi_density_patterns
 
 
+def _run_yosys_cancellable(
+    cmd: list[str], cwd: Path, timeout: float, cancel_event=None
+) -> tuple[int, str, str] | None:
+    if cancel_event is None:
+        r = subprocess.run(cmd, cwd=cwd, capture_output=True, text=True, timeout=timeout)
+        return r.returncode, r.stdout, r.stderr
+    if cancel_event.is_set() or timeout <= 0:
+        return None
+    deadline = time.monotonic() + timeout
+    proc = subprocess.Popen(cmd, cwd=cwd, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+    try:
+        while proc.poll() is None:
+            if cancel_event.is_set():
+                proc.kill()
+                proc.communicate()
+                return None
+            rem = deadline - time.monotonic()
+            if rem <= 0:
+                proc.kill()
+                proc.communicate()
+                return None
+            try:
+                out, err = proc.communicate(timeout=min(0.05, rem))
+                return proc.returncode, out, err
+            except subprocess.TimeoutExpired:
+                continue
+        out, err = proc.communicate()
+        return proc.returncode, out, err
+    except Exception:
+        proc.kill()
+        proc.communicate()
+        raise
+
+
+def elaborate_word_frontier_gates(
+    cand_verilog: str,
+    timeout: float,
+    *,
+    top: str = "top",
+    min_width: int = 4,
+    cancel_event=None,
+) -> dict | None:
+    """Two-pass multi-bit wire elaboration without opt_expr bypassing kept boundaries.
+
+    Pass 1 discovers non-hidden, non-port internal multi-bit wires (width >= min_width).
+    Pass 2 sets `(* keep = 1 *)` ONLY on those multi-bit wires and lowers to AIG gates
+    via `wreduce; peepopt; opt_muxtree; opt_reduce; techmap; aigmap; opt_merge; opt_clean`
+    (deliberately omitting `opt_expr`, which folds past kept wire boundaries).
+    """
+    if timeout <= 0.5 or (cancel_event is not None and cancel_event.is_set()):
+        return None
+    from .rtl_text import CONSTANT_SHR_BMUX_MAP
+    started = time.monotonic()
+    deadline = started + timeout
+    with tempfile.TemporaryDirectory(prefix="netx-wfront-elab-") as td:
+        root = Path(td)
+        (root / "candidate.v").write_text(cand_verilog)
+        (root / "shr_bmux.v").write_text(CONSTANT_SHR_BMUX_MAP)
+        chosen_flag = None
+        multi_names: list[str] = []
+        for flag in ("-sv -icells", "-icells"):
+            rem = deadline - time.monotonic()
+            if rem <= 0.3:
+                return None
+            try:
+                res = _run_yosys_cancellable(
+                    [YOSYS, "-Q", "-q", "-p",
+                     f"read_verilog {flag} candidate.v; hierarchy -check -top {top}; proc; flatten -noscopeinfo; write_json w.json"],
+                    root, min(rem, 15.0), cancel_event=cancel_event,
+                )
+            except (OSError, ValueError, subprocess.SubprocessError):
+                break
+            if res is None:
+                return None
+            rc, out, err = res
+            if rc == 0 and (root / "w.json").is_file():
+                wmod = json.loads((root / "w.json").read_bytes()).get("modules", {}).get(top)
+                if wmod is not None:
+                    ports = set(wmod.get("ports", {}))
+                    multi_names = [
+                        nm for nm, info in wmod.get("netnames", {}).items()
+                        if not info.get("hide_name")
+                        and not nm.startswith("$")
+                        and nm not in ports
+                        and min_width <= len(info.get("bits", [])) <= 512
+                    ]
+                    chosen_flag = flag
+                    break
+            if "syntax error" not in (err + out) and "unexpected TOK_" not in (err + out):
+                break
+        if chosen_flag is None or len(multi_names) < 2:
+            return None
+        rem = deadline - time.monotonic()
+        if rem <= 0.5:
+            return None
+        # Escape wire names defensively for Yosys selection syntax
+        safe_names = [nm for nm in multi_names if re.fullmatch(r"[A-Za-z_][A-Za-z0-9_$]*", nm)]
+        if len(safe_names) < 2:
+            return None
+        keep_cmds = " ".join(f"w:{nm}" for nm in safe_names)
+        cmd2 = (
+            f"read_verilog {chosen_flag} candidate.v; hierarchy -check -top {top}; proc; flatten -noscopeinfo; "
+            f"setattr -set keep 1 {keep_cmds}; "
+            "wreduce; peepopt; opt_muxtree; opt_reduce; techmap -map shr_bmux.v; techmap; "
+            "aigmap; opt_merge; opt_clean; write_json out.json"
+        )
+        try:
+            res2 = _run_yosys_cancellable([YOSYS, "-Q", "-q", "-p", cmd2], root, rem, cancel_event=cancel_event)
+        except (OSError, ValueError, subprocess.SubprocessError):
+            return None
+        if res2 is None:
+            return None
+        rc2, _, _ = res2
+        if rc2 == 0 and (root / "out.json").is_file():
+            data = json.loads((root / "out.json").read_bytes())
+            return data.get("modules", {}).get(top)
+    return None
+
+
 def elaborate_named_gates(cand_verilog: str, timeout: float, *, top: str = "top", keep_src: bool = True) -> dict | None:
     """Elaborate candidate RTL into single-bit primitive gates while preserving named wires & src lines."""
     if timeout <= 0.2:

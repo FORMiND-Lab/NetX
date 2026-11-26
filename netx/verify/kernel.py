@@ -537,16 +537,30 @@ def re_match_nxn(spec: str) -> bool:
     return bool(m and m.group(1) == m.group(2))
 
 
-def _abc_run_cec(a1: str, a2: str, timeout: float, *, normalize_dc2: bool = False) -> tuple[str, str]:
+def _clip_detail(det: str, limit: int = 1600) -> str:
+    """Keep both head (Output/INPUT CEX header) and tail of long ABC output."""
+    if len(det) <= limit:
+        return det
+    half = limit // 2
+    return det[:half] + "\n...\n" + det[-half:]
+
+
+def _abc_run_cec(
+    a1: str, a2: str, timeout: float, *, normalize_dc2: bool = False, cancel_event=None
+) -> tuple[str, str]:
     """Run ABC cec (optionally preceded by sound &dc2 normalization)."""
+    if cancel_event is not None and cancel_event.is_set():
+        return "presumed", "cancelled"
     if not normalize_dc2:
-        return _abc_cec(a1, a2, timeout)
+        return _abc_cec(a1, a2, timeout, cancel_event=cancel_event)
     started = time.monotonic()
     deadline = started + timeout
     with tempfile.TemporaryDirectory(prefix="netx-dc2cec-") as td:
         root = Path(td)
         b1, b2 = str(root / "n1.aig"), str(root / "n2.aig")
         for src, dst in ((a1, b1), (a2, b2)):
+            if cancel_event is not None and cancel_event.is_set():
+                return "presumed", "cancelled"
             left = deadline - time.monotonic()
             if left <= 0.1:
                 return "presumed", "dc2 normalize timeout"
@@ -558,6 +572,8 @@ def _abc_run_cec(a1: str, a2: str, timeout: float, *, normalize_dc2: bool = Fals
             except subprocess.TimeoutExpired:
                 return "presumed", "abc &dc2 timeout"
             # Independently verify normalization preserves exact semantics using fast &cec
+            if cancel_event is not None and cancel_event.is_set():
+                return "presumed", "cancelled"
             left = deadline - time.monotonic()
             if left <= 0.1:
                 return "presumed", "dc2 bridge timeout"
@@ -569,10 +585,12 @@ def _abc_run_cec(a1: str, a2: str, timeout: float, *, normalize_dc2: bool = Fals
                     return "presumed", f"dc2 bridge unproved: {b_out[-300:]}"
             except subprocess.TimeoutExpired:
                 return "presumed", "dc2 bridge timeout"
+        if cancel_event is not None and cancel_event.is_set():
+            return "presumed", "cancelled"
         left = deadline - time.monotonic()
         if left <= 0.1:
             return "presumed", "dc2 cec timeout"
-        return _abc_cec(b1, b2, left)
+        return _abc_cec(b1, b2, left, cancel_event=cancel_event)
 
 
 def _cone_aig_file(nl: Netlist, po: Word, path: Path, legal: dict | None, timeout: float) -> None:
@@ -598,6 +616,7 @@ def adaptive_cec_prove(
     legal: dict[str, list[int]] | None = None,
     store: VerifyStore | None = None,
     deadline_monotonic: float | None = None,
+    cancel_event=None,
 ) -> dict:
     r"""L3 Adaptive Multi-Engine CEC + Disch'07 Greedy Ordered Per-Output Sweeping + Cache.
 
@@ -616,6 +635,8 @@ def adaptive_cec_prove(
         deadline = min(deadline, deadline_monotonic)
 
     def left() -> float:
+        if cancel_event is not None and cancel_event.is_set():
+            return 0.0
         return deadline - time.monotonic()
 
     cand_outs = {w.name: w for w in cand.out_words}
@@ -668,7 +689,9 @@ def adaptive_cec_prove(
             whole_budget = left() if left() <= 35.0 else max(left() * 0.85, left() - 20.0)
         else:
             whole_budget = min(left() * 0.45, 25.0)
-        st, det = _abc_run_cec(str(orig_aig), str(cand_aig), whole_budget, normalize_dc2=False)
+        st, det = _abc_run_cec(
+            str(orig_aig), str(cand_aig), whole_budget, normalize_dc2=False, cancel_event=cancel_event
+        )
         if st == "equiv" and left() > 0:
             for w in unproved:
                 rows[w.name] = {"po": w.name, "width": w.width, "status": "proved", "method": "direct-whole-aig-cec"}
@@ -679,7 +702,7 @@ def adaptive_cec_prove(
                 "method": "direct-whole-aig-cec",
                 "cache_hits": cache_hits,
                 "outputs": [rows[w.name] for w in orig.out_words],
-                "detail": det[-1200:],
+                "detail": _clip_detail(det),
                 "seconds": time.monotonic() - started,
             }
         if st == "cex":
@@ -690,12 +713,14 @@ def adaptive_cec_prove(
                 "counterexample": cex,
                 "cache_hits": cache_hits,
                 "outputs": [rows.get(w.name, {"po": w.name, "width": w.width, "status": "unknown"}) for w in orig.out_words],
-                "detail": det[-1200:],
+                "detail": _clip_detail(det),
                 "seconds": time.monotonic() - started,
             }
         # Single-output timeout: try sound &dc2 normalization probe if budget remains (Evans'26)
         if len(orig.out_words) == 1 and left() >= 2.0:
-            st2, det2 = _abc_run_cec(str(orig_aig), str(cand_aig), left(), normalize_dc2=True)
+            st2, det2 = _abc_run_cec(
+                str(orig_aig), str(cand_aig), left(), normalize_dc2=True, cancel_event=cancel_event
+            )
             if st2 == "equiv" and left() > 0:
                 w = orig.out_words[0]
                 rows[w.name] = {"po": w.name, "width": w.width, "status": "proved", "method": "dc2-normalized-cec"}
@@ -706,7 +731,7 @@ def adaptive_cec_prove(
                     "method": "dc2-normalized-cec",
                     "cache_hits": cache_hits,
                     "outputs": [rows[w.name]],
-                    "detail": det2[-1200:],
+                    "detail": _clip_detail(det2),
                     "seconds": time.monotonic() - started,
                 }
             if st2 == "cex":
@@ -717,7 +742,7 @@ def adaptive_cec_prove(
                     "counterexample": cex,
                     "cache_hits": cache_hits,
                     "outputs": [{"po": orig.out_words[0].name, "width": orig.out_words[0].width, "status": "refuted"}],
-                    "detail": det2[-1200:],
+                    "detail": _clip_detail(det2),
                     "seconds": time.monotonic() - started,
                 }
 
@@ -786,7 +811,7 @@ def adaptive_cec_prove(
             try:
                 _cone_aig_file(orig, w, oa, legal, min(rem_t, max(10.0, per_po)))
                 _cone_aig_file(cand, cw, ca, legal, min(left(), max(10.0, per_po)))
-                st, det = _abc_cec(str(oa), str(ca), max(0.1, min(per_po, left())))
+                st, det = _abc_cec(str(oa), str(ca), max(0.1, min(per_po, left())), cancel_event=cancel_event)
             except (OSError, ValueError, subprocess.SubprocessError) as exc:
                 st, det = "error", f"{type(exc).__name__}: {exc}"
             if st == "equiv" and left() > 0:
