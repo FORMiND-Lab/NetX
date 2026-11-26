@@ -9,12 +9,20 @@ from netx.domain.identity import canonical
 
 
 def main():
+    import os
     request_path, response_path = map(Path,sys.argv[1:3])
     request=json.loads(request_path.read_text())
     target, state = request['target'], request['state']
+    if request.get('verify_cache_dir'):
+        os.environ['NETX_VERIFY_CACHE_DIR'] = str(request['verify_cache_dir'])
     root=request_path.parent
     inputs=root/'inputs';inputs.mkdir()
-    for name,text in target['files'].items(): (inputs/name).write_bytes(base64.b64decode(text))
+    if request.get('target_dir'):
+        src_dir = Path(request['target_dir'])
+        for name in target.get('file_names', ()):
+            os.symlink(src_dir / name, inputs / name)
+    else:
+        for name,text in target['files'].items(): (inputs/name).write_bytes(base64.b64decode(text))
     op,args=request['operation'],request['arguments']
     try:
         if request.get('internal_job') == 'eco-unit-cost-bound' and target['task']=='eco':
@@ -53,10 +61,14 @@ def main():
             def run_tactic(operation, arguments, seconds, candidate):
                 with tempfile.TemporaryDirectory(prefix='eco-tactic-', dir=root) as phase:
                     stage = {} if candidate is None else {'artifact_candidate': candidate}
-                    request = {'target':target, 'state':stage, 'operation':operation, 'arguments':arguments}
+                    sub_req = {'target':target, 'state':stage, 'operation':operation, 'arguments':arguments}
+                    if request.get('target_dir'):
+                        sub_req['target_dir'] = request['target_dir']
+                    if request.get('verify_cache_dir'):
+                        sub_req['verify_cache_dir'] = request['verify_cache_dir']
                     if operation == '_eco_unit_cost_bound':
-                        request['internal_job'] = 'eco-unit-cost-bound'
-                    return run(request, phase, seconds, own_group=False)
+                        sub_req['internal_job'] = 'eco-unit-cost-bound'
+                    return run(sub_req, phase, seconds, own_group=False)
 
             source_hashes = {name:sha256((inputs/name).read_bytes()).hexdigest() for name in ('g1.v','r2.v')}
             result = guided(run_tactic, source_hashes, budget_s=args.get('budget_s',60.),
@@ -88,7 +100,9 @@ def main():
                         arguments={k:v for k,v in settings.items() if k!='strategy'}
                         job='eco-improvement-search';selected=None
                     return run({'target':target,'state':{},'operation':'_improvement_search',
-                                'arguments':arguments,'internal_job':job,'selected_artifact':selected},
+                                'arguments':arguments,'internal_job':job,'selected_artifact':selected,
+                                **({'target_dir':request['target_dir']} if request.get('target_dir') else {}),
+                                **({'verify_cache_dir':request['verify_cache_dir']} if request.get('verify_cache_dir') else {})},
                                phase,seconds,own_group=False)
             options={k:v for k,v in args.items() if k not in ('evidence_id','artifact_sha256')}
             result=improve(inputs,request['selected_artifact'],search_runner,

@@ -70,8 +70,9 @@ def _hints(record,sha,include_decomposition):
         arguments=record['arguments']
         hints={'artifact_sha256':sha,'outputs':arguments.get('witnesses',{})}
         if 'decomposition' in arguments:hints['decomposition']=arguments['decomposition']
+        if 'strategy' in arguments:hints['strategy']=arguments['strategy']
     if hints is None:return None
-    if (not isinstance(hints,dict) or set(hints)-{'artifact_sha256','outputs','decomposition'}
+    if (not isinstance(hints,dict) or set(hints)-{'artifact_sha256','outputs','decomposition','strategy'}
             or hints.get('artifact_sha256')!=sha):raise ValueError('verification hint artifact binding mismatch')
     outputs=hints.get('outputs',{})
     if not isinstance(outputs,dict) or len(outputs)>256 or any(
@@ -81,7 +82,10 @@ def _hints(record,sha,include_decomposition):
     if include_decomposition and 'decomposition' in hints:
         from netx.contracts.decomposition import validate
         value['decomposition']=validate(hints['decomposition'])
-    if not outputs and 'decomposition' not in value:return None
+    if 'strategy' in hints and hints['strategy'] is not None:
+        from netx.verify.strategy import validate_strategy
+        value['strategy']=validate_strategy(hints['strategy'])
+    if not outputs and 'decomposition' not in value and 'strategy' not in value:return None
     data=(json.dumps(value,sort_keys=True,ensure_ascii=False)+'\n').encode()
     if len(data)>1_000_000:raise ValueError('verification hints exceed1MB')
     return data

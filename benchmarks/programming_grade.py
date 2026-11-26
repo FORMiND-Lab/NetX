@@ -28,7 +28,7 @@ def _partition_jobs(anonymous, digest, decomposition, path='work/partition_plan.
 
 def _submission_arguments(case, anonymous, text, sha, timeout, witness_path, *,
                           extended_witness=False):
-    witnesses={};decomposition=None;status='absent'
+    witnesses={};decomposition=None;strategy=None;status='absent'
     try:
         hints=json.loads(_read_bytes(anonymous,witness_path,1_000_000))
         if not isinstance(hints,dict) or hints.get('artifact_sha256')!=sha:
@@ -38,19 +38,23 @@ def _submission_arguments(case, anonymous, text, sha, timeout, witness_path, *,
             raise ValueError('invalid witness outputs')
         if any(not isinstance(v,str) or not 0<len(v)<=65536 for v in outputs.values()):
             raise ValueError('invalid witness expression')
-        from netx.api.session import Session
-        from netx.expr.parse import parse_expr
-        from netx.expr.ast import variables
-        original=Session(str(case/'top_primitive.v'))
-        widths={w.name:w.width for w in original.base.in_words}
-        if set(outputs)-{w.name for w in original.base.out_words}:
-            raise ValueError('unknown witness output')
-        for expression in outputs.values():
-            if variables(parse_expr(expression,widths))-widths.keys():
-                raise ValueError('non-PI witness')
+        if outputs:
+            from netx.api.session import Session
+            from netx.expr.parse import parse_expr
+            from netx.expr.ast import variables
+            original=Session(str(case/'top_primitive.v'))
+            widths={w.name:w.width for w in original.base.in_words}
+            if set(outputs)-{w.name for w in original.base.out_words}:
+                raise ValueError('unknown witness output')
+            for expression in outputs.values():
+                if variables(parse_expr(expression,widths))-widths.keys():
+                    raise ValueError('non-PI witness')
         if 'decomposition' in hints:
             from netx.contracts.decomposition import validate
             decomposition=validate(hints['decomposition'])
+        if 'strategy' in hints and hints['strategy'] is not None:
+            from netx.verify.strategy import validate_strategy
+            strategy=validate_strategy(hints['strategy'])
         witnesses=outputs;status='untrusted-proposals'
     except FileNotFoundError:
         pass
@@ -62,8 +66,11 @@ def _submission_arguments(case, anonymous, text, sha, timeout, witness_path, *,
     arguments={'verilog':text,'witnesses':witnesses,'abc_timeout':backend_timeout}
     if decomposition is not None:
         arguments['decomposition']=decomposition
+    if strategy is not None:
+        arguments['strategy']=strategy
     summary={'status':status,'outputs':sorted(witnesses),
-             'decomposition_entries':len(decomposition['entries']) if decomposition else 0}
+             'decomposition_entries':len(decomposition['entries']) if decomposition else 0,
+             'strategy_kind':next(iter(strategy)) if isinstance(strategy,dict) and strategy else None}
     if extended_witness:
         summary['backend_timeout_seconds'] = backend_timeout
     return arguments,summary

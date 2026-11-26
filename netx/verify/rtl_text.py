@@ -58,6 +58,18 @@ def _binary(design,allowed):
             raise ValueError('bidirectional ports are unsupported')
 
 
+def _read_verilog_with_v2005_fallback(execute, script_sv, script_v2005, cwd):
+    """Prefer SystemVerilog, falling back cleanly to IEEE 1364-2005 on SV-keyword syntax errors."""
+    try:
+        execute(script_sv, cwd)
+    except ValueError as exc:
+        msg = str(exc)
+        if 'syntax error' in msg or 'unexpected TOK_' in msg:
+            execute(script_v2005, cwd)
+        else:
+            raise
+
+
 def closed_word_module(text, timeout, *, top='top'):
     """Elaborate a closed module whose word cells are total over two-state inputs."""
     deadline = time.monotonic() + timeout
@@ -67,15 +79,26 @@ def closed_word_module(text, timeout, *, top='top'):
     with tempfile.TemporaryDirectory(prefix='netx-closed-word-') as directory:
         root = Path(directory)
         (root / 'actual.v').write_text(text)
-        left = deadline - time.monotonic()
-        if left <= 0:
-            raise TimeoutError('closed word frontend deadline')
-        subprocess.run(
-            [YOSYS, '-Q', '-q', '-p',
-             f'read_verilog -sv actual.v; hierarchy -check -top {top}; proc; flatten -noscopeinfo; '
-             'check -assert; scc -expect 0; write_json actual.json'],
-            cwd=root, check=True, capture_output=True, timeout=left,
-        )
+        def _run_yosys(flag):
+            left = deadline - time.monotonic()
+            if left <= 0:
+                raise TimeoutError('closed word frontend deadline')
+            try:
+                subprocess.run(
+                    [YOSYS, '-Q', '-q', '-p',
+                     f'read_verilog {flag}actual.v; hierarchy -check -top {top}; proc; flatten -noscopeinfo; '
+                     'check -assert; scc -expect 0; write_json actual.json'],
+                    cwd=root, check=True, capture_output=True, timeout=left,
+                )
+            except subprocess.CalledProcessError as exc:
+                raise ValueError('RTL frontend: ' + exc.stderr.decode(errors='replace')[-2000:]) from exc
+        try:
+            _run_yosys('-sv ')
+        except ValueError as exc:
+            if 'syntax error' in str(exc) or 'unexpected TOK_' in str(exc):
+                _run_yosys('')
+            else:
+                raise
         design = json.loads((root / 'actual.json').read_bytes())
     _binary(design, _COMBINATIONAL)
     for module in design['modules'].values():
@@ -115,12 +138,9 @@ def lower_text(text,aig_path,timeout,top='top',*,max_source_bytes=MAX_SOURCE_BYT
                 f'({size} bytes written, {available} bytes of scratch space free)'
             ) from exc
 
-    frontend = (
-        # -icells: Yosys internal single-bit gates ($_AND_, $_MUX_, ...) are
-        # a common structural netlist form. State cells remain rejected below.
-        f'read_verilog -sv -icells candidate.v; hierarchy -check -top {top}; '
-        'proc; flatten -noscopeinfo; check -assert'
-    )
+    # -icells: Yosys internal single-bit gates ($_AND_, $_MUX_, ...) are
+    # a common structural netlist form. State cells remain rejected below.
+    tail = f'hierarchy -check -top {top}; proc; flatten -noscopeinfo; check -assert; setattr -unset src; write_json design.json'
     with tempfile.TemporaryDirectory(prefix='netx-rtl-text-') as directory:
         root = Path(directory)
         design = root / 'design.json'
@@ -129,14 +149,23 @@ def lower_text(text,aig_path,timeout,top='top',*,max_source_bytes=MAX_SOURCE_BYT
         # Source coordinates are irrelevant to the closed-design checks.
         # Retain semantic attributes such as init for the pre-lowering guard.
         # The second pass will reload these exact, width-preserving parameters.
-        execute(frontend + '; setattr -unset src; write_json design.json', root)
+        _read_verilog_with_v2005_fallback(
+            execute,
+            'read_verilog -sv -icells candidate.v; ' + tail,
+            'read_verilog -icells candidate.v; ' + tail,
+            root,
+        )
         validate_json(design, _COMBINATIONAL | _PRIMITIVES, 'elaborated')
 
         # Map the validated design in memory, then reuse its scratch file for
         # the mapped-design check so only one JSON netlist occupies disk space.
+        # For large designs (either large gate-level text or large elaborated JSON),
+        # avoid O(N^2) multi-pass `opt` (opt_share/opt_muxtree) after techmap while
+        # keeping exact constant-folding, clean, assert, and mapped-JSON validation.
+        opt_step = 'opt_expr; opt_clean' if (len(text) > 500_000 or design.stat().st_size > 200_000) else 'opt'
         execute(
             'read_json design.json; opt_expr; opt_clean; techmap -autoproc -map power.v; '
-            'opt_expr; opt_clean; techmap; opt; check -assert; setattr -unset src; '
+            f'opt_expr; opt_clean; techmap; {opt_step}; check -assert; setattr -unset src; '
             'write_json -compat-int design.json; aigmap; check -assert; write_aiger -symbols candidate.aig',
             root,
         )

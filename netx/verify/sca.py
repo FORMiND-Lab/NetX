@@ -168,21 +168,28 @@ def _aig_literals(nl: Netlist, inputs: list[Word], po: Word, mask: int):
     bits = [b for w in inputs for b in w.bits]
     lit = {b: 2 * (k + 1) for k, b in enumerate(bits)}
     ands: dict[int, tuple[int, int]] = {}
+    strash: dict[tuple[int, int], int] = {}
 
     def conj(a, b):
+        if a == 0 or b == 0 or a == (b ^ 1):
+            return 0
+        if a == 1:
+            return b
+        if b == 1 or a == b:
+            return a
+        key = (a, b) if a <= b else (b, a)
+        hit = strash.get(key)
+        if hit is not None:
+            return hit
         out = 2 * (len(bits) + len(ands) + 1)
-        ands[out] = (a, b)
+        ands[out] = key
+        strash[key] = out
         return out
 
-    # Arisca ba259cd can leave the AIG constant node as symbolic x0 when
-    # a PO directly references it. Encode the same Boolean constants with
-    # x & ~x, whose gate polynomial reduces identically to zero. This is an
-    # exact AIG rewrite, not a special interpretation of a failed proof.
-    zero = conj(2, 3) if bits and (nl.const0 is not None or nl.const1 is not None) else 0
     if nl.const0 is not None:
-        lit[nl.const0] = zero
+        lit[nl.const0] = 0
     if nl.const1 is not None:
-        lit[nl.const1] = zero ^ 1
+        lit[nl.const1] = 1
 
     for g in nl.topo_gates():
         base = {"nand": "and", "nor": "or", "xnor": "xor", "not": "buf"}.get(g.kind, g.kind)
@@ -195,6 +202,14 @@ def _aig_literals(nl: Netlist, inputs: list[Word], po: Word, mask: int):
                  conj(conj(v, y ^ 1) ^ 1, conj(v ^ 1, y) ^ 1) ^ 1)
         lit[g.out] = v ^ (g.kind in ("nand", "nor", "xnor", "not"))
     outs = [lit[b] ^ ((mask >> i) & 1) for i, b in enumerate(po.bits)]
+    # Arisca ba259cd can leave the AIG constant node as symbolic x0 when
+    # a PO directly references literal 0/1. Encode ONLY top-level constant POs
+    # with x & ~x (after all internal constants are completely swept, preventing
+    # Arisca's "Constant signal is not completely reduced" panic!).
+    if bits and any(o in (0, 1) for o in outs):
+        zero_out = 2 * (len(bits) + len(ands) + 1)
+        ands[zero_out] = (2, 3)
+        outs = [(zero_out ^ o) if o in (0, 1) else o for o in outs]
     return len(bits), outs, ands
 
 
@@ -249,6 +264,89 @@ def binary_aig(nl: Netlist, inputs: list[Word], po: Word, mask: int) -> bytes:
         write_delta(output - high)
         write_delta(high - low)
     return bytes(encoded)
+
+
+def aag_to_binary_aig(aag_path: Path) -> bytes:
+    """Pure-Python ASCII AIGER (.aag) -> binary AIGER (.aig) conversion (zero Yosys overhead)."""
+    lines = aag_path.read_text().splitlines()
+    hdr = lines[0].split()
+    if len(hdr) < 6 or hdr[0] != "aag":
+        raise ValueError(f"not an ASCII AIGER file: {aag_path}")
+    _, m_s, i_s, l_s, o_s, a_s = hdr[:6]
+    n_in, n_latch, n_out, n_and = int(i_s), int(l_s), int(o_s), int(a_s)
+    if n_latch != 0:
+        raise ValueError("binary conversion requires combinational (0-latch) AIGER")
+    pos = 1
+    in_lits = [int(lines[pos + k]) for k in range(n_in)]
+    pos += n_in
+    out_lits = [int(lines[pos + k]) for k in range(n_out)]
+    pos += n_out
+    ands: dict[int, tuple[int, int]] = {}
+    for k in range(n_and):
+        lhs, r0, r1 = map(int, lines[pos + k].split())
+        ands[lhs] = (r0, r1)
+    renumbered = {0: 0}
+    for idx, lit in enumerate(in_lits):
+        renumbered[lit] = 2 * (idx + 1)
+    reachable = []
+
+    def remap(lit: int) -> int:
+        return renumbered[lit & ~1] ^ (lit & 1)
+
+    for o in out_lits:
+        pending = [(o & ~1, False)]
+        while pending:
+            node, ready = pending.pop()
+            if node in renumbered:
+                continue
+            r0, r1 = ands[node]
+            if ready:
+                dst = 2 * (n_in + len(reachable) + 1)
+                renumbered[node] = dst
+                reachable.append((dst, remap(r0), remap(r1)))
+            else:
+                pending.extend(((node, True), (r1 & ~1, False), (r0 & ~1, False)))
+
+    encoded = bytearray(f"aig {n_in + len(reachable)} {n_in} 0 {n_out} {len(reachable)}\n".encode("ascii"))
+    for o in out_lits:
+        encoded.extend(f"{remap(o)}\n".encode("ascii"))
+
+    def write_delta(v: int) -> None:
+        while v >= 128:
+            encoded.append((v & 127) | 128)
+            v >>= 7
+        encoded.append(v)
+
+    for dst, a, b in reachable:
+        hi, lo = (a, b) if a >= b else (b, a)
+        write_delta(dst - hi)
+        write_delta(hi - lo)
+    return bytes(encoded)
+
+
+def write_named_aig(nl: Netlist, in_words: list[Word], out_words: list[Word], path: Path) -> None:
+    """Directly emit binary AIGER with input/output symbol names for ABC `cec` (zero Yosys call)."""
+    all_out_bits = [b for w in out_words for b in w.bits]
+    _, cone = nl.fanin_cone(all_out_bits)
+    sub = Netlist(
+        nl.name, nl.n_nets, nl.net_names, cone,
+        [b for w in in_words for b in w.bits], all_out_bits,
+        list(in_words), [Word("out", all_out_bits, False)],
+        nl.const0, nl.const1,
+    )
+    raw = binary_aig(sub, in_words, sub.out_words[0], 0)
+    syms = []
+    idx = 0
+    for w in in_words:
+        for i in range(w.width):
+            syms.append(f"i{idx} {w.name}[{i}]" if w.width > 1 else f"i{idx} {w.name}")
+            idx += 1
+    oidx = 0
+    for w in out_words:
+        for i in range(w.width):
+            syms.append(f"o{oidx} {w.name}[{i}]" if w.width > 1 else f"o{oidx} {w.name}")
+            oidx += 1
+    path.write_bytes(raw + ("\n".join(syms) + "\n").encode("ascii"))
 
 
 def _product(p: ast.Expr, in_words: list[Word], width: int, signed: set[str]):

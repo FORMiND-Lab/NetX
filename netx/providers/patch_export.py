@@ -6,6 +6,7 @@ all-input patch CEC with the exact same ports, establishing substitutability.
 from __future__ import annotations
 import hashlib
 import json
+import os
 from pathlib import Path
 import subprocess
 import tempfile
@@ -77,7 +78,9 @@ def optimize(text,timeout=30.0):
                 'abc -g AND,NAND,OR,NOR,XOR,XNOR', 'clean', 'write_json optimized.json',
                 '',
             )))
-            subprocess.run([YOSYS,'-q','-s',script.name],cwd=work,capture_output=True,check=True,timeout=left())
+            # Keep Yosys/ABC temp files inside `work` via short relative TMPDIR='.'
+            # to avoid ABC path-length hangs when outer TMPDIR is deep.
+            subprocess.run([YOSYS,'-q','-s',script.name],cwd=work,env=dict(os.environ,TMPDIR='.'),capture_output=True,check=True,timeout=left())
             candidate=emit_scalar(json.loads((work/'optimized.json').read_text())['modules']['top_eco'])
             audit=eco_patch_cost(candidate);report['optimized_cost']=audit['cost']
             if report['original_cost'] is not None and audit['cost']>=report['original_cost']:

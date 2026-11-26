@@ -1,0 +1,654 @@
+"""White-box timeout telemetry for LLM-guided combinational verification.
+
+Directly synthesizes:
+- Becker, Müller & Summers (TACAS'19): bottleneck classification + lifting IDs to RTL names/lines
+- Mishchenko et al. (ICCAD'06) & Chen et al. (2025): cross-AIG sim-equivalence cut frontier + XOR density
+- Heule et al. (HVC'12): eval_var(x)*eval_var(~x) BCP lookahead vs local CDCL conflict density
+- Semenov et al. (2022): internal signal balance p_v ~ 0.5 for balanced cut/split selection
+
+Strictly bounded (default <= 3.0s) and purely diagnostic — NEVER admits equivalence.
+"""
+from __future__ import annotations
+
+import json
+import math
+import re
+import subprocess
+import tempfile
+import time
+from pathlib import Path
+
+import numpy as np
+
+from netx.circuit.netlist import Gate, Netlist, Word
+from netx.circuit.sim import pack_word_values, simulate
+from .cec import YOSYS, _abc_cec, _to_aig, netlist_to_verilog
+from .kernel import generate_multi_density_patterns
+
+
+def elaborate_named_gates(cand_verilog: str, timeout: float, *, top: str = "top", keep_src: bool = True) -> dict | None:
+    """Elaborate candidate RTL into single-bit primitive gates while preserving named wires & src lines."""
+    if timeout <= 0.2:
+        return None
+    with tempfile.TemporaryDirectory(prefix="netx-named-elab-") as td:
+        root = Path(td)
+        (root / "candidate.v").write_text(cand_verilog)
+        # Mark user-named wires (* keep *) so `opt_expr; opt_clean` constant-folds
+        # zero-extended loops/adders (cutting 10-100x junk gates) without dropping
+        # any user-named internal wire or source line attribute!
+        tail = (
+            f"hierarchy -check -top {top}; proc; flatten -noscopeinfo; "
+            "setattr -set keep 1 w:* w:$* %d; "
+            "opt_expr; opt_clean; techmap; opt_expr; opt_clean; aigmap; opt_clean; "
+            "write_json named.json"
+        )
+        for flag in ("-sv -icells", "-icells"):
+            try:
+                r = subprocess.run(
+                    [YOSYS, "-Q", "-q", "-p", f"read_verilog {flag} candidate.v; {tail}"],
+                    cwd=root, capture_output=True, text=True, timeout=timeout,
+                )
+                if r.returncode == 0 and (root / "named.json").is_file():
+                    data = json.loads((root / "named.json").read_bytes())
+                    mod = data.get("modules", {}).get(top)
+                    if mod is not None:
+                        return mod
+                if "syntax error" not in (r.stderr + r.stdout) and "unexpected TOK_" not in (r.stderr + r.stdout):
+                    break
+            except (OSError, ValueError, subprocess.SubprocessError):
+                break
+    return None
+
+
+def _yosys_mod_to_netlist(mod: dict) -> tuple[Netlist, dict[str, dict]] | None:
+    """Build a simulatable Netlist from Yosys aigmap JSON + user-named wire table."""
+    nl = Netlist(name="cand_named")
+    bit_map: dict[int | str, int] = {}
+
+    def get_net(b) -> int:
+        if b == "0":
+            return nl.get_const(0)
+        if b == "1":
+            return nl.get_const(1)
+        if not isinstance(b, int):
+            raise ValueError(f"non-2-state bit {b!r}")
+        if b not in bit_map:
+            bit_map[b] = nl.new_net(f"y_{b}")
+        return bit_map[b]
+
+    for pname, pinfo in mod.get("ports", {}).items():
+        bits = [get_net(b) for b in pinfo["bits"]]
+        is_in = pinfo["direction"] == "input"
+        w = Word(pname, bits, is_in)
+        if is_in:
+            nl.in_words.append(w)
+            nl.pis.extend(bits)
+        else:
+            nl.out_words.append(w)
+            nl.pos.extend(bits)
+
+    pi_set = set(nl.pis)
+    driven: set[int] = set()
+    cell_kind = {
+        "$_AND_": "and", "$_NAND_": "nand", "$_OR_": "or", "$_NOR_": "nor",
+        "$_XOR_": "xor", "$_XNOR_": "xnor", "$_NOT_": "not", "$_BUF_": "buf",
+    }
+    for cell in mod.get("cells", {}).values():
+        ctype = cell["type"]
+        con = cell["connections"]
+        if ctype in cell_kind:
+            out_n = get_net(con["Y"][0])
+            ins = tuple(get_net(con[p][0]) for p in ("A", "B") if p in con)
+            if out_n not in pi_set and out_n not in driven:
+                nl.add_gate(cell_kind[ctype], out_n, ins)
+                driven.add(out_n)
+        elif ctype == "$_ANDNOT_":
+            out_n = get_net(con["Y"][0])
+            a, b = get_net(con["A"][0]), get_net(con["B"][0])
+            nb = nl.new_net()
+            nl.add_gate("not", nb, (b,))
+            if out_n not in pi_set and out_n not in driven:
+                nl.add_gate("and", out_n, (a, nb))
+                driven.add(out_n)
+        elif ctype == "$_ORNOT_":
+            out_n = get_net(con["Y"][0])
+            a, b = get_net(con["A"][0]), get_net(con["B"][0])
+            nb = nl.new_net()
+            nl.add_gate("not", nb, (b,))
+            if out_n not in pi_set and out_n not in driven:
+                nl.add_gate("or", out_n, (a, nb))
+                driven.add(out_n)
+        elif ctype in ("$_MUX_", "$_NMUX_"):
+            out_n = get_net(con["Y"][0])
+            a, b, s = get_net(con["A"][0]), get_net(con["B"][0]), get_net(con["S"][0])
+            ns = nl.new_net(); nl.add_gate("not", ns, (s,))
+            t0 = nl.new_net(); nl.add_gate("and", t0, (a, ns))
+            t1 = nl.new_net(); nl.add_gate("and", t1, (b, s))
+            if out_n not in pi_set and out_n not in driven:
+                nl.add_gate("or" if ctype == "$_MUX_" else "nor", out_n, (t0, t1))
+                driven.add(out_n)
+        else:
+            return None
+
+    # Extract user-visible internal wires with source line numbers
+    port_names = set(mod.get("ports", {}))
+    named_wires: dict[str, dict] = {}
+    known = pi_set | driven | {c for c in (nl.const0, nl.const1) if c is not None}
+    for wname, winfo in mod.get("netnames", {}).items():
+        if winfo.get("hide_name", 0) or wname in port_names or wname.startswith("$"):
+            continue
+        raw_bits = winfo.get("bits", [])
+        if not raw_bits or len(raw_bits) > 512:
+            continue
+        try:
+            mapped = [get_net(b) for b in raw_bits]
+        except ValueError:
+            continue
+        if not all(b in known for b in mapped):
+            continue
+        src = winfo.get("attributes", {}).get("src", "")
+        line_m = re.search(r":(\d+)\.", src)
+        named_wires[wname] = {
+            "bits": mapped,
+            "width": len(mapped),
+            "line": int(line_m.group(1)) if line_m else None,
+            "src": src[:120],
+        }
+    try:
+        nl.topo_gates()
+    except Exception:
+        return None
+    return nl, named_wires
+
+
+def _node_depths(nl: Netlist) -> dict[int, int]:
+    depth = {b: 0 for b in nl.pis}
+    for c in (nl.const0, nl.const1):
+        if c is not None:
+            depth[c] = 0
+    for g in nl.topo_gates():
+        depth[g.out] = 1 + max((depth.get(i, 0) for i in g.ins), default=0)
+    return depth
+
+
+def cross_aig_cut_frontier(
+    orig: Netlist,
+    cand_verilog: str,
+    timeout: float = 2.0,
+    *,
+    legal: dict[str, list[int]] | None = None,
+    n_patterns: int = 192,
+) -> dict:
+    """Compute cross-AIG simulation-equivalence frontier between original and candidate named wires.
+
+    Returns:
+      matched_wire_ratio, suggested_cut_frontier (top candidate wires that match original nets
+      bit-for-bit on multi-density sim), divergence_frontier (candidate wires that do not match).
+    """
+    started = time.monotonic()
+    deadline = started + timeout
+    mod = elaborate_named_gates(cand_verilog, min(timeout * 0.7, 3.0))
+    if mod is None:
+        return {"available": False, "reason": "named elaboration unavailable"}
+    parsed = _yosys_mod_to_netlist(mod)
+    if parsed is None:
+        return {"available": False, "reason": "named gate conversion unsupported"}
+    cand_nl, named_wires = parsed
+    if time.monotonic() >= deadline or not named_wires:
+        return {"available": False, "reason": "no user-named internal candidate wires"}
+
+    pats = generate_multi_density_patterns(orig.in_words, legal=legal, n_random=n_patterns, seed=31415)
+    n_pat = len(pats)
+    n_lanes = (n_pat + 63) // 64
+    in_vals = {w.name: [p[w.name] for p in pats] for w in orig.in_words}
+
+    def sim_nl(nl: Netlist, extra_pos=()):
+        pi_vals = {}
+        for w in nl.in_words:
+            pi_vals.update(pack_word_values(w, in_vals[w.name], n_lanes))
+        if extra_pos:
+            nl = Netlist(nl.name, nl.n_nets, nl.net_names, nl.gates, nl.pis,
+                         list(dict.fromkeys(list(nl.pos) + list(extra_pos))),
+                         nl.in_words, nl.out_words, nl.const0, nl.const1)
+        return simulate(nl, pi_vals, n_lanes)
+
+    all_named_bits = [b for info in named_wires.values() for b in info["bits"]]
+    v_orig = sim_nl(orig)
+    if time.monotonic() >= deadline:
+        return {"available": False, "reason": "frontier simulation deadline"}
+    v_cand = sim_nl(cand_nl, all_named_bits)
+
+    # Mask unused bits in final lane
+    tail_mask = np.uint64((1 << (n_pat % 64)) - 1) if (n_pat % 64) else np.uint64(0xFFFFFFFFFFFFFFFF)
+    orig_sig: dict[bytes, tuple[int, bool]] = {}
+    orig_pi_set = set(orig.pis)
+    for nid, arr in v_orig.items():
+        a = arr.copy()
+        a[-1] &= tail_mask
+        pos_key = a.tobytes()
+        if pos_key not in orig_sig:
+            orig_sig[pos_key] = (nid, False)
+        neg = a ^ np.uint64(0xFFFFFFFFFFFFFFFF)
+        neg[-1] &= tail_mask
+        neg_key = neg.tobytes()
+        if neg_key not in orig_sig:
+            orig_sig[neg_key] = (nid, True)
+
+    orig_depths = _node_depths(orig)
+    max_orig_depth = max(orig_depths.values(), default=1) or 1
+    cand_depths = _node_depths(cand_nl)
+
+    matched = []
+    diverged = []
+    for wname, info in named_wires.items():
+        bits = info["bits"]
+        # Skip trivial PI aliases or constant wires
+        if all(b in set(cand_nl.pis) or b in (cand_nl.const0, cand_nl.const1) for b in bits):
+            continue
+        hits = 0
+        orig_refs = []
+        bal_sum = 0.0
+        o_depth_max = 0
+        non_pi_hits = 0
+        for b in bits:
+            if b not in v_cand:
+                orig_refs.append(None)
+                continue
+            a = v_cand[b].copy()
+            a[-1] &= tail_mask
+            ones = sum(int(x).bit_count() for x in a)
+            p1 = ones / max(1, n_pat)
+            bal_sum += 1.0 - 2.0 * abs(p1 - 0.5)
+            m = orig_sig.get(a.tobytes())
+            if m is not None:
+                hits += 1
+                onid, inv = m
+                if onid not in orig_pi_set:
+                    non_pi_hits += 1
+                o_depth_max = max(o_depth_max, orig_depths.get(onid, 0))
+                oname = orig.net_names.get(onid, f"netx_n{onid}")
+                orig_refs.append(f"~{oname}" if inv else oname)
+            else:
+                orig_refs.append(None)
+        avg_bal = bal_sum / len(bits)
+        c_depth = max((cand_depths.get(b, 0) for b in bits), default=0)
+        entry = {
+            "signal": wname,
+            "width": len(bits),
+            "line": info["line"],
+            "matched_bits": hits,
+            "match_ratio": round(hits / len(bits), 3),
+            "balance": round(avg_bal, 3),
+            "cand_depth": c_depth,
+            "orig_depth": o_depth_max,
+        }
+        if hits * 4 >= len(bits) * 3 and non_pi_hits > 0:
+            # Prefer mid-depth balanced multi-bit wires (high cut leverage per Semenov'22)
+            depth_frac = o_depth_max / max_orig_depth
+            mid_score = 1.0 - abs(depth_frac - 0.5)
+            match_bonus = (hits / len(bits)) * 0.2
+            entry["leverage_score"] = round(avg_bal * 0.35 + mid_score * 0.35 + min(1.0, math.log2(len(bits) + 1) / 8.0) * 0.1 + match_bonus, 3)
+            if len(orig_refs) <= 64:
+                entry["original_nets_preview"] = orig_refs[:8]
+            matched.append(entry)
+        elif hits < len(bits):
+            diverged.append(entry)
+
+    matched.sort(key=lambda r: (-r["leverage_score"], -r["width"], r["signal"]))
+    diverged.sort(key=lambda r: (r["cand_depth"], r["line"] or 10**9, r["signal"]))
+    total_non_trivial = len(matched) + len(diverged)
+    return {
+        "available": True,
+        "candidate_named_wires": total_non_trivial,
+        "fully_matched_wires": len(matched),
+        "matched_wire_ratio": round(len(matched) / total_non_trivial, 3) if total_non_trivial else 0.0,
+        "suggested_cut_frontier": matched[:8],
+        "divergence_frontier": diverged[:8],
+        "seconds": round(time.monotonic() - started, 4),
+    }
+
+
+def compute_xor_density_score(nl: Netlist, out_bits: list[int]) -> dict:
+    """Compute Chen et al. (2025) Eq. 2 XOR-chain density score on the TFI cone of `out_bits`.
+
+    Detects 2-input XOR/XNOR patterns in AND2/NOT AIGs (as well as explicit xor/xnor gates),
+    groups maximal connected XOR blocks BS, and returns:
+      score_xor = log2(sum_{b in BS} 2^|b|) / max(1, |PI_cone|)
+    """
+    _, cone = nl.fanin_cone(out_bits)
+    sup_pis = nl.support_pis(out_bits)
+    n_pi = max(1, len(sup_pis))
+    if not cone:
+        return {"pi_support": len(sup_pis), "cone_gates": 0, "xor_blocks": 0, "max_xor_block": 0, "score_xor": 0.0}
+
+    drv = {g.out: g for g in cone}
+    alias: dict[int, tuple[int, bool]] = {}
+    for b in nl.pis:
+        alias[b] = (b, False)
+    for c in (nl.const0, nl.const1):
+        if c is not None:
+            alias[c] = (c, False)
+    for g in cone:
+        if g.kind in ("buf", "not"):
+            r, ph = alias.get(g.ins[0], (g.ins[0], False))
+            alias[g.out] = (r, ph ^ (g.kind == "not"))
+        else:
+            alias[g.out] = (g.out, False)
+
+    def strip(b: int) -> tuple[int, bool]:
+        return alias.get(b, (b, False))
+
+    xor_nodes: dict[int, tuple[int, int]] = {}
+    for g in cone:
+        if g.kind in ("xor", "xnor") and len(g.ins) == 2:
+            a, _ = strip(g.ins[0])
+            b, _ = strip(g.ins[1])
+            xor_nodes[g.out] = (a, b)
+        elif g.kind == "and" and len(g.ins) == 2:
+            l0, i0 = strip(g.ins[0])
+            l1, i1 = strip(g.ins[1])
+            if i0 and i1 and l0 in drv and l1 in drv and drv[l0].kind == "and" and drv[l1].kind == "and":
+                if len(drv[l0].ins) == 2 and len(drv[l1].ins) == 2:
+                    a0, ia0 = strip(drv[l0].ins[0]); a1, ia1 = strip(drv[l0].ins[1])
+                    b0, ib0 = strip(drv[l1].ins[0]); b1, ib1 = strip(drv[l1].ins[1])
+                    if {a0, a1} == {b0, b1} and a0 != a1:
+                        m0 = {a0: ia0, a1: ia1}; m1 = {b0: ib0, b1: ib1}
+                        if m0[a0] != m1[a0] and m0[a1] != m1[a1]:
+                            xor_nodes[g.out] = (a0, a1)
+
+    if not xor_nodes:
+        return {"pi_support": len(sup_pis), "cone_gates": len(cone), "xor_blocks": 0, "max_xor_block": 0, "score_xor": 0.0}
+
+    # Connected components among XOR nodes
+    adj: dict[int, set[int]] = {n: set() for n in xor_nodes}
+    for n, (a, b) in xor_nodes.items():
+        if a in xor_nodes:
+            adj[n].add(a); adj[a].add(n)
+        if b in xor_nodes:
+            adj[n].add(b); adj[b].add(n)
+    seen = set()
+    block_sizes = []
+    for n in xor_nodes:
+        if n in seen:
+            continue
+        stk = [n]; seen.add(n); sz = 0
+        while stk:
+            u = stk.pop(); sz += 1
+            for nb in adj[u]:
+                if nb not in seen:
+                    seen.add(nb); stk.append(nb)
+        block_sizes.append(sz)
+
+    # Numerically stable log2(sum(2^|b|))
+    max_b = max(block_sizes)
+    log_sum = max_b + math.log2(sum(2.0 ** (sz - max_b) for sz in block_sizes))
+    score = log_sum / n_pi
+    return {
+        "pi_support": len(sup_pis),
+        "cone_gates": len(cone),
+        "xor_gates": len(xor_nodes),
+        "xor_blocks": len(block_sizes),
+        "max_xor_block": max_b,
+        "score_xor": round(score, 4),
+    }
+
+
+def _lookahead_split_probe(orig: Netlist, cand: Netlist, po_name: str, bit_idx: int, timeout: float = 1.0) -> dict:
+    """Heule et al. (HVC'12) eval_var(x)*eval_var(~x) BCP lookahead + brief CDCL probe on cliff bit."""
+    started = time.monotonic()
+    deadline = started + timeout
+    o_po = next(w for w in orig.out_words if w.name == po_name)
+    c_po = next(w for w in cand.out_words if w.name == po_name)
+    o_bit = o_po.bits[bit_idx]
+    c_bit = c_po.bits[bit_idx]
+    _, o_cone = orig.fanin_cone([o_bit])
+    _, c_cone = cand.fanin_cone([c_bit])
+    if len(o_cone) + len(c_cone) > 25000:
+        return {"available": False, "reason": f"cliff cone {len(o_cone)+len(c_cone)} gates exceeds telemetry probe bound"}
+
+    try:
+        from pysat.solvers import Cadical195
+    except Exception:
+        return {"available": False, "reason": "pysat Cadical195 unavailable"}
+
+    var_of: dict[tuple[str, int], int] = {}
+    clauses: list[list[int]] = []
+    nxt = 1
+
+    def get_v(tag: str, nid: int) -> int:
+        nonlocal nxt
+        k = (tag, nid)
+        v = var_of.get(k)
+        if v is None:
+            v = nxt; nxt += 1; var_of[k] = v
+        return v
+
+    # Share PI variables across orig and cand
+    pi_names: dict[int, str] = {}
+    cand_in = {w.name: w for w in cand.in_words}
+    sup_o = orig.support_pis([o_bit])
+    sup_c = cand.support_pis([c_bit])
+    active_pi_vars: list[tuple[int, str]] = []
+    for w in orig.in_words:
+        cw = cand_in[w.name]
+        for i, (bo, bc) in enumerate(zip(w.bits, cw.bits)):
+            if bo in sup_o or bc in sup_c:
+                v = get_v("pi", bo)
+                var_of[("orig", bo)] = v
+                var_of[("cand", bc)] = v
+                label = f"{w.name}[{i}]" if w.width > 1 else w.name
+                pi_names[v] = label
+                active_pi_vars.append((v, label))
+
+    def encode_cone(nl: Netlist, cone: list[Gate], tag: str) -> None:
+        if nl.const0 is not None:
+            clauses.append([-get_v(tag, nl.const0)])
+        if nl.const1 is not None:
+            clauses.append([get_v(tag, nl.const1)])
+        for g in cone:
+            y = get_v(tag, g.out)
+            xs = [get_v(tag, i) for i in g.ins]
+            k = g.kind
+            if k == "buf":
+                clauses.extend([[-xs[0], y], [xs[0], -y]])
+            elif k == "not":
+                clauses.extend([[-xs[0], -y], [xs[0], y]])
+            elif k in ("and", "nand"):
+                lit_y = -y if k == "nand" else y
+                clauses.append([-x for x in xs] + [lit_y])
+                for x in xs:
+                    clauses.append([x, -lit_y])
+            elif k in ("or", "nor"):
+                lit_y = -y if k == "nor" else y
+                clauses.append(list(xs) + [-lit_y])
+                for x in xs:
+                    clauses.append([-x, lit_y])
+            elif k in ("xor", "xnor") and len(xs) == 2:
+                a, b = xs
+                lit_y = -y if k == "xnor" else y
+                clauses.extend([[-a, -b, -lit_y], [a, b, -lit_y], [a, -b, lit_y], [-a, b, lit_y]])
+
+    encode_cone(orig, o_cone, "orig")
+    encode_cone(cand, c_cone, "cand")
+    yo = get_v("orig", o_bit)
+    yc = get_v("cand", c_bit)
+    # Assert miter output yo != yc
+    clauses.extend([[yo, yc], [-yo, -yc]])
+
+    scores = []
+    sat_status = "unknown"
+    with Cadical195(bootstrap_with=clauses) as solver:
+        # Lookahead BCP probe on up to 64 active PI bits (Heule'12 Sec 5.3: eval_var(x)*eval_var(~x))
+        for v, label in active_pi_vars[:64]:
+            if time.monotonic() >= deadline:
+                break
+            ok_p, prop_p = solver.propagate(assumptions=[v])
+            ok_n, prop_n = solver.propagate(assumptions=[-v])
+            lp = len(prop_p) if ok_p else 0
+            ln = len(prop_n) if ok_n else 0
+            failed_lit = (not ok_p) or (not ok_n)
+            scores.append({
+                "signal": label,
+                "eval_var_pos": lp,
+                "eval_var_neg": ln,
+                "eval_var_product": lp * ln,
+                "failed_literal": failed_lit,
+            })
+        # Brief conflict-bounded CDCL probe (2000 conflicts)
+        if time.monotonic() < deadline:
+            solver.conf_budget(2000)
+            res = solver.solve_limited(expect_interrupt=True)
+            sat_status = "unsat" if res is False else "sat" if res is True else "conflict-budget-hit"
+
+    scores.sort(key=lambda r: (-int(r["failed_literal"]), -r["eval_var_product"], -(r["eval_var_pos"] + r["eval_var_neg"])))
+    return {
+        "available": True,
+        "cliff_signal": f"{po_name}[{bit_idx}]" if o_po.width > 1 else po_name,
+        "cliff_cone_gates": len(o_cone) + len(c_cone),
+        "active_pi_bits": len(active_pi_vars),
+        "cdcl_2k_probe": sat_status,
+        "top_lookahead_splitters": scores[:6],
+        "seconds": round(time.monotonic() - started, 4),
+    }
+
+
+def bit_cliff_sweep(orig: Netlist, cand: Netlist, po_name: str, timeout: float = 1.2) -> dict:
+    """Fast strided output-bit probe to locate the exact bit index where proving stalls."""
+    started = time.monotonic()
+    deadline = started + timeout
+    o_po = next(w for w in orig.out_words if w.name == po_name)
+    c_po = next(w for w in cand.out_words if w.name == po_name)
+    w = o_po.width
+    if w <= 1:
+        return {"po": po_name, "width": w, "cliff_bit": 0, "proved_sample_bits": [], "stalled_sample_bits": [0]}
+
+    # Probe up to 6 evenly spaced bits from LSB & MSB to detect progression direction
+    sample_indices = sorted({0, w - 1, w // 4, w // 2, (3 * w) // 4, min(w - 1, 7), max(0, w - 8)})[:6]
+    proved_bits = []
+    stalled_bits = []
+    with tempfile.TemporaryDirectory(prefix="netx-cliff-") as td:
+        root = Path(td)
+        for idx in sample_indices:
+            left = deadline - time.monotonic()
+            if left <= 0.15:
+                break
+            ob = Word("bit", [o_po.bits[idx]], False)
+            cb = Word("bit", [c_po.bits[idx]], False)
+            if len(orig.fanin_cone(ob.bits)[1]) > 40000:
+                stalled_bits.append(idx)
+                continue
+            try:
+                ov, cv = root / f"o{idx}.v", root / f"c{idx}.v"
+                oa, ca = root / f"o{idx}.aig", root / f"c{idx}.aig"
+                ov.write_text(netlist_to_verilog(orig, [ob], "top"))
+                cv.write_text(netlist_to_verilog(cand, [cb], "top"))
+                t_sub = min(left * 0.45, 0.5)
+                _to_aig(str(ov), str(oa), "top", max(0.2, t_sub))
+                _to_aig(str(cv), str(ca), "top", max(0.2, t_sub))
+                st, _ = _abc_cec(str(oa), str(ca), max(0.1, min(0.25, deadline - time.monotonic())))
+                if st == "equiv":
+                    proved_bits.append(idx)
+                else:
+                    stalled_bits.append(idx)
+            except Exception:
+                stalled_bits.append(idx)
+    cliff = min(stalled_bits) if stalled_bits else (w - 1)
+    return {
+        "po": po_name,
+        "width": w,
+        "proved_sample_bits": proved_bits,
+        "stalled_sample_bits": stalled_bits,
+        "cliff_bit": cliff,
+        "seconds": round(time.monotonic() - started, 4),
+    }
+
+
+def collect_timeout_telemetry(
+    orig: Netlist,
+    cand: Netlist,
+    cand_verilog: str,
+    unproved_outputs: list[str],
+    timeout: float = 3.0,
+    *,
+    legal: dict[str, list[int]] | None = None,
+    cut_dependency_graph: dict | None = None,
+    sca_diagnostic: dict | None = None,
+) -> dict:
+    """Bounded white-box diagnostic bundle returned automatically on timeout/unknown."""
+    started = time.monotonic()
+    deadline = started + max(0.5, min(timeout, 4.0))
+    report: dict = {
+        "schema": "netx.timeout-telemetry.v1",
+        "unproved_outputs": list(unproved_outputs[:16]),
+        "unproved_output_count": len(unproved_outputs),
+    }
+    if cut_dependency_graph is not None:
+        report["cut_dependency_graph"] = cut_dependency_graph
+    if sca_diagnostic is not None:
+        report["sca_diagnostic"] = sca_diagnostic
+
+    # 1. Cross-AIG simulation-equivalence cut frontier (Mishchenko'06 + Semenov'22)
+    left = deadline - time.monotonic()
+    if left > 0.4:
+        frontier = cross_aig_cut_frontier(orig, cand_verilog, min(left * 0.65, 2.8), legal=legal)
+        report["cut_frontier"] = frontier
+    else:
+        frontier = {"available": False}
+
+    # 2. Pick primary stalled output & locate bit cliff + XOR density + Lookahead splitters
+    target_po = unproved_outputs[0] if unproved_outputs else orig.out_words[0].name
+    o_po = next((w for w in orig.out_words if w.name == target_po), orig.out_words[0])
+    xor_info = compute_xor_density_score(orig, o_po.bits)
+    o_depths = _node_depths(orig)
+    cone_depth = max((o_depths.get(b, 0) for b in o_po.bits), default=0)
+    xor_info["cone_depth"] = cone_depth
+    report["cone_profile"] = {"po": o_po.name, "width": o_po.width, **xor_info}
+
+    cliff_info = {"po": o_po.name, "width": o_po.width, "cliff_bit": o_po.width - 1}
+    left = deadline - time.monotonic()
+    if left > 0.5 and o_po.width > 1 and len(orig.gates) <= 100000:
+        cliff_info = bit_cliff_sweep(orig, cand, o_po.name, min(left * 0.5, 1.2))
+        report["bit_cliff"] = cliff_info
+
+    lookahead = {"available": False}
+    left = deadline - time.monotonic()
+    if left > 0.35:
+        lookahead = _lookahead_split_probe(orig, cand, o_po.name, cliff_info["cliff_bit"], min(left, 1.0))
+        report["lookahead_probe"] = lookahead
+
+    # 3. Synthesize crisp bottleneck classification & actionable LLM next-step recommendations
+    recs = []
+    match_ratio = frontier.get("matched_wire_ratio", 0.0) if frontier.get("available") else 0.0
+    suggested_cuts = [r["signal"] for r in frontier.get("suggested_cut_frontier", [])[:5]]
+    top_split = lookahead.get("top_lookahead_splitters", [])[:3] if lookahead.get("available") else []
+
+    if xor_info["score_xor"] > 0.15 and xor_info["pi_support"] > 24:
+        bottleneck = "xor_parity_wall"
+        recs.append("High XOR-chain density defeats raw SAT/CEC; do NOT retry monolithic CEC with a larger timeout.")
+        if suggested_cuts:
+            recs.append(f"Use strategy.cuts on matched intermediate buses {suggested_cuts} so arithmetic sub-cones verify via SCA/Arisca (&dc2-normalized) and residual cones verify via CEC.")
+        else:
+            recs.append("Expose explicit intermediate arithmetic/compressor wires (e.g. partial products, squarer sums, popcount bus) and pass them via strategy.cuts or witnesses.")
+    elif frontier.get("available") and match_ratio >= 0.3 and suggested_cuts:
+        bottleneck = "deep_structural_chain"
+        recs.append(f"Candidate shares strong internal correspondence ({int(match_ratio*100)}% of named wires match original). Pass strategy.cuts={suggested_cuts} to verify stage-by-stage with Assume-and-Continue.")
+    elif top_split and top_split[0].get("eval_var_product", 0) >= 256:
+        bottleneck = "wide_control_fanout"
+        split_names = [s["signal"] for s in top_split]
+        recs.append(f"High BCP lookahead propagation on {split_names}; try strategy.split over the controlling word/bits.")
+    elif frontier.get("available") and match_ratio < 0.2 and frontier.get("candidate_named_wires", 0) >= 2:
+        bottleneck = "structural_divergence"
+        divs = [r["signal"] for r in frontier.get("divergence_frontier", [])[:4]]
+        recs.append(f"Low internal correspondence ({int(match_ratio*100)}%); candidate diverges structurally at {divs}. Consider strategy.bridge with a structurally closer intermediate RTL or algebraic cut.")
+    else:
+        bottleneck = "monolithic_complexity"
+        recs.append("Break proof using strategy.cuts (intermediate named wires), strategy.split (control bits), or strategy.bridge (intermediate RTL).")
+
+    if cut_dependency_graph and cut_dependency_graph.get("priority_queue"):
+        top_cut = cut_dependency_graph["priority_queue"][0]
+        recs.insert(0, f"Highest-leverage unproved cut (Brugger'26 Q_P gain +{top_cut['counterfactual_qp_gain']}): refine/subdivide cut '{top_cut['cut']}' first.")
+
+    report["bottleneck_class"] = bottleneck
+    report["recommendations"] = recs
+    report["seconds"] = round(time.monotonic() - started, 4)
+    return report

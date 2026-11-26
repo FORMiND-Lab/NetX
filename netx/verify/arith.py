@@ -151,6 +151,55 @@ def run_backend(argv, work, timeout, log, env=None):
     return output, ""
 
 
+def _dc2_normalize_aig(aig_path: Path, work: Path, timeout: float) -> tuple[Path | None, dict]:
+    """Normalize an AIG/AAG with ABC `&dc2` and independently prove equivalence via `cec`.
+
+    Soundness invariant: returns the normalized AAG path ONLY after ABC `cec`
+    explicitly prints `Networks are equivalent` between the original and
+    normalized AIGs within the shared deadline.
+    """
+    from .cec import ABC
+    from .sca import aag_to_binary_aig, write_aag
+    from netx.circuit.aiger import parse_aiger
+
+    started = time.monotonic()
+    deadline = started + timeout
+    info = {"status": "unknown", "method": "abc-dc2-cec-bridge"}
+    try:
+        orig_bin = work / "sca_orig.aig"
+        dc2_bin = work / "sca_dc2.aig"
+        dc2_aag = work / "sca_dc2.aag"
+        if aig_path.suffix == ".aig":
+            orig_bin.write_bytes(aig_path.read_bytes())
+        else:
+            orig_bin.write_bytes(aag_to_binary_aig(aig_path))
+        left = deadline - time.monotonic()
+        if left <= 0:
+            return None, dict(info, reason="deadline before &dc2")
+        r1 = execute([ABC, "-c", f"&r {orig_bin}; &dc2; &w {dc2_bin}"], work, left)
+        if r1.returncode != 0 or not dc2_bin.is_file():
+            return None, dict(info, reason="abc &dc2 failed")
+        left = deadline - time.monotonic()
+        if left <= 0:
+            return None, dict(info, reason="deadline before cec bridge")
+        r2 = execute([ABC, "-c", f"&cec {orig_bin} {dc2_bin}"], work, left)
+        if r2.returncode != 0 or "Networks are equivalent" not in r2.stdout:
+            return None, dict(info, reason="abc &cec bridge did not prove &dc2 equivalence")
+        nl = parse_aiger(str(dc2_bin))
+        if not nl.out_words:
+            return None, dict(info, reason="empty normalized outputs")
+        # Preserve exact PI/PO bit order of original AIG (parse_aiger keeps i0..iN, o0..oM order).
+        from netx.circuit.netlist import Word
+        all_out = Word("out", list(nl.pos), False)
+        write_aag(nl, nl.in_words, all_out, 0, dc2_aag)
+        if time.monotonic() >= deadline:
+            return None, dict(info, reason="deadline after &dc2 export")
+        info.update(status="proved", seconds=time.monotonic() - started)
+        return dc2_aag, info
+    except (OSError, ValueError, subprocess.SubprocessError) as exc:
+        return None, dict(info, reason=f"{type(exc).__name__}: {exc}"[:300])
+
+
 def prove_aig(aig, spec, signed, work, timeout, backend="auto"):
     """Prove an AIG (inputs = operands in order, LSB first) against ``spec``,
     any Arisca spec; AMulet is tried only for ``[n]*[n]``."""
@@ -175,9 +224,21 @@ def prove_aig(aig, spec, signed, work, timeout, backend="auto"):
             mode = os.environ.get("NETX_ARISCA_MODE", "single")
             if mode not in ("single", "portfolio"):
                 raise ValueError("NETX_ARISCA_MODE must be single or portfolio")
-            options = ["--portfolio"] if mode == "portfolio" else ["-m", "heuristic", "--cone-expansion", "none", "--delay", "--flip"]
-            argv = [str(tool), str(aig), *options, "--spec", spec] + (["--signed"] if signed else [])
-            budget = remaining() if backend != "auto" else remaining() / 2
+            arisca_start = time.monotonic()
+            total_arisca_budget = remaining() if backend != "auto" else remaining() * 0.90
+            arisca_deadline = arisca_start + total_arisca_budget
+            aig_path = Path(aig)
+            can_dc2 = aig_path.is_file() and total_arisca_budget >= 2.0
+            if mode == "portfolio":
+                raw_options = ["--portfolio"]
+                raw_budget = total_arisca_budget * 0.55 if can_dc2 else total_arisca_budget
+            else:
+                # Stage 1: Fast raw Worker0 probe (-m heuristic --cone-expansion low)
+                # finishes easy/medium arithmetic in <1-4s with zero &dc2 overhead.
+                raw_options = ["-m", "heuristic", "--cone-expansion", "low"]
+                raw_budget = min(4.0, total_arisca_budget * 0.25) if can_dc2 else total_arisca_budget
+            budget = raw_budget
+            argv = [str(tool), str(aig), *raw_options, "--spec", spec] + (["--signed"] if signed else [])
             output, reason = run_backend(argv, work, budget, "arisca.log",
                                          env=dict(os.environ, RUST_LOG="info"))
             status = ("equiv" if output and "Verification success" in output
@@ -185,6 +246,68 @@ def prove_aig(aig, spec, signed, work, timeout, backend="auto"):
             residue = re.search(r"Residue polynomial: (.*)", output or "")
             remember({"backend": name, "revision": ARISCA_REVISION, "status": status,
                              "mode": mode, "reason": reason or (residue.group(1)[:500] if residue else output[-300:] if status == "unknown" else "")})
+            # Stage 2+3: Sound AIG normalization (&dc2 + independent ABC cec bridge)
+            # followed by progressive deep schedule (breaks resynthesis obfuscation on
+            # squarers/popcounts in <0.5s AND gives deep multipliers full remaining budget!).
+            # Trigger ONLY on timeout or Size limit (never on crash/exit error or verified mismatch).
+            size_limited = (
+                "Size limit" in (reason or "")
+                or "Constant signal is not completely reduced" in (reason or "")
+                or bool(output and "Size limit" in output)
+            )
+            should_try_dc2 = (
+                status == "unknown"
+                and can_dc2
+                and (reason == "timeout" or size_limited)
+                and (arisca_deadline - time.monotonic()) >= 1.0
+            )
+            if should_try_dc2:
+                dc2_aag, bridge = _dc2_normalize_aig(aig_path, work, min((arisca_deadline - time.monotonic()) * 0.5, 15.0))
+                if mode == "portfolio":
+                    followups = ([(dc2_aag, f"{name}+dc2", ["--portfolio"], 1.0)] if dc2_aag is not None else [])
+                else:
+                    followups = []
+                    dc2_smaller = (
+                        dc2_aag is not None
+                        and dc2_aag.is_file()
+                        and aig_path.is_file()
+                        and dc2_aag.stat().st_size < aig_path.stat().st_size
+                    )
+                    if dc2_aag is not None:
+                        # Stage 2: Fast &dc2 + -m dfs probe (breaks obfuscated squarers/popcounts in <1s)
+                        followups.append((dc2_aag, f"{name}+dc2", ["-m", "dfs"], 0.25))
+                    if dc2_aag is not None and (dc2_smaller or size_limited):
+                        # Stage 3a: &dc2 shrank AIG -> give normalized -m heuristic primary deep share
+                        followups.append((dc2_aag, f"{name}+dc2", ["-m", "heuristic", "--cone-expansion", "low"], 0.75))
+                        if not size_limited:
+                            followups.append((aig_path, name, ["-m", "heuristic", "--cone-expansion", "low"], 1.0))
+                    else:
+                        if not size_limited:
+                            followups.append((aig_path, name, ["-m", "heuristic", "--cone-expansion", "low"], 0.70))
+                        if dc2_aag is not None:
+                            followups.append((dc2_aag, f"{name}+dc2", ["-m", "heuristic", "--cone-expansion", "low"], 1.0))
+                for idx, (target_aag, bname, opts, frac) in enumerate(followups):
+                    left = arisca_deadline - time.monotonic()
+                    if left < 0.3:
+                        break
+                    attempt_started = time.monotonic()
+                    budget = left if idx == len(followups) - 1 else min(left * frac, 6.0 if opts == ["-m", "dfs"] else left * frac)
+                    argv2 = [str(tool), str(target_aag), *opts, "--spec", spec] + (["--signed"] if signed else [])
+                    out2, reason2 = run_backend(argv2, work, budget, f"arisca_s{idx+2}.log",
+                                                env=dict(os.environ, RUST_LOG="info"))
+                    st2 = ("equiv" if out2 and "Verification success" in out2
+                           else "different" if out2 and "Verification failed" in out2 else "unknown")
+                    res2 = re.search(r"Residue polynomial: (.*)", out2 or "")
+                    row2 = {
+                        "backend": bname, "revision": ARISCA_REVISION, "status": st2,
+                        "mode": mode, "options": opts,
+                        "reason": reason2 or (res2.group(1)[:500] if res2 else (out2 or "")[-300:] if st2 == "unknown" else ""),
+                    }
+                    if bname.endswith("+dc2"):
+                        row2["dc2_bridge"] = bridge
+                    remember(row2)
+                    if st2 in ("equiv", "different"):
+                        break
         else:
             # AMulet assumes an n x n multiplier with a full 2n-bit product.
             if not product or product.group(1) != product.group(2):

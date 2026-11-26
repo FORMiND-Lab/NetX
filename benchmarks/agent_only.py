@@ -186,8 +186,9 @@ def instructions(suite,budget,netx_policy=None,grader='raw'):
         'No prebuilt NetX recovery, IR, patching or verification APIs are available. Do not use prior benchmark answers or inspect data outside the anonymous case. '
         'Use evidence; simulation alone is not proof. Produce the smallest correct artifact you can and describe any unresolved issues. '
         'An independent evaluator will verify and score the final file after the run; your text alone cannot establish success.')
-    if grader in SYMBOLIC_GRADERS and suite=='reverse':
-        prompt+=(' Optionally write work/witnesses.json with exactly {"artifact_sha256":"SHA256 of final candidate.v","outputs":{"OUTPUT":"PI-only expression"}}. '
+    if grader in SYMBOLIC_GRADERS and suite in REVERSE_SUITES:
+        prompt+=(' Optionally write work/witnesses.json with {"artifact_sha256":"SHA256 of final candidate.v","outputs":{"OUTPUT":"PI-only expression"}} '
+                 '(and optionally a "strategy" object matching netx.proof_strategy.v1 with cuts/split/bridge). '
                  'Expressions may use original input names, arithmetic/Boolean operators, fixed shifts, slices, concatenation and ternary conditionals. '
                  'These are untrusted proof hints checked against both original and final RTL; omit outputs without a witness. Simulation or a witness alone cannot prove correctness. '
                  'The same JSON may also contain a decomposition object with schema netx.decomposition.v1 and ordered entries. '
@@ -213,7 +214,9 @@ def instructions(suite,budget,netx_policy=None,grader='raw'):
             'No prebuilt NetX recovery, IR, patching or verification APIs are available.',
             'The netx MCP server adds schema-discovered symbolic analysis and proof operations for this same snapshot; the lab still cannot import NetX source.')
         prompt+=(' Discover netx operation_schemas(summary=true), then request exact schemas using operation=NAME. You may combine your own programs with the NetX tools. '
-                 'For reverse RTL use check_artifact(verilog=TEXT,witnesses=OPTIONAL_PI_EXPRESSIONS) to check all original outputs; candidate or unknown is not proof. '
+                 'For reverse RTL use check_artifact(verilog=TEXT,witnesses=OPTIONAL_PI_EXPRESSIONS,strategy=OPTIONAL_PROOF_STRATEGY) to check all original outputs; candidate or unknown is not proof. '
+                 'When check_artifact returns refuted, inspect fault_localization (minimal care-bit CEX cube and suspect RTL source lines) to repair locally; unchanged outputs reuse verified certificates incrementally. '
+                 'When check_artifact returns unknown/timeout, inspect timeout_telemetry (proved outputs, cross-AIG matched cut frontier, bit cliff, XOR density, lookahead splitters, and dependency priority) and propose an untrusted strategy ({cuts:[...]}, {split:{controls:[...]}}, or {bridge:{verilog:...}}) rather than blindly retrying monolithic CEC. '
                  'After that whole-source proof, check_rewrite(verilog=REVISED_TEXT,evidence_id=SELECTED_ID,artifact_sha256=EXACT_BASELINE_SHA) can verify simplifications against the exact proved RTL. '
                  'For ECO use propose_patch and combine. After a whole-source proof, improve_patch(evidence_id=SELECTED_ID,artifact_sha256=EXACT_SHA,budget_s=SECONDS) seeks a strictly cheaper independently proved patch and retains the selected incumbent on an inconclusive attempt; it does not stage the returned result. A proof alone does not submit a file. '
                  'To save a selected NetX result without copying its RTL through your text, call netx.export_artifact with that exact evidence_id and artifact_sha256 '
@@ -264,7 +267,7 @@ def instructions(suite,budget,netx_policy=None,grader='raw'):
 def grade(suite,case,anonymous,out,timeout=120,mode='raw'):
     """Trusted evaluator only; no result from this function is returned to Agent."""
     if mode not in GRADERS:raise ValueError('unknown final grader')
-    if mode in SYMBOLIC_GRADERS and suite=='reverse':
+    if mode in SYMBOLIC_GRADERS and suite in REVERSE_SUITES:
         from benchmarks.programming_grade import grade_final_rtl
         return grade_final_rtl(case,anonymous,out,timeout,partitioned=mode in PARTITIONED_GRADERS,
                                extended_witness=mode=='partitioned-extended')
@@ -336,7 +339,8 @@ def grade_weighted(case,anonymous,out,timeout):
 def run_trial(args,suite,case_name,trial_out,anonymous):
     case,provenance=public_input(suite,case_name);root=Path(__file__).resolve().parents[1]
     netx_policy=getattr(args,'netx_policy',None);grader=getattr(args,'grader','raw')
-    if suite in ('epfl','eco2017') and grader!='raw':raise ValueError(f'the {suite} suite uses its raw whole-output grader')
+    if suite=='eco2017' and grader!='raw':raise ValueError(f'the {suite} suite uses its raw whole-output grader')
+    if suite=='epfl' and grader not in ('raw','hybrid'):raise ValueError('the epfl suite supports raw or hybrid final grading')
     if netx_policy is not None and netx_policy not in POLICIES:raise ValueError('invalid NetX policy')
     trial_out.mkdir(parents=True,exist_ok=False);anonymous.mkdir(parents=True,exist_ok=False)
     for name in ('inputs','work','tmp'):(anonymous/name).mkdir()

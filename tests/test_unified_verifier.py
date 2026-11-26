@@ -1,0 +1,436 @@
+"""Comprehensive unit and soundness tests for the 3-pillar unified combinational verifier."""
+from __future__ import annotations
+
+import hashlib
+import json
+import os
+from pathlib import Path
+
+import pytest
+
+from exp.rtl_cost import source_cost
+from netx.api.session import Session
+from netx.application.service import Investigation
+from netx.providers import rtl_artifact
+from netx.verify.cache import VerifyStore, canonical_cone_digest
+from netx.verify.rtl_text import lower_text
+from netx.verify.telemetry import collect_timeout_telemetry
+
+
+# ---------------------------------------------------------------------------
+# Pillar 1: Fast Lean Engineering, Verilog-2005 Dialect, Caching, L1 EPS, L2 SCA
+# ---------------------------------------------------------------------------
+
+def test_verilog2005_priority_port_cost_and_lowering(tmp_path):
+    """IEEE 1364-2005 port names like `priority` must not crash cost or lowering."""
+    orig = (
+        "module top(priority, y);\n"
+        "  input [3:0] priority;\n"
+        "  output [3:0] y;\n"
+        "  wire n0, n1;\n"
+        "  not g0(n0, priority[0]);\n"
+        "  and g1(n1, n0, priority[1]);\n"
+        "  buf b0(y[0], priority[0]);\n"
+        "  buf b1(y[1], n1);\n"
+        "  buf b2(y[2], priority[2]);\n"
+        "  buf b3(y[3], priority[3]);\n"
+        "endmodule\n"
+    )
+    cand = (
+        "module top(input [3:0] priority, output [3:0] y);\n"
+        "  assign y[0] = priority[0];\n"
+        "  assign y[1] = ~priority[0] & priority[1];\n"
+        "  assign y[2] = priority[2];\n"
+        "  assign y[3] = priority[3];\n"
+        "endmodule\n"
+    )
+    assert source_cost(orig, top="top")["cost"] >= 2
+    assert source_cost(cand, top="top")["cost"] >= 2
+
+    p = tmp_path / "arb.v"
+    p.write_text(orig)
+    s = Session(str(p))
+    res = rtl_artifact.check_artifact(s, cand, abc_timeout=10.0)
+    assert res["status"] == "proved", res
+
+    bad = cand.replace("~priority[0] & priority[1]", "priority[0] & priority[1]")
+    ref = rtl_artifact.check_artifact(s, bad, abc_timeout=10.0)
+    assert ref["status"] == "refuted", ref
+
+
+def test_immutable_original_aig_cache_and_invalidation(tmp_path, monkeypatch):
+    """Original lowering is cached by content SHA and invalidated if file changes."""
+    cache_dir = tmp_path / "vcache"
+    monkeypatch.setenv("NETX_VERIFY_CACHE_DIR", str(cache_dir))
+
+    orig = (
+        "module top(a, b, y);\n"
+        "  input [3:0] a, b;\n"
+        "  output [3:0] y;\n"
+        "  xor g0(y[0], a[0], b[0]);\n"
+        "  xor g1(y[1], a[1], b[1]);\n"
+        "  xor g2(y[2], a[2], b[2]);\n"
+        "  xor g3(y[3], a[3], b[3]);\n"
+        "endmodule\n"
+    )
+    cand = "module top(input [3:0] a, b, output [3:0] y); assign y = a ^ b; endmodule\n"
+    p = tmp_path / "orig.v"
+    p.write_text(orig)
+    s = Session(str(p))
+
+    r1 = rtl_artifact.check_artifact(s, cand, abc_timeout=10.0, arithmetic_timeout=0.0)
+    assert r1["status"] == "proved"
+    cached_files = list((cache_dir / "orig_aig").glob("*.aig"))
+    assert len(cached_files) == 1
+
+    # Second call should NOT lower the original file again (only candidate)
+    calls = []
+    real_lower = rtl_artifact.lower_text
+
+    def spy_lower(text, aig_path, *args, **kwargs):
+        calls.append(Path(aig_path).name)
+        return real_lower(text, aig_path, *args, **kwargs)
+
+    monkeypatch.setattr(rtl_artifact, "lower_text", spy_lower)
+    r2 = rtl_artifact.check_artifact(s, cand, abc_timeout=10.0, arithmetic_timeout=0.0)
+    assert r2["status"] == "proved"
+    assert "original.aig" not in calls
+    assert "candidate.aig" in calls
+
+    # Mutating original file invalidates cache and refutes old candidate!
+    p.write_text(orig.replace("xor g0", "and g0"))
+    s2 = Session(str(p))
+    r3 = rtl_artifact.check_artifact(s2, cand, abc_timeout=10.0, arithmetic_timeout=0.0)
+    assert r3["status"] == "refuted"
+    assert "original.aig" in calls
+
+
+def test_l1_eps_proves_complete_domain_and_refutes_mutant(tmp_path):
+    """Small PI domain (<= 2^24) proves via L1 SIMD EPS and refutes 1-bit mutant."""
+    src = (
+        "module top(input [7:0] x, output [7:0] y);\n"
+        "  wire [7:0] t = {x[2:0], x[7:3]} ^ (x & 8'h5a);\n"
+        "  assign y = t + 8'd13;\n"
+        "endmodule\n"
+    )
+    aig = tmp_path / "orig.aig"
+    lower_text(src, aig, 10.0, "top")
+    s = Session(str(aig))
+
+    r = rtl_artifact.check_artifact(s, src, abc_timeout=10.0, arithmetic_timeout=0.0)
+    assert r["status"] == "proved", r
+    assert r["artifact_proof"]["kernel_method"] == "chunked-simd-exhaustive-aig-pair"
+    assert r["artifact_proof"]["covered_patterns"] == 256
+
+    mutant = src.replace("8'd13", "8'd14")
+    bad = rtl_artifact.check_artifact(s, mutant, abc_timeout=10.0, arithmetic_timeout=0.0)
+    assert bad["status"] == "refuted", bad
+
+
+def test_l2_auto_poly_sca_proves_square_and_refutes_mutant(tmp_path):
+    """L2 Auto-Poly SCA proves 16-bit squarer with no witnesses and rejects 1-bit bug."""
+    cand = (
+        "module top(input [15:0] a, output [31:0] y);\n"
+        "  assign y = a * a;\n"
+        "endmodule\n"
+    )
+    aig = tmp_path / "sq16.aig"
+    lower_text(cand, aig, 15.0, "top")
+    s = Session(str(aig))
+
+    # 16 inputs -> 65536 patterns, so test auto_poly_sca_prove directly as well as check_artifact
+    from netx.verify.kernel import auto_poly_sca_prove
+    sca_res = auto_poly_sca_prove(s.base, cand, timeout=15.0)
+    assert sca_res is not None and sca_res["status"] == "proved", sca_res
+
+    bad_cand = cand.replace("a * a", "(a * a) ^ 32'd1")
+    sca_bad = auto_poly_sca_prove(s.base, bad_cand, timeout=15.0)
+    assert sca_bad is None or sca_bad["status"] != "proved"
+
+    ref = rtl_artifact.check_artifact(s, bad_cand, abc_timeout=10.0)
+    assert ref["status"] == "refuted"
+
+
+# ---------------------------------------------------------------------------
+# Pillar 2: Strategy Algebra (cuts, split, bridge) & White-Box Timeout Telemetry
+# ---------------------------------------------------------------------------
+
+def test_strategy_cuts_autolocate_chained_and_soundness(tmp_path):
+    """cuts auto-locates internal wires, supports chaining, and never fakes proved on ASME."""
+    orig_rtl = (
+        "module top(input [7:0] a, b, c, output [15:0] y);\n"
+        "  wire [7:0] sum_ab = a + b;\n"
+        "  wire [7:0] xor_c = sum_ab ^ c;\n"
+        "  assign y = {8'd0, xor_c} * {8'd0, sum_ab};\n"
+        "endmodule\n"
+    )
+    aig = tmp_path / "chained.aig"
+    lower_text(orig_rtl, aig, 10.0, "top")
+    s = Session(str(aig))
+
+    # 1. Valid chained cuts with auto-location (no original_nets given!)
+    strat = {
+        "cuts": [
+            {"candidate_signal": "sum_ab", "spec": "a + b"},
+            {"candidate_signal": "xor_c", "spec": "sum_ab ^ c"},
+        ]
+    }
+    ok = rtl_artifact.check_artifact(s, orig_rtl, strategy=strat, abc_timeout=15.0)
+    assert ok["status"] == "proved", ok
+    assert ok["artifact_proof"]["method"] == "compositional-signal-cuts-assume-and-continue"
+    dep = ok["artifact_proof"]["dependency_graph"]
+    assert dep["proof_quality_qp"] == 1.0
+    assert dep["unproved_cuts_asme"] == []
+
+    # 2. Unused dead cut (Q3) is detected cleanly
+    dead_rtl = orig_rtl.replace(
+        "wire [7:0] xor_c = sum_ab ^ c;",
+        "wire [7:0] xor_c = sum_ab ^ c;\n  wire [7:0] dead_w = a & b;",
+    )
+    strat_dead = {
+        "cuts": [
+            {"candidate_signal": "sum_ab", "spec": "a + b"},
+            {"candidate_signal": "dead_w", "spec": "a & b"},
+        ]
+    }
+    ok_dead = rtl_artifact.check_artifact(s, dead_rtl, strategy=strat_dead, abc_timeout=15.0)
+    assert ok_dead["status"] == "proved", ok_dead
+    assert "dead_w" in ok_dead["artifact_proof"]["dependency_graph"]["unused_cuts_q3"]
+
+    # 3. Soundness (Brugger'26 ASME): unproved cut (wrong original_nets) MUST NEVER return proved!
+    bad_strat = {
+        "cuts": [
+            {"candidate_signal": "sum_ab", "original_nets": [f"a[{i}]" for i in range(8)]},
+        ]
+    }
+    unk = rtl_artifact.check_artifact(s, orig_rtl, strategy=bad_strat, abc_timeout=10.0)
+    assert unk["status"] != "proved", unk
+    dep_bad = unk["artifact_proof"]["dependency_graph"]
+    assert "sum_ab" in dep_bad["unproved_cuts_asme"]
+    assert dep_bad["proof_quality_qp"] < 1.0
+
+
+def test_strategy_cuts_popcount_spec(tmp_path):
+    """popcount(word) cut specification proves majority voter cleanly and refutes mutant."""
+    voter_rtl = (
+        "module top(input [11:0] A, output maj);\n"
+        "  wire [3:0] pop = A[0]+A[1]+A[2]+A[3]+A[4]+A[5]+A[6]+A[7]+A[8]+A[9]+A[10]+A[11];\n"
+        "  assign maj = (pop > 4'd6);\n"
+        "endmodule\n"
+    )
+    aig = tmp_path / "voter12.aig"
+    lower_text(voter_rtl, aig, 10.0, "top")
+    s = Session(str(aig))
+
+    strat = {"cuts": [{"candidate_signal": "pop", "spec": "popcount(A)"}]}
+    ok = rtl_artifact.check_artifact(s, voter_rtl, strategy=strat, abc_timeout=15.0)
+    assert ok["status"] == "proved", ok
+    assert ok["artifact_proof"]["method"] == "compositional-signal-cuts-assume-and-continue"
+
+    mutant = voter_rtl.replace("4'd6", "4'd7")
+    ref = rtl_artifact.check_artifact(s, mutant, strategy=strat, abc_timeout=15.0)
+    assert ref["status"] == "refuted", ref
+
+
+def test_strategy_split_exhaustive_and_soundness(tmp_path):
+    """Exhaustive control split proves muxed arithmetic and refutes 1-branch mutant."""
+    orig_rtl = (
+        "module top(input [1:0] sel, input [7:0] a, b, output [7:0] y);\n"
+        "  assign y = (sel == 2'd0) ? (a + b) :\n"
+        "             (sel == 2'd1) ? (a - b) :\n"
+        "             (sel == 2'd2) ? (a ^ b) : (a & b);\n"
+        "endmodule\n"
+    )
+    aig = tmp_path / "mux4.aig"
+    lower_text(orig_rtl, aig, 10.0, "top")
+    s = Session(str(aig))
+
+    strat = {"split": {"controls": ["sel"]}}
+    ok = rtl_artifact.check_artifact(s, orig_rtl, strategy=strat, abc_timeout=15.0)
+    assert ok["status"] == "proved", ok
+    assert ok["artifact_proof"]["method"] == "exhaustive-control-split"
+    assert ok["artifact_proof"]["planned_cases"] == 4
+
+    mutant = orig_rtl.replace("(a & b)", "(a | b)")
+    ref = rtl_artifact.check_artifact(s, mutant, strategy=strat, abc_timeout=15.0)
+    assert ref["status"] == "refuted", ref
+
+
+def test_strategy_bridge_transitive_and_soundness(tmp_path):
+    """Transitive bridge Orig == Bridge == Cand certifies equivalence and rejects bugs."""
+    orig_rtl = (
+        "module top(input [15:0] a, b, output [15:0] y);\n"
+        "  assign y = (a + b) * (a - b);\n"
+        "endmodule\n"
+    )
+    bridge_rtl = (
+        "module top(input [15:0] a, b, output [15:0] y);\n"
+        "  wire [15:0] p = a + b;\n"
+        "  wire [15:0] q = a - b;\n"
+        "  assign y = p * q;\n"
+        "endmodule\n"
+    )
+    cand_rtl = (
+        "module top(input [15:0] a, b, output [15:0] y);\n"
+        "  assign y = (a * a) - (b * b);\n"
+        "endmodule\n"
+    )
+    aig = tmp_path / "diffsq.aig"
+    lower_text(orig_rtl, aig, 15.0, "top")
+    s = Session(str(aig))
+
+    strat = {"bridge": {"verilog": bridge_rtl}}
+    ok = rtl_artifact.check_artifact(s, cand_rtl, strategy=strat, abc_timeout=20.0)
+    assert ok["status"] == "proved", ok
+    assert ok["artifact_proof"]["method"] == "transitive-rtl-bridge"
+
+    # Mutant candidate fails even with valid bridge
+    bad_cand = cand_rtl.replace("-", "+")
+    ref = rtl_artifact.check_artifact(s, bad_cand, strategy=strat, abc_timeout=15.0)
+    assert ref["status"] == "refuted", ref
+
+    # Mutant bridge fails leg 1 and never certifies!
+    bad_bridge = bridge_rtl.replace("a - b", "a ^ b")
+    unk = rtl_artifact.check_artifact(s, cand_rtl, strategy={"bridge": {"verilog": bad_bridge}}, abc_timeout=15.0)
+    assert unk["status"] != "proved", unk
+
+
+def test_timeout_telemetry_structure(tmp_path):
+    """collect_timeout_telemetry produces frontier, XOR density, lookahead, and recommendations."""
+    rtl = (
+        "module top(input [7:0] a, b, output [7:0] y);\n"
+        "  wire [7:0] mid = a ^ b;\n"
+        "  assign y = mid + a;\n"
+        "endmodule\n"
+    )
+    a1 = tmp_path / "a.aig"
+    a2 = tmp_path / "b.aig"
+    nl1 = lower_text(rtl, a1, 10.0, "top")
+    nl2 = lower_text(rtl, a2, 10.0, "top")
+
+    tel = collect_timeout_telemetry(nl1, nl2, rtl, ["y"], timeout=2.5)
+    assert tel["schema"] == "netx.timeout-telemetry.v1"
+    assert "cone_profile" in tel and 0.0 <= tel["cone_profile"]["score_xor"] <= 1.0
+    assert "cut_frontier" in tel and tel["cut_frontier"]["available"] is True
+    assert "lookahead_probe" in tel
+    assert "recommendations" in tel and len(tel["recommendations"]) >= 1
+    assert tel["seconds"] < 4.0
+
+
+# ---------------------------------------------------------------------------
+# Pillar 3: CEX Regression Bank, Fault Localization, Incremental Cone Cache
+# ---------------------------------------------------------------------------
+
+def test_cex_bank_and_selector_fault_localization(tmp_path, monkeypatch):
+    """Refuted candidate gets localized to exact buggy line and hits CEX bank on retry."""
+    monkeypatch.setenv("NETX_VERIFY_CACHE_DIR", str(tmp_path / "vcache"))
+    orig_rtl = (
+        "module top(input [7:0] a, b, c, output [7:0] y0, y1);\n"
+        "  wire [7:0] t1 = a + b;\n"
+        "  wire [7:0] t2 = b ^ c;\n"
+        "  assign y0 = t1 ^ c;\n"
+        "  assign y1 = t2 + a;\n"
+        "endmodule\n"
+    )
+    # Bug injected on line 3 (t2 = b & c instead of b ^ c)
+    buggy_rtl = (
+        "module top(input [7:0] a, b, c, output [7:0] y0, y1);\n"
+        "  wire [7:0] t1 = a + b;\n"
+        "  wire [7:0] t2 = b & c;\n"
+        "  assign y0 = t1 ^ c;\n"
+        "  assign y1 = t2 + a;\n"
+        "endmodule\n"
+    )
+    aig = tmp_path / "loc.aig"
+    lower_text(orig_rtl, aig, 10.0, "top")
+    s = Session(str(aig))
+
+    r1 = rtl_artifact.check_artifact(s, buggy_rtl, abc_timeout=10.0, arithmetic_timeout=0.0)
+    assert r1["status"] == "refuted", r1
+    fl = r1.get("fault_localization")
+    assert fl is not None and fl["available"] is True, fl
+    assert fl["minimal_cex_cube"]["care_bits"] >= 1
+    suspect_lines = [item["line"] for item in fl["suspect_lines"]]
+    assert 3 in suspect_lines or 5 in suspect_lines, fl
+
+    # Second call replays cached CEX bank immediately!
+    r2 = rtl_artifact.check_artifact(s, buggy_rtl, abc_timeout=10.0, arithmetic_timeout=0.0)
+    assert r2["status"] == "refuted"
+    assert r2["artifact_proof"]["method"] == "cex-bank-replay"
+
+
+def test_incremental_cone_hash_cache_reuses_and_stays_sound(tmp_path, monkeypatch):
+    """Multi-output edits reuse cached proved cones for untouched outputs and never mask bugs."""
+    monkeypatch.setenv("NETX_VERIFY_CACHE_DIR", str(tmp_path / "vcache"))
+    orig_rtl = (
+        "module top(input [31:0] a, b, output [31:0] y0, y1, y2, y3);\n"
+        "  assign y0 = a + b;\n"
+        "  assign y1 = a - b;\n"
+        "  assign y2 = a ^ b;\n"
+        "  assign y3 = (a & b) | (~a & ~b);\n"
+        "endmodule\n"
+    )
+    aig = tmp_path / "inc.aig"
+    lower_text(orig_rtl, aig, 10.0, "top")
+    s = Session(str(aig))
+
+    # First proof populates per-output canonical cone hashes in VerifyStore
+    r1 = rtl_artifact.check_artifact(s, orig_rtl, abc_timeout=15.0, arithmetic_timeout=0.0)
+    assert r1["status"] == "proved", r1
+
+    # Rewrite y3 structurally (`~(a ^ b)`) while leaving y0, y1, y2 identical
+    cand2 = orig_rtl.replace("(a & b) | (~a & ~b)", "~(a ^ b)")
+    r2 = rtl_artifact.check_artifact(s, cand2, abc_timeout=15.0, arithmetic_timeout=0.0)
+    assert r2["status"] == "proved", r2
+    assert r2["artifact_proof"]["cache_hits"] >= 3
+
+    # Soundness: corrupting y0 MUST NOT reuse cache and MUST refute!
+    bad = cand2.replace("a + b", "a + b + 32'd1")
+    r3 = rtl_artifact.check_artifact(s, bad, abc_timeout=15.0, arithmetic_timeout=0.0)
+    assert r3["status"] == "refuted", r3
+
+
+def test_export_artifact_and_hybrid_grader_roundtrip_with_strategy(tmp_path):
+    """export_artifact persists strategy in witnesses.json and hybrid grader independently certifies."""
+    from benchmarks.agent_only import grade
+
+    voter_rtl = (
+        "module top(input [11:0] A, output maj);\n"
+        "  wire [3:0] pop = A[0]+A[1]+A[2]+A[3]+A[4]+A[5]+A[6]+A[7]+A[8]+A[9]+A[10]+A[11];\n"
+        "  assign maj = (pop > 4'd6);\n"
+        "endmodule\n"
+    )
+    # Build primitive gate-level original so case/top_primitive.v works cleanly
+    case = tmp_path / "case"
+    case.mkdir()
+    aig = tmp_path / "voter12.aig"
+    lower_text(voter_rtl, aig, 10.0, "top")
+    from netx.circuit.structural_view import aiger_structural_view
+    prim_text, _ = aiger_structural_view(aig, timeout=30.0)
+    (case / "top_primitive.v").write_text(prim_text)
+
+    app = Investigation(tmp_path / "db")
+    sid = app.open({"path": str(case / "top_primitive.v")})["session_id"]
+    strat = {"cuts": [{"candidate_signal": "pop", "spec": "popcount(A)"}]}
+    chk = app.call({
+        "session_id": sid,
+        "operation": "check_artifact",
+        "arguments": {"verilog": voter_rtl, "strategy": strat, "abc_timeout": 15.0},
+        "timeout": 30.0,
+    })
+    assert chk["status"] == "proved", chk
+    sha = hashlib.sha256(voter_rtl.encode()).hexdigest()
+
+    anonymous = tmp_path / "anonymous"
+    work = anonymous / "work"
+    work.mkdir(parents=True)
+    app.export_artifact(sid, chk["evidence_id"], sha, work)
+    hints = json.loads((work / "witnesses.json").read_text())
+    assert hints["artifact_sha256"] == sha
+    assert hints["strategy"] == strat
+
+    out = tmp_path / "grade"
+    out.mkdir()
+    graded = grade("epfl", case, anonymous, out, timeout=30.0, mode="hybrid")
+    assert graded["status"] == "proved", graded
+    assert graded["witnesses"]["strategy_kind"] == "cuts"

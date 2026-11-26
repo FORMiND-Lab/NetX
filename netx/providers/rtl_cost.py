@@ -29,8 +29,14 @@ def audit_result(session, result):
         if path.suffix.lower() not in ('.v','.sv'):
             raise ValueError('original input is not source RTL')
         original_bytes=path.read_bytes()
-        audit['original_source_sha256']=hashlib.sha256(original_bytes).hexdigest()
-        original=source_cost(original_bytes.decode())
+        orig_sha=hashlib.sha256(original_bytes).hexdigest()
+        audit['original_source_sha256']=orig_sha
+        from netx.verify.cache import load_cached_source_cost, store_cached_source_cost
+        parser_ver=candidate.get('parser','unknown')
+        original=load_cached_source_cost(orig_sha, parser_ver)
+        if original is None:
+            original=source_cost(original_bytes.decode())
+            store_cached_source_cost(orig_sha, parser_ver, original)
         audit.update(original_cost=original['cost'],original_top=original['top'],
                      original_cost_by_operator=original['cost_by_operator'])
         audit.update(status='measured',**gate_reduction(candidate['cost'],original))

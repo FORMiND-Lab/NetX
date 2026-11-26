@@ -56,6 +56,31 @@ class Investigation:
     def __init__(self,root=None):
         self.ledger=Ledger(root or os.environ.get('NETX_WORKSPACE','.netx'))
 
+    def _materialize_target(self, target):
+        """Materialize immutable target snapshot files once under ledger cache."""
+        dest = self.ledger.root / '_cache' / 'targets' / target['target_digest']
+        marker = dest / '.manifest.json'
+        expected = {name: hashlib.sha256(base64.b64decode(b64)).hexdigest()
+                    for name, b64 in target['files'].items()}
+        if marker.is_file():
+            try:
+                if json.loads(marker.read_text()) == expected and all(
+                    (dest / name).is_file() and hashlib.sha256((dest / name).read_bytes()).hexdigest() == sha
+                    for name, sha in expected.items()
+                ):
+                    return dest
+            except (OSError, ValueError):
+                pass
+        dest.mkdir(parents=True, exist_ok=True)
+        for name, b64 in target['files'].items():
+            tmp = dest / f'.{name}.{uuid.uuid4().hex}.tmp'
+            tmp.write_bytes(base64.b64decode(b64))
+            os.replace(tmp, dest / name)
+        tmp_m = dest / f'.manifest.{uuid.uuid4().hex}.tmp'
+        tmp_m.write_text(json.dumps(expected, sort_keys=True))
+        os.replace(tmp_m, marker)
+        return dest
+
     def record_unknown(self,session_id,request,expected_session_revision=None):
         return self._unknown_mutation(session_id,request,False,expected_session_revision)
 
@@ -159,7 +184,15 @@ class Investigation:
                     source_size=len(original))
                 answer = {'result':result}
             else:
-                answer=run({'target':target,'state':state,'operation':call.operation,'arguments':call.arguments,'check_proofs':check_proofs,'selected_artifact':selected_artifact,'component_proofs':component_proofs},directory,call.timeout)
+                target_dir = self._materialize_target(target)
+                verify_cache = self.ledger.root / '_cache' / 'verify'
+                verify_cache.mkdir(parents=True, exist_ok=True)
+                light_target = {k: v for k, v in target.items() if k != 'files'}
+                light_target['file_names'] = sorted(target['files'])
+                answer=run({'target':light_target,'target_dir':str(target_dir),'verify_cache_dir':str(verify_cache),
+                            'state':state,'operation':call.operation,'arguments':call.arguments,
+                            'check_proofs':check_proofs,'selected_artifact':selected_artifact,
+                            'component_proofs':component_proofs},directory,call.timeout)
         if call.operation=='recover_portfolio' and time.monotonic()-started>=call.timeout:
             finished = answer['result']
             answer = {'timeout':True, 'reason':'portfolio result assembly exceeded the deadline',
@@ -263,6 +296,15 @@ class Investigation:
                 source=record['result']
                 omitted.update({k:source[k] for k in ('cec','ok','resource_cost','patch_v_sha256','support','strategy')
                                 if k in source and len(json.dumps(source[k]))<=8192})
+            if record.get('operation') in ('check_artifact', 'check_rewrite'):
+                source = record['result']
+                for key in ('artifact_status', 'outputs_total', 'proved_outputs', 'original_source_sha256',
+                            'rtl_cost_audit', 'quality_accepted', 'fault_localization', 'timeout_telemetry'):
+                    if key in source and len(json.dumps(source[key])) <= 16384:
+                        omitted[key] = source[key]
+                sha = source.get('artifact_proof', {}).get('artifact_sha256')
+                if sha is not None:
+                    omitted['artifact_sha256'] = sha
             if record.get('operation')=='recover_portfolio':
                 source=record['result']
                 omitted.update({k:source[k] for k in ('artifact_status','proof_input_view','original_source_sha256')
