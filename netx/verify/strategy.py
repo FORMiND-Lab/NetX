@@ -59,7 +59,12 @@ from .kernel import (
     multi_density_sim_refute,
 )
 from .rtl_text import validate_text
-from .telemetry import _yosys_mod_to_netlist, elaborate_named_gates, elaborate_word_frontier_gates
+from .telemetry import (
+    _yosys_mod_to_netlist,
+    elaborate_cut_aiger,
+    elaborate_named_gates,
+    elaborate_word_frontier_gates,
+)
 from .word_frontier import auto_word_frontier_cec
 
 
@@ -417,7 +422,7 @@ def _elaborate_word_json(cand_verilog: str, timeout: float, top: str = "top") ->
     with tempfile.TemporaryDirectory(prefix="netx-word-cut-") as td:
         root = Path(td)
         (root / "candidate.v").write_text(cand_verilog)
-        tail = f"hierarchy -check -top {top}; proc; flatten -noscopeinfo; opt_expr; opt_clean; write_json word.json"
+        tail = f"hierarchy -check -top {top}; proc; flatten -noscopeinfo; opt_expr; opt_clean -purge; setattr -unset src; write_json word.json"
         for flag in ("-sv -icells", "-icells"):
             try:
                 r = subprocess.run(
@@ -888,25 +893,40 @@ def _execute_cuts(
 
     req_sigs = list(dict.fromkeys(c["candidate_signal"] for c in cuts_spec))
     prefer_boundary = any(c.get("invariant") for c in cuts_spec) or len(cuts_spec) >= 2
-    mod = None
-    if prefer_boundary:
-        mod = elaborate_word_frontier_gates(
-            cand_verilog, min(timeout * 0.35, 45.0), keep_wires=req_sigs
-        )
-        if mod is not None:
-            parsed_chk = _yosys_mod_to_netlist(mod)
-            if parsed_chk is None or not all(s in parsed_chk[1] for s in req_sigs):
-                mod = None
-    if mod is None:
-        mod = elaborate_named_gates(cand_verilog, min(timeout * 0.35, 45.0))
-    if mod is None:
-        report["reason"] = "could not elaborate named internal wires from candidate RTL"
-        return report
-    parsed = _yosys_mod_to_netlist(mod)
-    if parsed is None:
-        report["reason"] = "candidate elaborated cells unsupported for named-wire cut extraction"
-        return report
-    cand_nl, named_wires = parsed
+    orig_out_names = {w.name for w in orig.out_words}
+    elab_budget = min(max(timeout * 0.50, min(max(0.5, timeout - 0.5), 15.0)), 90.0)
+    cand_nl = None
+    named_wires: dict[str, dict] = {}
+    cand_tap_map: dict[int, int] = {}
+
+    cut_aig = elaborate_cut_aiger(
+        cand_verilog, elab_budget,
+        orig_out_names=orig_out_names,
+        keep_wires=req_sigs,
+        preserve_boundary=prefer_boundary,
+    )
+    if cut_aig is not None:
+        cand_nl, named_wires, cand_tap_map = cut_aig
+    if cand_nl is None:
+        fb_rem = max(0.3, min(deadline - time.monotonic() - 0.3, elab_budget))
+        mod = None
+        if prefer_boundary:
+            mod = elaborate_word_frontier_gates(cand_verilog, fb_rem, keep_wires=req_sigs)
+            if mod is not None:
+                parsed_chk = _yosys_mod_to_netlist(mod)
+                if parsed_chk is None or not all(s in parsed_chk[1] for s in req_sigs):
+                    mod = None
+        if mod is None:
+            fb_rem2 = max(0.3, min(deadline - time.monotonic() - 0.3, elab_budget))
+            mod = elaborate_named_gates(cand_verilog, fb_rem2, keep_src=False)
+        if mod is None:
+            report["reason"] = "could not elaborate named internal wires from candidate RTL"
+            return report
+        parsed = _yosys_mod_to_netlist(mod)
+        if parsed is None:
+            report["reason"] = "candidate elaborated cells unsupported for named-wire cut extraction"
+            return report
+        cand_nl, named_wires = parsed
 
     need_auto = any("original_nets" not in c for c in cuts_spec)
     v_orig = v_cand = orig_sig = tail_mask = None
@@ -960,7 +980,7 @@ def _execute_cuts(
     )
     orig_tap_map: dict[int, int] = {}
 
-    cand_word_mod = _elaborate_word_json(cand_verilog, min(timeout * 0.15, 5.0)) if any(c.get("spec") for c in cuts_spec) else None
+    cand_word_mod = _elaborate_word_json(cand_verilog, min(timeout * 0.20, 8.0)) if any(c.get("spec") for c in cuts_spec) else None
     cut_sig_map: dict[str, str] = {}
 
     # Exact Assume-Guarantee state: full-width bit descriptors + declared invariants
@@ -1083,7 +1103,7 @@ def _execute_cuts(
                     break
                 try:
                     o_view = _build_free_cut_view(orig_work, [Word(cname, o_bits, False)], used_orig, tap_map=orig_tap_map)
-                    c_view = _build_free_cut_view(cand_nl, [Word(cname, c_bits, False)], used_cand)
+                    c_view = _build_free_cut_view(cand_nl, [Word(cname, c_bits, False)], used_cand, tap_map=cand_tap_map)
                     o_sup = o_view.support_pis(o_bits)
                     c_sup = c_view.support_pis(c_bits)
                     cut_deps[cname] = {
@@ -1178,7 +1198,7 @@ def _execute_cuts(
                                 extra_targets.append(Word(prev_nm, list(named_wires[prev_sig]["bits"]), False))
                                 sibling_names.append(prev_nm)
                     try:
-                        c_inv_cone = _build_free_cut_view(cand_nl, extra_targets, used_cand)
+                        c_inv_cone = _build_free_cut_view(cand_nl, extra_targets, used_cand, tap_map=cand_tap_map)
                         inv_bind = _resolve_ag_bindings(c_inv_cone, used_name_set)
                         if inv_bind is not None:
                             for tw in c_inv_cone.out_words:
@@ -1225,6 +1245,7 @@ def _execute_cuts(
             existing_o = set(orig_work.pis) | {b for _, bs in active_orig_cuts for b in bs}
             existing_o_raw = set(orig_work.pis) | {orig_tap_map.get(b, b) for _, bs in active_orig_cuts for b in bs}
             existing_c = set(cand_nl.pis) | {b for _, bs in active_cand_cuts for b in bs}
+            existing_c_raw = set(cand_nl.pis) | {cand_tap_map.get(b, b) for _, bs in active_cand_cuts for b in bs}
             o_consts = {b for b in (orig_work.const0, orig_work.const1) if b is not None}
             c_consts = {b for b in (cand_nl.const0, cand_nl.const1) if b is not None}
             kept_o: list[int] = []
@@ -1232,6 +1253,7 @@ def _execute_cuts(
             seen_o: set[int] = set()
             seen_o_raw: set[int] = set()
             seen_c: set[int] = set()
+            seen_c_raw: set[int] = set()
             bit_descs: list[tuple] = []
             full_desc_ok = (len(o_bits) == len(c_bits_raw) == len(c_bits))
 
@@ -1248,12 +1270,13 @@ def _execute_cuts(
 
             for ob, cb in zip(o_bits, c_bits):
                 ob_raw = orig_tap_map.get(ob, ob)
+                cb_raw = cand_tap_map.get(cb, cb)
                 if (
                     ob in existing_o or ob_raw in existing_o_raw or ob in o_consts or ob_raw in o_consts
-                    or cb in existing_c or cb in c_consts
-                    or ob_raw not in o_drv_map or cb not in c_drv_map
-                    or ob in seen_o or ob_raw in seen_o_raw or cb in seen_c
-                    or not orig_work.support_pis([ob_raw]) or not cand_nl.support_pis([cb])
+                    or cb in existing_c or cb_raw in existing_c_raw or cb in c_consts or cb_raw in c_consts
+                    or ob_raw not in o_drv_map or cb_raw not in c_drv_map
+                    or ob in seen_o or ob_raw in seen_o_raw or cb in seen_c or cb_raw in seen_c_raw
+                    or not orig_work.support_pis([ob_raw]) or not cand_nl.support_pis([cb_raw])
                     or _sim_is_const(v_cand, cb) or _sim_is_const(v_orig, ob_raw)
                 ):
                     if full_desc_ok:
@@ -1274,6 +1297,7 @@ def _execute_cuts(
                 seen_o.add(ob)
                 seen_o_raw.add(ob_raw)
                 seen_c.add(cb)
+                seen_c_raw.add(cb_raw)
                 o_cut_loc[ob] = (cname, k_idx)
                 c_cut_loc[cb] = (cname, k_idx)
                 if full_desc_ok:
@@ -1298,7 +1322,7 @@ def _execute_cuts(
         if rem > 0.2 and active_orig_cuts:
             try:
                 o_res = _build_free_cut_view(orig_work, orig_work.out_words, active_orig_cuts, tap_map=orig_tap_map)
-                c_res = _build_free_cut_view(cand_nl, cand_nl.out_words, active_cand_cuts)
+                c_res = _build_free_cut_view(cand_nl, cand_nl.out_words, active_cand_cuts, tap_map=cand_tap_map)
                 c_out_map = {w.name: w for w in c_res.out_words}
                 active_cut_names = [nm for nm, _ in active_cand_cuts]
                 res_guard = _active_guard_expr(active_cut_names)

@@ -1006,4 +1006,97 @@ def test_telemetry_fallback_does_not_inflate_coverage_on_rewritten_circuit(tmp_p
     assert tel["bottleneck_class"] != "deep_structural_chain", tel
 
 
+def test_fast_alu_map_bit_exact_against_stock_yosys(tmp_path):
+    """FAST_ALU_MAP in lower_text is formally bit-exact across signed/unsigned/asymmetric/1-bit ALU ops."""
+    import subprocess
+    from netx.verify.cec import YOSYS, _abc_cec
+
+    rtl = (
+        "module top(\n"
+        "  input [7:0] a, input [5:0] b, input [0:0] s1, input [0:0] s2,\n"
+        "  output [8:0] o_add, output [8:0] o_sub, output [8:0] o_sadd, output [8:0] o_ssub,\n"
+        "  output [7:0] o_neg, output o_lt, output o_le, output o_gt, output o_ge,\n"
+        "  output o_slt, output o_sle, output o_sgt, output o_sge,\n"
+        "  output [0:0] o_add1, output [0:0] o_sub1, output [13:0] o_mul\n"
+        ");\n"
+        "  assign o_add = a + b; assign o_sub = a - b;\n"
+        "  assign o_sadd = $signed(a) + $signed(b); assign o_ssub = $signed(a) - $signed(b);\n"
+        "  assign o_neg = -a;\n"
+        "  assign o_lt = a < b; assign o_le = a <= b; assign o_gt = a > b; assign o_ge = a >= b;\n"
+        "  assign o_slt = $signed(a) < $signed(b); assign o_sle = $signed(a) <= $signed(b);\n"
+        "  assign o_sgt = $signed(a) > $signed(b); assign o_sge = $signed(a) >= $signed(b);\n"
+        "  assign o_add1 = s1 + s2; assign o_sub1 = s1 - s2; assign o_mul = a * b;\n"
+        "endmodule\n"
+    )
+    fast_aig = tmp_path / "fast_alu_out.aig"
+    lower_text(rtl, fast_aig, 20.0)
+    (tmp_path / "ref.v").write_text(rtl)
+    ref_aig = tmp_path / "stock_ref.aig"
+    subprocess.run(
+        [YOSYS, "-Q", "-q", "-p",
+         "read_verilog -sv ref.v; hierarchy -check -top top; proc; flatten; techmap; aigmap; write_aiger -symbols stock_ref.aig"],
+        cwd=tmp_path, check=True, capture_output=True, text=True, timeout=20.0,
+    )
+    st, det = _abc_cec(str(ref_aig), str(fast_aig), 15.0)
+    assert st == "equiv", det
+
+
+def test_elaborate_cut_aiger_polarity_generate_cache_and_safety(tmp_path, monkeypatch):
+    """Binary AIGER cut elaboration preserves polarity, generate-block wires, disk cache, and rejects selector injection."""
+    from netx.verify.telemetry import elaborate_cut_aiger
+
+    monkeypatch.setenv("NETX_VERIFY_CACHE_DIR", str(tmp_path / "cache"))
+    orig_v = (
+        "module top(input [7:0] a, input [7:0] b, output [7:0] y);\n"
+        "  wire [7:0] mid = ~(a + b);\n"
+        "  wire [7:0] inv_use = ~mid;\n"
+        "  assign y = (mid ^ (inv_use << 1)) + (a & b);\n"
+        "endmodule\n"
+    )
+    cand_v = (
+        "module top(input [7:0] a, input [7:0] b, output [7:0] y);\n"
+        "  wire [7:0] w_sum = a + b;\n"
+        "  genvar k;\n"
+        "  generate for (k = 0; k < 2; k = k + 1) begin : blk\n"
+        "    wire [7:0] seg = (k == 0) ? ~w_sum : (w_sum << 1);\n"
+        "  end endgenerate\n"
+        "  assign y = (blk[0].seg ^ blk[1].seg) + (a & b);\n"
+        "endmodule\n"
+    )
+    o_nl = lower_text(orig_v, tmp_path / "ca_o.aig", 15.0)
+    c_nl = lower_text(cand_v, tmp_path / "ca_c.aig", 15.0)
+
+    # 1. Safe extraction of inverted + generate-block wire and disk caching
+    res1 = elaborate_cut_aiger(
+        cand_v, 15.0, orig_out_names={"y"}, keep_wires=["blk[0].seg"], preserve_boundary=False
+    )
+    assert res1 is not None
+    nl1, nw1, tmap1 = res1
+    assert "blk[0].seg" in nw1 and nw1["blk[0].seg"]["width"] == 8
+    assert [w.name for w in nl1.out_words] == ["y"]
+    cached_files = list((tmp_path / "cache" / "cut_aig").glob("*.aig"))
+    assert len(cached_files) == 1
+    res2 = elaborate_cut_aiger(
+        cand_v, 15.0, orig_out_names={"y"}, keep_wires=["blk[0].seg"], preserve_boundary=False
+    )
+    assert res2 is not None and "blk[0].seg" in res2[1]
+
+    # 2. Full strategy.cuts proof using generate-block inverted wire (`blk[0].seg`) + soundness rejection on 1-bit bug
+    s_cut = {"cuts": [{"name": "mid_cut", "candidate_signal": "blk[0].seg"}]}
+    pr = execute_strategy(o_nl, c_nl, cand_v, tmp_path / "ca_o.aig", tmp_path / "ca_c.aig", s_cut, 20.0)
+    assert pr["status"] == "proved", pr
+    assert pr["cuts"][0]["status"] == "proved"
+
+    bug_v = cand_v.replace("+ (a & b);", "+ ((a & b) ^ 8'h01);")
+    bug_nl = lower_text(bug_v, tmp_path / "ca_b.aig", 15.0)
+    pr_bug = execute_strategy(o_nl, bug_nl, bug_v, tmp_path / "ca_o.aig", tmp_path / "ca_b.aig", s_cut, 20.0)
+    assert pr_bug["status"] != "proved", pr_bug
+
+    # 3. Fail-closed rejection of unsafe Yosys selector characters
+    bad = elaborate_cut_aiger(cand_v, 15.0, orig_out_names={"y"}, keep_wires=["w_sum; write_verilog pwn.v"])
+    assert bad is None
+    assert not (tmp_path / "pwn.v").exists()
+
+
+
 

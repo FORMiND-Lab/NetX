@@ -10,8 +10,10 @@ Strictly bounded (default <= 3.0s) and purely diagnostic — NEVER admits equiva
 """
 from __future__ import annotations
 
+import hashlib
 import json
 import math
+import os
 import re
 import subprocess
 import tempfile
@@ -20,6 +22,7 @@ from pathlib import Path
 
 import numpy as np
 
+from netx.circuit.aiger import parse_aiger
 from netx.circuit.netlist import Gate, Netlist, Word
 from netx.circuit.sim import pack_word_values, simulate
 from .cache import load_cached_orig_telemetry, store_cached_orig_telemetry
@@ -29,6 +32,8 @@ from .kernel import compile_native_circuit, generate_multi_density_patterns
 
 _ORIG_TEL_MEM_CACHE: dict[tuple, tuple] = {}
 _DECL_BUS_RE = re.compile(r"\bwire\s+(?:signed\s+)?\[(\d+):(\d+)\]\s+([A-Za-z_]\w*)")
+_SAFE_WIRE_SEL_RE = re.compile(r"^[A-Za-z_][A-Za-z0-9_$.]*(?:\[\d+\][A-Za-z0-9_$.]*)*$")
+_CUT_AIG_CACHE_VER = "cut-aig-v1"
 
 
 def _sim_netlist_fast(nl: Netlist, in_vals: dict[str, list[int]], n_lanes: int, extra_pos=()) -> dict[int, np.ndarray]:
@@ -166,6 +171,215 @@ def _run_yosys_cancellable(
         raise
 
 
+def _extract_exposed_cut_netlist(
+    raw_nl: Netlist,
+    orig_out_names: set[str],
+    requested_names: set[str] | None = None,
+) -> tuple[Netlist, dict[str, dict], dict[int, int]] | None:
+    """Split binary-AIGER exposed internal wire outputs from real public POs.
+
+    Unwraps synthetic AIGER PO `buf` wrappers to recover exact internal net IDs
+    and records inverted-literal tap mappings (`not(internal_gate) -> internal_gate`)
+    so downstream free-cut views cut both polarities cleanly without aliasing PIs.
+    """
+    drv = raw_nl.driver_map()
+    pi_set = set(raw_nl.pis)
+    const_set = {c for c in (raw_nl.const0, raw_nl.const1) if c is not None}
+
+    real_out_words: list[Word] = []
+    named_wires: dict[str, dict] = {}
+    cand_tap_map: dict[int, int] = {}
+
+    def _unwrap_bits(bits: list[int]) -> list[int]:
+        out_bits: list[int] = []
+        for b in bits:
+            g = drv.get(b)
+            u = g.ins[0] if (g is not None and g.kind == "buf") else b
+            out_bits.append(u)
+            gu = drv.get(u)
+            if gu is not None and gu.kind == "not":
+                base = gu.ins[0]
+                if base not in pi_set and base not in const_set:
+                    cand_tap_map[u] = base
+        return out_bits
+
+    for w in raw_nl.out_words:
+        if w.name in orig_out_names:
+            real_out_words.append(w)
+            if requested_names and w.name in requested_names:
+                ubits = _unwrap_bits(w.bits)
+                named_wires[w.name] = {"bits": ubits, "width": len(ubits), "line": None, "src": ""}
+        else:
+            ubits = _unwrap_bits(w.bits)
+            named_wires[w.name] = {"bits": ubits, "width": len(ubits), "line": None, "src": ""}
+
+    if not real_out_words or len(real_out_words) != len(orig_out_names):
+        return None
+    real_pos = [b for w in real_out_words for b in w.bits]
+    cand_nl = Netlist(
+        "cand_cut_aig", raw_nl.n_nets, dict(raw_nl.net_names), list(raw_nl.gates),
+        list(raw_nl.pis), real_pos, list(raw_nl.in_words), real_out_words,
+        raw_nl.const0, raw_nl.const1,
+    )
+    return cand_nl, named_wires, cand_tap_map
+
+
+def elaborate_cut_aiger(
+    cand_verilog: str,
+    timeout: float,
+    *,
+    orig_out_names: set[str],
+    top: str = "top",
+    keep_wires: list[str] | None = None,
+    min_width: int = 4,
+    preserve_boundary: bool = False,
+    cancel_event=None,
+) -> tuple[Netlist, dict[str, dict], dict[int, int]] | None:
+    """Fast binary-AIGER named-wire elaboration via targeted Yosys `expose` + `FAST_ALU_MAP`.
+
+    Avoids serializing/parsing hundreds of megabytes of ASCII JSON and avoids locking
+    non-cut wires with `(* keep *)`. Caches the compact binary `.aig` on disk under
+    `NETX_VERIFY_CACHE_DIR/cut_aig/` so repeated cut iterations reuse it in <1s.
+    """
+    if timeout <= 0.3 or (cancel_event is not None and cancel_event.is_set()):
+        return None
+    if not orig_out_names or not re.fullmatch(r"[A-Za-z_$][\w$]*", top):
+        return None
+    from .power import CONSTANT_POWER_MAP
+    from .rtl_text import CONSTANT_SHR_BMUX_MAP, FAST_ALU_MAP
+
+    started = time.monotonic()
+    deadline = started + timeout
+
+    safe_req: list[str] = []
+    if keep_wires is not None:
+        safe_req = [nm for nm in dict.fromkeys(keep_wires) if _SAFE_WIRE_SEL_RE.fullmatch(nm)]
+        if len(safe_req) != len(dict.fromkeys(keep_wires)) or not safe_req:
+            return None
+
+    cache_dir = os.environ.get("NETX_VERIFY_CACHE_DIR")
+    cache_file: Path | None = None
+    if cache_dir:
+        sig_key = ",".join(sorted(safe_req)) if keep_wires is not None else f"AUTO:{min_width}"
+        ckey = hashlib.sha256(
+            f"{_CUT_AIG_CACHE_VER}:{top}:{int(preserve_boundary)}:{sig_key}:".encode()
+            + cand_verilog.encode()
+        ).hexdigest()
+        cache_file = Path(cache_dir) / "cut_aig" / f"{ckey}.aig"
+        if cache_file.is_file():
+            try:
+                raw_nl = parse_aiger(str(cache_file))
+                res = _extract_exposed_cut_netlist(
+                    raw_nl, orig_out_names, set(safe_req) if keep_wires is not None else None
+                )
+                if res is not None:
+                    return res
+            except (OSError, ValueError):
+                pass
+
+    with tempfile.TemporaryDirectory(prefix="netx-cut-aig-") as td:
+        root = Path(td)
+        (root / "candidate.v").write_text(cand_verilog)
+        (root / "power.v").write_text(CONSTANT_POWER_MAP)
+        (root / "shr_bmux.v").write_text(CONSTANT_SHR_BMUX_MAP)
+        (root / "fast_alu.v").write_text(FAST_ALU_MAP)
+
+        chosen_flag = None
+        target_names: list[str] = list(safe_req)
+        if keep_wires is None:
+            for flag in ("-sv -icells", "-icells"):
+                rem = deadline - time.monotonic()
+                if rem <= 0.3:
+                    return None
+                try:
+                    res1 = _run_yosys_cancellable(
+                        [YOSYS, "-Q", "-q", "-p",
+                         f"read_verilog {flag} candidate.v; hierarchy -check -top {top}; "
+                         "proc; flatten -noscopeinfo; setattr -unset src; write_json w.json"],
+                        root, min(rem, 15.0), cancel_event=cancel_event,
+                    )
+                except (OSError, ValueError, subprocess.SubprocessError):
+                    break
+                if res1 is None:
+                    return None
+                rc1, out1, err1 = res1
+                if rc1 == 0 and (root / "w.json").is_file():
+                    wmod = json.loads((root / "w.json").read_bytes()).get("modules", {}).get(top)
+                    if wmod is not None:
+                        ports = set(wmod.get("ports", {}))
+                        target_names = [
+                            nm for nm, info in wmod.get("netnames", {}).items()
+                            if not info.get("hide_name")
+                            and not nm.startswith("$")
+                            and nm not in ports
+                            and min_width <= len(info.get("bits", [])) <= 512
+                            and _SAFE_WIRE_SEL_RE.fullmatch(nm)
+                        ]
+                        chosen_flag = flag
+                        break
+                if "syntax error" not in (err1 + out1) and "unexpected TOK_" not in (err1 + out1):
+                    break
+            if chosen_flag is None or len(target_names) < 2:
+                return None
+
+        if not target_names:
+            return None
+        keep_cmds = " ".join(f"w:{nm}" for nm in target_names)
+        if preserve_boundary:
+            lower_passes = (
+                "wreduce; peepopt; opt_muxtree; opt_reduce; opt_clean -purge; "
+                "techmap -autoproc -map power.v; techmap -map shr_bmux.v; opt_clean -purge; "
+                "alumacc t:$add t:$sub t:$neg t:$lt t:$le t:$gt t:$ge; techmap -map fast_alu.v; techmap; opt_merge; opt_clean -purge; "
+                "aigmap; opt_clean -purge; write_aiger -symbols out.aig"
+            )
+        else:
+            lower_passes = (
+                "wreduce; peepopt; opt_expr; opt_clean -purge; "
+                "techmap -autoproc -map power.v; techmap -map shr_bmux.v; "
+                "opt_expr; opt_clean -purge; alumacc t:$add t:$sub t:$neg t:$lt t:$le t:$gt t:$ge; techmap -map fast_alu.v; "
+                "opt_expr; opt_clean -purge; techmap; opt_expr; opt_clean -purge; "
+                "aigmap; opt_clean -purge; write_aiger -symbols out.aig"
+            )
+        flags_to_try = ("-sv -icells", "-icells") if keep_wires is not None else (chosen_flag,)
+        for flag in flags_to_try:
+            rem = deadline - time.monotonic()
+            if rem <= 0.3:
+                return None
+            cmd2 = (
+                f"read_verilog {flag} candidate.v; hierarchy -check -top {top}; proc; flatten -noscopeinfo; "
+                f"setattr -set keep 1 {keep_cmds}; expose {keep_cmds}; {lower_passes}"
+            )
+            try:
+                res2 = _run_yosys_cancellable([YOSYS, "-Q", "-q", "-p", cmd2], root, rem, cancel_event=cancel_event)
+            except (OSError, ValueError, subprocess.SubprocessError):
+                break
+            if res2 is None:
+                return None
+            rc2, out2, err2 = res2
+            if rc2 == 0 and (root / "out.aig").is_file():
+                try:
+                    aig_bytes = (root / "out.aig").read_bytes()
+                    raw_nl = parse_aiger(str(root / "out.aig"))
+                    extracted = _extract_exposed_cut_netlist(
+                        raw_nl, orig_out_names, set(safe_req) if keep_wires is not None else None
+                    )
+                    if extracted is not None:
+                        if cache_file is not None:
+                            try:
+                                cache_file.parent.mkdir(parents=True, exist_ok=True)
+                                tmp = cache_file.with_suffix(f".tmp.{os.getpid()}")
+                                tmp.write_bytes(aig_bytes)
+                                tmp.replace(cache_file)
+                            except OSError:
+                                pass
+                        return extracted
+                except (OSError, ValueError):
+                    return None
+            if "syntax error" not in (err2 + out2) and "unexpected TOK_" not in (err2 + out2):
+                break
+    return None
+
+
 def elaborate_word_frontier_gates(
     cand_verilog: str,
     timeout: float,
@@ -180,22 +394,25 @@ def elaborate_word_frontier_gates(
     If `keep_wires` is provided, keeps those explicit internal wire names (any width).
     Otherwise Pass 1 discovers non-hidden, non-port internal multi-bit wires (`width >= min_width`).
     Pass 2 sets `(* keep = 1 *)` on those wires and lowers to AIG gates via
-    `wreduce; peepopt; opt_muxtree; opt_reduce; techmap; aigmap; opt_merge; opt_clean`
+    `wreduce; peepopt; opt_muxtree; opt_reduce; alumacc; fast_alu; techmap; aigmap; opt_merge; opt_clean`
     (deliberately omitting `opt_expr`, which folds past kept wire boundaries).
     """
     if timeout <= 0.5 or (cancel_event is not None and cancel_event.is_set()):
         return None
-    from .rtl_text import CONSTANT_SHR_BMUX_MAP
+    from .power import CONSTANT_POWER_MAP
+    from .rtl_text import CONSTANT_SHR_BMUX_MAP, FAST_ALU_MAP
     started = time.monotonic()
     deadline = started + timeout
     with tempfile.TemporaryDirectory(prefix="netx-wfront-elab-") as td:
         root = Path(td)
         (root / "candidate.v").write_text(cand_verilog)
+        (root / "power.v").write_text(CONSTANT_POWER_MAP)
         (root / "shr_bmux.v").write_text(CONSTANT_SHR_BMUX_MAP)
+        (root / "fast_alu.v").write_text(FAST_ALU_MAP)
         chosen_flag = None
         multi_names: list[str] = []
         if keep_wires:
-            multi_names = [nm for nm in dict.fromkeys(keep_wires) if re.fullmatch(r"[A-Za-z_][A-Za-z0-9_$]*", nm)]
+            multi_names = [nm for nm in dict.fromkeys(keep_wires) if _SAFE_WIRE_SEL_RE.fullmatch(nm)]
             chosen_flag = "-sv -icells"
         else:
             for flag in ("-sv -icells", "-icells"):
@@ -205,7 +422,7 @@ def elaborate_word_frontier_gates(
                 try:
                     res = _run_yosys_cancellable(
                         [YOSYS, "-Q", "-q", "-p",
-                         f"read_verilog {flag} candidate.v; hierarchy -check -top {top}; proc; flatten -noscopeinfo; write_json w.json"],
+                         f"read_verilog {flag} candidate.v; hierarchy -check -top {top}; proc; flatten -noscopeinfo; setattr -unset src; write_json w.json"],
                         root, min(rem, 15.0), cancel_event=cancel_event,
                     )
                 except (OSError, ValueError, subprocess.SubprocessError):
@@ -233,7 +450,7 @@ def elaborate_word_frontier_gates(
         rem = deadline - time.monotonic()
         if rem <= 0.5:
             return None
-        safe_names = [nm for nm in multi_names if re.fullmatch(r"[A-Za-z_][A-Za-z0-9_$]*", nm)]
+        safe_names = [nm for nm in multi_names if _SAFE_WIRE_SEL_RE.fullmatch(nm)]
         if not safe_names or (not keep_wires and len(safe_names) < 2):
             return None
         keep_cmds = " ".join(f"w:{nm}" for nm in safe_names)
@@ -245,8 +462,9 @@ def elaborate_word_frontier_gates(
             cmd2 = (
                 f"read_verilog {flag} candidate.v; hierarchy -check -top {top}; proc; flatten -noscopeinfo; "
                 f"setattr -set keep 1 {keep_cmds}; "
-                "wreduce; peepopt; opt_muxtree; opt_reduce; techmap -map shr_bmux.v; techmap; "
-                "aigmap; opt_merge; opt_clean; write_json out.json"
+                "wreduce; peepopt; opt_muxtree; opt_reduce; techmap -autoproc -map power.v; "
+                "techmap -map shr_bmux.v; alumacc t:$add t:$sub t:$neg t:$lt t:$le t:$gt t:$ge; techmap -map fast_alu.v; techmap; "
+                "aigmap; opt_merge; opt_clean -purge; setattr -unset src; write_json -compat-int out.json"
             )
             try:
                 res2 = _run_yosys_cancellable([YOSYS, "-Q", "-q", "-p", cmd2], root, rem, cancel_event=cancel_event)
@@ -267,20 +485,23 @@ def elaborate_named_gates(cand_verilog: str, timeout: float, *, top: str = "top"
     """Elaborate candidate RTL into single-bit primitive gates while preserving named wires & src lines."""
     if timeout <= 0.2:
         return None
-    from .rtl_text import CONSTANT_SHR_BMUX_MAP
+    from .power import CONSTANT_POWER_MAP
+    from .rtl_text import CONSTANT_SHR_BMUX_MAP, FAST_ALU_MAP
     with tempfile.TemporaryDirectory(prefix="netx-named-elab-") as td:
         root = Path(td)
         (root / "candidate.v").write_text(cand_verilog)
+        (root / "power.v").write_text(CONSTANT_POWER_MAP)
         (root / "shr_bmux.v").write_text(CONSTANT_SHR_BMUX_MAP)
-        # Mark user-named wires (* keep *) so `wreduce; peepopt; opt_expr; opt_clean`
-        # collapses constant-table shifts and zero-extended loops without dropping
-        # any user-named internal wire or source line attribute!
+        (root / "fast_alu.v").write_text(FAST_ALU_MAP)
+        unset_src = "" if keep_src else "setattr -unset src; "
         tail = (
             f"hierarchy -check -top {top}; proc; flatten -noscopeinfo; "
             "setattr -set keep 1 w:* w:$* %d; "
-            "wreduce; peepopt; opt_expr; opt_clean; techmap -map shr_bmux.v; "
-            "opt_expr; opt_clean; techmap; opt_expr; opt_clean; aigmap; opt_clean; "
-            "write_json named.json"
+            "wreduce; peepopt; opt_expr; opt_clean -purge; "
+            "techmap -autoproc -map power.v; techmap -map shr_bmux.v; "
+            "opt_expr; opt_clean -purge; alumacc t:$add t:$sub t:$neg t:$lt t:$le t:$gt t:$ge; techmap -map fast_alu.v; "
+            "opt_expr; opt_clean -purge; techmap; opt_expr; opt_clean -purge; "
+            f"aigmap; opt_clean -purge; {unset_src}write_json -compat-int named.json"
         )
         for flag in ("-sv -icells", "-icells"):
             try:

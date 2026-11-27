@@ -37,13 +37,14 @@ from .cut_utils import (
     dedup_not_buf,
     filter_support_bounded,
     merge_cut_groups,
+    strip_not_buf,
 )
 from .kernel import (
     effective_verify_workers,
     generate_multi_density_patterns,
     multi_density_sim_refute,
 )
-from .telemetry import _yosys_mod_to_netlist, elaborate_word_frontier_gates
+from .telemetry import _yosys_mod_to_netlist, elaborate_cut_aiger, elaborate_word_frontier_gates
 
 
 def _const_val_vec(arr: np.ndarray, mv: np.ndarray) -> int | None:
@@ -398,15 +399,25 @@ def auto_word_frontier_cec(
     if left() < 3.0:
         return _unknown("insufficient budget")
 
-    mod = elaborate_word_frontier_gates(
-        cand_verilog, min(left() * 0.40, 35.0), cancel_event=cancel_event
+    orig_out_names = {w.name for w in orig.out_words}
+    cut_aig = elaborate_cut_aiger(
+        cand_verilog, min(left() * 0.45, 45.0),
+        orig_out_names=orig_out_names,
+        preserve_boundary=True,
+        cancel_event=cancel_event,
     )
-    if mod is None:
-        return _unknown("word-frontier elaboration unavailable or fewer than 2 multi-bit wires")
-    parsed = _yosys_mod_to_netlist(mod)
-    if parsed is None:
-        return _unknown("candidate elaborated cells unsupported for word-frontier extraction")
-    cand, nw = parsed
+    if cut_aig is not None:
+        cand, nw, _ = cut_aig
+    else:
+        mod = elaborate_word_frontier_gates(
+            cand_verilog, min(left() * 0.40, 35.0), cancel_event=cancel_event
+        )
+        if mod is None:
+            return _unknown("word-frontier elaboration unavailable or fewer than 2 multi-bit wires")
+        parsed = _yosys_mod_to_netlist(mod)
+        if parsed is None:
+            return _unknown("candidate elaborated cells unsupported for word-frontier extraction")
+        cand, nw = parsed
 
     cand_in_by_name = {w.name: w for w in cand.in_words}
     cand_out_by_name = {w.name: w for w in cand.out_words}
@@ -418,8 +429,17 @@ def auto_word_frontier_cec(
     orig_pos_aligned = [b for w in orig.out_words for b in w.bits]
     cand_pos_aligned = [b for w in orig.out_words for b in cand_out_by_name[w.name].bits]
 
+    cand_drv = cand.driver_map()
     po_nets, _ = cand.fanin_cone(cand_pos_aligned)
-    multi = {k: v["bits"] for k, v in nw.items() if len(v["bits"]) >= 4 and (set(v["bits"]) & po_nets)}
+    multi: dict[str, list[int]] = {}
+    for k, v in nw.items():
+        if len(v["bits"]) < 4:
+            continue
+        # Canonicalize inverted/buffered AIGER cut taps to underlying internal gate outputs
+        # so cutting at `base` cleanly cuts both positive and negative downstream uses.
+        canon_bits = [strip_not_buf(b, cand_drv)[0] for b in v["bits"]]
+        if set(canon_bits) & po_nets:
+            multi[k] = canon_bits
     if len(multi) < 2 or left() < 2.0:
         return _unknown("fewer than 2 live multi-bit candidate wires")
 
@@ -431,7 +451,6 @@ def auto_word_frontier_cec(
         return _unknown("fewer than 2 matched multi-bit candidate wires", 0, len(cand_wires))
 
     orig_drv = orig.driver_map()
-    cand_drv = cand.driver_map()
     orig_level = _node_levels(orig)
     orig_work = _clone_netlist(orig)
     if orig_work.const0 is None:
