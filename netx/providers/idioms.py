@@ -72,8 +72,8 @@ def table(base, out, support, widths):
     return lookup_table(support, out.width, sim_words(base, columns)[out.name])
 
 
-def emit(session, chosen):
-    """Complete Verilog: idiom outputs plus original gate cones for the rest."""
+def emit(session, chosen, *, include_residual=True):
+    """Complete Verilog: idiom outputs plus original gate cones (or stubs when `include_residual=False`)."""
     base = session.base
     name = verilog_name
     span = lambda width: f'[{width - 1}:0] ' if width > 1 else ''
@@ -93,9 +93,12 @@ def emit(session, chosen):
         body.append(f'  assign {name(out.name)} = {"~" if inverted else ""}{value};')
     modules = []
     if residual:
-        modules.append(netlist_to_verilog(base, residual, 'netx_residual'))
-        links = [f'.{name(w.name)}({name(w.name)})' for w in base.in_words + residual]
-        body.append(f'  netx_residual residual({", ".join(links)});')
+        if include_residual:
+            modules.append(netlist_to_verilog(base, residual, 'netx_residual'))
+            links = [f'.{name(w.name)}({name(w.name)})' for w in base.in_words + residual]
+            body.append(f'  netx_residual residual({", ".join(links)});')
+        else:
+            body.append(f'  // TODO: {len(residual)} unmatched residual outputs omitted from skeleton')
     ports = base.in_words + base.out_words
     inner = ([f'module netx_idioms({", ".join(name(w.name) for w in ports)});'] +
              [f'  input {span(w.width)}{name(w.name)};' for w in base.in_words] +
@@ -117,22 +120,32 @@ def recover_idioms(session, abc_timeout=60.0, budget_s=600.0, *, deadline_monoto
     if deadline_monotonic is not None:
         deadline = min(deadline, deadline_monotonic)
     chosen, tried, samples = propose(session, deadline)
+    residual_names = [w.name for w in session.base.out_words if w.name not in chosen]
     report = {'recovery_method': 'idioms', 'samples': samples,
+              'idioms_recovered_count': len(chosen),
+              'residual_output_count': len(residual_names),
               'idiom_outputs': {o: dict(c.describe(), offset=j, inverted=inv) for o, (c, j, inv) in chosen.items()},
               'candidates_tried': tried,
-              'residual_outputs': [w.name for w in session.base.out_words if w.name not in chosen],
+              'residual_outputs': residual_names,
               'proposal_seconds': round(time.monotonic() - started, 3)}
     if not chosen:
         return dict(report, status='unknown', reason='no idiom matched any output on the simulated vectors')
-    verilog = emit(session, chosen)
+    verilog = emit(session, chosen, include_residual=True)
     if len(verilog.encode('utf-8')) > 2_000_000:
+        skeleton = emit(session, chosen, include_residual=False)
+        extra = {}
+        if len(skeleton.encode('utf-8')) <= 1_500_000:
+            extra['idiom_skeleton_verilog'] = skeleton
         return dict(
             report,
+            **extra,
             status='unknown',
             abstraction='partial: emitted residual netlist exceeds 2 MB source cap',
             reason=(
-                f'partial idiom emission is {len(verilog.encode("utf-8"))} UTF-8 bytes (>2000000); '
-                'inspect idiom_outputs and build a compact candidate module directly with check_artifact'
+                f'recovered {len(chosen)}/{len(session.base.out_words)} outputs as compact idioms, but appending '
+                f'{len(residual_names)} raw residual gate cones is {len(verilog.encode("utf-8"))} UTF-8 bytes (>2000000); '
+                'read idiom_skeleton_verilog (via read_evidence if compacted) to reuse the recovered outputs directly '
+                'and fill in the remaining residual outputs before calling check_artifact'
             ),
         )
     result = check_artifact(session, verilog, abc_timeout=abc_timeout, arithmetic_timeout=0,

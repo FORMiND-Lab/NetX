@@ -930,3 +930,42 @@ def test_persistent_orig_telemetry_cache_and_large_cone_influence(tmp_path, monk
     assert inf["probe_mode"] == "large-cone-boolean-influence"
     assert len(inf["top_lookahead_splitters"]) >= 1
 
+
+def test_rtl_text_dead_internal_wire_allowed_and_real_x_rejected(tmp_path):
+    """P0 regression: legal 2-state dead wires (e.g. final unused sqrt remainder) pass; genuine 1'bx still rejected with signal name."""
+    # Generate-loop design with an unused final remainder wire `r[32]` whose dead gates opt_clean removes
+    valid_dead_rtl = (
+        "module top(input [31:0] a, b, output [15:0] y);\n"
+        "  wire [31:0] rad = a + b;\n"
+        "  wire [33:0] r [0:16];\n"
+        "  wire [15:0] q [0:16];\n"
+        "  assign r[0] = 34'd0;\n"
+        "  assign q[0] = 16'd0;\n"
+        "  genvar i;\n"
+        "  generate for (i = 0; i < 16; i = i + 1) begin: st\n"
+        "    wire [33:0] t = {r[i][31:0], rad[31-2*i], rad[30-2*i]};\n"
+        "    wire [17:0] d = {q[i], 2'b01};\n"
+        "    wire ok = t >= {16'd0, d};\n"
+        "    wire [33:0] tnext = ok ? (t - {16'd0, d}) : t;\n"
+        "    assign r[i+1] = tnext;\n"
+        "    assign q[i+1] = {q[i][14:0], ok};\n"
+        "  end endgenerate\n"
+        "  assign y = q[16];\n"
+        "endmodule\n"
+    )
+    nl = lower_text(valid_dead_rtl, tmp_path / "dead_ok.aig", 15.0, "top")
+    assert len(nl.out_words) == 1 and nl.out_words[0].width == 16
+
+    # Genuine 4-state RTL MUST still fail with diagnostic stage + signal name
+    bad_x_rtl = (
+        "module top(input [7:0] a, output [7:0] y);\n"
+        "  wire [7:0] bad_wire = a[0] ? 8'hxx : a;\n"
+        "  assign y = bad_wire;\n"
+        "endmodule\n"
+    )
+    with pytest.raises(ValueError) as ei:
+        lower_text(bad_x_rtl, tmp_path / "bad_x.aig", 10.0, "top")
+    msg = str(ei.value)
+    assert "four-state" in msg and "stage=elaborated" in msg and ("bad_wire" in msg or "candidate.v:2" in msg)
+
+

@@ -328,6 +328,14 @@ class Investigation:
                                digit_certificate=proof.get('digit_certificate'),
                                baseline_cost=source.get('baseline_cost'),
                                candidate_cost=source.get('rtl_cost_audit', {}).get('candidate_cost'))
+            if record.get('operation') == 'recover_idioms':
+                source = record['result']
+                for key in ('status', 'idioms_recovered_count', 'residual_output_count',
+                            'abstraction', 'reason', 'proposal_seconds'):
+                    if key in source:
+                        omitted[key] = source[key]
+                if 'idiom_skeleton_verilog' in source:
+                    omitted['idiom_skeleton_bytes'] = len(source['idiom_skeleton_verilog'].encode('utf-8'))
             if record.get('operation') == 'prove_eco_bound':
                 omitted.update({k: v for k, v in record['result'].items() if k != 'samples'})
             record=dict(record,result=omitted)

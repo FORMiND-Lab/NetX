@@ -39,7 +39,7 @@ module _const_shr_1bit (A, B, Y);
   endgenerate
 endmodule
 """
-_RTL_AIG_CACHE_VER = "rtl-aig-v2"
+_RTL_AIG_CACHE_VER = "rtl-aig-v3"
 
 
 MAX_SOURCE_BYTES = 2_000_000
@@ -73,19 +73,35 @@ def validate_text(text,max_bytes=MAX_SOURCE_BYTES,*,allow_processes=True):
 
 
 
-def _binary(design,allowed):
+def _binary(design, allowed, *, stage='elaborated', check_netnames=True):
     for module in design['modules'].values():
-        if any(c['type'] not in allowed for c in module['cells'].values()):
-            raise ValueError('state, memory, formal cells or black boxes are unsupported')
-        if any('init' in w.get('attributes',{}) for w in module['netnames'].values()):
-            raise ValueError('initialized state is unsupported')
-        groups=[p['bits'] for p in module['ports'].values()]
-        groups += [w['bits'] for w in module['netnames'].values()]
-        groups += [bits for c in module['cells'].values() for bits in c['connections'].values()]
-        if any(type(bit) is not int and bit not in ('0','1') for bits in groups for bit in bits):
-            raise ValueError('four-state or undefined RTL values are unsupported')
-        if any(p['direction'] not in ('input','output') for p in module['ports'].values()):
-            raise ValueError('bidirectional ports are unsupported')
+        bad_cells = sorted({c['type'] for c in module['cells'].values() if c['type'] not in allowed})
+        if bad_cells:
+            raise ValueError(
+                f'state, memory, formal cells or black boxes are unsupported (stage={stage}, cells={bad_cells[:6]})'
+            )
+        init_nets = [n for n, w in module['netnames'].items() if 'init' in w.get('attributes', {})]
+        if init_nets:
+            raise ValueError(f'initialized state is unsupported (stage={stage}, signals={init_nets[:6]})')
+        bad_signals: list[str] = []
+        for pname, p in module['ports'].items():
+            if any(type(bit) is not int and bit not in ('0', '1') for bit in p['bits']):
+                bad_signals.append(f'port:{pname}')
+        if check_netnames:
+            for wname, w in module['netnames'].items():
+                if any(type(bit) is not int and bit not in ('0', '1') for bit in w['bits']):
+                    bad_signals.append(f'wire:{wname}')
+        for cname, c in module['cells'].items():
+            for pin, bits in c['connections'].items():
+                if any(type(bit) is not int and bit not in ('0', '1') for bit in bits):
+                    bad_signals.append(f'cell:{cname}.{pin}')
+                    break
+        if bad_signals:
+            raise ValueError(
+                f'four-state or undefined RTL values are unsupported (stage={stage}, signals={bad_signals[:6]})'
+            )
+        if any(p['direction'] not in ('input', 'output') for p in module['ports'].values()):
+            raise ValueError(f'bidirectional ports are unsupported (stage={stage})')
 
 
 def _read_verilog_with_v2005_fallback(execute, script_sv, script_v2005, cwd):
@@ -167,10 +183,10 @@ def lower_text(text,aig_path,timeout,top='top',*,max_source_bytes=MAX_SOURCE_BYT
         try:subprocess.run([YOSYS,'-Q','-q','-p',script],cwd=cwd,check=True,capture_output=True,timeout=left)
         except subprocess.CalledProcessError as exc:
             raise ValueError('RTL frontend: '+exc.stderr.decode(errors='replace')[-2000:]) from exc
-    def validate_json(path, allowed, stage):
+    def validate_json(path, allowed, stage, *, check_netnames=True):
         try:
             with path.open() as stream:
-                _binary(json.load(stream), allowed)
+                _binary(json.load(stream), allowed, stage=stage, check_netnames=check_netnames)
         except json.JSONDecodeError as exc:
             size = path.stat().st_size
             available = shutil.disk_usage(path.parent).free
@@ -197,22 +213,26 @@ def lower_text(text,aig_path,timeout,top='top',*,max_source_bytes=MAX_SOURCE_BYT
             'read_verilog -icells candidate.v; ' + tail,
             root,
         )
-        validate_json(design, _COMBINATIONAL | _PRIMITIVES, 'elaborated')
+        validate_json(design, _COMBINATIONAL | _PRIMITIVES, 'elaborated', check_netnames=True)
 
         # Map the validated design in memory, then reuse its scratch file for
         # the mapped-design check so only one JSON netlist occupies disk space.
         # `wreduce; peepopt` + `shr_bmux.v` collapse constant-table `$shiftx`/`$shr`
         # directly into `$bmux` trees before generic `techmap`, avoiding barrel-shifter
         # blowups while preserving all four-state X/Z checks on the mapped JSON.
-        opt_step = 'opt_expr; opt_clean' if (len(text) > 500_000 or design.stat().st_size > 200_000) else 'opt'
+        # Always run `opt_clean -purge` so dead unused internal wire metadata cannot
+        # leave dangling 'x' placeholders after dead-gate elimination.
+        opt_step = 'opt_expr; opt_clean -purge' if (len(text) > 500_000 or design.stat().st_size > 200_000) else 'opt; opt_clean -purge'
         execute(
-            'read_json design.json; wreduce; peepopt; opt_expr; opt_clean; '
+            'read_json design.json; wreduce; peepopt; opt_expr; opt_clean -purge; '
             'techmap -autoproc -map power.v; techmap -map shr_bmux.v; '
-            f'opt_expr; opt_clean; techmap; {opt_step}; check -assert; setattr -unset src; '
+            f'opt_expr; opt_clean -purge; techmap; {opt_step}; check -assert; setattr -unset src; '
             'write_json -compat-int design.json; aigmap; check -assert; write_aiger -symbols candidate.aig',
             root,
         )
-        validate_json(design, _PRIMITIVES, 'mapped')
+        # Stage 1 already checked every elaborated port, cell, and wire for 4-state values;
+        # Stage 2 strictly verifies every mapped port and live primitive cell pin.
+        validate_json(design, _PRIMITIVES, 'mapped', check_netnames=False)
         aig_bytes = (root / 'candidate.aig').read_bytes()
         Path(aig_path).write_bytes(aig_bytes)
         if cache_file is not None:
