@@ -104,14 +104,17 @@ def _get_orig_telemetry_bundle(
         if orig_source_sha:
             store_cached_orig_telemetry(orig_source_sha, n_patterns, seed, legal, depths_arr, sim_mat, n_pat)
 
-    # Build fast signature lookup table over all active original nets
+    # Build fast signature lookup table over all active original nets, inserting genuine
+    # internal (non-PI, non-PO, non-const) gate outputs FIRST so internal matches are
+    # never shadowed by PI/PO/constant aliases.
     orig_sig: dict[bytes, tuple[int, bool]] = {}
     all1 = np.uint64(0xFFFFFFFFFFFFFFFF)
-    live_nids = set(orig.pis) | {g.out for g in orig.gates}
-    for c in (orig.const0, orig.const1):
-        if c is not None:
-            live_nids.add(c)
-    for nid in live_nids:
+    orig_excl = set(orig.pis) | set(orig.pos) | {
+        c for c in (orig.const0, orig.const1) if c is not None
+    }
+    internal_nids = [g.out for g in orig.gates if g.out not in orig_excl]
+    boundary_nids = sorted(orig_excl)
+    for nid in internal_nids + boundary_nids:
         a = sim_mat[nid]
         pos_key = a.tobytes()
         if pos_key not in orig_sig:
@@ -444,47 +447,86 @@ def cross_aig_cut_frontier(
     parsed = _yosys_mod_to_netlist(mod) if mod is not None else None
 
     if parsed is None or not parsed[1] or time.monotonic() >= deadline:
-        # Large-netlist fallback: match already-lowered `cand_lowered` directly against cached `orig_sig`!
+        # Large-netlist fallback: match genuine internal (non-PI, non-PO, non-const) gates
+        # of `cand_lowered` directly against cached `orig_sig`!
         if cand_lowered is None:
             return {"available": False, "reason": "named elaboration unavailable"}
         v_cand_low = _sim_netlist_fast(cand_lowered, in_vals, n_lanes)
-        cand_pi_set = set(cand_lowered.pis)
+        all1 = np.uint64(0xFFFFFFFFFFFFFFFF)
+        zero_vec = np.zeros(n_lanes, dtype=np.uint64)
+        ones_vec = np.full(n_lanes, all1, dtype=np.uint64)
+        ones_vec[-1] &= tail_mask
+        triv_sigs: set[bytes] = {zero_vec.tobytes(), ones_vec.tobytes()}
+        for pi_b in orig.pis:
+            if 0 <= pi_b < _orig_sim_mat.shape[0]:
+                pa = _orig_sim_mat[pi_b]
+                triv_sigs.add(pa.tobytes())
+                pna = pa ^ all1
+                pna[-1] &= tail_mask
+                triv_sigs.add(pna.tobytes())
+
+        cand_excl = set(cand_lowered.pis) | set(cand_lowered.pos) | {
+            c for c in (cand_lowered.const0, cand_lowered.const1) if c is not None
+        }
+        orig_excl = set(orig.pis) | set(orig.pos) | {
+            c for c in (orig.const0, orig.const1) if c is not None
+        }
+        cand_internal_nids = [g.out for g in cand_lowered.gates if g.out not in cand_excl]
+        orig_internal_nids = {g.out for g in orig.gates if g.out not in orig_excl}
+        total_cand_internal = len(cand_internal_nids)
+        total_orig_internal = len(orig_internal_nids)
+
         matched_internal = 0
+        unique_orig_matched: set[int] = set()
         depth_hits: list[int] = []
         sample_orig_nets: list[str] = []
-        for cid, arr in v_cand_low.items():
-            if cid in cand_pi_set:
+        for cid in cand_internal_nids:
+            arr = v_cand_low.get(cid)
+            if arr is None:
                 continue
             a = arr.copy()
             a[-1] &= tail_mask
-            m = orig_sig.get(a.tobytes())
+            key = a.tobytes()
+            if key in triv_sigs:
+                continue
+            m = orig_sig.get(key)
             if m is not None:
                 onid, inv = m
-                if onid not in orig_pi_set:
+                if onid not in orig_excl:
                     matched_internal += 1
+                    unique_orig_matched.add(onid)
                     d = int(orig_depths_arr[onid]) if 0 <= onid < len(orig_depths_arr) else 0
                     depth_hits.append(d)
                     if len(sample_orig_nets) < 12:
                         oname = orig.net_names.get(onid, f"netx_n{onid}")
                         sample_orig_nets.append(f"~{oname}" if inv else oname)
+
         decl_buses = [
-            {"signal": nm, "width": abs(int(hi) - int(lo)) + 1}
+            {"signal": nm, "width": abs(int(hi) - int(lo)) + 1, "verified_wire_match": False}
             for hi, lo, nm in _DECL_BUS_RE.findall(cand_verilog)
             if abs(int(hi) - int(lo)) + 1 >= 4
         ]
+        cand_match_ratio = round(matched_internal / total_cand_internal, 4) if total_cand_internal else 0.0
+        orig_match_ratio = round(len(unique_orig_matched) / total_orig_internal, 4) if total_orig_internal else 0.0
         max_hit_d = max(depth_hits, default=0)
+        med_depth_ratio = round(float(np.median(depth_hits)) / max_orig_depth, 3) if depth_hits else 0.0
+        p90_depth_ratio = round(float(np.percentile(depth_hits, 90)) / max_orig_depth, 3) if depth_hits else 0.0
         return {
             "available": True,
             "mode": "lowered-aig-frontier-fallback",
             "matched_internal_nets": matched_internal,
-            "matched_depth_coverage": round(max_hit_d / max_orig_depth, 3),
+            "total_cand_internal_nets": total_cand_internal,
+            "matched_internal_ratio": cand_match_ratio,
+            "unique_matched_orig_internal_nets": len(unique_orig_matched),
+            "total_orig_internal_nets": total_orig_internal,
+            "orig_internal_match_ratio": orig_match_ratio,
+            "matched_wire_ratio": cand_match_ratio,
             "max_matched_orig_depth": max_hit_d,
             "max_orig_depth": max_orig_depth,
-            "matched_wire_ratio": round(min(1.0, max_hit_d / max_orig_depth), 3) if matched_internal else 0.0,
-            "suggested_cut_frontier": [
-                {"signal": b["signal"], "width": b["width"], "source": "declared_bus"}
-                for b in decl_buses[:8]
-            ],
+            "median_matched_orig_depth_ratio": med_depth_ratio,
+            "p90_matched_orig_depth_ratio": p90_depth_ratio,
+            "declared_multi_bit_buses": decl_buses[:8],
+            "suggested_cut_frontier": [],
             "sample_matched_orig_nets": sample_orig_nets,
             "seconds": round(time.monotonic() - started, 4),
         }
@@ -973,28 +1015,45 @@ def collect_timeout_telemetry(
 
     # 3. Synthesize crisp bottleneck classification & actionable LLM next-step recommendations
     recs = []
-    match_ratio = frontier.get("matched_wire_ratio", 0.0) if frontier.get("available") else 0.0
+    is_fallback = frontier.get("mode") == "lowered-aig-frontier-fallback"
+    match_ratio = (
+        frontier.get("matched_internal_ratio", frontier.get("matched_wire_ratio", 0.0))
+        if frontier.get("available") else 0.0
+    )
     suggested_cuts = [r["signal"] for r in frontier.get("suggested_cut_frontier", [])[:5]]
+    declared_buses = [r["signal"] for r in frontier.get("declared_multi_bit_buses", [])[:5]]
     top_split = lookahead.get("top_lookahead_splitters", [])[:3] if lookahead.get("available") else []
 
     if xor_info["score_xor"] > 0.15 and xor_info["pi_support"] > 24:
         bottleneck = "xor_parity_wall"
         recs.append("High XOR-chain density defeats raw SAT/CEC; do NOT retry monolithic CEC with a larger timeout.")
         if suggested_cuts:
-            recs.append(f"Use strategy.cuts on matched intermediate buses {suggested_cuts} (with optional `spec` for arithmetic SCA or `invariant` for state-recurrence bounds) so arithmetic sub-cones verify via SCA/Arisca and residual cones verify via CEC.")
+            recs.append(f"Use strategy.cuts on wire-matched intermediate buses {suggested_cuts} (with optional `spec` for arithmetic SCA or `invariant` for state-recurrence bounds) so arithmetic sub-cones verify via SCA/Arisca and residual cones verify via CEC.")
+        elif is_fallback and declared_buses:
+            recs.append(f"Large-netlist fallback matched {int(match_ratio*100)}% of internal lowered gates (unverified declared multi-bit buses from source: {declared_buses}); test candidate intermediate buses via strategy.cuts (with optional `spec` or `invariant`).")
         else:
             recs.append("Expose explicit intermediate arithmetic/compressor wires (e.g. partial products, squarer sums, popcount bus) and pass them via strategy.cuts or witnesses.")
-    elif frontier.get("available") and match_ratio >= 0.3 and suggested_cuts:
+    elif frontier.get("available") and match_ratio >= 0.3 and (suggested_cuts or is_fallback):
         bottleneck = "deep_structural_chain"
-        recs.append(f"Candidate shares strong internal correspondence ({int(match_ratio*100)}% frontier coverage). Pass strategy.cuts={suggested_cuts} (adding `invariant` predicates if free cuts admit unreachable counterexamples) to verify stage-by-stage with Assume-and-Continue.")
+        if is_fallback:
+            bus_note = f" Source declares multi-bit buses {declared_buses} (not individually wire-matched in fallback mode)." if declared_buses else ""
+            recs.append(f"Lowered AIG fallback matched {int(match_ratio*100)}% of internal candidate gates against original internal nets.{bus_note} Try strategy.cuts on intermediate buses (adding `invariant` predicates if free cuts admit unreachable counterexamples).")
+        else:
+            recs.append(f"Candidate shares strong internal correspondence ({int(match_ratio*100)}% of named wires matched). Pass strategy.cuts={suggested_cuts} (adding `invariant` predicates if free cuts admit unreachable counterexamples) to verify stage-by-stage with Assume-and-Continue.")
     elif top_split and (top_split[0].get("eval_var_product", 0) >= 256 or top_split[0].get("influence", 0.0) >= 0.35):
         bottleneck = "wide_control_fanout"
         split_names = [s["signal"] for s in top_split]
         recs.append(f"High splitter sensitivity on {split_names}; try batched strategy.split over the controlling word/bits.")
-    elif frontier.get("available") and match_ratio < 0.2 and frontier.get("candidate_named_wires", 0) >= 2:
+    elif frontier.get("available") and match_ratio < 0.2 and (
+        frontier.get("candidate_named_wires", 0) >= 2
+        or (is_fallback and frontier.get("total_cand_internal_nets", 0) >= 16)
+    ):
         bottleneck = "structural_divergence"
-        divs = [r["signal"] for r in frontier.get("divergence_frontier", [])[:4]]
-        recs.append(f"Low internal correspondence ({int(match_ratio*100)}%); candidate diverges structurally at {divs}. Consider strategy.bridge with a structurally closer intermediate RTL or algebraic cut.")
+        if is_fallback:
+            recs.append(f"Low internal correspondence in lowered AIG fallback ({int(match_ratio*100)}% of internal gates matched); candidate is structurally rewritten. Consider strategy.bridge with a structurally closer intermediate RTL or algebraic cut.")
+        else:
+            divs = [r["signal"] for r in frontier.get("divergence_frontier", [])[:4]]
+            recs.append(f"Low internal correspondence ({int(match_ratio*100)}%); candidate diverges structurally at {divs}. Consider strategy.bridge with a structurally closer intermediate RTL or algebraic cut.")
     else:
         bottleneck = "monolithic_complexity"
         recs.append("Break proof using strategy.cuts (intermediate named wires + optional `invariant`), batched strategy.split (control bits), or strategy.bridge (intermediate RTL).")

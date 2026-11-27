@@ -156,12 +156,13 @@ class Session:
         fixed = dict(fixed or {})
         for nm, v in fixed.items():
             if nm not in self.widths:
-                slice_hint = (
-                    " (bit-selects/slices like 'w[i]' are not input word names; pass full input words "
-                    "or group bits with `group()` first)"
-                    if "[" in str(nm) else ""
-                )
-                raise OpError(f"fixed: unknown input word {nm!r}; usable input words: {_some(self.widths)}{slice_hint}")
+                if "[" in str(nm):
+                    extra = " (bit-selects/slices like 'w[i]' are not input word names; pass full input words or group 1-bit inputs with `group()` first)"
+                elif nm in self.words:
+                    extra = f" (note: {nm!r} is a `define` alias, not a primary input word; pass original input words or group 1-bit inputs with `group()`)"
+                else:
+                    extra = ""
+                raise OpError(f"fixed: unknown input word {nm!r}; usable input words: {_some(self.widths)}{extra}")
             fixed[nm] = int(v) & ((1 << self.widths[nm]) - 1)
         return fixed
 

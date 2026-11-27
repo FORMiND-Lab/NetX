@@ -932,40 +932,78 @@ def test_persistent_orig_telemetry_cache_and_large_cone_influence(tmp_path, monk
 
 
 def test_rtl_text_dead_internal_wire_allowed_and_real_x_rejected(tmp_path):
-    """P0 regression: legal 2-state dead wires (e.g. final unused sqrt remainder) pass; genuine 1'bx still rejected with signal name."""
-    # Generate-loop design with an unused final remainder wire `r[32]` whose dead gates opt_clean removes
+    """P0 regression: >200KB design with legal 2-state dead wires passes; genuine 1'bx/1'bz still rejected with stage+signal."""
+    # 48-stage 96-bit generate loop -> triggers design.json > 200KB branch (`opt_expr; opt_clean -purge`)
+    # with an unused final remainder wire `r[48]` whose dead gates opt_clean removes.
     valid_dead_rtl = (
-        "module top(input [31:0] a, b, output [15:0] y);\n"
-        "  wire [31:0] rad = a + b;\n"
-        "  wire [33:0] r [0:16];\n"
-        "  wire [15:0] q [0:16];\n"
-        "  assign r[0] = 34'd0;\n"
-        "  assign q[0] = 16'd0;\n"
+        "module top(input [95:0] a, b, output [47:0] y);\n"
+        "  wire [95:0] rad = a + b;\n"
+        "  wire [97:0] r [0:48];\n"
+        "  wire [47:0] q [0:48];\n"
+        "  assign r[0] = 98'd0;\n"
+        "  assign q[0] = 48'd0;\n"
         "  genvar i;\n"
-        "  generate for (i = 0; i < 16; i = i + 1) begin: st\n"
-        "    wire [33:0] t = {r[i][31:0], rad[31-2*i], rad[30-2*i]};\n"
-        "    wire [17:0] d = {q[i], 2'b01};\n"
-        "    wire ok = t >= {16'd0, d};\n"
-        "    wire [33:0] tnext = ok ? (t - {16'd0, d}) : t;\n"
+        "  generate for (i = 0; i < 48; i = i + 1) begin: st\n"
+        "    wire [97:0] t = {r[i][95:0], rad[95-2*i], rad[94-2*i]};\n"
+        "    wire [49:0] d = {q[i], 2'b01};\n"
+        "    wire ok = t >= {48'd0, d};\n"
+        "    wire [97:0] tnext = ok ? (t - {48'd0, d}) : t;\n"
         "    assign r[i+1] = tnext;\n"
-        "    assign q[i+1] = {q[i][14:0], ok};\n"
+        "    assign q[i+1] = {q[i][46:0], ok};\n"
         "  end endgenerate\n"
-        "  assign y = q[16];\n"
+        "  assign y = q[48];\n"
         "endmodule\n"
     )
-    nl = lower_text(valid_dead_rtl, tmp_path / "dead_ok.aig", 15.0, "top")
-    assert len(nl.out_words) == 1 and nl.out_words[0].width == 16
+    nl = lower_text(valid_dead_rtl, tmp_path / "dead_ok.aig", 30.0, "top")
+    assert len(nl.out_words) == 1 and nl.out_words[0].width == 48
 
-    # Genuine 4-state RTL MUST still fail with diagnostic stage + signal name
-    bad_x_rtl = (
-        "module top(input [7:0] a, output [7:0] y);\n"
-        "  wire [7:0] bad_wire = a[0] ? 8'hxx : a;\n"
-        "  assign y = bad_wire;\n"
+    # Genuine 4-state RTL (`1'bx` and `1'bz`) MUST still fail with diagnostic stage + signal/cell info
+    for lit in ("8'hxx", "8'hzz"):
+        bad_rtl = (
+            "module top(input [7:0] a, output [7:0] y);\n"
+            f"  wire [7:0] bad_wire = a[0] ? {lit} : a;\n"
+            "  assign y = bad_wire;\n"
+            "endmodule\n"
+        )
+        with pytest.raises(ValueError) as ei:
+            lower_text(bad_rtl, tmp_path / f"bad_{lit[3]}.aig", 10.0, "top")
+        msg = str(ei.value)
+        assert "four-state" in msg and "stage=elaborated" in msg and ("bad_wire" in msg or "candidate.v:2" in msg)
+
+
+def test_telemetry_fallback_does_not_inflate_coverage_on_rewritten_circuit(tmp_path):
+    """P1 regression: lowered-aig-frontier-fallback excludes PI/PO/const and never reports 1.0 or deep_structural_chain on structurally rewritten equivalent circuits."""
+    from netx.verify.kernel import multi_density_sim_refute
+    from netx.verify.telemetry import _ORIG_TEL_MEM_CACHE, collect_timeout_telemetry
+
+    # Functionally equivalent 8-bit arithmetic circuits with completely different internal factorization:
+    # orig computes (a + b) * (a + b) via squarer of sum; cand expands a*a + b*b + 2*a*b with no named internal wires
+    # (triggering lowered-aig-frontier-fallback while POs agree 100%!).
+    orig_v = (
+        "module top(input [7:0] a, b, output [15:0] y);\n"
+        "  wire [8:0] s = {1'b0, a} + {1'b0, b};\n"
+        "  assign y = ({7'd0, s} * {7'd0, s});\n"
         "endmodule\n"
     )
-    with pytest.raises(ValueError) as ei:
-        lower_text(bad_x_rtl, tmp_path / "bad_x.aig", 10.0, "top")
-    msg = str(ei.value)
-    assert "four-state" in msg and "stage=elaborated" in msg and ("bad_wire" in msg or "candidate.v:2" in msg)
+    cand_v = (
+        "module top(input [7:0] a, b, output [15:0] y);\n"
+        "  assign y = ({8'd0, a} * {8'd0, a}) + ({8'd0, b} * {8'd0, b}) + (({8'd0, a} * {8'd0, b}) << 1);\n"
+        "endmodule\n"
+    )
+    o_nl = lower_text(orig_v, tmp_path / "rw_o.aig", 15.0)
+    c_nl = lower_text(cand_v, tmp_path / "rw_c.aig", 15.0)
+    assert multi_density_sim_refute(o_nl, c_nl, n_random=128)["status"] == "no-cex"
+
+    _ORIG_TEL_MEM_CACHE.clear()
+    tel = collect_timeout_telemetry(o_nl, c_nl, cand_v, ["y"], 3.0, orig_source_sha="rw_test_sha_1")
+    fr = tel["cut_frontier"]
+    assert fr["available"] is True
+    assert fr["mode"] == "lowered-aig-frontier-fallback"
+    assert fr["matched_wire_ratio"] == fr["matched_internal_ratio"]
+    assert fr["matched_internal_ratio"] < 0.25, fr
+    assert fr["suggested_cut_frontier"] == []
+    assert "median_matched_orig_depth_ratio" in fr and "p90_matched_orig_depth_ratio" in fr
+    assert tel["bottleneck_class"] != "deep_structural_chain", tel
+
 
 
