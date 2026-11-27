@@ -75,7 +75,16 @@ module _netx_ripple_alu (A, B, CI, BI, X, Y, CO);
   assign Y = P ^ C;
 endmodule
 """
-_RTL_AIG_CACHE_VER = "rtl-aig-v4"
+_RTL_AIG_CACHE_VER = "rtl-aig-v5"
+# Exact Yosys `proc` sequence omitting `proc_rom` (so pure combinational `always @* case`
+# LUTs remain combinational `$pmux` cells instead of `$mem_v2`) and `proc_rmdead` (so an
+# explicit `default:` branch in an exhaustive `case` is not stripped into an `'x'` fallback).
+# All stateful/latch/memory passes (`proc_init`, `proc_arst`, `proc_dlatch`, `proc_dff`,
+# `proc_memwr`) and `opt_expr -keepdc` remain intact so real state and real `'x'`/`'z'` fail closed.
+_COMB_PROC = (
+    'proc_clean; proc_prune; proc_init; proc_arst; proc_mux; '
+    'proc_dlatch; proc_dff; proc_memwr; proc_clean; opt_expr -keepdc'
+)
 
 
 MAX_SOURCE_BYTES = 2_000_000
@@ -168,7 +177,7 @@ def closed_word_module(text, timeout, *, top='top'):
             try:
                 subprocess.run(
                     [YOSYS, '-Q', '-q', '-p',
-                     f'read_verilog {flag}actual.v; hierarchy -check -top {top}; proc; flatten -noscopeinfo; '
+                     f'read_verilog {flag}actual.v; hierarchy -check -top {top}; {_COMB_PROC}; flatten -noscopeinfo; '
                      'check -assert; scc -expect 0; write_json actual.json'],
                     cwd=root, check=True, capture_output=True, timeout=left,
                 )
@@ -233,7 +242,13 @@ def lower_text(text,aig_path,timeout,top='top',*,max_source_bytes=MAX_SOURCE_BYT
 
     # -icells: Yosys internal single-bit gates ($_AND_, $_MUX_, ...) are
     # a common structural netlist form. State cells remain rejected below.
-    tail = f'hierarchy -check -top {top}; proc; flatten -noscopeinfo; check -assert; setattr -unset src; write_json design.json'
+    # Use `_COMB_PROC` so pure combinational `always @* case (...)` LUTs with an
+    # explicit `default:` stay combinational `$pmux` cells without `$mem_v2` or
+    # synthetic `'x'` fallback bits (real DFFs/latches/RAMs/4-state `'x'`/`'z'` are
+    # still caught by Stage-1 `_binary`). Defer `check -assert` to Stage 2 after
+    # `techmap` so word-level `$add` overapproximations cannot emit false-positive
+    # logic loops while all real bit-level loops and multi-drivers are still rejected.
+    tail = f'hierarchy -check -top {top}; {_COMB_PROC}; flatten -noscopeinfo; setattr -unset src; write_json design.json'
     with tempfile.TemporaryDirectory(prefix='netx-rtl-text-') as directory:
         root = Path(directory)
         design = root / 'design.json'
@@ -265,7 +280,7 @@ def lower_text(text,aig_path,timeout,top='top',*,max_source_bytes=MAX_SOURCE_BYT
             'read_json design.json; wreduce; peepopt; opt_expr; opt_clean -purge; '
             'techmap -autoproc -map power.v; techmap -map shr_bmux.v; '
             'opt_expr; opt_clean -purge; alumacc t:$add t:$sub t:$neg t:$lt t:$le t:$gt t:$ge; techmap -map fast_alu.v; '
-            f'opt_expr; opt_clean -purge; techmap; {opt_step}; check -assert; setattr -unset src; '
+            f'opt_expr; opt_clean -purge; techmap; check -assert; {opt_step}; check -assert; setattr -unset src; '
             'write_json -compat-int design.json; aigmap; check -assert; write_aiger -symbols candidate.aig',
             root,
         )

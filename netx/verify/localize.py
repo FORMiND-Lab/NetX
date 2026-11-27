@@ -161,7 +161,7 @@ def _elaborate_debug_json(cand_verilog: str, timeout: float, top: str = "top") -
         root = Path(td)
         (root / "candidate.v").write_text(cand_verilog)
         # Deliberately omit `opt` / `opt_expr` so constant bugs remain attributable to source lines!
-        tail = f"hierarchy -check -top {top}; proc; flatten -noscopeinfo; techmap; aigmap; write_json debug.json"
+        tail = f"hierarchy -check -top {top}; proc -norom; flatten -noscopeinfo; techmap; aigmap; write_json debug.json"
         for flag in ("-sv -icells", "-icells"):
             try:
                 r = subprocess.run(

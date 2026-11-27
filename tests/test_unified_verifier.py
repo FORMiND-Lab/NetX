@@ -1098,5 +1098,55 @@ def test_elaborate_cut_aiger_polarity_generate_cache_and_safety(tmp_path, monkey
     assert not (tmp_path / "pwn.v").exists()
 
 
+def test_rtl_text_comb_case_rom_and_bit_acyclic_adders_and_soundness(tmp_path):
+    """Combinational `always @* case` ROMs and bit-acyclic word adder cascades lower cleanly; real loops/latches/RAMs stay rejected."""
+    # 1. Pure combinational case-table ROM (16 x 12-bit — triggers Yosys proc_rom without -norom)
+    rom_rows = "\n".join(f"      4'd{i}: lut = 12'h{(i * 273 + 0x1A5) & 0xFFF:03x};" for i in range(16))
+    rom_v = (
+        "module top(input [3:0] a, output [11:0] y);\n"
+        "  reg [11:0] lut;\n"
+        "  always @* begin\n"
+        "    case (a)\n"
+        f"{rom_rows}\n"
+        "      default: lut = 12'd0;\n"
+        "    endcase\n"
+        "  end\n"
+        "  assign y = lut;\n"
+        "endmodule\n"
+    )
+    nl_rom = lower_text(rom_v, tmp_path / "rom.aig", 15.0)
+    assert [w.name for w in nl_rom.out_words] == ["y"] and nl_rom.out_words[0].width == 12
+
+    # 2. Bit-acyclic cascaded word adders where word-level overapproximation falsely flags a loop
+    #    s1[3:0] = {a[3:2], 2'b0} + {s2[1:0], 2'b0} (bit 0..1 of s1 are 0; bits 3..2 depend on s2[1:0])
+    #    s2[3:0] = {s1[1:0], a[1:0]} + {2'b0, b[1:0]} (bits 1..0 of s2 depend only on a[1:0], b[1:0])
+    acyc_v = (
+        "module top(input [3:0] a, input [3:0] b, output [3:0] y);\n"
+        "  wire [3:0] s1, s2;\n"
+        "  assign s1 = {a[3:2], 2'b00} + {s2[1:0], 2'b00};\n"
+        "  assign s2 = {s1[1:0], a[1:0]} + {2'b00, b[1:0]};\n"
+        "  assign y = s1 ^ s2;\n"
+        "endmodule\n"
+    )
+    nl_ac = lower_text(acyc_v, tmp_path / "acyc.aig", 15.0)
+    assert [w.name for w in nl_ac.out_words] == ["y"]
+
+    # 3. Soundness: real bit-level combinational loops, multi-drivers, latches, DFFs, RAMs,
+    #    and real 4-state `12'hx` inside a case branch MUST still fail closed!
+    rom_bad_x = rom_v.replace("4'd7: lut = 12'h", "4'd7: lut = 12'hx; // ")
+    for label, bad_v in [
+        ("case_branch_x", rom_bad_x),
+        ("live_inv_loop", "module top(input a, output y); assign y = ~y; endmodule"),
+        ("live_add_loop", "module top(input [3:0] a, output [3:0] y); assign y = y + a; endmodule"),
+        ("multi_driver", "module top(input a, b, output y); assign y = a; assign y = b; endmodule"),
+        ("latch", "module top(input en, a, output reg y); always @* if (en) y = a; endmodule"),
+        ("dff", "module top(input clk, a, output reg y); always @(posedge clk) y <= a; endmodule"),
+        ("ram", "module top(input clk, input [1:0] a, input [7:0] d, output [7:0] y); reg [7:0] m [0:3]; always @(posedge clk) m[a] <= d; assign y = m[a]; endmodule"),
+    ]:
+        with pytest.raises(ValueError, match="."):
+            lower_text(bad_v, tmp_path / f"bad_{label}.aig", 10.0)
+
+
+
 
 

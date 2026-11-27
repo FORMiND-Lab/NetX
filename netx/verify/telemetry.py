@@ -33,7 +33,7 @@ from .kernel import compile_native_circuit, generate_multi_density_patterns
 _ORIG_TEL_MEM_CACHE: dict[tuple, tuple] = {}
 _DECL_BUS_RE = re.compile(r"\bwire\s+(?:signed\s+)?\[(\d+):(\d+)\]\s+([A-Za-z_]\w*)")
 _SAFE_WIRE_SEL_RE = re.compile(r"^[A-Za-z_][A-Za-z0-9_$.]*(?:\[\d+\][A-Za-z0-9_$.]*)*$")
-_CUT_AIG_CACHE_VER = "cut-aig-v1"
+_CUT_AIG_CACHE_VER = "cut-aig-v2"
 
 
 def _sim_netlist_fast(nl: Netlist, in_vals: dict[str, list[int]], n_lanes: int, extra_pos=()) -> dict[int, np.ndarray]:
@@ -295,7 +295,7 @@ def elaborate_cut_aiger(
                     res1 = _run_yosys_cancellable(
                         [YOSYS, "-Q", "-q", "-p",
                          f"read_verilog {flag} candidate.v; hierarchy -check -top {top}; "
-                         "proc; flatten -noscopeinfo; setattr -unset src; write_json w.json"],
+                         "proc -norom; flatten -noscopeinfo; setattr -unset src; write_json w.json"],
                         root, min(rem, 15.0), cancel_event=cancel_event,
                     )
                 except (OSError, ValueError, subprocess.SubprocessError):
@@ -346,7 +346,7 @@ def elaborate_cut_aiger(
             if rem <= 0.3:
                 return None
             cmd2 = (
-                f"read_verilog {flag} candidate.v; hierarchy -check -top {top}; proc; flatten -noscopeinfo; "
+                f"read_verilog {flag} candidate.v; hierarchy -check -top {top}; proc -norom; flatten -noscopeinfo; "
                 f"setattr -set keep 1 {keep_cmds}; expose {keep_cmds}; {lower_passes}"
             )
             try:
@@ -422,7 +422,7 @@ def elaborate_word_frontier_gates(
                 try:
                     res = _run_yosys_cancellable(
                         [YOSYS, "-Q", "-q", "-p",
-                         f"read_verilog {flag} candidate.v; hierarchy -check -top {top}; proc; flatten -noscopeinfo; setattr -unset src; write_json w.json"],
+                         f"read_verilog {flag} candidate.v; hierarchy -check -top {top}; proc -norom; flatten -noscopeinfo; setattr -unset src; write_json w.json"],
                         root, min(rem, 15.0), cancel_event=cancel_event,
                     )
                 except (OSError, ValueError, subprocess.SubprocessError):
@@ -460,7 +460,7 @@ def elaborate_word_frontier_gates(
             if rem <= 0.5:
                 return None
             cmd2 = (
-                f"read_verilog {flag} candidate.v; hierarchy -check -top {top}; proc; flatten -noscopeinfo; "
+                f"read_verilog {flag} candidate.v; hierarchy -check -top {top}; proc -norom; flatten -noscopeinfo; "
                 f"setattr -set keep 1 {keep_cmds}; "
                 "wreduce; peepopt; opt_muxtree; opt_reduce; techmap -autoproc -map power.v; "
                 "techmap -map shr_bmux.v; alumacc t:$add t:$sub t:$neg t:$lt t:$le t:$gt t:$ge; techmap -map fast_alu.v; techmap; "
@@ -495,7 +495,7 @@ def elaborate_named_gates(cand_verilog: str, timeout: float, *, top: str = "top"
         (root / "fast_alu.v").write_text(FAST_ALU_MAP)
         unset_src = "" if keep_src else "setattr -unset src; "
         tail = (
-            f"hierarchy -check -top {top}; proc; flatten -noscopeinfo; "
+            f"hierarchy -check -top {top}; proc -norom; flatten -noscopeinfo; "
             "setattr -set keep 1 w:* w:$* %d; "
             "wreduce; peepopt; opt_expr; opt_clean -purge; "
             "techmap -autoproc -map power.v; techmap -map shr_bmux.v; "

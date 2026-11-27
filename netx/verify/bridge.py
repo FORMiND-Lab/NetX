@@ -155,9 +155,9 @@ def bitwuzla_rtl_equiv(rtl_a: str, rtl_b: str, in_words: list[Word], out_words: 
             r = None
             for flag in ("-sv", ""):
                 ys = (
-                    f"read_verilog {flag} left.v; hierarchy -check -top top; proc; flatten; rename top m_left; "
+                    f"read_verilog {flag} left.v; hierarchy -check -top top; proc -norom; flatten; rename top m_left; "
                     "design -stash left; "
-                    f"read_verilog {flag} right.v; hierarchy -check -top top; proc; flatten; rename top m_right; "
+                    f"read_verilog {flag} right.v; hierarchy -check -top top; proc -norom; flatten; rename top m_right; "
                     "design -stash right; "
                     "design -copy-from left -as m_left m_left; design -copy-from right -as m_right m_right; "
                     "read_verilog -sv -formal miter.v; hierarchy -check -top __miter; proc; flatten; opt_clean; "

@@ -422,7 +422,7 @@ def _elaborate_word_json(cand_verilog: str, timeout: float, top: str = "top") ->
     with tempfile.TemporaryDirectory(prefix="netx-word-cut-") as td:
         root = Path(td)
         (root / "candidate.v").write_text(cand_verilog)
-        tail = f"hierarchy -check -top {top}; proc; flatten -noscopeinfo; opt_expr; opt_clean -purge; setattr -unset src; write_json word.json"
+        tail = f"hierarchy -check -top {top}; proc -norom; flatten -noscopeinfo; opt_expr; opt_clean -purge; setattr -unset src; write_json word.json"
         for flag in ("-sv -icells", "-icells"):
             try:
                 r = subprocess.run(
