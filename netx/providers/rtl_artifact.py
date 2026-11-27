@@ -337,6 +337,7 @@ def check_artifact(
                                 timeout_tel = collect_timeout_telemetry(
                                     original, candidate, verilog, unp, tel_budget,
                                     legal=session.legal, cut_dependency_graph=proof.get("dependency_graph"),
+                                    orig_source_sha=source_sha,
                                 )
                     else:
                         # Unified L1 (EPS) -> L2 (Auto-Poly + &dc2-SCA) -> L3 (Adaptive CEC + Cache)
@@ -388,18 +389,56 @@ def check_artifact(
                         # L3: Adaptive Multi-Engine CEC + Automatic Word-Frontier Compositional Portfolio
                         if proof is None:
                             cec_left = max(0.2, work_deadline - time.monotonic())
-                            from netx.verify.strategy import auto_word_frontier_cec, has_multi_word_candidates
-                            use_wfront_race = (
+                            from netx.verify.cut_utils import has_multi_word_candidates
+                            from netx.verify.kernel import effective_verify_workers
+                            from netx.verify.word_frontier import auto_word_frontier_cec
+                            workers = effective_verify_workers(2)
+                            use_wfront = (
                                 not session.legal
                                 and len(original.gates) >= 1000
                                 and cec_left >= 20.0
                                 and has_multi_word_candidates(verilog, min_wires=4, min_width=4)
                             )
-                            if not use_wfront_race:
+                            if not use_wfront:
                                 proof = adaptive_cec_prove(
                                     original, candidate, orig_aig_path, cand_aig_path, cec_left,
                                     legal=session.legal, store=store, deadline_monotonic=work_deadline,
                                 )
+                            elif workers <= 1:
+                                # Strict single-core sequential scheduling (zero competing ABC/Yosys processes):
+                                # brief monolithic probe (catches easy proofs with zero Yosys overhead), then
+                                # sequential word-frontier CEC, then hand any leftover budget back to monolithic CEC.
+                                probe_budget = min(cec_left * 0.15, 6.0)
+                                mono_res = adaptive_cec_prove(
+                                    original, candidate, orig_aig_path, cand_aig_path, probe_budget,
+                                    legal=session.legal, store=store,
+                                    deadline_monotonic=min(work_deadline, time.monotonic() + probe_budget),
+                                )
+                                if mono_res.get("status") in ("proved", "refuted"):
+                                    proof = mono_res
+                                else:
+                                    rem_wf = work_deadline - time.monotonic()
+                                    wf_budget = max(0.0, min(rem_wf * 0.85, rem_wf - 5.0)) if rem_wf >= 6.0 else 0.0
+                                    wf_res = (
+                                        auto_word_frontier_cec(
+                                            original, verilog, wf_budget,
+                                            legal=session.legal, store=store,
+                                            deadline_monotonic=min(work_deadline, time.monotonic() + wf_budget),
+                                            max_workers=1,
+                                        )
+                                        if wf_budget >= 5.0 else {"status": "unknown"}
+                                    )
+                                    if wf_res.get("status") in ("proved", "refuted"):
+                                        proof = wf_res
+                                    else:
+                                        rem_tail = work_deadline - time.monotonic()
+                                        proof = (
+                                            adaptive_cec_prove(
+                                                original, candidate, orig_aig_path, cand_aig_path, rem_tail,
+                                                legal=session.legal, store=store, deadline_monotonic=work_deadline,
+                                            )
+                                            if rem_tail >= 1.0 else mono_res
+                                        )
                             else:
                                 from concurrent.futures import FIRST_COMPLETED, ThreadPoolExecutor, wait as cf_wait
                                 import threading
@@ -471,6 +510,7 @@ def check_artifact(
                                     timeout_tel = collect_timeout_telemetry(
                                         original, candidate, verilog, unp, tel_budget,
                                         legal=session.legal, sca_diagnostic=sca_diag,
+                                        orig_source_sha=source_sha,
                                     )
             else:
                 if decomposition is not None:

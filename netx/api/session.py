@@ -224,10 +224,16 @@ class Session:
         if len(self.nl.out_words) > 64:
             states = {t["q"] for t in self.states}
             ports = [w for w in self.nl.in_words + self.nl.out_words if w.name.removesuffix(".next") not in states]
+            total_pi_bits = sum(w.width for w in self.nl.in_words)
             return {"case": self.nl.name, "path": self.path, "gates": len(self.nl.gates),
                     "in_words": len(self.nl.in_words), "out_words": len(self.nl.out_words),
                     "state_bits": len(self.states), "defined_words": sorted(self.words),
                     "focus": self.focus_spec or None,
+                    "verification_guidance": (
+                        f"Total primary input width is {total_pi_bits} bits (<=24): check_artifact proves exact equivalence automatically via built-in SIMD exhaustive evaluation in ~1-3s."
+                        if (not self.states and total_pi_bits <= 24)
+                        else "Use check_artifact early to test candidate RTL (includes fast built-in multi-density simulation, fault localization, incremental per-output caching, and timeout telemetry) rather than writing a custom gate-level simulator."
+                    ),
                     "ports": [{"name": w.name, "width": w.width, "input": w.is_input} for w in ports]} | self._entry_summary()
         outs = []
         for w in self.nl.out_words:
@@ -236,12 +242,19 @@ class Session:
                 "name": w.name, "width": w.width, "cone_gates": len(gates),
                 "support": [x.name for x in self._support(w)],
                 "solved": w.name in self.solved})
+        total_pi_bits = sum(w.width for w in self.nl.in_words)
+        verify_hint = (
+            f"Total primary input width is {total_pi_bits} bits (<=24): check_artifact proves exact equivalence automatically via built-in SIMD exhaustive evaluation in ~1-3s; submit candidate RTL early instead of writing a custom simulator."
+            if (not self.states and total_pi_bits <= 24)
+            else "Use check_artifact early to test candidate RTL (includes fast built-in multi-density simulation, fault localization, auto-SCA, and timeout telemetry) rather than writing a custom gate-level simulator."
+        )
         return {"case": self.nl.name, "path": self.path,
                 "gates": len(self.nl.gates),
                 "in_words": [{"name": w.name, "width": w.width}
                              for w in self.nl.in_words],
                 "out_words": outs, "state_bits": len(self.states),
-                "defined_words": sorted(self.words), "focus": self.focus_spec or None} | self._entry_summary()
+                "defined_words": sorted(self.words), "focus": self.focus_spec or None,
+                "verification_guidance": verify_hint} | self._entry_summary()
 
     def _entry_summary(self) -> dict:
         if not self.entries:
@@ -472,8 +485,11 @@ class Session:
                 problems.append(f"{bit} has no driving gate (a constant)")
         if problems:
             more = f"; ... ({len(problems)} bits)" if len(problems) > 6 else ""
-            raise OpError("replace needs gate-driven nets that are neither inputs nor replaced: " +
-                          "; ".join(problems[:6]) + more)
+            raise OpError(
+                "replace needs gate-driven nets that are neither inputs nor replaced: "
+                + "; ".join(problems[:6]) + more
+                + " (omit constant/input/already-replaced bits, or test a full candidate module directly with check_artifact)"
+            )
         target = Word(name, nets, False)
         available = {w.name:w.width for w in self._current_words()}
         e = self._parse(expr, available)
@@ -628,7 +644,13 @@ class Session:
         widths = {n: w.width for n, w in current.items()}
         e = self._parse(expr, widths)
         if variables(e) - set(widths):
-            raise OpError(f"unknown variables {_some(variables(e) - set(widths))}; usable: current words")
+            bad = variables(e) - set(widths)
+            alias_note = (
+                " (note: `define` aliases are not current cut words; reference input/group/replaced words directly "
+                "or verify a full candidate Verilog module directly with `check_artifact`)"
+                if bad & set(self.words) else ""
+            )
+            raise OpError(f"unknown variables {_some(bad)}; usable current words: {_some(widths)}{alias_note}")
         lanes, index, values = self._signatures(current, (patterns + 63) // 64)
         env = {n: unpack_word_values(current[n], values, lanes * 64) for n in variables(e)}
         signed_v = set(signed or []) & set(env)

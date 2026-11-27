@@ -22,8 +22,111 @@ import numpy as np
 
 from netx.circuit.netlist import Gate, Netlist, Word
 from netx.circuit.sim import pack_word_values, simulate
+from .cache import load_cached_orig_telemetry, store_cached_orig_telemetry
 from .cec import YOSYS, _abc_cec, _to_aig, netlist_to_verilog
-from .kernel import generate_multi_density_patterns
+from .kernel import compile_native_circuit, generate_multi_density_patterns
+
+
+_ORIG_TEL_MEM_CACHE: dict[tuple, tuple] = {}
+_DECL_BUS_RE = re.compile(r"\bwire\s+(?:signed\s+)?\[(\d+):(\d+)\]\s+([A-Za-z_]\w*)")
+
+
+def _sim_netlist_fast(nl: Netlist, in_vals: dict[str, list[int]], n_lanes: int, extra_pos=()) -> dict[int, np.ndarray]:
+    """Evaluate `nl` using compacted C++ NativeCircuit when available, else Python `simulate`."""
+    nat = compile_native_circuit(nl)
+    if nat is not None and not extra_pos:
+        nc, live = nat
+        pis_nl = [b for w in nl.in_words for b in w.bits]
+        pi_vals: dict[int, np.ndarray] = {}
+        for w in nl.in_words:
+            pi_vals.update(pack_word_values(w, in_vals[w.name], n_lanes))
+        if pis_nl:
+            mat = np.ascontiguousarray(np.vstack([pi_vals[b] for b in pis_nl]), dtype=np.uint64)
+        else:
+            mat = np.zeros((0, n_lanes), dtype=np.uint64)
+        res = nc.eval_numpy_2state([live[b] for b in pis_nl], mat)
+        return {nid: res[cid] for nid, cid in live.items()}
+    pi_vals = {}
+    for w in nl.in_words:
+        pi_vals.update(pack_word_values(w, in_vals[w.name], n_lanes))
+    if extra_pos:
+        nl = Netlist(nl.name, nl.n_nets, nl.net_names, nl.gates, nl.pis,
+                     list(dict.fromkeys(list(nl.pos) + list(extra_pos))),
+                     nl.in_words, nl.out_words, nl.const0, nl.const1)
+    return simulate(nl, pi_vals, n_lanes)
+
+
+def _orig_depths_array(nl: Netlist) -> np.ndarray:
+    depths = np.zeros(nl.n_nets, dtype=np.int32)
+    for g in nl.topo_gates():
+        d = 0
+        for i in g.ins:
+            di = int(depths[i])
+            if di > d:
+                d = di
+        depths[g.out] = d + 1
+    return depths
+
+
+def _get_orig_telemetry_bundle(
+    orig: Netlist,
+    *,
+    orig_source_sha: str | None = None,
+    legal: dict[str, list[int]] | None = None,
+    n_patterns: int = 192,
+    seed: int = 31415,
+) -> tuple[np.ndarray, np.ndarray, int, list[dict[str, int]], dict[bytes, tuple[int, bool]]]:
+    """Return cached `(depths_arr, sim_mat, n_pat, pats, orig_sig)` for `orig`."""
+    legal_norm = tuple(sorted((k, tuple(v)) for k, v in (legal or {}).items()))
+    fp = orig_source_sha or f"{orig.name}:{orig.n_nets}:{len(orig.gates)}:{len(orig.pis)}:{len(orig.pos)}"
+    mem_key = (fp, orig.n_nets, len(orig.gates), n_patterns, seed, legal_norm)
+    cached = _ORIG_TEL_MEM_CACHE.get(mem_key)
+    if cached is not None:
+        return cached
+
+    pats = generate_multi_density_patterns(orig.in_words, legal=legal, n_random=n_patterns, seed=seed)
+    n_pat = len(pats)
+    n_lanes = (n_pat + 63) // 64
+    tail_mask = np.uint64((1 << (n_pat % 64)) - 1) if (n_pat % 64) else np.uint64(0xFFFFFFFFFFFFFFFF)
+
+    disk = load_cached_orig_telemetry(orig_source_sha, n_patterns, seed, legal) if orig_source_sha else None
+    if disk is not None and disk[0].shape[0] == orig.n_nets and disk[1].shape == (orig.n_nets, n_lanes) and disk[2] == n_pat:
+        depths_arr, sim_mat, _ = disk
+    else:
+        depths_arr = _orig_depths_array(orig)
+        in_vals = {w.name: [p[w.name] for p in pats] for w in orig.in_words}
+        v_orig = _sim_netlist_fast(orig, in_vals, n_lanes)
+        sim_mat = np.zeros((orig.n_nets, n_lanes), dtype=np.uint64)
+        for nid, arr in v_orig.items():
+            if 0 <= nid < orig.n_nets:
+                sim_mat[nid] = arr
+        sim_mat[:, -1] &= tail_mask
+        if orig_source_sha:
+            store_cached_orig_telemetry(orig_source_sha, n_patterns, seed, legal, depths_arr, sim_mat, n_pat)
+
+    # Build fast signature lookup table over all active original nets
+    orig_sig: dict[bytes, tuple[int, bool]] = {}
+    all1 = np.uint64(0xFFFFFFFFFFFFFFFF)
+    live_nids = set(orig.pis) | {g.out for g in orig.gates}
+    for c in (orig.const0, orig.const1):
+        if c is not None:
+            live_nids.add(c)
+    for nid in live_nids:
+        a = sim_mat[nid]
+        pos_key = a.tobytes()
+        if pos_key not in orig_sig:
+            orig_sig[pos_key] = (nid, False)
+        neg = a ^ all1
+        neg[-1] &= tail_mask
+        neg_key = neg.tobytes()
+        if neg_key not in orig_sig:
+            orig_sig[neg_key] = (nid, True)
+
+    bundle = (depths_arr, sim_mat, n_pat, pats, orig_sig)
+    if len(_ORIG_TEL_MEM_CACHE) >= 8:
+        _ORIG_TEL_MEM_CACHE.pop(next(iter(_ORIG_TEL_MEM_CACHE)))
+    _ORIG_TEL_MEM_CACHE[mem_key] = bundle
+    return bundle
 
 
 def _run_yosys_cancellable(
@@ -66,13 +169,15 @@ def elaborate_word_frontier_gates(
     *,
     top: str = "top",
     min_width: int = 4,
+    keep_wires: list[str] | None = None,
     cancel_event=None,
 ) -> dict | None:
-    """Two-pass multi-bit wire elaboration without opt_expr bypassing kept boundaries.
+    """Two-pass wire elaboration without opt_expr bypassing kept boundaries.
 
-    Pass 1 discovers non-hidden, non-port internal multi-bit wires (width >= min_width).
-    Pass 2 sets `(* keep = 1 *)` ONLY on those multi-bit wires and lowers to AIG gates
-    via `wreduce; peepopt; opt_muxtree; opt_reduce; techmap; aigmap; opt_merge; opt_clean`
+    If `keep_wires` is provided, keeps those explicit internal wire names (any width).
+    Otherwise Pass 1 discovers non-hidden, non-port internal multi-bit wires (`width >= min_width`).
+    Pass 2 sets `(* keep = 1 *)` on those wires and lowers to AIG gates via
+    `wreduce; peepopt; opt_muxtree; opt_reduce; techmap; aigmap; opt_merge; opt_clean`
     (deliberately omitting `opt_expr`, which folds past kept wire boundaries).
     """
     if timeout <= 0.5 or (cancel_event is not None and cancel_event.is_set()):
@@ -86,62 +191,72 @@ def elaborate_word_frontier_gates(
         (root / "shr_bmux.v").write_text(CONSTANT_SHR_BMUX_MAP)
         chosen_flag = None
         multi_names: list[str] = []
-        for flag in ("-sv -icells", "-icells"):
-            rem = deadline - time.monotonic()
-            if rem <= 0.3:
-                return None
-            try:
-                res = _run_yosys_cancellable(
-                    [YOSYS, "-Q", "-q", "-p",
-                     f"read_verilog {flag} candidate.v; hierarchy -check -top {top}; proc; flatten -noscopeinfo; write_json w.json"],
-                    root, min(rem, 15.0), cancel_event=cancel_event,
-                )
-            except (OSError, ValueError, subprocess.SubprocessError):
-                break
-            if res is None:
-                return None
-            rc, out, err = res
-            if rc == 0 and (root / "w.json").is_file():
-                wmod = json.loads((root / "w.json").read_bytes()).get("modules", {}).get(top)
-                if wmod is not None:
-                    ports = set(wmod.get("ports", {}))
-                    multi_names = [
-                        nm for nm, info in wmod.get("netnames", {}).items()
-                        if not info.get("hide_name")
-                        and not nm.startswith("$")
-                        and nm not in ports
-                        and min_width <= len(info.get("bits", [])) <= 512
-                    ]
-                    chosen_flag = flag
+        if keep_wires:
+            multi_names = [nm for nm in dict.fromkeys(keep_wires) if re.fullmatch(r"[A-Za-z_][A-Za-z0-9_$]*", nm)]
+            chosen_flag = "-sv -icells"
+        else:
+            for flag in ("-sv -icells", "-icells"):
+                rem = deadline - time.monotonic()
+                if rem <= 0.3:
+                    return None
+                try:
+                    res = _run_yosys_cancellable(
+                        [YOSYS, "-Q", "-q", "-p",
+                         f"read_verilog {flag} candidate.v; hierarchy -check -top {top}; proc; flatten -noscopeinfo; write_json w.json"],
+                        root, min(rem, 15.0), cancel_event=cancel_event,
+                    )
+                except (OSError, ValueError, subprocess.SubprocessError):
                     break
-            if "syntax error" not in (err + out) and "unexpected TOK_" not in (err + out):
-                break
-        if chosen_flag is None or len(multi_names) < 2:
-            return None
+                if res is None:
+                    return None
+                rc, out, err = res
+                if rc == 0 and (root / "w.json").is_file():
+                    wmod = json.loads((root / "w.json").read_bytes()).get("modules", {}).get(top)
+                    if wmod is not None:
+                        ports = set(wmod.get("ports", {}))
+                        multi_names = [
+                            nm for nm, info in wmod.get("netnames", {}).items()
+                            if not info.get("hide_name")
+                            and not nm.startswith("$")
+                            and nm not in ports
+                            and min_width <= len(info.get("bits", [])) <= 512
+                        ]
+                        chosen_flag = flag
+                        break
+                if "syntax error" not in (err + out) and "unexpected TOK_" not in (err + out):
+                    break
+            if chosen_flag is None or len(multi_names) < 2:
+                return None
         rem = deadline - time.monotonic()
         if rem <= 0.5:
             return None
-        # Escape wire names defensively for Yosys selection syntax
         safe_names = [nm for nm in multi_names if re.fullmatch(r"[A-Za-z_][A-Za-z0-9_$]*", nm)]
-        if len(safe_names) < 2:
+        if not safe_names or (not keep_wires and len(safe_names) < 2):
             return None
         keep_cmds = " ".join(f"w:{nm}" for nm in safe_names)
-        cmd2 = (
-            f"read_verilog {chosen_flag} candidate.v; hierarchy -check -top {top}; proc; flatten -noscopeinfo; "
-            f"setattr -set keep 1 {keep_cmds}; "
-            "wreduce; peepopt; opt_muxtree; opt_reduce; techmap -map shr_bmux.v; techmap; "
-            "aigmap; opt_merge; opt_clean; write_json out.json"
-        )
-        try:
-            res2 = _run_yosys_cancellable([YOSYS, "-Q", "-q", "-p", cmd2], root, rem, cancel_event=cancel_event)
-        except (OSError, ValueError, subprocess.SubprocessError):
-            return None
-        if res2 is None:
-            return None
-        rc2, _, _ = res2
-        if rc2 == 0 and (root / "out.json").is_file():
-            data = json.loads((root / "out.json").read_bytes())
-            return data.get("modules", {}).get(top)
+        flags_to_try = ("-sv -icells", "-icells") if keep_wires else (chosen_flag,)
+        for flag in flags_to_try:
+            rem = deadline - time.monotonic()
+            if rem <= 0.5:
+                return None
+            cmd2 = (
+                f"read_verilog {flag} candidate.v; hierarchy -check -top {top}; proc; flatten -noscopeinfo; "
+                f"setattr -set keep 1 {keep_cmds}; "
+                "wreduce; peepopt; opt_muxtree; opt_reduce; techmap -map shr_bmux.v; techmap; "
+                "aigmap; opt_merge; opt_clean; write_json out.json"
+            )
+            try:
+                res2 = _run_yosys_cancellable([YOSYS, "-Q", "-q", "-p", cmd2], root, rem, cancel_event=cancel_event)
+            except (OSError, ValueError, subprocess.SubprocessError):
+                break
+            if res2 is None:
+                return None
+            rc2, out2, err2 = res2
+            if rc2 == 0 and (root / "out.json").is_file():
+                data = json.loads((root / "out.json").read_bytes())
+                return data.get("modules", {}).get(top)
+            if "syntax error" not in (err2 + out2) and "unexpected TOK_" not in (err2 + out2):
+                break
     return None
 
 
@@ -300,72 +415,91 @@ def cross_aig_cut_frontier(
     *,
     legal: dict[str, list[int]] | None = None,
     n_patterns: int = 192,
+    cand_lowered: Netlist | None = None,
+    orig_source_sha: str | None = None,
 ) -> dict:
-    """Compute cross-AIG simulation-equivalence frontier between original and candidate named wires.
+    """Compute cross-AIG simulation-equivalence frontier between original and candidate wires.
 
-    Returns:
-      matched_wire_ratio, suggested_cut_frontier (top candidate wires that match original nets
-      bit-for-bit on multi-density sim), divergence_frontier (candidate wires that do not match).
+    Uses persistent/in-memory cached original simulation signatures & node depths so
+    large netlists (400k+ gates) incur minimal telemetry overhead. If named elaboration
+    exceeds budget on a huge candidate, falls back cleanly to lowered cross-AIG frontier
+    matching on `cand_lowered` plus declared multi-bit bus names.
     """
     started = time.monotonic()
     deadline = started + timeout
-    mod = elaborate_named_gates(cand_verilog, min(timeout * 0.75, 4.0))
-    if mod is None:
-        return {"available": False, "reason": "named elaboration unavailable"}
-    parsed = _yosys_mod_to_netlist(mod)
-    if parsed is None:
-        return {"available": False, "reason": "named gate conversion unsupported"}
-    cand_nl, named_wires = parsed
-    if time.monotonic() >= deadline or not named_wires:
-        return {"available": False, "reason": "no user-named internal candidate wires"}
 
-    pats = generate_multi_density_patterns(orig.in_words, legal=legal, n_random=n_patterns, seed=31415)
-    n_pat = len(pats)
+    orig_depths_arr, _orig_sim_mat, n_pat, pats, orig_sig = _get_orig_telemetry_bundle(
+        orig, orig_source_sha=orig_source_sha, legal=legal, n_patterns=n_patterns, seed=31415,
+    )
     n_lanes = (n_pat + 63) // 64
     in_vals = {w.name: [p[w.name] for p in pats] for w in orig.in_words}
-
-    def sim_nl(nl: Netlist, extra_pos=()):
-        pi_vals = {}
-        for w in nl.in_words:
-            pi_vals.update(pack_word_values(w, in_vals[w.name], n_lanes))
-        if extra_pos:
-            nl = Netlist(nl.name, nl.n_nets, nl.net_names, nl.gates, nl.pis,
-                         list(dict.fromkeys(list(nl.pos) + list(extra_pos))),
-                         nl.in_words, nl.out_words, nl.const0, nl.const1)
-        return simulate(nl, pi_vals, n_lanes)
-
-    all_named_bits = [b for info in named_wires.values() for b in info["bits"]]
-    v_orig = sim_nl(orig)
-    if time.monotonic() >= deadline:
-        return {"available": False, "reason": "frontier simulation deadline"}
-    v_cand = sim_nl(cand_nl, all_named_bits)
-
-    # Mask unused bits in final lane
     tail_mask = np.uint64((1 << (n_pat % 64)) - 1) if (n_pat % 64) else np.uint64(0xFFFFFFFFFFFFFFFF)
-    orig_sig: dict[bytes, tuple[int, bool]] = {}
+    max_orig_depth = int(orig_depths_arr.max()) if orig_depths_arr.size else 1
+    max_orig_depth = max(1, max_orig_depth)
     orig_pi_set = set(orig.pis)
-    for nid, arr in v_orig.items():
-        a = arr.copy()
-        a[-1] &= tail_mask
-        pos_key = a.tobytes()
-        if pos_key not in orig_sig:
-            orig_sig[pos_key] = (nid, False)
-        neg = a ^ np.uint64(0xFFFFFFFFFFFFFFFF)
-        neg[-1] &= tail_mask
-        neg_key = neg.tobytes()
-        if neg_key not in orig_sig:
-            orig_sig[neg_key] = (nid, True)
 
-    orig_depths = _node_depths(orig)
-    max_orig_depth = max(orig_depths.values(), default=1) or 1
+    elab_budget = min(max(0.2, (deadline - time.monotonic()) * 0.65), 4.0)
+    skip_named_elab = cand_lowered is not None and len(cand_lowered.gates) > 250000
+    mod = None if skip_named_elab else elaborate_named_gates(cand_verilog, elab_budget)
+    parsed = _yosys_mod_to_netlist(mod) if mod is not None else None
+
+    if parsed is None or not parsed[1] or time.monotonic() >= deadline:
+        # Large-netlist fallback: match already-lowered `cand_lowered` directly against cached `orig_sig`!
+        if cand_lowered is None:
+            return {"available": False, "reason": "named elaboration unavailable"}
+        v_cand_low = _sim_netlist_fast(cand_lowered, in_vals, n_lanes)
+        cand_pi_set = set(cand_lowered.pis)
+        matched_internal = 0
+        depth_hits: list[int] = []
+        sample_orig_nets: list[str] = []
+        for cid, arr in v_cand_low.items():
+            if cid in cand_pi_set:
+                continue
+            a = arr.copy()
+            a[-1] &= tail_mask
+            m = orig_sig.get(a.tobytes())
+            if m is not None:
+                onid, inv = m
+                if onid not in orig_pi_set:
+                    matched_internal += 1
+                    d = int(orig_depths_arr[onid]) if 0 <= onid < len(orig_depths_arr) else 0
+                    depth_hits.append(d)
+                    if len(sample_orig_nets) < 12:
+                        oname = orig.net_names.get(onid, f"netx_n{onid}")
+                        sample_orig_nets.append(f"~{oname}" if inv else oname)
+        decl_buses = [
+            {"signal": nm, "width": abs(int(hi) - int(lo)) + 1}
+            for hi, lo, nm in _DECL_BUS_RE.findall(cand_verilog)
+            if abs(int(hi) - int(lo)) + 1 >= 4
+        ]
+        max_hit_d = max(depth_hits, default=0)
+        return {
+            "available": True,
+            "mode": "lowered-aig-frontier-fallback",
+            "matched_internal_nets": matched_internal,
+            "matched_depth_coverage": round(max_hit_d / max_orig_depth, 3),
+            "max_matched_orig_depth": max_hit_d,
+            "max_orig_depth": max_orig_depth,
+            "matched_wire_ratio": round(min(1.0, max_hit_d / max_orig_depth), 3) if matched_internal else 0.0,
+            "suggested_cut_frontier": [
+                {"signal": b["signal"], "width": b["width"], "source": "declared_bus"}
+                for b in decl_buses[:8]
+            ],
+            "sample_matched_orig_nets": sample_orig_nets,
+            "seconds": round(time.monotonic() - started, 4),
+        }
+
+    cand_nl, named_wires = parsed
+    all_named_bits = [b for info in named_wires.values() for b in info["bits"]]
+    v_cand = _sim_netlist_fast(cand_nl, in_vals, n_lanes, all_named_bits)
     cand_depths = _node_depths(cand_nl)
 
     matched = []
     diverged = []
+    cand_pi_set = set(cand_nl.pis)
     for wname, info in named_wires.items():
         bits = info["bits"]
-        # Skip trivial PI aliases or constant wires
-        if all(b in set(cand_nl.pis) or b in (cand_nl.const0, cand_nl.const1) for b in bits):
+        if all(b in cand_pi_set or b in (cand_nl.const0, cand_nl.const1) for b in bits):
             continue
         hits = 0
         orig_refs = []
@@ -387,7 +521,8 @@ def cross_aig_cut_frontier(
                 onid, inv = m
                 if onid not in orig_pi_set:
                     non_pi_hits += 1
-                o_depth_max = max(o_depth_max, orig_depths.get(onid, 0))
+                d_o = int(orig_depths_arr[onid]) if 0 <= onid < len(orig_depths_arr) else 0
+                o_depth_max = max(o_depth_max, d_o)
                 oname = orig.net_names.get(onid, f"netx_n{onid}")
                 orig_refs.append(f"~{oname}" if inv else oname)
             else:
@@ -405,7 +540,6 @@ def cross_aig_cut_frontier(
             "orig_depth": o_depth_max,
         }
         if hits * 4 >= len(bits) * 3 and non_pi_hits > 0:
-            # Prefer mid-depth balanced multi-bit wires (high cut leverage per Semenov'22)
             depth_frac = o_depth_max / max_orig_depth
             mid_score = 1.0 - abs(depth_frac - 0.5)
             match_bonus = (hits / len(bits)) * 0.2
@@ -421,6 +555,7 @@ def cross_aig_cut_frontier(
     total_non_trivial = len(matched) + len(diverged)
     return {
         "available": True,
+        "mode": "named-wire-frontier",
         "candidate_named_wires": total_non_trivial,
         "fully_matched_wires": len(matched),
         "matched_wire_ratio": round(len(matched) / total_non_trivial, 3) if total_non_trivial else 0.0,
@@ -515,6 +650,76 @@ def compute_xor_density_score(nl: Netlist, out_bits: list[int]) -> dict:
     }
 
 
+def _large_cone_influence_probe(
+    orig: Netlist,
+    o_po: Word,
+    bit_idx: int,
+    o_cone: list[Gate],
+    c_cone_len: int,
+    timeout: float,
+) -> dict:
+    """Fast Boolean-influence splitter probe for >25k-gate cones where CNF lookahead is too large."""
+    started = time.monotonic()
+    deadline = started + timeout
+    o_bit = o_po.bits[bit_idx]
+    sup_o = orig.support_pis([o_bit])
+    active_pis: list[tuple[int, str]] = []
+    for w in orig.in_words:
+        for i, b in enumerate(w.bits):
+            if b in sup_o:
+                active_pis.append((b, f"{w.name}[{i}]" if w.width > 1 else w.name))
+    if not active_pis:
+        return {"available": False, "reason": "no active PI bits in cliff cone"}
+
+    # Build minimal cone netlist and compile to compacted C++ NativeCircuit
+    cone_nl = Netlist(
+        "cliff_cone", orig.n_nets, orig.net_names, o_cone,
+        list(orig.pis), [o_bit], orig.in_words, [Word("b", [o_bit], False)],
+        orig.const0, orig.const1,
+    )
+    nat = compile_native_circuit(cone_nl)
+    if nat is None:
+        return {"available": False, "reason": "native simulator unavailable for large-cone influence probe"}
+    nc, live = nat
+    if o_bit not in live:
+        return {"available": False, "reason": "cliff bit missing from cone"}
+
+    rng = np.random.default_rng(2026)
+    pis_all = [b for w in orig.in_words for b in w.bits]
+    compact_pis = [live[b] for b in pis_all]
+    pi_row_idx = {b: idx for idx, b in enumerate(pis_all)}
+    # 1 uint64 lane = 64 random patterns per column; pack base + up to 64 single-bit-flipped variants!
+    probe_pis = active_pis[:64]
+    n_cols = 1 + len(probe_pis)
+    base_col = rng.integers(0, np.uint64(0xFFFFFFFFFFFFFFFF), size=(len(pis_all), 1), dtype=np.uint64)
+    mat = np.repeat(base_col, n_cols, axis=1)
+    for j, (b, _) in enumerate(probe_pis, start=1):
+        mat[pi_row_idx[b], j] ^= np.uint64(0xFFFFFFFFFFFFFFFF)
+    if time.monotonic() >= deadline:
+        return {"available": False, "reason": "influence probe deadline"}
+    res = nc.eval_numpy_2state(compact_pis, np.ascontiguousarray(mat, dtype=np.uint64))
+    out_row = res[live[o_bit]]
+    base_out = int(out_row[0])
+    scores = []
+    for j, (_, label) in enumerate(probe_pis, start=1):
+        flips = (base_out ^ int(out_row[j])).bit_count()
+        scores.append({
+            "signal": label,
+            "toggle_count_64": flips,
+            "influence": round(flips / 64.0, 4),
+        })
+    scores.sort(key=lambda r: (-r["toggle_count_64"], r["signal"]))
+    return {
+        "available": True,
+        "probe_mode": "large-cone-boolean-influence",
+        "cliff_signal": f"{o_po.name}[{bit_idx}]" if o_po.width > 1 else o_po.name,
+        "cliff_cone_gates": len(o_cone) + c_cone_len,
+        "active_pi_bits": len(active_pis),
+        "top_lookahead_splitters": scores[:6],
+        "seconds": round(time.monotonic() - started, 4),
+    }
+
+
 def _lookahead_split_probe(orig: Netlist, cand: Netlist, po_name: str, bit_idx: int, timeout: float = 1.0) -> dict:
     """Heule et al. (HVC'12) eval_var(x)*eval_var(~x) BCP lookahead + brief CDCL probe on cliff bit."""
     started = time.monotonic()
@@ -526,7 +731,7 @@ def _lookahead_split_probe(orig: Netlist, cand: Netlist, po_name: str, bit_idx: 
     _, o_cone = orig.fanin_cone([o_bit])
     _, c_cone = cand.fanin_cone([c_bit])
     if len(o_cone) + len(c_cone) > 25000:
-        return {"available": False, "reason": f"cliff cone {len(o_cone)+len(c_cone)} gates exceeds telemetry probe bound"}
+        return _large_cone_influence_probe(orig, o_po, bit_idx, o_cone, len(c_cone), max(0.2, deadline - time.monotonic()))
 
     try:
         from pysat.solvers import Cadical195
@@ -634,7 +839,14 @@ def _lookahead_split_probe(orig: Netlist, cand: Netlist, po_name: str, bit_idx: 
     }
 
 
-def bit_cliff_sweep(orig: Netlist, cand: Netlist, po_name: str, timeout: float = 1.2) -> dict:
+def bit_cliff_sweep(
+    orig: Netlist,
+    cand: Netlist,
+    po_name: str,
+    timeout: float = 1.2,
+    *,
+    orig_depths: np.ndarray | None = None,
+) -> dict:
     """Fast strided output-bit probe to locate the exact bit index where proving stalls."""
     started = time.monotonic()
     deadline = started + timeout
@@ -644,13 +856,19 @@ def bit_cliff_sweep(orig: Netlist, cand: Netlist, po_name: str, timeout: float =
     if w <= 1:
         return {"po": po_name, "width": w, "cliff_bit": 0, "proved_sample_bits": [], "stalled_sample_bits": [0]}
 
-    # Probe up to 6 evenly spaced bits ordered by ascending fanin cone size so cheap bits
-    # certify in milliseconds before hitting the hard cliff cone!
+    # Probe up to 6 evenly spaced bits ordered by ascending logic depth (O(1) using cached depths!)
     from . import sca
-    sample_indices = sorted(
-        {0, w - 1, w // 4, w // 2, (3 * w) // 4, min(w - 1, 7), max(0, w - 8)},
-        key=lambda idx: (len(orig.fanin_cone([o_po.bits[idx]])[1]), idx),
-    )[:6]
+    cand_indices = sorted({0, w - 1, w // 4, w // 2, (3 * w) // 4, min(w - 1, 7), max(0, w - 8)})
+    if orig_depths is not None:
+        sample_indices = sorted(
+            cand_indices,
+            key=lambda idx: (int(orig_depths[o_po.bits[idx]]) if 0 <= o_po.bits[idx] < len(orig_depths) else 10**9, idx),
+        )[:6]
+    else:
+        sample_indices = sorted(
+            cand_indices,
+            key=lambda idx: (len(orig.fanin_cone([o_po.bits[idx]])[1]), idx),
+        )[:6]
     proved_bits = []
     stalled_bits = []
     with tempfile.TemporaryDirectory(prefix="netx-cliff-") as td:
@@ -661,7 +879,7 @@ def bit_cliff_sweep(orig: Netlist, cand: Netlist, po_name: str, timeout: float =
                 break
             ob = Word("bit", [o_po.bits[idx]], False)
             cb = Word("bit", [c_po.bits[idx]], False)
-            if len(orig.fanin_cone(ob.bits)[1]) > 60000:
+            if len(orig.fanin_cone(ob.bits)[1]) > 180000:
                 stalled_bits.append(idx)
                 continue
             try:
@@ -696,6 +914,7 @@ def collect_timeout_telemetry(
     legal: dict[str, list[int]] | None = None,
     cut_dependency_graph: dict | None = None,
     sca_diagnostic: dict | None = None,
+    orig_source_sha: str | None = None,
 ) -> dict:
     """Bounded white-box diagnostic bundle returned automatically on timeout/unknown."""
     started = time.monotonic()
@@ -710,33 +929,46 @@ def collect_timeout_telemetry(
     if sca_diagnostic is not None:
         report["sca_diagnostic"] = sca_diagnostic
 
-    # 1. Cross-AIG simulation-equivalence cut frontier (Mishchenko'06 + Semenov'22)
+    # Warm or reuse cached original simulation & depth bundle once (milliseconds on repeat calls!)
+    orig_depths_arr, _, _, _, _ = _get_orig_telemetry_bundle(
+        orig, orig_source_sha=orig_source_sha, legal=legal, n_patterns=192, seed=31415,
+    )
+
+    # 1. Cross-AIG simulation-equivalence cut frontier (Mishchenko'06 + Semenov'22 + large-netlist fallback)
     left = deadline - time.monotonic()
     if left > 0.4:
-        frontier = cross_aig_cut_frontier(orig, cand_verilog, min(left * 0.72, 4.2), legal=legal)
+        frontier = cross_aig_cut_frontier(
+            orig, cand_verilog, min(left * 0.65, 4.0),
+            legal=legal, cand_lowered=cand, orig_source_sha=orig_source_sha,
+        )
         report["cut_frontier"] = frontier
     else:
         frontier = {"available": False}
 
-    # 2. Pick primary stalled output & locate bit cliff + XOR density + Lookahead splitters
+    # 2. Pick primary stalled output & locate bit cliff + XOR density + Lookahead/Influence splitters
     target_po = unproved_outputs[0] if unproved_outputs else orig.out_words[0].name
     o_po = next((w for w in orig.out_words if w.name == target_po), orig.out_words[0])
-    xor_info = compute_xor_density_score(orig, o_po.bits)
-    o_depths = _node_depths(orig)
-    cone_depth = max((o_depths.get(b, 0) for b in o_po.bits), default=0)
-    xor_info["cone_depth"] = cone_depth
+    xor_cache_key = ("xor", orig_source_sha or f"{orig.name}:{orig.n_nets}:{len(orig.gates)}", o_po.name)
+    xor_info = _ORIG_TEL_MEM_CACHE.get(xor_cache_key)
+    if xor_info is None:
+        xor_info = compute_xor_density_score(orig, o_po.bits)
+        cone_depth = max((int(orig_depths_arr[b]) for b in o_po.bits if 0 <= b < len(orig_depths_arr)), default=0)
+        xor_info["cone_depth"] = cone_depth
+        _ORIG_TEL_MEM_CACHE[xor_cache_key] = dict(xor_info)
+    else:
+        xor_info = dict(xor_info)
     report["cone_profile"] = {"po": o_po.name, "width": o_po.width, **xor_info}
 
     cliff_info = {"po": o_po.name, "width": o_po.width, "cliff_bit": o_po.width - 1}
     left = deadline - time.monotonic()
-    if left > 0.5 and o_po.width > 1 and len(orig.gates) <= 100000:
-        cliff_info = bit_cliff_sweep(orig, cand, o_po.name, min(left * 0.5, 1.2))
+    if left > 0.45 and o_po.width > 1:
+        cliff_info = bit_cliff_sweep(orig, cand, o_po.name, min(left * 0.45, 1.2), orig_depths=orig_depths_arr)
         report["bit_cliff"] = cliff_info
 
     lookahead = {"available": False}
     left = deadline - time.monotonic()
-    if left > 0.35:
-        lookahead = _lookahead_split_probe(orig, cand, o_po.name, cliff_info["cliff_bit"], min(left, 1.0))
+    if left > 0.3:
+        lookahead = _lookahead_split_probe(orig, cand, o_po.name, cliff_info["cliff_bit"], min(left, 2.0))
         report["lookahead_probe"] = lookahead
 
     # 3. Synthesize crisp bottleneck classification & actionable LLM next-step recommendations
@@ -749,23 +981,23 @@ def collect_timeout_telemetry(
         bottleneck = "xor_parity_wall"
         recs.append("High XOR-chain density defeats raw SAT/CEC; do NOT retry monolithic CEC with a larger timeout.")
         if suggested_cuts:
-            recs.append(f"Use strategy.cuts on matched intermediate buses {suggested_cuts} so arithmetic sub-cones verify via SCA/Arisca (&dc2-normalized) and residual cones verify via CEC.")
+            recs.append(f"Use strategy.cuts on matched intermediate buses {suggested_cuts} (with optional `spec` for arithmetic SCA or `invariant` for state-recurrence bounds) so arithmetic sub-cones verify via SCA/Arisca and residual cones verify via CEC.")
         else:
             recs.append("Expose explicit intermediate arithmetic/compressor wires (e.g. partial products, squarer sums, popcount bus) and pass them via strategy.cuts or witnesses.")
     elif frontier.get("available") and match_ratio >= 0.3 and suggested_cuts:
         bottleneck = "deep_structural_chain"
-        recs.append(f"Candidate shares strong internal correspondence ({int(match_ratio*100)}% of named wires match original). Pass strategy.cuts={suggested_cuts} to verify stage-by-stage with Assume-and-Continue.")
-    elif top_split and top_split[0].get("eval_var_product", 0) >= 256:
+        recs.append(f"Candidate shares strong internal correspondence ({int(match_ratio*100)}% frontier coverage). Pass strategy.cuts={suggested_cuts} (adding `invariant` predicates if free cuts admit unreachable counterexamples) to verify stage-by-stage with Assume-and-Continue.")
+    elif top_split and (top_split[0].get("eval_var_product", 0) >= 256 or top_split[0].get("influence", 0.0) >= 0.35):
         bottleneck = "wide_control_fanout"
         split_names = [s["signal"] for s in top_split]
-        recs.append(f"High BCP lookahead propagation on {split_names}; try strategy.split over the controlling word/bits.")
+        recs.append(f"High splitter sensitivity on {split_names}; try batched strategy.split over the controlling word/bits.")
     elif frontier.get("available") and match_ratio < 0.2 and frontier.get("candidate_named_wires", 0) >= 2:
         bottleneck = "structural_divergence"
         divs = [r["signal"] for r in frontier.get("divergence_frontier", [])[:4]]
         recs.append(f"Low internal correspondence ({int(match_ratio*100)}%); candidate diverges structurally at {divs}. Consider strategy.bridge with a structurally closer intermediate RTL or algebraic cut.")
     else:
         bottleneck = "monolithic_complexity"
-        recs.append("Break proof using strategy.cuts (intermediate named wires), strategy.split (control bits), or strategy.bridge (intermediate RTL).")
+        recs.append("Break proof using strategy.cuts (intermediate named wires + optional `invariant`), batched strategy.split (control bits), or strategy.bridge (intermediate RTL).")
 
     if cut_dependency_graph and cut_dependency_graph.get("priority_queue"):
         top_cut = cut_dependency_graph["priority_queue"][0]

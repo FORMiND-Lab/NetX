@@ -73,7 +73,7 @@ def configuration(root,out,sid,deadline,reasoning,policy,response_view='compact'
             'mcp_servers.netx.env':{'PYTHONPATH':str(root),'NETX_EVAL_WORKSPACE':str((runtime_root or out)/'workspace'),
                                     'NETX_EVAL_SESSION':sid,'NETX_EVAL_DEADLINE':str(deadline),'NETX_EVAL_POLICY':policy,'NETX_EVAL_RESPONSE_VIEW':response_view}}
     if batch_calls:config['mcp_servers.netx.env']['NETX_EVAL_BATCH_CALLS']='1'
-    for key in ('NETX_ARISCA','NETX_ARISCA_MODE','NETX_YOSYS','NETX_ABC'):
+    for key in ('NETX_ARISCA','NETX_ARISCA_MODE','NETX_VERIFY_WORKERS','NETX_YOSYS','NETX_ABC'):
         if key in os.environ:config['mcp_servers.netx.env'][key]=os.environ[key]
     # These tools are explicitly scoped to the authorized local experiment.
     # No global approval setting or user configuration is modified.

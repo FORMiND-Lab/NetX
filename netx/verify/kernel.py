@@ -13,6 +13,7 @@ timeout, bound, or incomplete simulation stays `unknown`.
 from __future__ import annotations
 
 import hashlib
+import os
 import random
 import subprocess
 import tempfile
@@ -31,6 +32,94 @@ from .cec import ABC, EXHAUSTIVE_CASES, _abc_cec, _gated, _parse_cex, _to_aig, n
 
 
 _SIM_DENSITIES = (0.02, 0.1, 0.25, 0.5, 0.75, 0.9, 0.98)
+_NATIVE_KIND_CODE = {
+    "not": 0, "buf": 1, "and": 2, "nand": 3,
+    "or": 4, "nor": 5, "xor": 6, "xnor": 7,
+}
+
+
+def effective_verify_workers(max_workers: int = 4) -> int:
+    """Return allowed verifier concurrency respecting explicit knobs & single-core affinity.
+
+    Precedence:
+      1. `NETX_VERIFY_WORKERS` env var (positive integer, clamped to `[1, max_workers]`).
+      2. `NETX_ARISCA_MODE=single` (single-core evaluation mode) -> `1`.
+      3. OS CPU affinity (`os.sched_getaffinity(0)`, e.g. `taskset -c 0`) -> `min(len, max_workers)`.
+      4. Fallback: `1`.
+    """
+    cap = max(1, int(max_workers))
+    raw = os.environ.get("NETX_VERIFY_WORKERS", "").strip()
+    if raw:
+        try:
+            val = int(raw)
+            if val >= 1:
+                return min(cap, val)
+        except ValueError:
+            pass
+    if os.environ.get("NETX_ARISCA_MODE", "").strip().lower() == "single":
+        return 1
+    try:
+        aff = os.sched_getaffinity(0)
+        return min(cap, max(1, len(aff)))
+    except (AttributeError, OSError):
+        return 1
+
+
+def compile_native_circuit(nl: Netlist):
+    """Compile a combinational Netlist into a compacted C++ `NativeCircuit` for SIMD evaluation.
+
+    Returns `(native_circuit, net_id_to_compact_id)` or `None` if native extension is
+    unavailable or a gate kind is unsupported. Compacts sparse net IDs to `0..N-1` so
+    cofactor/cut sub-netlists keep minimal L1/L2 cache footprint.
+    """
+    try:
+        import netx._native as native
+    except Exception:
+        return None
+    try:
+        gates = nl.topo_gates()
+    except Exception:
+        return None
+    live: dict[int, int] = {}
+
+    def cid(n: int) -> int:
+        v = live.get(n)
+        if v is None:
+            v = len(live)
+            live[n] = v
+        return v
+
+    for b in nl.pis:
+        cid(b)
+    c0 = cid(nl.const0) if nl.const0 is not None else -1
+    c1 = cid(nl.const1) if nl.const1 is not None else -1
+    kinds: list[int] = []
+    outs: list[int] = []
+    offs: list[int] = [0]
+    ins: list[int] = []
+    for g in gates:
+        code = _NATIVE_KIND_CODE.get(g.kind)
+        if code is None:
+            return None
+        kinds.append(code)
+        for x in g.ins:
+            ins.append(cid(x))
+        offs.append(len(ins))
+        outs.append(cid(g.out))
+    for b in nl.pos:
+        cid(b)
+    if not live:
+        return None
+    try:
+        nc = native.NativeCircuit(
+            len(live), c0, c1, kinds, outs, offs, ins,
+            [live[b] for b in nl.pis], [], [],
+            [w.name for w in nl.in_words],
+            [[live[b] for b in w.bits] for w in nl.in_words],
+        )
+    except Exception:
+        return None
+    return nc, live
 
 
 def _corner_values(width: int) -> list[int]:
@@ -269,17 +358,33 @@ def eps_prove_pair(
     tables = {nm: np.array(vals, dtype=np.uint64) for nm, vals in legal.items()}
     chain = "0" * 64
 
+    # Prefer compacted C++ NativeCircuit SIMD evaluation (4x-10x faster, L1/L2 cache tuned)
+    nat_o = compile_native_circuit(orig)
+    nat_c = compile_native_circuit(cand) if nat_o is not None else None
+    use_native = nat_o is not None and nat_c is not None
+    if use_native:
+        nc_o, live_o = nat_o
+        nc_c, live_c = nat_c
+        nat_orig_pis = [live_o[b] for b in orig_pis]
+        nat_cand_pis = [live_c[b] for b in cand_pis]
+        nat_orig_pos = [live_o[b] for w in orig.out_words for b in w.bits]
+        nat_cand_pos = [live_c[b] for w in orig.out_words for b in cand_out[w.name].bits]
+        eff_chunk = min(chunk_patterns, 8192)
+    else:
+        eff_chunk = chunk_patterns
+
     from .cec import _pack
-    for start in range(0, total, chunk_patterns):
+    for start in range(0, total, eff_chunk):
         if time.monotonic() >= deadline:
             report["reason"] = "EPS exhaustive deadline"
             report["seconds"] = time.monotonic() - started
             return report
-        count = min(chunk_patterns, total - start)
+        count = min(eff_chunk, total - start)
         lanes = (count + 63) // 64
         if use_counter:
             orig_inputs = _counter_inputs(orig_pis, start, count)
-            cand_inputs = {cb: orig_inputs[ob] for ob, cb in zip(orig_pis, cand_pis)}
+            if not use_native:
+                cand_inputs = {cb: orig_inputs[ob] for ob, cb in zip(orig_pis, cand_pis)}
         else:
             index = np.arange(start, start + count, dtype=np.uint64)
             orig_inputs = {}
@@ -292,20 +397,38 @@ def eps_prove_pair(
                 for i, (ob, cb) in enumerate(zip(w.bits, cw.bits)):
                     packed = _pack(((raw >> np.uint64(i)) & np.uint64(1)).astype(np.int64), lanes)
                     orig_inputs[ob] = packed
-                    cand_inputs[cb] = packed
-        v_orig = simulate(orig, orig_inputs, lanes)
-        if time.monotonic() >= deadline:
-            report["reason"] = "EPS exhaustive deadline"
-            report["seconds"] = time.monotonic() - started
-            return report
-        v_cand = simulate(cand, cand_inputs, lanes)
-        diff = np.zeros(lanes, dtype=np.uint64)
-        out_hash = hashlib.sha256()
-        for w in orig.out_words:
-            cw = cand_out[w.name]
-            for bo, bc in zip(w.bits, cw.bits):
-                diff |= v_orig[bo] ^ v_cand[bc]
-                out_hash.update(v_orig[bo].tobytes())
+                    if not use_native:
+                        cand_inputs[cb] = packed
+
+        if use_native:
+            if orig_pis:
+                pi_mat = np.ascontiguousarray(np.vstack([orig_inputs[ob] for ob in orig_pis]), dtype=np.uint64)
+            else:
+                pi_mat = np.zeros((0, lanes), dtype=np.uint64)
+            res_o = nc_o.eval_numpy_2state(nat_orig_pis, pi_mat)
+            if time.monotonic() >= deadline:
+                report["reason"] = "EPS exhaustive deadline"
+                report["seconds"] = time.monotonic() - started
+                return report
+            res_c = nc_c.eval_numpy_2state(nat_cand_pis, pi_mat)
+            po_o = res_o[nat_orig_pos]
+            po_c = res_c[nat_cand_pos]
+            diff = np.bitwise_or.reduce(po_o ^ po_c, axis=0) if len(nat_orig_pos) else np.zeros(lanes, dtype=np.uint64)
+            out_hash = hashlib.sha256(np.ascontiguousarray(po_o).tobytes())
+        else:
+            v_orig = simulate(orig, orig_inputs, lanes)
+            if time.monotonic() >= deadline:
+                report["reason"] = "EPS exhaustive deadline"
+                report["seconds"] = time.monotonic() - started
+                return report
+            v_cand = simulate(cand, cand_inputs, lanes)
+            diff = np.zeros(lanes, dtype=np.uint64)
+            out_hash = hashlib.sha256()
+            for w in orig.out_words:
+                cw = cand_out[w.name]
+                for bo, bc in zip(w.bits, cw.bits):
+                    diff |= v_orig[bo] ^ v_cand[bc]
+                    out_hash.update(v_orig[bo].tobytes())
         if count % 64:
             diff[-1] &= np.uint64((1 << (count % 64)) - 1)
         wrong = np.flatnonzero(diff)
@@ -329,8 +452,12 @@ def eps_prove_pair(
             failing = []
             for w in orig.out_words:
                 cw = cand_out[w.name]
-                vo = sum(((int(v_orig[b][lane]) >> offset) & 1) << i for i, b in enumerate(w.bits))
-                vc = sum(((int(v_cand[b][lane]) >> offset) & 1) << i for i, b in enumerate(cw.bits))
+                if use_native:
+                    vo = sum(((int(res_o[live_o[b], lane]) >> offset) & 1) << i for i, b in enumerate(w.bits))
+                    vc = sum(((int(res_c[live_c[b], lane]) >> offset) & 1) << i for i, b in enumerate(cw.bits))
+                else:
+                    vo = sum(((int(v_orig[b][lane]) >> offset) & 1) << i for i, b in enumerate(w.bits))
+                    vc = sum(((int(v_cand[b][lane]) >> offset) & 1) << i for i, b in enumerate(cw.bits))
                 if vo != vc:
                     failing.append(w.name)
             report.update(

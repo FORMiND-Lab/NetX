@@ -763,3 +763,170 @@ def test_auto_word_frontier_cec_staged_dag_and_soundness(tmp_path):
     bad_rtl = cand_rtl.replace("+ stage0;", "+ stage0 ^ 8'h80;")
     res_bad = auto_word_frontier_cec(orig_nl, bad_rtl, 20.0)
     assert res_bad["status"] != "proved", res_bad
+
+
+def test_assume_guarantee_cut_invariants_and_soundness(tmp_path):
+    """Assume-Guarantee cuts prove state-recurrence circuits where free cuts fail, and reject false invariants."""
+    from netx.verify.telemetry import _yosys_mod_to_netlist, elaborate_word_frontier_gates
+
+    orig_v = (
+        "module top(input [7:0] x, output [3:0] q_out, output [4:0] r_out);\n"
+        "  wire [2:0] t1 = {1'b0, x[7:6]} - 3'b001;\n"
+        "  wire [0:0] q1 = ~t1[2];\n"
+        "  wire [1:0] r1 = t1[2] ? x[7:6] : t1[1:0];\n"
+        "  wire [3:0] t2 = {r1, x[5:4]} - {q1, 2'b01};\n"
+        "  wire [1:0] q2 = {q1, ~t2[3]};\n"
+        "  wire [2:0] r2 = t2[3] ? {r1, x[5:4]} : t2[2:0];\n"
+        "  wire [4:0] t3_base = {r2, x[3:2]} - {q2, 2'b01};\n"
+        "  wire [4:0] t3 = (r2 > {q2, 1'b0}) ? 5'd0 : t3_base;\n"
+        "  wire [2:0] q3 = {q2, ~t3[4]};\n"
+        "  wire [3:0] r3 = t3[4] ? {r2, x[3:2]} : t3[3:0];\n"
+        "  wire [5:0] t4 = {r3, x[1:0]} - {q3, 2'b01};\n"
+        "  assign q_out = {q3, ~t4[5]};\n"
+        "  assign r_out = t4[5] ? {r3, x[1:0]} : t4[4:0];\n"
+        "endmodule\n"
+    )
+    cand_v = orig_v.replace("wire [4:0] t3 = (r2 > {q2, 1'b0}) ? 5'd0 : t3_base;", "wire [4:0] t3 = t3_base;")
+    orig_mod = elaborate_word_frontier_gates(orig_v, 15.0, keep_wires=["q2", "r2"])
+    assert orig_mod is not None
+    orig_nl, onw = _yosys_mod_to_netlist(orig_mod)
+    cand_nl = lower_text(cand_v, tmp_path / "ag_c.aig", 15.0)
+    o_q2 = [orig_nl.net_names[b] for b in onw["q2"]["bits"]]
+    o_r2 = [orig_nl.net_names[b] for b in onw["r2"]["bits"]]
+
+    # 1. Free cuts WITHOUT invariant fail due to unreachable r2 > 2*q2 counterexample
+    s_free = {"cuts": [
+        {"name": "q2", "candidate_signal": "q2", "original_nets": o_q2, "inputs": []},
+        {"name": "r2", "candidate_signal": "r2", "original_nets": o_r2, "inputs": []},
+    ]}
+    r_free = execute_strategy(orig_nl, cand_nl, cand_v, None, tmp_path / "ag_c.aig", s_free, 15.0)
+    assert r_free["status"] == "unknown"
+    assert r_free["residual_check"]["status"] == "refuted"
+
+    # 2. Valid Assume-Guarantee invariant `r2 <= {q2, 1'b0}` proves both cut invariant and residual!
+    s_ag = {"cuts": [
+        {"name": "q2", "candidate_signal": "q2", "original_nets": o_q2, "inputs": []},
+        {"name": "r2", "candidate_signal": "r2", "original_nets": o_r2, "inputs": [], "invariant": "r2 <= {q2, 1'b0}"},
+    ]}
+    r_ag = execute_strategy(orig_nl, cand_nl, cand_v, None, tmp_path / "ag_c.aig", s_ag, 15.0)
+    assert r_ag["status"] == "proved", r_ag
+    assert r_ag["cuts"][1]["invariant_status"] == "proved"
+
+    # 3. Soundness: FALSE invariant MUST be rejected (never proved!)
+    s_false = {"cuts": [
+        {"name": "q2", "candidate_signal": "q2", "original_nets": o_q2, "inputs": []},
+        {"name": "r2", "candidate_signal": "r2", "original_nets": o_r2, "inputs": [], "invariant": "r2 < q2"},
+    ]}
+    r_false = execute_strategy(orig_nl, cand_nl, cand_v, None, tmp_path / "ag_c.aig", s_false, 15.0)
+    assert r_false["status"] != "proved", r_false
+    assert r_false["cuts"][1]["invariant_status"] == "refuted"
+
+    # 4. Soundness: buggy downstream logic under valid invariant MUST be rejected!
+    bug_v = cand_v.replace("assign q_out = {q3, ~t4[5]};", "assign q_out = {q3, ~t4[5]} ^ 4'b0001;")
+    bug_nl = lower_text(bug_v, tmp_path / "ag_b.aig", 15.0)
+    r_bug = execute_strategy(orig_nl, bug_nl, bug_v, None, tmp_path / "ag_b.aig", s_ag, 15.0)
+    assert r_bug["status"] != "proved", r_bug
+
+
+def test_batched_single_process_split_and_cex_lifting(tmp_path):
+    """Multi-case split batches cofactors into few ABC invocations and lifts leaf CEXs accurately."""
+    orig_v = (
+        "module top(input [5:0] sel, input [19:0] x, output [19:0] y);\n"
+        "  assign y = sel[5] ? ((x * ({14'b0, sel} | 20'd1)) ^ {sel, 14'h1555}) : (x + {sel, sel, sel, 2'b01});\n"
+        "endmodule\n"
+    )
+    cand_v = (
+        "module top(input [5:0] sel, input [19:0] x, output [19:0] y);\n"
+        "  wire [19:0] m = sel[5] ? ({14'b0, sel} | 20'd1) : 20'd1;\n"
+        "  wire [19:0] p = x * m;\n"
+        "  assign y = sel[5] ? (p ^ {sel, 14'h1555}) : (p + {sel, sel, sel, 2'b01});\n"
+        "endmodule\n"
+    )
+    o_nl = lower_text(orig_v, tmp_path / "sp_o.aig", 15.0)
+    c_nl = lower_text(cand_v, tmp_path / "sp_c.aig", 15.0)
+    res = execute_strategy(
+        o_nl, c_nl, cand_v, tmp_path / "sp_o.aig", tmp_path / "sp_c.aig",
+        {"split": {"controls": ["sel"], "max_cases": 64}}, 25.0,
+    )
+    assert res["status"] == "proved", res
+    assert res["proved_cases"] == 64
+    assert 1 <= res.get("abc_batches_run", 0) <= 4
+    assert res.get("batched_proved_cases", 0) > 0
+
+    # Inject a bug on exactly one cofactor leaf (sel == 6'd37)
+    bug_v = cand_v.replace(
+        "assign y = sel[5] ? (p ^ {sel, 14'h1555}) : (p + {sel, sel, sel, 2'b01});",
+        "assign y = (sel == 6'd37 && x == 20'hABCDE) ? 20'd0 : (sel[5] ? (p ^ {sel, 14'h1555}) : (p + {sel, sel, sel, 2'b01}));",
+    )
+    b_nl = lower_text(bug_v, tmp_path / "sp_b.aig", 15.0)
+    res_bug = execute_strategy(
+        o_nl, b_nl, bug_v, tmp_path / "sp_o.aig", tmp_path / "sp_b.aig",
+        {"split": {"controls": ["sel"], "max_cases": 64}}, 25.0,
+    )
+    assert res_bug["status"] == "refuted", res_bug
+    assert res_bug["counterexample"]["sel"] == 37
+    assert res_bug["counterexample"]["x"] == 0xABCDE
+
+
+def test_native_simd_eps_exactness_and_cex(tmp_path):
+    """Compacted C++ NativeCircuit EPS proves equivalent <=16-bit designs and catches 1-pattern bugs."""
+    from netx.verify.kernel import eps_prove_pair
+
+    orig_v = "module top(input [7:0] a, b, output [7:0] y); assign y = (a * b) ^ (a + b); endmodule\n"
+    cand_v = "module top(input [7:0] a, b, output [7:0] y); wire [7:0] p = b * a; assign y = p ^ (b + a); endmodule\n"
+    bug_v = "module top(input [7:0] a, b, output [7:0] y); assign y = (a == 8'hA5 && b == 8'h5A) ? 8'h00 : ((a * b) ^ (a + b)); endmodule\n"
+    o_nl = lower_text(orig_v, tmp_path / "e_o.aig", 10.0)
+    c_nl = lower_text(cand_v, tmp_path / "e_c.aig", 10.0)
+    b_nl = lower_text(bug_v, tmp_path / "e_b.aig", 10.0)
+
+    r_ok = eps_prove_pair(o_nl, c_nl, 10.0, max_bits=16)
+    assert r_ok["status"] == "proved" and r_ok["covered_patterns"] == 65536
+    r_bug = eps_prove_pair(o_nl, b_nl, 10.0, max_bits=16)
+    assert r_bug["status"] == "refuted"
+    assert r_bug["counterexample"] == {"a": 0xA5, "b": 0x5A}
+    assert r_bug["failing_outputs"] == ["y"]
+
+
+def test_effective_verify_workers_controls(monkeypatch):
+    """effective_verify_workers honors NETX_VERIFY_WORKERS and NETX_ARISCA_MODE=single."""
+    from netx.verify.kernel import effective_verify_workers
+
+    monkeypatch.delenv("NETX_VERIFY_WORKERS", raising=False)
+    monkeypatch.setenv("NETX_ARISCA_MODE", "single")
+    assert effective_verify_workers(4) == 1
+
+    monkeypatch.setenv("NETX_VERIFY_WORKERS", "3")
+    assert effective_verify_workers(4) == 3
+    assert effective_verify_workers(2) == 2
+
+    monkeypatch.setenv("NETX_VERIFY_WORKERS", "1")
+    monkeypatch.setenv("NETX_ARISCA_MODE", "portfolio")
+    assert effective_verify_workers(4) == 1
+
+
+def test_persistent_orig_telemetry_cache_and_large_cone_influence(tmp_path, monkeypatch):
+    """Original simulation & depth telemetry persists across calls; large-cone influence probe works."""
+    from netx.verify.cache import load_cached_orig_telemetry
+    from netx.verify.telemetry import _ORIG_TEL_MEM_CACHE, _large_cone_influence_probe, collect_timeout_telemetry
+
+    monkeypatch.setenv("NETX_VERIFY_CACHE_DIR", str(tmp_path / "tcache"))
+    orig_v = (
+        "module top(input [15:0] a, b, output [15:0] y);\n"
+        "  wire [15:0] m = (a ^ b) + (a & 16'h5A5A);\n"
+        "  assign y = (m * 16'd7) ^ (b << 1);\n"
+        "endmodule\n"
+    )
+    o_nl = lower_text(orig_v, tmp_path / "t_o.aig", 10.0)
+    c_nl = lower_text(orig_v, tmp_path / "t_c.aig", 10.0)
+    _ORIG_TEL_MEM_CACHE.clear()
+    tel = collect_timeout_telemetry(o_nl, c_nl, orig_v, ["y"], 3.0, orig_source_sha="tel_test_sha_1")
+    assert tel["cut_frontier"]["available"] is True
+    assert load_cached_orig_telemetry("tel_test_sha_1", 192, 31415, None) is not None
+
+    # Exercise large-cone Boolean influence fallback directly
+    _, o_cone = o_nl.fanin_cone([o_nl.out_words[0].bits[15]])
+    inf = _large_cone_influence_probe(o_nl, o_nl.out_words[0], 15, o_cone, len(o_cone), 1.5)
+    assert inf["available"] is True
+    assert inf["probe_mode"] == "large-cone-boolean-influence"
+    assert len(inf["top_lookahead_splitters"]) >= 1
+

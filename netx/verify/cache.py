@@ -152,6 +152,60 @@ def store_cached_source_cost(source_sha256: str, parser_version: str, audit: dic
         pass
 
 
+def _orig_telemetry_key(orig_fingerprint: str, n_patterns: int, seed: int, legal: dict | None) -> str:
+    return digest({
+        "kind": "orig-telemetry.v1",
+        "orig": orig_fingerprint,
+        "n_patterns": int(n_patterns),
+        "seed": int(seed),
+        "legal": legal or {},
+    })
+
+
+def load_cached_orig_telemetry(orig_fingerprint: str, n_patterns: int, seed: int, legal: dict | None = None):
+    """Load persisted `(orig_depths_int32, orig_sim_uint64)` arrays for fast large-netlist telemetry."""
+    root = cache_root()
+    if root is None or not orig_fingerprint:
+        return None
+    key = _orig_telemetry_key(orig_fingerprint, n_patterns, seed, legal)
+    path = root / "orig_telemetry" / f"{key}.npz"
+    if not path.is_file():
+        return None
+    try:
+        import numpy as np
+        with np.load(str(path), allow_pickle=False) as z:
+            depths = z["depths"].copy()
+            sim_mat = z["sim_mat"].copy()
+            n_pat = int(z["n_pat"][0])
+        return depths, sim_mat, n_pat
+    except (OSError, ValueError, KeyError):
+        return None
+
+
+def store_cached_orig_telemetry(
+    orig_fingerprint: str, n_patterns: int, seed: int, legal: dict | None,
+    depths, sim_mat, n_pat: int,
+) -> None:
+    """Atomically persist `(orig_depths_int32, orig_sim_uint64)` to cache_root()/orig_telemetry/."""
+    root = cache_root()
+    if root is None or not orig_fingerprint:
+        return
+    try:
+        import io
+        import numpy as np
+        key = _orig_telemetry_key(orig_fingerprint, n_patterns, seed, legal)
+        buf = io.BytesIO()
+        np.savez(
+            buf,
+            depths=np.asarray(depths, dtype=np.int32),
+            sim_mat=np.asarray(sim_mat, dtype=np.uint64),
+            n_pat=np.asarray([int(n_pat)], dtype=np.int64),
+        )
+        _atomic_write(root / "orig_telemetry" / f"{key}.npz", buf.getvalue())
+    except (OSError, ValueError):
+        pass
+
+
 def canonical_cone_digest(nl, out_bits: list[int]) -> str:
     """Canonical SHA-256 of the exact Boolean function subgraph rooted at `out_bits`.
 

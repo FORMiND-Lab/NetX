@@ -11,6 +11,66 @@ import numpy as np
 from .netlist import Netlist, Word
 
 _ALL1 = np.uint64(0xFFFFFFFFFFFFFFFF)
+_NATIVE_KIND = {"not": 0, "buf": 1, "and": 2, "nand": 3, "or": 4, "nor": 5, "xor": 6, "xnor": 7}
+
+
+def _simulate_native(nl: Netlist, pi_vals: dict[int, np.ndarray], n_lanes: int) -> dict[int, np.ndarray] | None:
+    """Fast C++ NativeCircuit bit-parallel evaluator for medium/large unforced netlists."""
+    try:
+        import netx._native as native
+    except Exception:
+        return None
+    gates = nl.topo_gates()
+    live: dict[int, int] = {}
+
+    def cid(n: int) -> int:
+        v = live.get(n)
+        if v is None:
+            v = len(live)
+            live[n] = v
+        return v
+
+    for b in nl.pis:
+        cid(b)
+    c0 = cid(nl.const0) if nl.const0 is not None else -1
+    c1 = cid(nl.const1) if nl.const1 is not None else -1
+    kinds: list[int] = []
+    outs: list[int] = []
+    offs: list[int] = [0]
+    ins: list[int] = []
+    for g in gates:
+        code = _NATIVE_KIND.get(g.kind)
+        if code is None:
+            return None
+        kinds.append(code)
+        for x in g.ins:
+            ins.append(cid(x))
+        offs.append(len(ins))
+        outs.append(cid(g.out))
+    for b in nl.pos:
+        cid(b)
+    if not live:
+        return None
+    pis_present = [b for b in nl.pis if b in pi_vals]
+    compact_pis = [live[b] for b in pis_present]
+    if pis_present:
+        pi_mat = np.ascontiguousarray(np.vstack([pi_vals[b] for b in pis_present]), dtype=np.uint64)
+    else:
+        pi_mat = np.zeros((0, n_lanes), dtype=np.uint64)
+    try:
+        nc = native.NativeCircuit(
+            len(live), c0, c1, kinds, outs, offs, ins,
+            [live[b] for b in nl.pis], [], [],
+            [w.name for w in nl.in_words],
+            [[live[b] for b in w.bits] for w in nl.in_words],
+        )
+        res = nc.eval_numpy_2state(compact_pis, pi_mat)
+    except Exception:
+        return None
+    out = dict(pi_vals)
+    for nid, c in live.items():
+        out[nid] = res[c]
+    return out
 
 
 def simulate(nl: Netlist, pi_vals: dict[int, np.ndarray], n_lanes: int,
@@ -21,6 +81,10 @@ def simulate(nl: Netlist, pi_vals: dict[int, np.ndarray], n_lanes: int,
     the net is skipped): used by the ECO flow to evaluate the circuit with a
     patch target held at a candidate value, and to read the rectification
     function of any internal signal."""
+    if not forced and len(nl.gates) >= 1024 and n_lanes >= 16:
+        fast = _simulate_native(nl, pi_vals, n_lanes)
+        if fast is not None:
+            return fast
     vals: dict[int, np.ndarray] = dict(pi_vals)
     forced = forced or {}
     zero = np.zeros(n_lanes, dtype=np.uint64)

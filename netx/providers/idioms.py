@@ -125,6 +125,16 @@ def recover_idioms(session, abc_timeout=60.0, budget_s=600.0, *, deadline_monoto
     if not chosen:
         return dict(report, status='unknown', reason='no idiom matched any output on the simulated vectors')
     verilog = emit(session, chosen)
+    if len(verilog.encode('utf-8')) > 2_000_000:
+        return dict(
+            report,
+            status='unknown',
+            abstraction='partial: emitted residual netlist exceeds 2 MB source cap',
+            reason=(
+                f'partial idiom emission is {len(verilog.encode("utf-8"))} UTF-8 bytes (>2000000); '
+                'inspect idiom_outputs and build a compact candidate module directly with check_artifact'
+            ),
+        )
     result = check_artifact(session, verilog, abc_timeout=abc_timeout, arithmetic_timeout=0,
                             deadline_monotonic=deadline)
     result.update(report)

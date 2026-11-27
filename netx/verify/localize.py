@@ -238,10 +238,16 @@ def localize_candidate_fault(
 
     try:
         from pysat.solvers import Cadical195
+        use_pysat = True
     except Exception:
-        report["reason"] = "pysat Cadical195 unavailable"
-        report["seconds"] = round(time.monotonic() - started, 4)
-        return report
+        Cadical195 = None
+        use_pysat = False
+        try:
+            import z3 as _z3  # noqa: F401
+        except Exception:
+            report["reason"] = "neither pysat nor z3 unavailable"
+            report["seconds"] = round(time.monotonic() - started, 4)
+            return report
 
     left = deadline - time.monotonic()
     if left <= 0.3:
@@ -422,24 +428,57 @@ def localize_candidate_fault(
     all_assumps = [line_selectors[ln] for ln in sorted(line_selectors)]
 
     suspects = []
-    with Cadical195(bootstrap_with=clauses) as solver:
-        if solver.solve(assumptions=all_assumps):
-            # Unexpected SAT (e.g. unsupported cell skipped) — fail cleanly
-            report["reason"] = "debug encoding satisfiable (unsupported cell in cone)"
+    if use_pysat:
+        with Cadical195(bootstrap_with=clauses) as solver:
+            if solver.solve(assumptions=all_assumps):
+                report["reason"] = "debug encoding satisfiable (unsupported cell in cone)"
+                report["seconds"] = round(time.monotonic() - started, 4)
+                return report
+            core_vars = set(solver.get_core() or [])
+            core_lines = sorted(sel_to_line[v] for v in core_vars if v in sel_to_line)
+
+            for ln in core_lines:
+                if time.monotonic() >= deadline:
+                    break
+                drop_v = line_selectors[ln]
+                reduced = [v for v in all_assumps if v != drop_v]
+                is_single_fix = bool(solver.solve(assumptions=reduced))
+                code = src_lines[ln - 1].strip() if 1 <= ln <= len(src_lines) else ""
+                trivial_alias = bool(re.fullmatch(r"assign\s+[A-Za-z_]\w*\s*=\s*[A-Za-z_]\w*\s*;", code))
+                suspects.append({
+                    "line": ln,
+                    "code": code[:160],
+                    "is_single_line_fix": is_single_fix,
+                    "in_unsat_core": True,
+                    "gate_count": line_gate_count.get(ln, 0),
+                    "trivial_output_alias": trivial_alias,
+                })
+    else:
+        import z3
+        s_z3 = z3.Solver()
+        rem_ms = max(200, int((deadline - time.monotonic()) * 1000))
+        s_z3.set("timeout", rem_ms)
+        zvars = {i: z3.Bool(f"v{i}") for i in range(1, nxt)}
+        for cl in clauses:
+            lits = [zvars[l] if l > 0 else z3.Not(zvars[-l]) for l in cl]
+            s_z3.add(lits[0] if len(lits) == 1 else z3.Or(lits))
+        z_assumps = [zvars[v] for v in all_assumps]
+        if s_z3.check(*z_assumps) != z3.unsat:
+            report["reason"] = "debug encoding satisfiable or solver timeout"
             report["seconds"] = round(time.monotonic() - started, 4)
             return report
-        core_vars = set(solver.get_core() or [])
-        core_lines = sorted(sel_to_line[v] for v in core_vars if v in sel_to_line)
-
-        # Tier 2: exact all cardinality-1 CoMSS (MCS) by dropping 1 core line at a time!
+        core_names = {str(c) for c in s_z3.unsat_core()}
+        core_lines = sorted(
+            sel_to_line[v] for v in all_assumps if f"v{v}" in core_names and v in sel_to_line
+        )
         for ln in core_lines:
             if time.monotonic() >= deadline:
                 break
             drop_v = line_selectors[ln]
-            reduced = [v for v in all_assumps if v != drop_v]
-            is_single_fix = bool(solver.solve(assumptions=reduced))
+            reduced = [zvars[v] for v in all_assumps if v != drop_v]
+            s_z3.set("timeout", max(100, int((deadline - time.monotonic()) * 1000)))
+            is_single_fix = s_z3.check(*reduced) == z3.sat
             code = src_lines[ln - 1].strip() if 1 <= ln <= len(src_lines) else ""
-            # De-prioritize trivial final-output alias lines (Jose'11 Sec 6.1 TCAS line-34 effect)
             trivial_alias = bool(re.fullmatch(r"assign\s+[A-Za-z_]\w*\s*=\s*[A-Za-z_]\w*\s*;", code))
             suspects.append({
                 "line": ln,
