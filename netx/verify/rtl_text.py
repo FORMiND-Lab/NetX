@@ -12,6 +12,11 @@ import time
 from .cec import YOSYS
 from .power import CONSTANT_POWER_MAP
 from netx.circuit.aiger import parse_aiger
+from netx.contracts.strategy import (
+    MAX_RTL_SOURCE_BYTES as MAX_SOURCE_BYTES,
+    _SAFE_RTL_FUNCTIONS as _SAFE_FUNCTIONS,
+    validate_rtl_text as validate_text,
+)
 
 
 # Sound, width-exact techmap for 1-bit-output unsigned constant right shifts (`CONST >> sel`),
@@ -75,7 +80,7 @@ module _netx_ripple_alu (A, B, CI, BI, X, Y, CO);
   assign Y = P ^ C;
 endmodule
 """
-_RTL_AIG_CACHE_VER = "rtl-aig-v5"
+_RTL_AIG_CACHE_VER = "rtl-aig-v6"
 # Exact Yosys `proc` sequence omitting `proc_rom` (so pure combinational `always @* case`
 # LUTs remain combinational `$pmux` cells instead of `$mem_v2`) and `proc_rmdead` (so an
 # explicit `default:` branch in an exhaustive `case` is not stripped into an `'x'` fallback).
@@ -87,8 +92,6 @@ _COMB_PROC = (
 )
 
 
-MAX_SOURCE_BYTES = 2_000_000
-_SAFE_FUNCTIONS = {'$signed', '$unsigned', '$clog2', '$bits', '$size', '$left', '$right', '$low', '$high'}
 _COMBINATIONAL = {'$pos','$not','$neg','$and','$or','$xor','$xnor','$reduce_and','$reduce_or','$reduce_xor','$reduce_xnor','$reduce_bool','$logic_not','$logic_and','$logic_or','$shl','$shr','$sshl','$sshr','$shift','$shiftx','$lt','$le','$eq','$ne','$eqx','$nex','$ge','$gt','$add','$sub','$mul','$div','$mod','$divfloor','$modfloor','$pow','$mux','$pmux','$bmux','$demux','$bwmux','$lut','$sop','$concat','$slice','$fa','$lcu','$alu','$macc','$macc_v2'}
 _PRIMITIVES = {'$_AND_', '$_OR_', '$_XOR_', '$_XNOR_', '$_NOT_', '$_BUF_', '$_NAND_', '$_NOR_', '$_MUX_', '$_NMUX_', '$_ANDNOT_', '$_ORNOT_'}
 _TOTAL_WORD_CELLS = {
@@ -99,22 +102,6 @@ _TOTAL_WORD_CELLS = {
 
 class WordClosureUnsupported(ValueError):
     """The design needs the full mapped closure check."""
-
-
-def validate_text(text,max_bytes=MAX_SOURCE_BYTES,*,allow_processes=True):
-    if not isinstance(text,str) or not text or len(text.encode())>max_bytes:
-        raise ValueError(f'RTL text must contain1..{max_bytes} UTF-8 bytes')
-    # This endpoint is one closed compilation unit: no preprocessor includes,
-    # macros, file-reading tasks or external frontend plugins are accepted.
-    # Comment/string tokens are kept distinct to avoid matching task spellings
-    # in ordinary comments and attribute string values.
-    tokens=re.findall(r'//[^\n]*|/\*.*?\*/|"(?:\\.|[^"\\])*"|\\[^\s]+|`|\$[A-Za-z_][\w$]*|[^/"\\`$]+|.',text,re.S)
-    code=''.join(' ' if token.startswith(('//','/*','"','\\')) else token for token in tokens)
-    if '`' in code:raise ValueError('preprocessor directives/macros are outside closed RTL text')
-    if not allow_processes and re.search(r'\b(?:initial|final|always|always_comb|always_ff|always_latch)\b',code):
-        raise ValueError('procedural constructs are outside scalar-primitive combinational subset')
-    for name in re.findall(r'(?<![\w$])\$[A-Za-z_][\w$]*',code):
-        if name not in _SAFE_FUNCTIONS:raise ValueError('unsupported system identifier '+name)
 
 
 
@@ -147,6 +134,60 @@ def _binary(design, allowed, *, stage='elaborated', check_netnames=True):
             )
         if any(p['direction'] not in ('input', 'output') for p in module['ports'].values()):
             raise ValueError(f'bidirectional ports are unsupported (stage={stage})')
+
+
+def _check_connectivity(design, *, stage='elaborated'):
+    """Reject multiple/constant driver conflicts and undriven nets BEFORE optimization.
+
+    Deferring Yosys `check -assert` to Stage 2 avoids false word-level `$add` loop
+    overapproximations while preserving exact bit-level loop detection after `techmap`.
+    Checking drivers & undriven connections here on Stage-1 JSON guarantees optimization
+    (`opt_expr` / `opt_clean`) can NEVER silently absorb conflicting drivers (e.g.
+    `assign y = a & b; assign y = 0;`) or mask undriven ports/inputs.
+    """
+    for mod_name, module in design['modules'].items():
+        drivers: dict[int, str] = {}
+        for pname, p in module['ports'].items():
+            if p['direction'] == 'input':
+                for bit in p['bits']:
+                    if type(bit) is not int:
+                        raise ValueError(
+                            f'conflicting constant driver on input port:{pname} (stage={stage}, module={mod_name})'
+                        )
+                    if bit in drivers:
+                        raise ValueError(
+                            f'multiple conflicting drivers on {drivers[bit]} and port:{pname} (stage={stage})'
+                        )
+                    drivers[bit] = f'port:{pname}'
+        for cname, cell in module['cells'].items():
+            pdirs = cell.get('port_directions', {})
+            for pin, bits in cell['connections'].items():
+                pdir = pdirs.get(pin)
+                if pdir not in ('input', 'output', 'inout'):
+                    raise ValueError(f'unknown cell port direction {cname}.{pin} (stage={stage})')
+                if pdir in ('output', 'inout'):
+                    for bit in bits:
+                        if type(bit) is not int:
+                            raise ValueError(
+                                f'multiple conflicting drivers (constant conflict at {cname}.{pin}, stage={stage})'
+                            )
+                        if bit in drivers:
+                            raise ValueError(
+                                f'multiple conflicting drivers on {drivers[bit]} and {cname}.{pin} (stage={stage})'
+                            )
+                        drivers[bit] = f'{cname}.{pin}'
+        for pname, p in module['ports'].items():
+            if p['direction'] == 'output':
+                for bit in p['bits']:
+                    if type(bit) is int and bit not in drivers:
+                        raise ValueError(f'undriven output port:{pname} (stage={stage})')
+        for cname, cell in module['cells'].items():
+            pdirs = cell.get('port_directions', {})
+            for pin, bits in cell['connections'].items():
+                if pdirs.get(pin) == 'input':
+                    for bit in bits:
+                        if type(bit) is int and bit not in drivers:
+                            raise ValueError(f'undriven cell input {cname}.{pin} (stage={stage})')
 
 
 def _read_verilog_with_v2005_fallback(execute, script_sv, script_v2005, cwd):
@@ -203,24 +244,26 @@ def closed_word_module(text, timeout, *, top='top'):
 
 
 def lower_text(text,aig_path,timeout,top='top',*,max_source_bytes=MAX_SOURCE_BYTES):
-    """Reject state/undef/undriven/black-box logic before accepting an AIG.
+    """Reject state/undef/undriven/multi-driver/black-box logic before accepting an AIG.
 
     Caller owns the hard process-group deadline. Individual frontend steps
     share this local timeout; no source paths or scripts come from the caller.
     """
+    from .cache import load_cached_aig, store_cached_aig
+    from .elaborate import write_yosys_maps
+
     validate_text(text,max_source_bytes)
     if not re.fullmatch(r'[A-Za-z_$][\w$]*',top):raise ValueError('unsupported top module identifier')
-    cache_dir = os.environ.get('NETX_VERIFY_CACHE_DIR')
-    cache_file = None
-    if cache_dir:
-        ckey = hashlib.sha256(f'{_RTL_AIG_CACHE_VER}:{top}:'.encode() + text.encode()).hexdigest()
-        cache_file = Path(cache_dir) / 'rtl_aig' / f'{ckey}.aig'
-        if cache_file.is_file():
-            try:
-                Path(aig_path).write_bytes(cache_file.read_bytes())
-                return parse_aiger(str(aig_path))
-            except (OSError, ValueError):
-                pass
+    cache_payload = {
+        'ver': _RTL_AIG_CACHE_VER,
+        'top': top,
+        'rtl_sha256': hashlib.sha256(text.encode()).hexdigest(),
+    }
+    if load_cached_aig('rtl_aig', cache_payload, Path(aig_path)):
+        try:
+            return parse_aiger(str(aig_path))
+        except (OSError, ValueError):
+            pass
     deadline=time.monotonic()+timeout
     def execute(script,cwd):
         left=deadline-time.monotonic()
@@ -228,10 +271,13 @@ def lower_text(text,aig_path,timeout,top='top',*,max_source_bytes=MAX_SOURCE_BYT
         try:subprocess.run([YOSYS,'-Q','-q','-p',script],cwd=cwd,check=True,capture_output=True,timeout=left)
         except subprocess.CalledProcessError as exc:
             raise ValueError('RTL frontend: '+exc.stderr.decode(errors='replace')[-2000:]) from exc
-    def validate_json(path, allowed, stage, *, check_netnames=True):
+    def validate_json(path, allowed, stage, *, check_netnames=True, check_drivers=False):
         try:
             with path.open() as stream:
-                _binary(json.load(stream), allowed, stage=stage, check_netnames=check_netnames)
+                parsed = json.load(stream)
+            _binary(parsed, allowed, stage=stage, check_netnames=check_netnames)
+            if check_drivers:
+                _check_connectivity(parsed, stage=stage)
         except json.JSONDecodeError as exc:
             size = path.stat().st_size
             available = shutil.disk_usage(path.parent).free
@@ -245,36 +291,25 @@ def lower_text(text,aig_path,timeout,top='top',*,max_source_bytes=MAX_SOURCE_BYT
     # Use `_COMB_PROC` so pure combinational `always @* case (...)` LUTs with an
     # explicit `default:` stay combinational `$pmux` cells without `$mem_v2` or
     # synthetic `'x'` fallback bits (real DFFs/latches/RAMs/4-state `'x'`/`'z'` are
-    # still caught by Stage-1 `_binary`). Defer `check -assert` to Stage 2 after
-    # `techmap` so word-level `$add` overapproximations cannot emit false-positive
-    # logic loops while all real bit-level loops and multi-drivers are still rejected.
+    # still caught by Stage-1 `_binary`). Stage 1 checks multi-driver and undriven
+    # errors BEFORE any optimization (`check_drivers=True`); Stage 2 runs exact
+    # bit-level `check -assert` after `techmap`, `{opt_step}`, and `aigmap`.
     tail = f'hierarchy -check -top {top}; {_COMB_PROC}; flatten -noscopeinfo; setattr -unset src; write_json design.json'
     with tempfile.TemporaryDirectory(prefix='netx-rtl-text-') as directory:
         root = Path(directory)
         design = root / 'design.json'
         (root / 'candidate.v').write_text(text)
-        (root / 'power.v').write_text(CONSTANT_POWER_MAP)
-        (root / 'shr_bmux.v').write_text(CONSTANT_SHR_BMUX_MAP)
-        (root / 'fast_alu.v').write_text(FAST_ALU_MAP)
-        # Source coordinates are irrelevant to the closed-design checks.
-        # Retain semantic attributes such as init for the pre-lowering guard.
-        # The second pass will reload these exact, width-preserving parameters.
+        write_yosys_maps(root)
         _read_verilog_with_v2005_fallback(
             execute,
             'read_verilog -sv -icells candidate.v; ' + tail,
             'read_verilog -icells candidate.v; ' + tail,
             root,
         )
-        validate_json(design, _COMBINATIONAL | _PRIMITIVES, 'elaborated', check_netnames=True)
+        validate_json(design, _COMBINATIONAL | _PRIMITIVES, 'elaborated', check_netnames=True, check_drivers=True)
 
         # Map the validated design in memory, then reuse its scratch file for
         # the mapped-design check so only one JSON netlist occupies disk space.
-        # `wreduce; peepopt` + `shr_bmux.v` collapse constant-table `$shiftx`/`$shr`
-        # directly into `$bmux` trees; `alumacc; techmap -map fast_alu.v` lowers
-        # wide `$add`/`$sub`/`$lt`/`$ge` via linear ripple carry without invoking
-        # Yosys's slow nested Brent-Kung `_TECHMAP_DO_`, while preserving all four-state
-        # X/Z checks on the mapped JSON. Always run `opt_clean -purge` so dead unused
-        # internal wire metadata cannot leave dangling 'x' placeholders.
         opt_step = 'opt_expr; opt_clean -purge' if (len(text) > 500_000 or design.stat().st_size > 200_000) else 'opt; opt_clean -purge'
         execute(
             'read_json design.json; wreduce; peepopt; opt_expr; opt_clean -purge; '
@@ -284,17 +319,10 @@ def lower_text(text,aig_path,timeout,top='top',*,max_source_bytes=MAX_SOURCE_BYT
             'write_json -compat-int design.json; aigmap; check -assert; write_aiger -symbols candidate.aig',
             root,
         )
-        # Stage 1 already checked every elaborated port, cell, and wire for 4-state values;
+        # Stage 1 already checked every elaborated port, cell, wire, and driver;
         # Stage 2 strictly verifies every mapped port and live primitive cell pin.
-        validate_json(design, _PRIMITIVES, 'mapped', check_netnames=False)
+        validate_json(design, _PRIMITIVES, 'mapped', check_netnames=False, check_drivers=False)
         aig_bytes = (root / 'candidate.aig').read_bytes()
         Path(aig_path).write_bytes(aig_bytes)
-        if cache_file is not None:
-            try:
-                cache_file.parent.mkdir(parents=True, exist_ok=True)
-                tmp = cache_file.with_suffix(f'.tmp.{os.getpid()}')
-                tmp.write_bytes(aig_bytes)
-                tmp.replace(cache_file)
-            except OSError:
-                pass
+        store_cached_aig('rtl_aig', cache_payload, aig_bytes, {'top': top})
     return parse_aiger(str(aig_path))

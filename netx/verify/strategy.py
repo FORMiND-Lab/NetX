@@ -27,10 +27,14 @@ from pathlib import Path
 import numpy as np
 
 from netx.circuit.netlist import Gate, Netlist, Word
-from netx.circuit.sim import pack_word_values, simulate
+from netx.contracts.strategy import (
+    MAX_BRIDGE_STEPS as _MAX_BRIDGE_STEPS,
+    STRATEGY_SCHEMA,
+    validate_predicate_expr,
+    validate_strategy,
+)
 from . import arith, sca
 from .bridge import (
-    MAX_BRIDGE_STEPS as _MAX_BRIDGE_STEPS,
     bitwuzla_rtl_equiv as _bitwuzla_rtl_equiv,
     bridge_leg_count,
     decode_reverse_delta_chain,
@@ -38,8 +42,8 @@ from .bridge import (
     execute_bridge_chain as _execute_bridge_chain,
     execute_single_bridge as _execute_single_bridge,
 )
-from .cache import VerifyStore, canonical_cone_digest
-from .cec import ABC, YOSYS, _parse_cex, _to_aig, netlist_to_verilog
+from .cache import VerifyStore, canonical_cone_digest, canonical_outputs_digest
+from .cec import ABC, _parse_cex
 from .cofactor import _fold_circuit
 from .cut_utils import (
     SignedUF as _SignedUF,
@@ -50,7 +54,15 @@ from .cut_utils import (
     gate_view_by_predicate,
     has_multi_word_candidates,
     merge_cut_groups as _merge_cut_groups,
-    validate_predicate_expr,
+)
+from .elaborate import (
+    _yosys_mod_to_netlist,
+    elaborate_cut_aiger,
+    elaborate_named_gates,
+    elaborate_word_frontier_gates,
+    elaborate_word_json as _elaborate_word_json,
+    run_cancellable_cmd,
+    sim_netlist,
 )
 from .kernel import (
     adaptive_cec_prove,
@@ -58,126 +70,7 @@ from .kernel import (
     generate_multi_density_patterns,
     multi_density_sim_refute,
 )
-from .rtl_text import validate_text
-from .telemetry import (
-    _yosys_mod_to_netlist,
-    elaborate_cut_aiger,
-    elaborate_named_gates,
-    elaborate_word_frontier_gates,
-)
 from .word_frontier import auto_word_frontier_cec
-
-
-STRATEGY_SCHEMA = {
-    "type": "object",
-    "properties": {
-        "cuts": {
-            "type": "array",
-            "minItems": 1,
-            "maxItems": 128,
-            "items": {
-                "type": "object",
-                "properties": {
-                    "name": {"type": "string", "minLength": 1, "maxLength": 256},
-                    "candidate_signal": {"type": "string", "minLength": 1, "maxLength": 256},
-                    "original_nets": {
-                        "type": "array",
-                        "minItems": 1,
-                        "maxItems": 512,
-                        "items": {"type": "string", "minLength": 1, "maxLength": 256},
-                    },
-                    "inputs": {
-                        "type": "array",
-                        "maxItems": 64,
-                        "items": {"type": "string", "minLength": 1, "maxLength": 256},
-                    },
-                    "spec": {"type": "string", "minLength": 1, "maxLength": 65536},
-                    "invariant": {"type": "string", "minLength": 1, "maxLength": 16384},
-                    "signed": {
-                        "type": "array",
-                        "maxItems": 64,
-                        "items": {"type": "string", "minLength": 1, "maxLength": 256},
-                    },
-                },
-                "required": ["candidate_signal"],
-                "additionalProperties": False,
-            },
-        },
-        "split": {
-            "type": "object",
-            "properties": {
-                "controls": {
-                    "type": "array",
-                    "minItems": 1,
-                    "maxItems": 10,
-                    "items": {"type": "string", "minLength": 1, "maxLength": 256},
-                },
-                "max_cases": {"type": "integer", "minimum": 2, "maximum": 1024},
-            },
-            "required": ["controls"],
-            "additionalProperties": False,
-        },
-        "bridge": {
-            "type": "object",
-            "properties": {
-                "verilog": {"type": "string", "minLength": 1, "maxLength": 2000000},
-                "reverse_deltas_b64": {"type": "string", "minLength": 1, "maxLength": 950000},
-                "steps": {"type": "integer", "minimum": 1, "maximum": 64},
-                "strategy": {"type": "object"},
-            },
-            "additionalProperties": False,
-        },
-    },
-    "additionalProperties": False,
-}
-
-
-def validate_strategy(strategy: dict) -> dict:
-    if not isinstance(strategy, dict) or not strategy:
-        raise ValueError("strategy must be a non-empty JSON object")
-    unknown = set(strategy) - {"cuts", "split", "bridge"}
-    if unknown:
-        raise ValueError(f"unsupported strategy keys: {sorted(unknown)}")
-    keys = {k for k in ("cuts", "split", "bridge") if k in strategy}
-    if keys not in ({"cuts"}, {"split"}, {"bridge"}, {"cuts", "split"}):
-        raise ValueError("specify cuts, split, bridge, or cuts+split (nest inside bridge.strategy to compose with bridge)")
-    if "cuts" in strategy:
-        cuts = strategy["cuts"]
-        if not isinstance(cuts, list) or not 1 <= len(cuts) <= 128:
-            raise ValueError("strategy.cuts must contain 1..128 cut entries")
-        seen_names = set()
-        for idx, c in enumerate(cuts):
-            if not isinstance(c, dict) or not isinstance(c.get("candidate_signal"), str) or not c["candidate_signal"]:
-                raise ValueError(f"cut[{idx}] requires non-empty string candidate_signal")
-            if "invariant" in c and c["invariant"] is not None:
-                validate_predicate_expr(c["invariant"])
-            nm = c.get("name") or c["candidate_signal"]
-            if nm in seen_names:
-                raise ValueError(f"duplicate cut name: {nm}")
-            seen_names.add(nm)
-    if "split" in strategy:
-        sp = strategy["split"]
-        if not isinstance(sp, dict) or not isinstance(sp.get("controls"), list) or not sp["controls"]:
-            raise ValueError("strategy.split requires non-empty controls list")
-    if "bridge" in strategy:
-        br = strategy["bridge"]
-        if not isinstance(br, dict):
-            raise ValueError("strategy.bridge must be a JSON object")
-        has_v = isinstance(br.get("verilog"), str) and bool(br["verilog"])
-        has_d = isinstance(br.get("reverse_deltas_b64"), str) and bool(br["reverse_deltas_b64"])
-        if has_v == has_d:
-            raise ValueError("strategy.bridge requires exactly one of 'verilog' or 'reverse_deltas_b64'")
-        if has_v:
-            validate_text(br["verilog"])
-        else:
-            if len(br["reverse_deltas_b64"]) > 950_000:
-                raise ValueError("strategy.bridge.reverse_deltas_b64 exceeds 950000 bytes")
-            steps = br.get("steps")
-            if steps is not None and (type(steps) is not int or not 1 <= steps <= _MAX_BRIDGE_STEPS):
-                raise ValueError(f"strategy.bridge.steps must be 1..{_MAX_BRIDGE_STEPS}")
-        if "strategy" in br and br["strategy"] is not None:
-            validate_strategy(br["strategy"])
-    return strategy
 
 
 def _add_inverted_tap(nl: Netlist, bit: int, tap_map: dict[int, int] | None = None) -> int:
@@ -415,32 +308,6 @@ def _auto_locate_original_bits(
     return o_matched, c_matched, chosen_triples
 
 
-def _elaborate_word_json(cand_verilog: str, timeout: float, top: str = "top") -> dict | None:
-    """Fast word-level Yosys JSON elaboration (no techmap/aigmap) for PolynomialRTL cut checks."""
-    if timeout <= 0.2:
-        return None
-    with tempfile.TemporaryDirectory(prefix="netx-word-cut-") as td:
-        root = Path(td)
-        (root / "candidate.v").write_text(cand_verilog)
-        tail = f"hierarchy -check -top {top}; proc -norom; flatten -noscopeinfo; opt_expr; opt_clean -purge; setattr -unset src; write_json word.json"
-        for flag in ("-sv -icells", "-icells"):
-            try:
-                r = subprocess.run(
-                    [YOSYS, "-Q", "-q", "-p", f"read_verilog {flag} candidate.v; {tail}"],
-                    cwd=root, capture_output=True, text=True, timeout=timeout,
-                )
-                if r.returncode == 0 and (root / "word.json").is_file():
-                    data = json.loads((root / "word.json").read_bytes())
-                    mod = data.get("modules", {}).get(top)
-                    if mod is not None:
-                        return mod
-                if "syntax error" not in (r.stderr + r.stdout) and "unexpected TOK_" not in (r.stderr + r.stdout):
-                    break
-            except (OSError, ValueError, subprocess.SubprocessError):
-                break
-    return None
-
-
 def _prove_cand_cut_polynomial(
     word_mod: dict | None,
     cand_signal: str,
@@ -570,11 +437,18 @@ def _prove_local_obligation(
     def left() -> float:
         return deadline - time.monotonic()
 
-    # 1. Incremental cone-hash certificate cache check (only for single-word or full outputs)
-    all_o_bits = [b for w in orig_view.out_words for b in w.bits]
-    all_c_bits = [b for w in cand_view.out_words for b in w.bits]
-    o_sha = canonical_cone_digest(orig_view, all_o_bits)
-    c_sha = canonical_cone_digest(cand_view, all_c_bits)
+    # 1. Name-aligned incremental cone-hash certificate cache check
+    c_out_map = {w.name: w for w in cand_view.out_words}
+    if set(c_out_map) != {w.name for w in orig_view.out_words}:
+        return {"status": "unknown", "method": "local-obligation", "reason": "output word mismatch", "seconds": time.monotonic() - started}
+    aligned_o_outs = list(orig_view.out_words)
+    aligned_c_outs = [c_out_map[w.name] for w in aligned_o_outs]
+    if any(ow.width != cw.width for ow, cw in zip(aligned_o_outs, aligned_c_outs)):
+        return {"status": "unknown", "method": "local-obligation", "reason": "output width mismatch", "seconds": time.monotonic() - started}
+    all_o_bits = [b for w in aligned_o_outs for b in w.bits]
+    all_c_bits = [b for w in aligned_c_outs for b in w.bits]
+    o_sha = canonical_outputs_digest(orig_view, aligned_o_outs)
+    c_sha = canonical_outputs_digest(cand_view, aligned_c_outs)
     ckey = store.cert_key(o_sha, c_sha, legal, scope="cut") if (store is not None and store._db_path is not None) else None
     if ckey is not None:
         hit = store.get_proved_cert(ckey)
@@ -606,10 +480,10 @@ def _prove_local_obligation(
         c_used = [c_in_map[w.name] for w in used_in]
         sub_o = Netlist(orig_view.name, orig_view.n_nets, dict(orig_view.net_names),
                         orig_view.fanin_cone(all_o_bits)[1], [b for w in used_in for b in w.bits],
-                        all_o_bits, used_in, orig_view.out_words, orig_view.const0, orig_view.const1)
+                        all_o_bits, used_in, aligned_o_outs, orig_view.const0, orig_view.const1)
         sub_c = Netlist(cand_view.name, cand_view.n_nets, dict(cand_view.net_names),
                         cand_view.fanin_cone(all_c_bits)[1], [b for w in c_used for b in w.bits],
-                        all_c_bits, c_used, cand_view.out_words, cand_view.const0, cand_view.const1)
+                        all_c_bits, c_used, aligned_c_outs, cand_view.const0, cand_view.const1)
         eps_cap_s = min(left(), 25.0 if sum(w.width for w in used_in) > 22 else 5.0)
         eps = eps_prove_pair(sub_o, sub_c, eps_cap_s, max_bits=eps_bit_cap)
         if eps["status"] == "proved" and left() > 0:
@@ -660,7 +534,7 @@ def _prove_local_obligation(
                     if ckey is not None:
                         store.put_proved_cert(ckey, method)
                     return {"status": "proved", "method": method, "seconds": time.monotonic() - started}
-        except Exception:
+        except (ValueError, TypeError, KeyError, OSError, subprocess.SubprocessError):
             pass
 
     # Support explicit `popcount(word)` spec cleanly (linear bit sum in Arisca + PolynomialRTL!)
@@ -684,7 +558,10 @@ def _prove_local_obligation(
                     methods = []
                     sides = (("orig", orig_view),) if cand_poly_ok else (("orig", orig_view), ("cand", cand_view))
                     for side_nm, side_nl in sides:
-                        sw = next(w for w in side_nl.in_words if w.name == target_w.name)
+                        sw = next((w for w in side_nl.in_words if w.name == target_w.name), None)
+                        if sw is None:
+                            ok_both = False
+                            break
                         sdir = root / side_nm
                         sdir.mkdir()
                         aag = sdir / "pop.aag"
@@ -709,20 +586,17 @@ def _prove_local_obligation(
 
     with tempfile.TemporaryDirectory(prefix="netx-local-cec-", dir=str(workdir) if workdir else None) as td:
         root = Path(td)
-        oa, ca = root / "orig.aig", root / "cand.aig"
-        try:
-            # Direct pure-Python binary AIGER export (zero Yosys round-trip — ~50-200x faster!)
-            if not legal:
-                sca.write_named_aig(orig_view, orig_view.in_words, orig_view.out_words, oa)
-                sca.write_named_aig(cand_view, cand_view.in_words, cand_view.out_words, ca)
-            else:
-                (root / "orig.v").write_text(netlist_to_verilog(orig_view, orig_view.out_words, "top"))
-                (root / "cand.v").write_text(netlist_to_verilog(cand_view, cand_view.out_words, "top"))
-                t_low = min(left() * 0.4, 15.0)
-                _to_aig(str(root / "orig.v"), str(oa), "top", max(0.5, t_low))
-                _to_aig(str(root / "cand.v"), str(ca), "top", max(0.5, min(left() * 0.5, 15.0)))
-        except (OSError, ValueError, subprocess.SubprocessError) as exc:
-            return {"status": "unknown", "method": "local-aig-export", "reason": str(exc)[:300], "seconds": time.monotonic() - started}
+        oa: Path | None = None
+        ca: Path | None = None
+        if not legal:
+            oa, ca = root / "orig.aig", root / "cand.aig"
+            try:
+                c_in_map = {w.name: w for w in cand_view.in_words}
+                aligned_c_ins = [c_in_map[w.name] for w in orig_view.in_words if w.name in c_in_map]
+                sca.write_named_aig(orig_view, orig_view.in_words, aligned_o_outs, oa)
+                sca.write_named_aig(cand_view, aligned_c_ins, aligned_c_outs, ca)
+            except (OSError, ValueError) as exc:
+                return {"status": "unknown", "method": "local-aig-export", "reason": str(exc)[:300], "seconds": time.monotonic() - started}
 
         res = adaptive_cec_prove(
             orig_view, cand_view, oa, ca, max(0.1, left()),
@@ -844,14 +718,9 @@ def _run_abc_split_batch(
         for k, oa, ca in pairs
     )
     try:
-        r = subprocess.run(
-            [ABC, "-c", script],
-            capture_output=True, text=True, timeout=batch_timeout,
-        )
-        combined = (r.stdout or "") + "\n" + (r.stderr or "")
-    except subprocess.TimeoutExpired as exc:
-        out = exc.stdout.decode(errors="replace") if isinstance(exc.stdout, bytes) else (exc.stdout or "")
-        err = exc.stderr.decode(errors="replace") if isinstance(exc.stderr, bytes) else (exc.stderr or "")
+        outcome, _rc, out, err = run_cancellable_cmd([ABC, "-c", script], timeout=batch_timeout)
+        if outcome != "ok":
+            return {}
         combined = out + "\n" + err
     except OSError:
         return {}
@@ -941,18 +810,8 @@ def _execute_cuts(
         n_lanes = (n_pat + 63) // 64
         in_vals = {w.name: [p[w.name] for p in sim_pats] for w in orig.in_words}
 
-        def _s(nl, extra_pos=()):
-            pv = {}
-            for w in nl.in_words:
-                pv.update(pack_word_values(w, in_vals[w.name], n_lanes))
-            if extra_pos:
-                nl = Netlist(nl.name, nl.n_nets, nl.net_names, nl.gates, nl.pis,
-                             list(dict.fromkeys(list(nl.pos) + list(extra_pos))),
-                             nl.in_words, nl.out_words, nl.const0, nl.const1)
-            return simulate(nl, pv, n_lanes)
-
-        v_orig = _s(orig)
-        v_cand = _s(cand_nl, all_cut_cbits)
+        v_orig = sim_netlist(orig, in_vals, n_lanes)
+        v_cand = sim_netlist(cand_nl, in_vals, n_lanes, extra_pos=all_cut_cbits)
         tail_mask = np.uint64((1 << (n_pat % 64)) - 1) if (n_pat % 64) else np.uint64(0xFFFFFFFFFFFFFFFF)
         orig_sig = {}
         for nid, arr in v_orig.items():
@@ -1474,6 +1333,68 @@ def _cofactor_bits_netlist(nl: Netlist, assigned: dict[tuple[str, int], int]) ->
     return folded
 
 
+def _project_legal_for_split(
+    orig_in_words: list[Word],
+    assigned: dict[tuple[str, int], int],
+    legal: dict[str, list[int]] | None,
+) -> dict[str, list[int]] | None:
+    """Filter and project `legal` onto remaining un-assigned bit positions of a split leaf.
+
+    Returns:
+      - `None` if ANY legal-constrained word has zero values compatible with `assigned`
+        (the cofactor leaf is unreachable under `legal` and vacuously holds).
+      - A projected `dict[str, list[int]]` whose keys are ONLY remaining words that
+        are still genuinely restricted after bit compaction, with exact compacted
+        values matching the remaining bit widths.
+    """
+    if not legal:
+        return {}
+    projected: dict[str, list[int]] = {}
+    for w in orig_in_words:
+        if w.name not in legal:
+            continue
+        fixed_bits = [(i, assigned[(w.name, i)]) for i in range(w.width) if (w.name, i) in assigned]
+        kept_bits = [i for i in range(w.width) if (w.name, i) not in assigned]
+        surviving = [
+            v for v in legal[w.name]
+            if all(((v >> i) & 1) == bv for i, bv in fixed_bits)
+        ]
+        if not surviving:
+            return None
+        if kept_bits:
+            compacted = sorted({
+                sum(((v >> orig_i) & 1) << new_i for new_i, orig_i in enumerate(kept_bits))
+                for v in surviving
+            })
+            if len(compacted) < (1 << len(kept_bits)):
+                projected[w.name] = compacted
+    return projected
+
+
+def _confirm_split_cex(
+    orig: Netlist,
+    cand: Netlist,
+    full_cex: dict[str, int],
+    legal: dict[str, list[int]] | None,
+) -> bool:
+    """Verify a lifted split CEX obeys `legal` and genuinely disagrees on `orig` vs `cand`."""
+    for nm, allowed in (legal or {}).items():
+        if nm in full_cex and full_cex[nm] not in allowed:
+            return False
+    in_vals = {w.name: [int(full_cex.get(w.name, 0))] for w in orig.in_words}
+    vo = sim_netlist(orig, in_vals, 1, prefer_native=False)
+    vc = sim_netlist(cand, in_vals, 1, prefer_native=False)
+    c_outs = {w.name: w for w in cand.out_words}
+    for w in orig.out_words:
+        cw = c_outs.get(w.name)
+        if cw is None or cw.width != w.width:
+            return False
+        for bo, bc in zip(w.bits, cw.bits):
+            if (int(vo[bo][0]) & 1) != (int(vc[bc][0]) & 1):
+                return True
+    return False
+
+
 def _execute_split(
     orig: Netlist,
     cand: Netlist,
@@ -1496,9 +1417,10 @@ def _execute_split(
             "outputs": [{"po": w.name, "width": w.width, "status": "unknown"} for w in orig.out_words],
         }
     total = 1 << len(ctrl_bits)
-    proved_cofactors: dict[tuple[str, str], int] = {}
+    proved_cofactors: dict[tuple[str, str, tuple], int] = {}
     proved_cases = 0
     reused_cases = 0
+    unreachable_cases = 0
     batched_proved_cases = 0
     eps_proved_cases = 0
     abc_batches_run = 0
@@ -1515,8 +1437,8 @@ def _execute_split(
                 break
 
             abc_batch: list[tuple[int, Path, Path]] = []
-            batch_meta: dict[int, tuple[dict, Netlist, Netlist, str, str, str | None]] = {}
-            fallback_cases: list[tuple[int, dict, Netlist, Netlist, str, str]] = []
+            batch_meta: dict[int, tuple[dict, Netlist, Netlist, str, str, tuple, str | None]] = {}
+            fallback_cases: list[tuple[int, dict, Netlist, Netlist, str, str, dict[str, list[int]], tuple]] = []
 
             for case_idx in range(batch_start, min(total, batch_start + batch_size)):
                 rem = deadline - time.monotonic()
@@ -1524,53 +1446,72 @@ def _execute_split(
                     straggler = {"case_index": case_idx, "reason": "deadline"}
                     break
                 assigned = {cb: (case_idx >> i) & 1 for i, cb in enumerate(ctrl_bits)}
+                leaf_legal = _project_legal_for_split(orig.in_words, assigned, legal)
+                if leaf_legal is None:
+                    proved_cases += 1
+                    unreachable_cases += 1
+                    continue
+                leaf_legal_key = tuple(sorted((k, tuple(v)) for k, v in leaf_legal.items()))
+
                 o_cf = _cofactor_bits_netlist(orig, assigned)
                 c_cf = _cofactor_bits_netlist(cand, assigned)
-                o_sha = canonical_cone_digest(o_cf, o_cf.pos)
-                c_sha = canonical_cone_digest(c_cf, c_cf.pos)
-                if (o_sha, c_sha) in proved_cofactors:
+                c_out_map = {w.name: w for w in c_cf.out_words}
+                aligned_c_outs = [c_out_map[w.name] for w in o_cf.out_words]
+                o_sha = canonical_outputs_digest(o_cf, o_cf.out_words)
+                c_sha = canonical_outputs_digest(c_cf, aligned_c_outs)
+                if (o_sha, c_sha, leaf_legal_key) in proved_cofactors:
                     proved_cases += 1
                     reused_cases += 1
                     continue
-                ckey = store.cert_key(o_sha, c_sha, legal, scope="cut") if (store is not None and store._db_path is not None) else None
+                ckey = (
+                    store.cert_key(o_sha, c_sha, leaf_legal, scope="cut")
+                    if (store is not None and store._db_path is not None)
+                    else None
+                )
                 if ckey is not None and store.get_proved_cert(ckey) is not None:
-                    proved_cofactors[(o_sha, c_sha)] = case_idx
+                    proved_cofactors[(o_sha, c_sha, leaf_legal_key)] = case_idx
                     proved_cases += 1
                     reused_cases += 1
                     continue
 
-                # Fast L0 simulation filter
-                sim = multi_density_sim_refute(o_cf, c_cf, legal=legal, n_random=32, max_cexs=1)
+                # Fast L0 simulation filter under exact projected legal domain
+                sim = multi_density_sim_refute(o_cf, c_cf, legal=leaf_legal, n_random=32, max_cexs=1)
                 if sim["status"] == "cex":
-                    cex_found = _lift_split_cex(orig, assigned, sim["cexs"][0]["inputs"])
-                    break
+                    lifted = _lift_split_cex(orig, assigned, sim["cexs"][0]["inputs"])
+                    if _confirm_split_cex(orig, cand, lifted, legal):
+                        cex_found = lifted
+                        break
 
-                # Inline fast compacted NativeCircuit EPS for <=16-bit cofactors (1-5ms per case)
-                if not legal and len(o_cf.pis) <= 16:
-                    eps = eps_prove_pair(o_cf, c_cf, min(rem, 1.5), max_bits=16)
+                # Inline fast compacted NativeCircuit EPS for <=16-bit cofactors (works with projected legal!)
+                if len(o_cf.pis) <= 16:
+                    eps = eps_prove_pair(o_cf, c_cf, min(rem, 1.5), legal=leaf_legal, max_bits=16)
                     if eps["status"] == "proved" and time.monotonic() < deadline:
-                        proved_cofactors[(o_sha, c_sha)] = case_idx
+                        proved_cofactors[(o_sha, c_sha, leaf_legal_key)] = case_idx
                         if ckey is not None:
                             store.put_proved_cert(ckey, "split-inline-eps")
                         proved_cases += 1
                         eps_proved_cases += 1
                         continue
                     if eps["status"] == "refuted":
-                        cex_found = _lift_split_cex(orig, assigned, eps.get("counterexample"))
-                        break
+                        lifted = _lift_split_cex(orig, assigned, eps.get("counterexample"))
+                        if _confirm_split_cex(orig, cand, lifted, legal):
+                            cex_found = lifted
+                            break
 
-                if not legal:
+                if not leaf_legal:
                     oa = root / f"o_{case_idx}.aig"
                     ca = root / f"c_{case_idx}.aig"
                     try:
+                        c_in_map = {w.name: w for w in c_cf.in_words}
+                        aligned_c_ins = [c_in_map[w.name] for w in o_cf.in_words]
                         sca.write_named_aig(o_cf, o_cf.in_words, o_cf.out_words, oa)
-                        sca.write_named_aig(c_cf, c_cf.in_words, c_cf.out_words, ca)
+                        sca.write_named_aig(c_cf, aligned_c_ins, aligned_c_outs, ca)
                         abc_batch.append((case_idx, oa, ca))
-                        batch_meta[case_idx] = (assigned, o_cf, c_cf, o_sha, c_sha, ckey)
+                        batch_meta[case_idx] = (assigned, o_cf, c_cf, o_sha, c_sha, leaf_legal_key, ckey)
                         continue
-                    except (OSError, ValueError):
+                    except (OSError, ValueError, KeyError):
                         pass
-                fallback_cases.append((case_idx, assigned, o_cf, c_cf, o_sha, c_sha))
+                fallback_cases.append((case_idx, assigned, o_cf, c_cf, o_sha, c_sha, leaf_legal, leaf_legal_key))
 
             if cex_found is not None or straggler is not None:
                 break
@@ -1585,10 +1526,10 @@ def _execute_split(
                 for case_idx, oa, ca in abc_batch:
                     oa.unlink(missing_ok=True)
                     ca.unlink(missing_ok=True)
-                    assigned, o_cf, c_cf, o_sha, c_sha, ckey = batch_meta[case_idx]
+                    assigned, o_cf, c_cf, o_sha, c_sha, leaf_legal_key, ckey = batch_meta[case_idx]
                     st, seg = batch_res.get(case_idx, ("unknown", ""))
                     if st == "equiv" and time.monotonic() < deadline:
-                        proved_cofactors[(o_sha, c_sha)] = case_idx
+                        proved_cofactors[(o_sha, c_sha, leaf_legal_key)] = case_idx
                         if ckey is not None:
                             store.put_proved_cert(ckey, "split-batched-abc-cec")
                         proved_cases += 1
@@ -1596,17 +1537,19 @@ def _execute_split(
                     elif st == "cex":
                         sub_cex = _parse_cex(seg, o_cf.in_words)
                         if sub_cex is not None:
-                            cex_found = _lift_split_cex(orig, assigned, sub_cex)
-                            break
-                        fallback_cases.append((case_idx, assigned, o_cf, c_cf, o_sha, c_sha))
+                            lifted = _lift_split_cex(orig, assigned, sub_cex)
+                            if _confirm_split_cex(orig, cand, lifted, legal):
+                                cex_found = lifted
+                                break
+                        fallback_cases.append((case_idx, assigned, o_cf, c_cf, o_sha, c_sha, {}, leaf_legal_key))
                     else:
-                        fallback_cases.append((case_idx, assigned, o_cf, c_cf, o_sha, c_sha))
+                        fallback_cases.append((case_idx, assigned, o_cf, c_cf, o_sha, c_sha, {}, leaf_legal_key))
                 if cex_found is not None:
                     break
 
             # Full local obligation fallback (NativeCircuit EPS up to 24-bit / &dc2 / ordered CEC) for stragglers
-            for case_idx, assigned, o_cf, c_cf, o_sha, c_sha in fallback_cases:
-                if (o_sha, c_sha) in proved_cofactors:
+            for case_idx, assigned, o_cf, c_cf, o_sha, c_sha, leaf_legal, leaf_legal_key in fallback_cases:
+                if (o_sha, c_sha, leaf_legal_key) in proved_cofactors:
                     proved_cases += 1
                     reused_cases += 1
                     continue
@@ -1615,12 +1558,20 @@ def _execute_split(
                     straggler = {"case_index": case_idx, "reason": "deadline"}
                     break
                 leaf_budget = min(rem, max(2.0, rem / max(1, total - proved_cases) * 2.5))
-                res = _prove_local_obligation(o_cf, c_cf, leaf_budget, legal=legal, store=store, workdir=root)
+                res = _prove_local_obligation(o_cf, c_cf, leaf_budget, legal=leaf_legal, store=store, workdir=root)
                 if res["status"] == "proved":
-                    proved_cofactors[(o_sha, c_sha)] = case_idx
+                    proved_cofactors[(o_sha, c_sha, leaf_legal_key)] = case_idx
                     proved_cases += 1
                 elif res["status"] == "refuted":
-                    cex_found = _lift_split_cex(orig, assigned, res.get("counterexample"))
+                    lifted = _lift_split_cex(orig, assigned, res.get("counterexample"))
+                    if _confirm_split_cex(orig, cand, lifted, legal):
+                        cex_found = lifted
+                        break
+                    straggler = {
+                        "case_index": case_idx,
+                        "assignment": {f"{w}[{i}]": v for (w, i), v in assigned.items()},
+                        "reason": "lifted counterexample failed original replay",
+                    }
                     break
                 else:
                     straggler = {
@@ -1638,6 +1589,7 @@ def _execute_split(
             "method": "exhaustive-control-split",
             "planned_cases": total,
             "proved_cases": proved_cases,
+            "unreachable_cases": unreachable_cases,
             "abc_batches_run": abc_batches_run,
             "counterexample": cex_found,
             "outputs": [{"po": w.name, "width": w.width, "status": "unknown"} for w in orig.out_words],
@@ -1650,6 +1602,7 @@ def _execute_split(
             "planned_cases": total,
             "proved_cases": proved_cases,
             "reused_cases": reused_cases,
+            "unreachable_cases": unreachable_cases,
             "batched_proved_cases": batched_proved_cases,
             "eps_proved_cases": eps_proved_cases,
             "abc_batches_run": abc_batches_run,

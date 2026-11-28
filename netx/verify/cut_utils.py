@@ -16,15 +16,12 @@ import tempfile
 from pathlib import Path
 
 from netx.circuit.netlist import Gate, Netlist, Word
+from netx.contracts.strategy import validate_predicate_expr
 from .cec import YOSYS
-from .telemetry import _yosys_mod_to_netlist
+from .elaborate import run_cancellable_cmd, yosys_mod_to_netlist
 
 
 _MULTI_WIRE_DECL_RE = re.compile(r"\bwire\s+(?:signed\s+)?\[(\d+):(\d+)\]\s+([A-Za-z_]\w*)")
-_UNSAFE_PRED_RE = re.compile(
-    r"(?:`|\b(?:module|endmodule|function|endfunction|task|endtask|always|initial|reg|wire|assign|include)\b|;)"
-)
-_SYSTEM_CALL_RE = re.compile(r"\$(?!signed\b|unsigned\b)[A-Za-z_]\w*")
 
 
 def has_multi_word_candidates(cand_verilog: str, *, min_wires: int = 4, min_width: int = 4) -> bool:
@@ -256,18 +253,6 @@ def filter_support_bounded(
     return kept
 
 
-def validate_predicate_expr(expr_text: str) -> str:
-    """Validate a pure combinational Verilog Boolean predicate expression."""
-    if not isinstance(expr_text, str):
-        raise ValueError("predicate expression must be a string")
-    text = expr_text.strip()
-    if not 1 <= len(text) <= 16384:
-        raise ValueError("predicate expression length must be 1..16384")
-    if _UNSAFE_PRED_RE.search(text) or _SYSTEM_CALL_RE.search(text):
-        raise ValueError("predicate expression contains disallowed Verilog syntax")
-    return text
-
-
 def _elaborate_predicate_netlist(
     port_widths: list[tuple[str, int]],
     expr_text: str,
@@ -300,16 +285,16 @@ def _elaborate_predicate_netlist(
             "write_json pred.json"
         )
         try:
-            r = subprocess.run(
+            outcome, rc, _out, _err = run_cancellable_cmd(
                 [YOSYS, "-Q", "-q", "-p", cmd],
-                cwd=root, capture_output=True, text=True, timeout=timeout,
+                cwd=root, timeout=timeout,
             )
-            if r.returncode != 0 or not (root / "pred.json").is_file():
+            if outcome != "ok" or rc != 0 or not (root / "pred.json").is_file():
                 return None
             mod = json.loads((root / "pred.json").read_bytes()).get("modules", {}).get("__ag_pred")
             if mod is None:
                 return None
-            parsed = _yosys_mod_to_netlist(mod)
+            parsed = yosys_mod_to_netlist(mod)
             if parsed is None:
                 return None
             pred_nl, _ = parsed

@@ -21,13 +21,14 @@ import time
 import zlib
 
 from netx.circuit.netlist import Netlist, Word
+from netx.contracts.strategy import MAX_BRIDGE_STEPS
 from .cache import VerifyStore
 from .cec import YOSYS
+from .elaborate import COMB_PROC, run_cancellable_cmd, run_yosys_verilog_with_fallback
 from .kernel import adaptive_cec_prove, auto_poly_sca_prove
 from .rtl_text import lower_text, validate_text
 
 
-MAX_BRIDGE_STEPS = 64
 MAX_BRIDGE_DELTA_ZLIB_BYTES = 16_000_000
 MAX_BRIDGE_TOTAL_RTL_BYTES = 32_000_000
 
@@ -57,7 +58,9 @@ def encode_reverse_delta_chain(intermediates: list[str], final_verilog: str) -> 
     return {"reverse_deltas_b64": b64, "steps": len(intermediates)}
 
 
-def decode_reverse_delta_chain(b64_payload: str, final_verilog: str) -> list[str]:
+def decode_reverse_delta_chain(
+    b64_payload: str, final_verilog: str, *, expected_steps: int | None = None
+) -> list[str]:
     """Safely reconstruct `[V_0, ..., V_{k-1}]` backwards from `final_verilog` with strict zip-bomb bounds."""
     if not isinstance(b64_payload, str) or not 1 <= len(b64_payload) <= 950_000:
         raise ValueError("invalid reverse_deltas_b64 payload size")
@@ -72,6 +75,8 @@ def decode_reverse_delta_chain(b64_payload: str, final_verilog: str) -> list[str
         raise ValueError(f"invalid bridge delta encoding: {exc}") from exc
     if not isinstance(deltas, list) or not 1 <= len(deltas) <= MAX_BRIDGE_STEPS:
         raise ValueError(f"bridge delta chain must have 1..{MAX_BRIDGE_STEPS} steps")
+    if expected_steps is not None and len(deltas) != expected_steps:
+        raise ValueError(f"bridge steps mismatch: declared {expected_steps}, decoded {len(deltas)}")
 
     reconstructed_rev: list[str] = []
     cur = final_verilog
@@ -119,7 +124,9 @@ def decode_reverse_delta_chain(b64_payload: str, final_verilog: str) -> list[str
     return reconstructed_rev
 
 
-def bitwuzla_rtl_equiv(rtl_a: str, rtl_b: str, in_words: list[Word], out_words: list[Word], timeout: float) -> dict:
+def bitwuzla_rtl_equiv(
+    rtl_a: str, rtl_b: str, in_words: list[Word], out_words: list[Word], timeout: float, *, top: str = "top"
+) -> dict:
     """Optional word-level Bitwuzla SMT equivalence check for compact closed RTL-to-RTL bridges."""
     bw = shutil.which("bitwuzla") or ("/opt/oss-cad-suite/bin/bitwuzla" if Path("/opt/oss-cad-suite/bin/bitwuzla").is_file() else None)
     if bw is None or timeout <= 0.5:
@@ -135,12 +142,17 @@ def bitwuzla_rtl_equiv(rtl_a: str, rtl_b: str, in_words: list[Word], out_words: 
         decls = [f"  input {span(w.width)}{esc(w.name)};" for w in in_words]
         out_wires = []
         diffs = []
-        for w in out_words:
-            out_wires.append(f"  wire {span(w.width)}l_{w.name}; wire {span(w.width)}r_{w.name};")
-            diffs.append(f"(l_{w.name} !== r_{w.name})")
+        l_outs = []
+        r_outs = []
+        for idx, w in enumerate(out_words):
+            lw, rw = f"__l_{idx}", f"__r_{idx}"
+            out_wires.append(f"  wire {span(w.width)}{lw}; wire {span(w.width)}{rw};")
+            diffs.append(f"({lw} !== {rw})")
+            l_outs.append(f".{esc(w.name)}({lw})")
+            r_outs.append(f".{esc(w.name)}({rw})")
         in_conn = ", ".join(f".{esc(w.name)}({esc(w.name)})" for w in in_words)
-        l_conn = ", ".join([in_conn] + [f".{esc(w.name)}(l_{w.name})" for w in out_words]) if in_conn else ", ".join(f".{esc(w.name)}(l_{w.name})" for w in out_words)
-        r_conn = ", ".join([in_conn] + [f".{esc(w.name)}(r_{w.name})" for w in out_words]) if in_conn else ", ".join(f".{esc(w.name)}(r_{w.name})" for w in out_words)
+        l_conn = ", ".join(([in_conn] if in_conn else []) + l_outs)
+        r_conn = ", ".join(([in_conn] if in_conn else []) + r_outs)
         miter = "\n".join([
             f"module __miter({', '.join(esc(w.name) for w in in_words)});",
             *decls, *out_wires,
@@ -152,23 +164,21 @@ def bitwuzla_rtl_equiv(rtl_a: str, rtl_b: str, in_words: list[Word], out_words: 
         ])
         (root / "miter.v").write_text(miter)
         try:
-            r = None
-            for flag in ("-sv", ""):
-                ys = (
-                    f"read_verilog {flag} left.v; hierarchy -check -top top; proc -norom; flatten; rename top m_left; "
+            flag_hit, _rc, _out, _err = run_yosys_verilog_with_fallback(
+                lambda fl: (
+                    f"read_verilog {fl} left.v; hierarchy -check -top {top}; {COMB_PROC}; flatten; rename {top} m_left; "
                     "design -stash left; "
-                    f"read_verilog {flag} right.v; hierarchy -check -top top; proc -norom; flatten; rename top m_right; "
+                    f"read_verilog {fl} right.v; hierarchy -check -top {top}; {COMB_PROC}; flatten; rename {top} m_right; "
                     "design -stash right; "
                     "design -copy-from left -as m_left m_left; design -copy-from right -as m_right m_right; "
                     "read_verilog -sv -formal miter.v; hierarchy -check -top __miter; proc; flatten; opt_clean; "
                     "write_smt2 -wires miter.smt2"
-                )
-                r = subprocess.run([YOSYS, "-Q", "-q", "-p", ys], cwd=root, capture_output=True, text=True, timeout=min(timeout * 0.4, 8.0))
-                if r.returncode == 0 and (root / "miter.smt2").is_file():
-                    break
-                if "syntax error" not in (r.stderr + r.stdout) and "unexpected TOK_" not in (r.stderr + r.stdout):
-                    break
-            if r is None or r.returncode != 0 or not (root / "miter.smt2").is_file():
+                ),
+                root,
+                min(timeout * 0.4, 8.0),
+                flags=("-sv", ""),
+            )
+            if flag_hit is None or not (root / "miter.smt2").is_file():
                 return {"status": "unknown", "reason": "yosys smt2 export failed"}
             smt_txt = (root / "miter.smt2").read_text()
             query = smt_txt + "\n(declare-const s0 |__miter_s|)\n(assert (not (|__miter_a| s0)))\n(check-sat)\n"
@@ -176,8 +186,10 @@ def bitwuzla_rtl_equiv(rtl_a: str, rtl_b: str, in_words: list[Word], out_words: 
             left = deadline - time.monotonic()
             if left <= 0.1:
                 return {"status": "unknown", "reason": "bitwuzla deadline"}
-            rb = subprocess.run([bw, str(root / "query.smt2")], capture_output=True, text=True, timeout=left)
-            ans = (rb.stdout or "").strip().splitlines()
+            outcome, _rc_b, stdout_b, _stderr_b = run_cancellable_cmd([bw, str(root / "query.smt2")], timeout=left)
+            if outcome != "ok":
+                return {"status": "unknown", "reason": "bitwuzla deadline", "seconds": round(time.monotonic() - started, 4)}
+            ans = (stdout_b or "").strip().splitlines()
             verdict = ans[0].strip() if ans else ""
             if verdict == "unsat" and time.monotonic() < deadline:
                 return {"status": "proved", "method": "bitwuzla-word-smt2", "seconds": round(time.monotonic() - started, 4)}
@@ -218,7 +230,11 @@ def execute_bridge_chain(
     started = time.monotonic()
     deadline = started + timeout
     try:
-        intermediates = decode_reverse_delta_chain(bridge["reverse_deltas_b64"], cand_verilog)
+        intermediates = decode_reverse_delta_chain(
+            bridge["reverse_deltas_b64"],
+            cand_verilog,
+            expected_steps=bridge.get("steps"),
+        )
     except ValueError as exc:
         return {
             "status": "unknown", "method": "transitive-rtl-bridge-chain",
@@ -410,7 +426,10 @@ def execute_single_bridge(
                 leg2 = {"status": "proved", "method": "bridge-polynomial-pair"}
             else:
                 if not legal and len(bridge_rtl) <= 32_000 and len(cand_verilog) <= 32_000:
-                    bw = bitwuzla_rtl_equiv(bridge_rtl, cand_verilog, orig.in_words, orig.out_words, min(left2 * 0.35, 10.0))
+                    bw = bitwuzla_rtl_equiv(
+                        bridge_rtl, cand_verilog, orig.in_words, orig.out_words,
+                        min(left2 * 0.35, 10.0),
+                    )
                     if bw["status"] in ("proved", "refuted"):
                         leg2 = bw
                 if leg2.get("status") != "proved" and (leg2_deadline - time.monotonic()) > 0.2:

@@ -234,14 +234,10 @@ def multi_density_sim_refute(
     n_lanes = (n_pat + 63) // 64
     in_vals = {w.name: [p[w.name] for p in pats] for w in orig.in_words}
 
-    def run_sim(nl: Netlist) -> dict[int, np.ndarray]:
-        pi_vals: dict[int, np.ndarray] = {}
-        for w in nl.in_words:
-            pi_vals.update(pack_word_values(w, in_vals[w.name], n_lanes))
-        return simulate(nl, pi_vals, n_lanes)
+    from .elaborate import sim_netlist
 
-    v_orig = run_sim(orig)
-    v_cand = run_sim(cand)
+    v_orig = sim_netlist(orig, in_vals, n_lanes, prefer_native=False)
+    v_cand = sim_netlist(cand, in_vals, n_lanes, prefer_native=False)
     cand_outs = {w.name: w for w in cand.out_words}
 
     diff_lanes = np.zeros(n_lanes, dtype=np.uint64)
@@ -355,7 +351,13 @@ def eps_prove_pair(
 
     use_counter = not legal
     radices = [len(legal[w.name]) if w.name in legal else (1 << w.width) for w in orig.in_words]
-    tables = {nm: np.array(vals, dtype=np.uint64) for nm, vals in legal.items()}
+    widths_by_name = {w.name: w.width for w in orig.in_words}
+    tables_u64 = {
+        nm: np.array(vals, dtype=np.uint64)
+        for nm, vals in legal.items()
+        if widths_by_name.get(nm, 0) <= 64 and all(0 <= int(v) < (1 << 64) for v in vals)
+    }
+    tables_py = {nm: [int(v) for v in vals] for nm, vals in legal.items() if nm not in tables_u64}
     chain = "0" * 64
 
     # Prefer compacted C++ NativeCircuit SIMD evaluation (4x-10x faster, L1/L2 cache tuned)
@@ -392,13 +394,23 @@ def eps_prove_pair(
             for w, radix in zip(orig.in_words, radices):
                 digit = index % np.uint64(radix)
                 index = index // np.uint64(radix)
-                raw = tables[w.name][digit] if w.name in tables else digit
                 cw = cand_in[w.name]
-                for i, (ob, cb) in enumerate(zip(w.bits, cw.bits)):
-                    packed = _pack(((raw >> np.uint64(i)) & np.uint64(1)).astype(np.int64), lanes)
-                    orig_inputs[ob] = packed
-                    if not use_native:
-                        cand_inputs[cb] = packed
+                if w.name in tables_py:
+                    vals_py = tables_py[w.name]
+                    raw_py = [vals_py[d] for d in digit.tolist()]
+                    for i, (ob, cb) in enumerate(zip(w.bits, cw.bits)):
+                        bit_arr = np.fromiter(((v >> i) & 1 for v in raw_py), dtype=np.int64, count=count)
+                        packed = _pack(bit_arr, lanes)
+                        orig_inputs[ob] = packed
+                        if not use_native:
+                            cand_inputs[cb] = packed
+                else:
+                    raw = tables_u64[w.name][digit] if w.name in tables_u64 else digit
+                    for i, (ob, cb) in enumerate(zip(w.bits, cw.bits)):
+                        packed = _pack(((raw >> np.uint64(i)) & np.uint64(1)).astype(np.int64), lanes)
+                        orig_inputs[ob] = packed
+                        if not use_native:
+                            cand_inputs[cb] = packed
 
         if use_native:
             if orig_pis:
@@ -676,6 +688,8 @@ def _abc_run_cec(
     a1: str, a2: str, timeout: float, *, normalize_dc2: bool = False, cancel_event=None
 ) -> tuple[str, str]:
     """Run ABC cec (optionally preceded by sound &dc2 normalization)."""
+    from .elaborate import run_cancellable_cmd
+
     if cancel_event is not None and cancel_event.is_set():
         return "presumed", "cancelled"
     if not normalize_dc2:
@@ -692,12 +706,16 @@ def _abc_run_cec(
             if left <= 0.1:
                 return "presumed", "dc2 normalize timeout"
             try:
-                r = subprocess.run([ABC, "-c", f"&r {src}; &dc2; &w {dst}"],
-                                   capture_output=True, text=True, timeout=left)
-                if r.returncode != 0 or not Path(dst).is_file():
-                    return "error", f"abc &dc2 failed: {(r.stdout + r.stderr)[-400:]}"
-            except subprocess.TimeoutExpired:
-                return "presumed", "abc &dc2 timeout"
+                outcome, rc, out, err = run_cancellable_cmd(
+                    [ABC, "-c", f"&r {src}; &dc2; &w {dst}"],
+                    timeout=left, cancel_event=cancel_event,
+                )
+            except OSError as exc:
+                return "error", f"abc &dc2 launch failed: {exc}"
+            if outcome != "ok":
+                return "presumed", "cancelled" if outcome == "cancelled" else "abc &dc2 timeout"
+            if rc != 0 or not Path(dst).is_file():
+                return "error", f"abc &dc2 failed: {(out + err)[-400:]}"
             # Independently verify normalization preserves exact semantics using fast &cec
             if cancel_event is not None and cancel_event.is_set():
                 return "presumed", "cancelled"
@@ -705,13 +723,17 @@ def _abc_run_cec(
             if left <= 0.1:
                 return "presumed", "dc2 bridge timeout"
             try:
-                rb = subprocess.run([ABC, "-c", f"&cec {src} {dst}"],
-                                    capture_output=True, text=True, timeout=left)
-                b_out = rb.stdout + rb.stderr
-                if rb.returncode != 0 or "Networks are equivalent" not in b_out:
-                    return "presumed", f"dc2 bridge unproved: {b_out[-300:]}"
-            except subprocess.TimeoutExpired:
-                return "presumed", "dc2 bridge timeout"
+                outcome_b, rc_b, out_b, err_b = run_cancellable_cmd(
+                    [ABC, "-c", f"&cec {src} {dst}"],
+                    timeout=left, cancel_event=cancel_event,
+                )
+            except OSError as exc:
+                return "error", f"abc &cec launch failed: {exc}"
+            if outcome_b != "ok":
+                return "presumed", "cancelled" if outcome_b == "cancelled" else "dc2 bridge timeout"
+            b_out = out_b + err_b
+            if rc_b != 0 or "Networks are equivalent" not in b_out:
+                return "presumed", f"dc2 bridge unproved: {b_out[-300:]}"
         if cancel_event is not None and cancel_event.is_set():
             return "presumed", "cancelled"
         left = deadline - time.monotonic()

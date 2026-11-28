@@ -71,24 +71,22 @@ def _atomic_write(path: Path, data: bytes) -> None:
                 pass
 
 
-def _orig_aig_key(source_sha256: str, top: str, normalized_sha: str) -> str:
+def _aig_cache_key(namespace: str, key_payload: dict) -> str:
     return digest({
-        "kind": "lowered-original-aig.v1",
-        "source_sha256": source_sha256,
-        "top": top,
-        "normalized_sha": normalized_sha,
+        "namespace": namespace,
+        "payload": key_payload,
         "stamp": _tool_stamp(),
     })
 
 
-def load_cached_original_aig(source_sha256: str, top: str, normalized_sha: str, dest: Path) -> bool:
-    """Copy a previously validated lowered original AIG into `dest` if hash-intact."""
+def load_cached_aig(namespace: str, key_payload: dict, dest: Path) -> bool:
+    """Copy a tool-stamped, SHA-256-verified cached binary AIG into `dest`."""
     root = cache_root()
     if root is None:
         return False
-    key = _orig_aig_key(source_sha256, top, normalized_sha)
-    aig_file = root / "orig_aig" / f"{key}.aig"
-    meta_file = root / "orig_aig" / f"{key}.json"
+    key = _aig_cache_key(namespace, key_payload)
+    aig_file = root / namespace / f"{key}.aig"
+    meta_file = root / namespace / f"{key}.json"
     if not (aig_file.is_file() and meta_file.is_file()):
         return False
     try:
@@ -102,21 +100,53 @@ def load_cached_original_aig(source_sha256: str, top: str, normalized_sha: str, 
         return False
 
 
-def store_cached_original_aig(source_sha256: str, top: str, normalized_sha: str, src: Path) -> None:
+def store_cached_aig(namespace: str, key_payload: dict, data: bytes, extra_meta: dict | None = None) -> None:
+    """Atomically store a tool-stamped binary AIG and its SHA-256 metadata sidecar."""
     root = cache_root()
-    if root is None or not src.is_file():
+    if root is None or not data:
         return
     try:
-        key = _orig_aig_key(source_sha256, top, normalized_sha)
-        data = src.read_bytes()
+        key = _aig_cache_key(namespace, key_payload)
         aig_sha = hashlib.sha256(data).hexdigest()
-        _atomic_write(root / "orig_aig" / f"{key}.aig", data)
+        meta = {"aig_sha256": aig_sha}
+        if extra_meta:
+            meta.update(extra_meta)
+        _atomic_write(root / namespace / f"{key}.aig", data)
         _atomic_write(
-            root / "orig_aig" / f"{key}.json",
-            json.dumps({"aig_sha256": aig_sha, "source_sha256": source_sha256, "top": top}).encode(),
+            root / namespace / f"{key}.json",
+            json.dumps(meta, sort_keys=True).encode(),
         )
     except OSError:
         pass
+
+
+def _orig_aig_payload(source_sha256: str, top: str, normalized_sha: str) -> dict:
+    return {
+        "kind": "lowered-original-aig.v2",
+        "source_sha256": source_sha256,
+        "top": top,
+        "normalized_sha": normalized_sha,
+    }
+
+
+def load_cached_original_aig(source_sha256: str, top: str, normalized_sha: str, dest: Path) -> bool:
+    """Copy a previously validated lowered original AIG into `dest` if hash-intact."""
+    return load_cached_aig("orig_aig", _orig_aig_payload(source_sha256, top, normalized_sha), dest)
+
+
+def store_cached_original_aig(source_sha256: str, top: str, normalized_sha: str, src: Path) -> None:
+    if not src.is_file():
+        return
+    try:
+        data = src.read_bytes()
+    except OSError:
+        return
+    store_cached_aig(
+        "orig_aig",
+        _orig_aig_payload(source_sha256, top, normalized_sha),
+        data,
+        {"source_sha256": source_sha256, "top": top},
+    )
 
 
 def load_cached_source_cost(source_sha256: str, parser_version: str) -> dict | None:
@@ -154,11 +184,12 @@ def store_cached_source_cost(source_sha256: str, parser_version: str, audit: dic
 
 def _orig_telemetry_key(orig_fingerprint: str, n_patterns: int, seed: int, legal: dict | None) -> str:
     return digest({
-        "kind": "orig-telemetry.v1",
+        "kind": "orig-telemetry.v2",
         "orig": orig_fingerprint,
         "n_patterns": int(n_patterns),
         "seed": int(seed),
         "legal": legal or {},
+        "stamp": _tool_stamp(),
     })
 
 
@@ -206,12 +237,13 @@ def store_cached_orig_telemetry(
         pass
 
 
-def canonical_cone_digest(nl, out_bits: list[int]) -> str:
+def canonical_cone_digest(nl, out_bits: list[int], *, out_labels: list[str] | None = None) -> str:
     """Canonical SHA-256 of the exact Boolean function subgraph rooted at `out_bits`.
 
     Invariant to arbitrary net ID renumbering in independent lowerings while
-    strictly binding PI word names/bit positions, gate kinds, fanin order, and
-    output bit order. Used ONLY for proved-certificate caching.
+    strictly binding PI word names/bit positions, gate kinds, fanin order,
+    output bit order, and optional explicit output `(word_name, bit_idx)` labels.
+    Used ONLY for proved-certificate caching.
     """
     pi_tag = {}
     for w in nl.in_words:
@@ -239,8 +271,25 @@ def canonical_cone_digest(nl, out_bits: list[int]) -> str:
         node_id[g.out] = nid
         h.update(f"{nid}={g.kind}({','.join(ins_enc)})\n".encode())
     out_enc = [pi_tag[b] if b in pi_tag else f"N:{node_id[b]}" for b in out_bits]
-    h.update(("OUT:" + ",".join(out_enc)).encode())
+    if out_labels is not None:
+        if len(out_labels) != len(out_bits):
+            raise ValueError("out_labels length must match out_bits")
+        labeled = [f"{lbl}={enc}" for lbl, enc in zip(out_labels, out_enc)]
+        h.update(("OUT_LABELED:" + ",".join(labeled)).encode())
+    else:
+        h.update(("OUT:" + ",".join(out_enc)).encode())
     return h.hexdigest()
+
+
+def canonical_outputs_digest(nl, ordered_out_words: list) -> str:
+    """Canonical SHA-256 binding every `(output_word_name, bit_index)` in explicit order."""
+    bits: list[int] = []
+    labels: list[str] = []
+    for w in ordered_out_words:
+        for i, b in enumerate(w.bits):
+            bits.append(b)
+            labels.append(f"{w.name}[{i}]")
+    return canonical_cone_digest(nl, bits, out_labels=labels)
 
 
 class VerifyStore:
@@ -282,7 +331,7 @@ class VerifyStore:
 
     def cert_key(self, orig_cone_sha: str, cand_cone_sha: str, legal: dict | None = None, scope: str = "po") -> str:
         return digest({
-            "kind": "proved-cone-cert.v1",
+            "kind": "proved-cone-cert.v2",
             "scope": scope,
             "orig": orig_cone_sha,
             "cand": cand_cone_sha,

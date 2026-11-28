@@ -13,32 +13,29 @@ from __future__ import annotations
 
 import json
 import re
-import subprocess
 import tempfile
+import threading
 import time
 from pathlib import Path
 
-import numpy as np
-
-from netx.circuit.netlist import Netlist
-from netx.circuit.sim import pack_word_values, simulate
-from .cec import YOSYS
+from netx.circuit.netlist import Netlist, Word
+from .elaborate import COMB_PROC, run_yosys_verilog_with_fallback, sim_netlist
 
 
-def minimize_cex_cube(
+def analyze_single_bit_sensitivity(
     orig: Netlist,
     cand: Netlist,
     cex: dict[str, int],
     failing_outputs: list[str],
     timeout: float = 0.5,
 ) -> dict:
-    """Fast irredundant care-bit cube minimization on a failing output bit.
+    """Fast single-bit flip sensitivity analysis on a failing output bit.
 
-    1. Focuses on the first failing scalar output bit `(po0, bit0)` so multi-bit
-       parallel bugs (e.g. bitwise `^` vs `&`) don't mask each other.
-    2. Runs 1-pass 64-lane SIMD sensitivity to immediately lock necessary care bits.
-    3. Greedily generalizes remaining support bits (up to 64) on the 1-bit TFI cone
-       to extract a true irredundant prime-implicant care cube (`care_bits >= 1`).
+    Identifies individual primary-input bits whose single-bit flip restores
+    agreement on the first failing scalar output bit `(po0, bit0)`. This is a
+    local diagnostic sensitivity hint (not a full counterexample cube: on
+    disjunctive bugs such as `a & (b | c)`, flipping `b` or `c` alone may keep
+    the mismatch active while flipping both restores agreement).
     """
     started = time.monotonic()
     deadline = started + timeout
@@ -47,10 +44,7 @@ def minimize_cex_cube(
     base = {w.name: int(cex.get(w.name, 0)) for w in orig.in_words}
 
     def eval_single(nl: Netlist, vals: dict[str, int]):
-        pv = {}
-        for w in nl.in_words:
-            pv.update(pack_word_values(w, [vals[w.name]], 1))
-        return simulate(nl, pv, 1)
+        return sim_netlist(nl, {w.name: [vals[w.name]] for w in nl.in_words}, 1, prefer_native=False)
 
     vo0 = eval_single(orig, base)
     vc0 = eval_single(cand, base)
@@ -66,7 +60,7 @@ def minimize_cex_cube(
         if target_bit is not None:
             break
     if target_bit is None:
-        return {"care_bits": 0, "total_pi_bits": len(orig.pis), "sensitive_cube": {}}
+        return {"sensitive_bits": 0, "care_bits": 0, "total_pi_bits": len(orig.pis), "sensitive_inputs": {}}
 
     bo_t, bc_t = target_bit
     sup_bits = orig.support_pis([bo_t]) | cand.support_pis([bc_t])
@@ -77,10 +71,9 @@ def minimize_cex_cube(
             if b in sup_bits or (cw is not None and cw.bits[i] in sup_bits):
                 candidates.append((w.name, i))
     if not candidates:
-        return {"care_bits": 0, "total_pi_bits": len(orig.pis), "sensitive_cube": {}}
+        return {"sensitive_bits": 0, "care_bits": 0, "total_pi_bits": len(orig.pis), "sensitive_inputs": {}}
 
     # Slice tiny 1-bit TFI cones so greedy generalization runs in <5ms!
-    from netx.circuit.netlist import Word
     sub_o = Netlist(orig.name, orig.n_nets, orig.net_names, orig.fanin_cone([bo_t])[1],
                     orig.pis, [bo_t], orig.in_words, [Word("t", [bo_t], False)], orig.const0, orig.const1)
     sub_c = Netlist(cand.name, cand.n_nets, cand.net_names, cand.fanin_cone([bc_t])[1],
@@ -94,14 +87,8 @@ def minimize_cex_cube(
     for idx, (wn, bi) in enumerate(probe):
         in_vals[wn][idx] ^= 1 << bi
 
-    def eval_batch(nl: Netlist):
-        pi_vals = {}
-        for w in nl.in_words:
-            pi_vals.update(pack_word_values(w, in_vals[w.name], n_lanes))
-        return simulate(nl, pi_vals, n_lanes)
-
-    vo = eval_batch(sub_o)
-    vc = eval_batch(sub_c)
+    vo = sim_netlist(sub_o, in_vals, n_lanes, prefer_native=False)
+    vc = sim_netlist(sub_c, in_vals, n_lanes, prefer_native=False)
     diff = vo[bo_t] ^ vc[bc_t]
 
     care: dict[str, list[tuple[int, int]]] = {}
@@ -117,8 +104,7 @@ def minimize_cex_cube(
         else:
             flexible.append((wn, bi))
 
-    # Pass 2: Greedy sequential cube shrinking if Pass 1 found 0 directly sensitive bits
-    # (happens on symmetric/OR/bitwise bugs where >=2 bits independently trigger mismatch)
+    # Pass 2: Greedy sequential single-bit shrinking if Pass 1 found 0 directly sensitive bits
     if care_count == 0 and flexible:
         cur = dict(base)
         for wn, bi in flexible[:64]:
@@ -129,54 +115,55 @@ def minimize_cex_cube(
             vo_t = eval_single(sub_o, trial)
             vc_t = eval_single(sub_c, trial)
             if (int(vo_t[bo_t][0]) & 1) != (int(vc_t[bc_t][0]) & 1):
-                cur = trial  # safe to drop/flip this bit; mismatch persists
+                cur = trial  # mismatch persists under this flip
             else:
                 bit_val = (cur[wn] >> bi) & 1
                 care.setdefault(wn, []).append((bi, bit_val))
                 care_count += 1
 
-    # Format compact cube strings for words with care bits
     widths = {w.name: w.width for w in orig.in_words}
-    cube_str = {}
+    sens_str = {}
     for wn, pairs in care.items():
         if widths[wn] == 1:
-            cube_str[wn] = str(pairs[0][1])
+            sens_str[wn] = str(pairs[0][1])
         else:
-            cube_str[wn] = ", ".join(f"[{bi}]={val}" for bi, val in pairs[:16])
+            sens_str[wn] = ", ".join(f"[{bi}]={val}" for bi, val in pairs[:16])
             if len(pairs) > 16:
-                cube_str[wn] += f" (+{len(pairs)-16} more)"
+                sens_str[wn] += f" (+{len(pairs)-16} more)"
     return {
         "target_output_bit": target_po_label,
+        "sensitive_bits": care_count,
         "care_bits": care_count,
         "probed_support_bits": len(probe),
         "total_pi_bits": len(orig.pis),
-        "sensitive_cube": cube_str,
+        "sensitive_inputs": sens_str,
         "seconds": round(time.monotonic() - started, 4),
     }
 
 
+minimize_cex_cube = analyze_single_bit_sensitivity
+
+
 def _elaborate_debug_json(cand_verilog: str, timeout: float, top: str = "top") -> dict | None:
     """Elaborate candidate RTL keeping `src` line numbers and avoiding constant folding (Jose'11 Sec 6.2)."""
+    if timeout <= 0.15:
+        return None
     with tempfile.TemporaryDirectory(prefix="netx-loc-") as td:
         root = Path(td)
         (root / "candidate.v").write_text(cand_verilog)
         # Deliberately omit `opt` / `opt_expr` so constant bugs remain attributable to source lines!
-        tail = f"hierarchy -check -top {top}; proc -norom; flatten -noscopeinfo; techmap; aigmap; write_json debug.json"
-        for flag in ("-sv -icells", "-icells"):
+        tail = f"hierarchy -check -top {top}; {COMB_PROC}; flatten -noscopeinfo; techmap; aigmap; write_json debug.json"
+        flag_hit, _rc, _out, _err = run_yosys_verilog_with_fallback(
+            lambda fl: f"read_verilog {fl} candidate.v; {tail}",
+            root,
+            timeout,
+        )
+        if flag_hit is not None and (root / "debug.json").is_file():
             try:
-                r = subprocess.run(
-                    [YOSYS, "-Q", "-q", "-p", f"read_verilog {flag} candidate.v; {tail}"],
-                    cwd=root, capture_output=True, text=True, timeout=timeout,
-                )
-                if r.returncode == 0 and (root / "debug.json").is_file():
-                    data = json.loads((root / "debug.json").read_bytes())
-                    mod = data.get("modules", {}).get(top)
-                    if mod is not None:
-                        return mod
-                if "syntax error" not in (r.stderr + r.stdout) and "unexpected TOK_" not in (r.stderr + r.stdout):
-                    break
-            except (OSError, ValueError, subprocess.SubprocessError):
-                break
+                data = json.loads((root / "debug.json").read_bytes())
+                return data.get("modules", {}).get(top)
+            except (OSError, ValueError):
+                return None
     return None
 
 
@@ -227,25 +214,25 @@ def localize_candidate_fault(
     if not failing_pos:
         return {"available": False, "reason": "counterexample did not reproduce mismatch"}
 
-    cube = minimize_cex_cube(orig, cand, primary["inputs"], failing_pos, min(0.4, timeout * 0.2))
+    sensitivity = analyze_single_bit_sensitivity(orig, cand, primary["inputs"], failing_pos, min(0.4, timeout * 0.2))
     report: dict = {
         "available": True,
         "cex_count": len(cexs),
         "failing_outputs": failing_pos[:16],
-        "minimal_cex_cube": cube,
+        "single_bit_sensitivity": sensitivity,
         "suspect_lines": [],
     }
 
     try:
         from pysat.solvers import Cadical195
         use_pysat = True
-    except Exception:
+    except ImportError:
         Cadical195 = None
         use_pysat = False
         try:
             import z3 as _z3  # noqa: F401
-        except Exception:
-            report["reason"] = "neither pysat nor z3 unavailable"
+        except ImportError:
+            report["reason"] = "neither pysat nor z3 available"
             report["seconds"] = round(time.monotonic() - started, 4)
             return report
 
@@ -430,7 +417,26 @@ def localize_candidate_fault(
     suspects = []
     if use_pysat:
         with Cadical195(bootstrap_with=clauses) as solver:
-            if solver.solve(assumptions=all_assumps):
+            def _solve_bounded(assumps: list[int]) -> bool | None:
+                rem_s = deadline - time.monotonic()
+                if rem_s <= 0.02:
+                    return None
+                timer = threading.Timer(rem_s, solver.interrupt)
+                timer.daemon = True
+                timer.start()
+                try:
+                    res = solver.solve_limited(assumptions=assumps, expect_interrupt=True)
+                finally:
+                    timer.cancel()
+                    solver.clear_interrupt()
+                return res
+
+            initial = _solve_bounded(all_assumps)
+            if initial is None:
+                report["reason"] = "localization SAT solver deadline"
+                report["seconds"] = round(time.monotonic() - started, 4)
+                return report
+            if initial is True:
                 report["reason"] = "debug encoding satisfiable (unsupported cell in cone)"
                 report["seconds"] = round(time.monotonic() - started, 4)
                 return report
@@ -442,7 +448,10 @@ def localize_candidate_fault(
                     break
                 drop_v = line_selectors[ln]
                 reduced = [v for v in all_assumps if v != drop_v]
-                is_single_fix = bool(solver.solve(assumptions=reduced))
+                r_fix = _solve_bounded(reduced)
+                if r_fix is None:
+                    break
+                is_single_fix = bool(r_fix)
                 code = src_lines[ln - 1].strip() if 1 <= ln <= len(src_lines) else ""
                 trivial_alias = bool(re.fullmatch(r"assign\s+[A-Za-z_]\w*\s*=\s*[A-Za-z_]\w*\s*;", code))
                 suspects.append({

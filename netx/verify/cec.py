@@ -182,45 +182,18 @@ def _to_aig(vpath: str, apath: str, module: str, timeout: float, *, source_forma
 
 def _abc_cec(a1: str, a2: str, timeout: float, *, cancel_event=None) -> tuple[str, str]:
     """Returns (status in equiv|cex|presumed|error, abc stdout)."""
+    from .elaborate import run_cancellable_cmd
+
     cmd = [ABC, "-c", f"cec {a1} {a2}"]
-    if cancel_event is None:
-        try:
-            r = subprocess.run(cmd, capture_output=True, text=True, timeout=timeout)
-        except subprocess.TimeoutExpired:
-            return "presumed", "abc timeout"
-        out = r.stdout + r.stderr
-        rc = r.returncode
-    else:
-        if cancel_event.is_set() or timeout <= 0:
-            return "presumed", "cancelled"
-        deadline = time.monotonic() + timeout
-        proc = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
-        try:
-            while proc.poll() is None:
-                if cancel_event.is_set():
-                    proc.kill()
-                    proc.communicate()
-                    return "presumed", "cancelled"
-                rem = deadline - time.monotonic()
-                if rem <= 0:
-                    proc.kill()
-                    proc.communicate()
-                    return "presumed", "abc timeout"
-                try:
-                    stdout, stderr = proc.communicate(timeout=min(0.05, rem))
-                    out = stdout + stderr
-                    rc = proc.returncode
-                    break
-                except subprocess.TimeoutExpired:
-                    continue
-            else:
-                stdout, stderr = proc.communicate()
-                out = stdout + stderr
-                rc = proc.returncode
-        except Exception:
-            proc.kill()
-            proc.communicate()
-            raise
+    try:
+        outcome, rc, stdout, stderr = run_cancellable_cmd(cmd, timeout=timeout, cancel_event=cancel_event)
+    except OSError as exc:
+        return "error", f"ABC launch failed: {exc}"
+    if outcome == "cancelled":
+        return "presumed", "cancelled"
+    if outcome == "timeout":
+        return "presumed", "abc timeout"
+    out = stdout + stderr
     if rc != 0:
         return "error", f"ABC exit {rc}: {out}"
     if "Networks are equivalent" in out:

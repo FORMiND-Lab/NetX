@@ -44,7 +44,7 @@ from .kernel import (
     generate_multi_density_patterns,
     multi_density_sim_refute,
 )
-from .telemetry import _yosys_mod_to_netlist, elaborate_cut_aiger, elaborate_word_frontier_gates
+from .elaborate import elaborate_cut_aiger, elaborate_word_frontier_gates, sim_netlist, yosys_mod_to_netlist
 
 
 def _const_val_vec(arr: np.ndarray, mv: np.ndarray) -> int | None:
@@ -62,10 +62,8 @@ def _mask_vec(n_pat: int, lanes: int) -> np.ndarray:
 
 
 def _eval_one_cex(nl: Netlist, cex_dict: dict[str, int]) -> dict[int, np.ndarray]:
-    pv: dict[int, np.ndarray] = {}
-    for w in nl.in_words:
-        pv.update(pack_word_values(w, [int(cex_dict.get(w.name, 0))], 1))
-    return simulate(nl, pv, 1)
+    in_vals = {w.name: [int(cex_dict.get(w.name, 0))] for w in nl.in_words}
+    return sim_netlist(nl, in_vals, 1, prefer_native=False)
 
 
 def _node_levels(nl: Netlist) -> dict[int, int]:
@@ -414,7 +412,7 @@ def auto_word_frontier_cec(
         )
         if mod is None:
             return _unknown("word-frontier elaboration unavailable or fewer than 2 multi-bit wires")
-        parsed = _yosys_mod_to_netlist(mod)
+        parsed = yosys_mod_to_netlist(mod)
         if parsed is None:
             return _unknown("candidate elaborated cells unsupported for word-frontier extraction")
         cand, nw = parsed

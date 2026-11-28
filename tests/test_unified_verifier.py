@@ -5,6 +5,7 @@ import hashlib
 import json
 import os
 from pathlib import Path
+import time
 
 import pytest
 
@@ -12,9 +13,10 @@ from exp.rtl_cost import source_cost
 from netx.api.session import Session
 from netx.application.service import Investigation
 from netx.circuit.aiger import parse_aiger
+from netx.circuit.netlist import Gate, Netlist
 from netx.providers import rtl_artifact
 from netx.verify.cache import VerifyStore, canonical_cone_digest
-from netx.verify.kernel import adaptive_cec_prove
+from netx.verify.kernel import adaptive_cec_prove, eps_prove_pair
 from netx.verify.rtl_text import lower_text
 from netx.verify.strategy import execute_strategy
 from netx.verify.telemetry import collect_timeout_telemetry
@@ -352,7 +354,8 @@ def test_cex_bank_and_selector_fault_localization(tmp_path, monkeypatch):
     assert r1["status"] == "refuted", r1
     fl = r1.get("fault_localization")
     assert fl is not None and fl["available"] is True, fl
-    assert fl["minimal_cex_cube"]["care_bits"] >= 1
+    assert fl["single_bit_sensitivity"]["sensitive_bits"] >= 1
+    assert "minimal_cex_cube" not in fl
     suspect_lines = [item["line"] for item in fl["suspect_lines"]]
     assert 3 in suspect_lines or 5 in suspect_lines, fl
 
@@ -1145,6 +1148,229 @@ def test_rtl_text_comb_case_rom_and_bit_acyclic_adders_and_soundness(tmp_path):
     ]:
         with pytest.raises(ValueError, match="."):
             lower_text(bad_v, tmp_path / f"bad_{label}.aig", 10.0)
+
+
+def test_p0_1_rtl_text_rejects_multidriver_and_undriven_before_opt(tmp_path):
+    """P0-1: conflicting constant/logic drivers and undriven nets MUST fail BEFORE opt_expr."""
+    for label, bad_v in [
+        ("multidriver_const", "module top(input a, input b, output y); assign y = a & b; assign y = 1'b0; endmodule"),
+        ("multidriver_expr", "module top(input a, input b, output y); assign y = a & b; assign y = a | b; endmodule"),
+        ("drive_input_const", "module top(input a, output y); assign a = 1'b0; assign y = a; endmodule"),
+        ("undriven_output", "module top(input a, output y); endmodule"),
+        ("undriven_wire", "module top(input a, output y); wire w; assign y = a & w; endmodule"),
+    ]:
+        with pytest.raises(ValueError, match="."):
+            lower_text(bad_v, tmp_path / f"p01_{label}.aig", 10.0)
+
+
+def test_p0_2_multi_output_cert_cache_binds_output_names(tmp_path, monkeypatch):
+    """P0-2: warm cut/split cert cache must NEVER prove output-swapped candidate with reordered ports."""
+    from netx.verify.strategy import _execute_split, _prove_local_obligation
+
+    monkeypatch.setenv("NETX_VERIFY_CACHE_DIR", str(tmp_path / "p02_cache"))
+    store = VerifyStore()
+    orig_v = "module top(input a, input b, output x, output y); assign x = a; assign y = b; endmodule"
+    swapped_v = "module top(input a, input b, output y, output x); assign y = a; assign x = b; endmodule"
+    o_nl = lower_text(orig_v, tmp_path / "o.aig", 10.0)
+    ok_nl = lower_text(orig_v, tmp_path / "ok.aig", 10.0)
+    bad_nl = lower_text(swapped_v, tmp_path / "bad.aig", 10.0)
+
+    # Warm both local obligation and split caches on genuine equivalence
+    r_ok = _prove_local_obligation(o_nl, ok_nl, 10.0, store=store)
+    assert r_ok["status"] == "proved", r_ok
+    r_bad = _prove_local_obligation(o_nl, bad_nl, 10.0, store=store)
+    assert r_bad["status"] == "refuted", r_bad
+
+    sp_ok = _execute_split(o_nl, ok_nl, {"controls": ["a"]}, 10.0, store=store)
+    assert sp_ok["status"] == "proved", sp_ok
+    sp_bad = _execute_split(o_nl, bad_nl, {"controls": ["a"]}, 10.0, store=store)
+    assert sp_bad["status"] == "refuted", sp_bad
+
+
+def test_p0_3_split_projects_legal_domain_and_skips_unreachable(tmp_path, monkeypatch):
+    """P0-3: split must filter & project legal domain onto remaining bits and skip unreachable leaves."""
+    from netx.verify.strategy import _execute_split
+
+    monkeypatch.setenv("NETX_VERIFY_CACHE_DIR", str(tmp_path / "p03_cache"))
+    store = VerifyStore()
+    # Legal domain restricts 2-bit w to 2'b10 (w[1]=1, w[0]=0).
+    # Splitting on w[0]: leaf w[0]=1 is unreachable (skipped); leaf w[0]=0 must check w[1]==1 (NOT 1'd2 -> 0!).
+    orig_v = "module top(input [1:0] w, input a, output y); assign y = w[1] ? a : 1'b0; endmodule"
+    cand_ok_v = "module top(input [1:0] w, input a, output y); assign y = a; endmodule"
+    cand_bad_v = "module top(input [1:0] w, input a, output y); assign y = (~w[1]) ? a : 1'b0; endmodule"
+
+    o_nl = lower_text(orig_v, tmp_path / "o.aig", 10.0)
+    ok_nl = lower_text(cand_ok_v, tmp_path / "ok.aig", 10.0)
+    bad_nl = lower_text(cand_bad_v, tmp_path / "bad.aig", 10.0)
+    legal = {"w": [2]}
+
+    r_ok = _execute_split(o_nl, ok_nl, {"controls": ["w[0]"]}, 10.0, legal=legal, store=store)
+    assert r_ok["status"] == "proved", r_ok
+    assert r_ok.get("unreachable_cases") == 1, r_ok
+
+    r_bad = _execute_split(o_nl, bad_nl, {"controls": ["w[0]"]}, 10.0, legal=legal, store=store)
+    assert r_bad["status"] == "refuted", r_bad
+    assert r_bad["counterexample"]["w"] == 2, r_bad
+
+
+def test_p1_1_aig_caches_bind_tool_stamp_and_verify_integrity(tmp_path, monkeypatch):
+    """P1-1: rtl_aig and cut_aig caches must invalidate on _tool_stamp change and reject corrupt files."""
+    import netx.verify.cache as vcache
+    from netx.verify.elaborate import elaborate_cut_aiger
+
+    cache_dir = tmp_path / "stamp_cache"
+    monkeypatch.setenv("NETX_VERIFY_CACHE_DIR", str(cache_dir))
+    rtl = "module top(input [3:0] a, b, output [3:0] y); wire [3:0] mid = a ^ b; assign y = mid + a; endmodule"
+
+    monkeypatch.setattr(vcache, "_tool_stamp", lambda: "stamp-A")
+    lower_text(rtl, tmp_path / "a1.aig", 10.0)
+    res1 = elaborate_cut_aiger(rtl, 10.0, orig_out_names={"y"}, keep_wires=["mid"])
+    assert res1 is not None
+    rtl_files_a = list((cache_dir / "rtl_aig").glob("*.aig"))
+    cut_files_a = list((cache_dir / "cut_aig").glob("*.aig"))
+    assert len(rtl_files_a) == 1 and len(cut_files_a) == 1
+
+    # Corrupt cached .aig bytes — load must fail integrity check cleanly (no crash, re-lowers)
+    rtl_files_a[0].write_bytes(b"corrupted")
+    assert not vcache.load_cached_aig("rtl_aig", {"ver": "rtl-aig-v6", "top": "top", "rtl_sha256": hashlib.sha256(rtl.encode()).hexdigest()}, tmp_path / "chk.aig")
+
+    # Changing tool stamp produces distinct cache keys
+    monkeypatch.setattr(vcache, "_tool_stamp", lambda: "stamp-B")
+    lower_text(rtl, tmp_path / "a2.aig", 10.0)
+    res2 = elaborate_cut_aiger(rtl, 10.0, orig_out_names={"y"}, keep_wires=["mid"])
+    assert res2 is not None
+    assert len(list((cache_dir / "rtl_aig").glob("*.aig"))) == 2
+    assert len(list((cache_dir / "cut_aig").glob("*.aig"))) == 2
+
+
+def test_p1_2_process_group_cancel_and_portfolio_loser_isolation(tmp_path, monkeypatch):
+    """P1-2: run_cancellable_cmd kills descendant process groups; portfolio winner ignores loser errors."""
+    import threading
+    from netx.verify.elaborate import run_cancellable_cmd
+
+    ev = threading.Event()
+    t0 = time.monotonic()
+    timer = threading.Timer(0.15, ev.set)
+    timer.start()
+    try:
+        outcome, rc, _out, _err = run_cancellable_cmd(
+            ["bash", "-c", "sleep 30 & wait"], timeout=10.0, cancel_event=ev
+        )
+    finally:
+        timer.cancel()
+    elapsed = time.monotonic() - t0
+    assert outcome == "cancelled" and rc is None
+    assert elapsed < 2.0, f"process-group cancel took too long: {elapsed:.2f}s"
+
+    # Portfolio winner must not be clobbered if the losing branch raises an exception
+    import netx.verify.kernel as vkernel
+    import netx.verify.word_frontier as vwf
+
+    orig_v = (
+        "module top(input [7:0] a, b, output [7:0] y);\n"
+        "  wire [7:0] w1 = a + b;\n"
+        "  wire [7:0] w2 = w1 ^ a;\n"
+        "  wire [7:0] w3 = w2 + b;\n"
+        "  wire [7:0] w4 = w3 ^ w1;\n"
+        "  assign y = w4;\n"
+        "endmodule\n"
+    )
+    o_nl = lower_text(orig_v, tmp_path / "po.aig", 10.0)
+    c_nl = lower_text(orig_v, tmp_path / "pc.aig", 10.0)
+    # Force multi-worker portfolio path
+    monkeypatch.setattr(vkernel, "effective_verify_workers", lambda cap=4: 2)
+    monkeypatch.setattr(
+        vkernel,
+        "adaptive_cec_prove",
+        lambda *a, **kw: {"status": "proved", "method": "mock-mono", "outputs": [{"po": "y", "width": 8, "status": "proved"}]},
+    )
+
+    def _boom(*a, **kw):
+        raise RuntimeError("simulated loser failure")
+
+    monkeypatch.setattr(vwf, "auto_word_frontier_cec", _boom)
+    extra_gates = [Gate("buf", o_nl.n_nets + i, (o_nl.pis[0],)) for i in range(1000)]
+    o_nl_big = Netlist(
+        o_nl.name, o_nl.n_nets + 1000, dict(o_nl.net_names), list(o_nl.gates) + extra_gates,
+        o_nl.pis, o_nl.pos, o_nl.in_words, o_nl.out_words, o_nl.const0, o_nl.const1,
+    )
+    res = rtl_artifact._run_cec_portfolio(
+        o_nl_big, c_nl, orig_v, tmp_path / "po.aig", tmp_path / "pc.aig",
+        30.0, time.monotonic() + 30.0, {}, None,
+    )
+    assert res["status"] == "proved" and res["method"] == "mock-mono", res
+
+
+def test_p1_3_eps_wide_bus_legal_domain_no_overflow(tmp_path):
+    """P1-3: 65-bit input word with legal value 1<<64 must not raise OverflowError in EPS."""
+    orig_v = "module top(input [64:0] x, output y); assign y = x[64]; endmodule"
+    bad_v = "module top(input [64:0] x, output y); assign y = ~x[64]; endmodule"
+    o_nl = lower_text(orig_v, tmp_path / "w65_o.aig", 10.0)
+    b_nl = lower_text(bad_v, tmp_path / "w65_b.aig", 10.0)
+    val = 1 << 64
+
+    r_ok = eps_prove_pair(o_nl, o_nl, 5.0, legal={"x": [val]})
+    assert r_ok["status"] == "proved", r_ok
+    assert r_ok["covered_patterns"] == 1
+
+    r_bad = eps_prove_pair(o_nl, b_nl, 5.0, legal={"x": [val]})
+    assert r_bad["status"] == "refuted", r_bad
+    assert r_bad["counterexample"]["x"] == val
+
+
+def test_p1_4_optional_diagnostics_never_downgrade_refuted(tmp_path, monkeypatch):
+    """P1-4: tight deadline or slow localization must NEVER downgrade a confirmed refutation to unknown."""
+    import netx.verify.localize as vloc
+
+    monkeypatch.setenv("NETX_VERIFY_CACHE_DIR", str(tmp_path / "p14_cache"))
+    orig_v = "module top(input [7:0] a, b, output [7:0] y); assign y = a + b; endmodule"
+    bad_v = "module top(input [7:0] a, b, output [7:0] y); assign y = a ^ b; endmodule"
+    aig = tmp_path / "p14.aig"
+    lower_text(orig_v, aig, 10.0)
+    s = Session(str(aig))
+
+    # Even if localization sleeps past deadline, check_artifact MUST keep status=='refuted'!
+    def _slow_loc(*a, **kw):
+        time.sleep(0.5)
+        return {"available": True, "single_bit_sensitivity": {"sensitive_bits": 1}, "suspect_lines": []}
+
+    monkeypatch.setattr(vloc, "localize_candidate_fault", _slow_loc)
+    res = rtl_artifact.check_artifact(
+        s, bad_v, abc_timeout=5.0, arithmetic_timeout=0.0,
+        deadline_monotonic=time.monotonic() + 2.0,
+    )
+    assert res["status"] == "refuted", res
+
+
+def test_p1_5_bridge_steps_mismatch_and_fixed_grader_budget(tmp_path):
+    """P1-5: bridge delta steps mismatch fails closed; grader ignores submitter steps for timeout."""
+    import json
+    from benchmarks.programming_grade import _submission_arguments
+    from netx.verify.bridge import decode_reverse_delta_chain, encode_reverse_delta_chain
+
+    v0 = "module top(input [3:0] a, output [3:0] y); assign y = a + 4'd1; endmodule\n"
+    v1 = "module top(input [3:0] a, output [3:0] y); assign y = a + 4'd2; endmodule\n"
+    enc = encode_reverse_delta_chain([v0], v1)
+    assert enc["steps"] == 1
+    with pytest.raises(ValueError, match="steps mismatch"):
+        decode_reverse_delta_chain(enc["reverse_deltas_b64"], v1, expected_steps=64)
+
+    # Grader must NOT amplify backend_timeout based on submitter-declared bridge steps
+    case_dir = tmp_path / "case"
+    case_dir.mkdir()
+    (case_dir / "top_primitive.v").write_text(v0)
+    anon = tmp_path / "anon"
+    (anon / "work").mkdir(parents=True)
+    sha = hashlib.sha256(v1.encode()).hexdigest()
+    hints = {
+        "artifact_sha256": sha,
+        "outputs": {},
+        "strategy": {"bridge": {"reverse_deltas_b64": enc["reverse_deltas_b64"], "steps": 64}},
+    }
+    (anon / "work" / "witnesses.json").write_text(json.dumps(hints))
+    args, _summary = _submission_arguments(case_dir, anon, v1, sha, 30.0, "work/witnesses.json")
+    assert args["abc_timeout"] == 30.0, args
+
 
 
 

@@ -156,7 +156,7 @@ def _hints(record,sha,include_decomposition,ledger=None):
         from netx.contracts.decomposition import validate
         value['decomposition']=validate(hints['decomposition'])
     if 'strategy' in hints and hints['strategy'] is not None:
-        from netx.verify.strategy import validate_strategy
+        from netx.contracts.strategy import validate_strategy
         value['strategy']=validate_strategy(hints['strategy'])
     if not outputs and 'decomposition' not in value and 'strategy' not in value:return None
     data=(json.dumps(value,sort_keys=True,ensure_ascii=False)+'\n').encode()

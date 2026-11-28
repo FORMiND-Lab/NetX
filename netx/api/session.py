@@ -236,7 +236,7 @@ class Session:
                     "state_bits": len(self.states), "defined_words": sorted(self.words),
                     "focus": self.focus_spec or None,
                     "verification_guidance": (
-                        f"Total primary input width is {total_pi_bits} bits (<=24): check_artifact proves exact equivalence automatically via built-in SIMD exhaustive evaluation in ~1-3s."
+                        f"Total primary input width is {total_pi_bits} bits (<=24): check_artifact proves exact equivalence automatically via built-in complete-domain SIMD evaluation."
                         if (not self.states and total_pi_bits <= 24)
                         else "Use check_artifact early to test candidate RTL (includes fast built-in multi-density simulation, fault localization, incremental per-output caching, and timeout telemetry) rather than writing a custom gate-level simulator."
                     ),
@@ -250,7 +250,7 @@ class Session:
                 "solved": w.name in self.solved})
         total_pi_bits = sum(w.width for w in self.nl.in_words)
         verify_hint = (
-            f"Total primary input width is {total_pi_bits} bits (<=24): check_artifact proves exact equivalence automatically via built-in SIMD exhaustive evaluation in ~1-3s; submit candidate RTL early instead of writing a custom simulator."
+            f"Total primary input width is {total_pi_bits} bits (<=24): check_artifact proves exact equivalence automatically via built-in complete-domain SIMD evaluation; submit candidate RTL early instead of writing a custom simulator."
             if (not self.states and total_pi_bits <= 24)
             else "Use check_artifact early to test candidate RTL (includes fast built-in multi-density simulation, fault localization, auto-SCA, and timeout telemetry) rather than writing a custom gate-level simulator."
         )

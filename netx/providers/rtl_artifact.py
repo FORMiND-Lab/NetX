@@ -4,8 +4,10 @@ from __future__ import annotations
 import hashlib
 import math
 from pathlib import Path
+import subprocess
 import tempfile
 import time
+from netx.contracts.strategy import validate_strategy
 from netx.expr.parse import parse_expr
 from netx.domain.identity import digest
 from netx.expr.ast import variables
@@ -25,6 +27,229 @@ def _budget(value, *, allow_zero=False):
     ):
         raise ValueError("invalid artifact backend budget")
     return float(value)
+
+
+def _port_interface(nl):
+    return {(w.name, w.width, w.is_input) for w in nl.in_words + nl.out_words}
+
+
+def _load_original_netlist(original_path, raw, source_sha, base, orig_aig_path, remaining, abc_timeout):
+    """Load/lower the immutable original target netlist with tool-stamped AIG caching."""
+    from netx.circuit.aiger import parse_aiger
+    from netx.verify.cache import load_cached_original_aig, store_cached_original_aig
+
+    if original_path.suffix != ".v":
+        return base, None, []
+    text, normalization = _primitive_keywords(raw.decode())
+    norm_sha = hashlib.sha256(text.encode()).hexdigest()
+    if load_cached_original_aig(source_sha, base.name, norm_sha, orig_aig_path):
+        return parse_aiger(str(orig_aig_path)), orig_aig_path, normalization
+    orig_budget = remaining(max(abc_timeout, 120.0))
+    original = lower_text(
+        text,
+        orig_aig_path,
+        orig_budget,
+        base.name,
+        max_source_bytes=128 * 1024 * 1024,
+    )
+    store_cached_original_aig(source_sha, base.name, norm_sha, orig_aig_path)
+    return original, orig_aig_path, normalization
+
+
+def _run_cec_portfolio(
+    original,
+    candidate,
+    verilog,
+    orig_aig_path,
+    cand_aig_path,
+    cec_left,
+    work_deadline,
+    legal,
+    store,
+):
+    """Run monolithic adaptive CEC optionally paired with automatic word-frontier CEC."""
+    from netx.verify.cache import canonical_cone_digest
+    from netx.verify.cut_utils import has_multi_word_candidates
+    from netx.verify.kernel import adaptive_cec_prove, effective_verify_workers
+    from netx.verify.word_frontier import auto_word_frontier_cec
+
+    workers = effective_verify_workers(2)
+    use_wfront = (
+        not legal
+        and len(original.gates) >= 1000
+        and cec_left >= 20.0
+        and has_multi_word_candidates(verilog, min_wires=4, min_width=4)
+    )
+    if not use_wfront:
+        return adaptive_cec_prove(
+            original, candidate, orig_aig_path, cand_aig_path, cec_left,
+            legal=legal, store=store, deadline_monotonic=work_deadline,
+        )
+    if workers <= 1:
+        probe_budget = min(cec_left * 0.15, 6.0)
+        mono_res = adaptive_cec_prove(
+            original, candidate, orig_aig_path, cand_aig_path, probe_budget,
+            legal=legal, store=store,
+            deadline_monotonic=min(work_deadline, time.monotonic() + probe_budget),
+        )
+        if mono_res.get("status") in ("proved", "refuted"):
+            return mono_res
+        rem_wf = work_deadline - time.monotonic()
+        wf_budget = max(0.0, min(rem_wf * 0.85, rem_wf - 5.0)) if rem_wf >= 6.0 else 0.0
+        wf_res = (
+            auto_word_frontier_cec(
+                original, verilog, wf_budget,
+                legal=legal, store=store,
+                deadline_monotonic=min(work_deadline, time.monotonic() + wf_budget),
+                max_workers=1,
+            )
+            if wf_budget >= 5.0 else {"status": "unknown"}
+        )
+        if wf_res.get("status") in ("proved", "refuted"):
+            return wf_res
+        rem_tail = work_deadline - time.monotonic()
+        if rem_tail >= 1.0:
+            return adaptive_cec_prove(
+                original, candidate, orig_aig_path, cand_aig_path, rem_tail,
+                legal=legal, store=store, deadline_monotonic=work_deadline,
+            )
+        return mono_res
+
+    from concurrent.futures import FIRST_COMPLETED, ThreadPoolExecutor, wait as cf_wait
+    import threading
+
+    cancel_ev = threading.Event()
+
+    def _run_mono():
+        return adaptive_cec_prove(
+            original, candidate, orig_aig_path, cand_aig_path, cec_left,
+            legal=legal, store=store,
+            deadline_monotonic=work_deadline, cancel_event=cancel_ev,
+        )
+
+    def _run_wfront():
+        if cancel_ev.wait(1.5):
+            return {"status": "unknown", "method": "auto-word-frontier-cec", "reason": "cancelled"}
+        rem_wf = work_deadline - time.monotonic()
+        if rem_wf < 5.0:
+            return {"status": "unknown", "method": "auto-word-frontier-cec", "reason": "deadline"}
+        return auto_word_frontier_cec(
+            original, verilog, rem_wf,
+            legal=legal, store=None,
+            deadline_monotonic=work_deadline, cancel_event=cancel_ev,
+        )
+
+    pool = ThreadPoolExecutor(max_workers=2)
+    fut_mono = pool.submit(_run_mono)
+    fut_wf = pool.submit(_run_wfront)
+    pending = {fut_mono, fut_wf}
+    mono_res = None
+    wf_res = None
+    winner = None
+    first_err = None
+    try:
+        while pending:
+            wait_to = None
+            if winner is not None:
+                wait_to = min(1.5, max(0.1, work_deadline - time.monotonic()))
+            done, pending = cf_wait(pending, timeout=wait_to, return_when=FIRST_COMPLETED)
+            if not done and winner is not None:
+                break
+            for f in done:
+                try:
+                    res = f.result()
+                except Exception as exc:
+                    if winner is None and first_err is None:
+                        first_err = exc
+                    res = {"status": "unknown", "method": "portfolio-worker-error", "reason": str(exc)[:300]}
+                if f is fut_mono:
+                    mono_res = res
+                else:
+                    wf_res = res
+                if winner is None and res.get("status") in ("proved", "refuted"):
+                    winner = res
+                    cancel_ev.set()
+    finally:
+        cancel_ev.set()
+        pool.shutdown(wait=False, cancel_futures=True)
+
+    if winner is not None:
+        if (
+            winner is wf_res
+            and winner.get("status") == "proved"
+            and store is not None
+            and store._db_path is not None
+        ):
+            c_outs = {w.name: w for w in candidate.out_words}
+            for w in original.out_words:
+                o_sha = canonical_cone_digest(original, w.bits)
+                c_sha = canonical_cone_digest(candidate, c_outs[w.name].bits)
+                store.put_proved_cert(store.cert_key(o_sha, c_sha, {}, scope="po"), "auto-word-frontier-cec")
+        return winner
+    if mono_res is not None:
+        return mono_res
+    if wf_res is not None:
+        return wf_res
+    if first_err is not None:
+        raise first_err
+    return {
+        "status": "unknown",
+        "method": "adaptive-cec",
+        "reason": "portfolio returned no result",
+        "outputs": [{"po": w.name, "width": w.width, "status": "unknown"} for w in original.out_words],
+    }
+
+
+def _collect_optional_diagnostics(
+    proof,
+    original,
+    candidate,
+    verilog,
+    *,
+    cex_records=None,
+    legal=None,
+    source_sha=None,
+    sca_diag=None,
+    deadline_monotonic=None,
+):
+    """Run strictly bounded optional diagnostics on leftover headroom; NEVER alters verdict."""
+    if candidate is None or proof is None:
+        return None, None
+    status = proof.get("status")
+    if status not in ("refuted", "unknown"):
+        return None, None
+
+    if deadline_monotonic is not None:
+        headroom = deadline_monotonic - time.monotonic() - 0.35
+    else:
+        headroom = 5.5
+    if headroom < 0.35:
+        return None, None
+
+    try:
+        if status == "refuted":
+            records = cex_records
+            if not records and proof.get("counterexample"):
+                records = [{"inputs": proof["counterexample"]}]
+            if not records:
+                return None, None
+            from netx.verify.localize import localize_candidate_fault
+
+            return localize_candidate_fault(original, candidate, verilog, records, min(2.5, headroom)), None
+
+        from netx.verify.telemetry import collect_timeout_telemetry
+
+        unp = [o["po"] for o in proof.get("outputs", []) if o.get("status") != "proved"]
+        tel = collect_timeout_telemetry(
+            original, candidate, verilog, unp, min(5.5, headroom),
+            legal=legal,
+            cut_dependency_graph=proof.get("dependency_graph"),
+            sca_diagnostic=sca_diag,
+            orig_source_sha=source_sha,
+        )
+        return None, tel
+    except (OSError, ValueError, TimeoutError, subprocess.SubprocessError):
+        return None, None
 
 
 def check_artifact(
@@ -64,7 +289,6 @@ def check_artifact(
     if authorized_component_proofs and (decomposition_backend=='expressions' or decomposition is None):
         raise ValueError('component proofs require explicit actual decomposition')
     if strategy is not None:
-        from netx.verify.strategy import validate_strategy
         validate_strategy(strategy)
     abc_timeout = _budget(abc_timeout)
     arithmetic_timeout = _budget(
@@ -192,16 +416,12 @@ def check_artifact(
             return unknown("original source changed during artifact check")
         return None
 
-    from netx.circuit.aiger import parse_aiger
-    from netx.verify.cache import VerifyStore, load_cached_original_aig, store_cached_original_aig
+    from netx.verify.cache import VerifyStore
     from netx.verify.kernel import (
-        adaptive_cec_prove,
         auto_poly_sca_prove,
         eps_prove_pair,
         multi_density_sim_refute,
     )
-    from netx.verify.localize import localize_candidate_fault
-    from netx.verify.telemetry import collect_timeout_telemetry
 
     store = VerifyStore()
     fault_loc = None
@@ -217,33 +437,16 @@ def check_artifact(
             if result is not None:
                 return result
         normalization = []
+        diag_cex_records = None
+        sca_diag = None
+        candidate = None
         with tempfile.TemporaryDirectory(prefix="netx-rtl-original-") as directory:
             orig_aig_path = Path(directory) / "original.aig"
             cand_aig_path = Path(directory) / "candidate.aig"
-            if original_path.suffix == ".v":
-                text, normalization = _primitive_keywords(raw.decode())
-                norm_sha = hashlib.sha256(text.encode()).hexdigest()
-                if load_cached_original_aig(source_sha, session.base.name, norm_sha, orig_aig_path):
-                    original = parse_aiger(str(orig_aig_path))
-                else:
-                    # First-time lowering of huge targets (e.g. 421k-gate hyp) gets enough
-                    # headroom within the outer deadline, then is cached for all later calls.
-                    orig_budget = remaining(max(abc_timeout, 120.0))
-                    original = lower_text(
-                        text,
-                        orig_aig_path,
-                        orig_budget,
-                        session.base.name,
-                        max_source_bytes=128 * 1024 * 1024,
-                    )
-                    store_cached_original_aig(source_sha, session.base.name, norm_sha, orig_aig_path)
-            else:
-                original = session.base
-                orig_aig_path = None
-            interface = lambda nl: {
-                (w.name, w.width, w.is_input) for w in nl.in_words + nl.out_words
-            }
-            if interface(original) != interface(session.base):
+            original, orig_aig_path, normalization = _load_original_netlist(
+                original_path, raw, source_sha, session.base, orig_aig_path, remaining, abc_timeout
+            )
+            if _port_interface(original) != _port_interface(session.base):
                 return unknown(
                     "independent original frontend interface disagrees with bound target"
                 )
@@ -272,8 +475,10 @@ def check_artifact(
                 # Unified Minimal-Kernel Path (used for explicit `strategy` OR clean candidate.v
                 # checks without legacy PI expression witnesses).
                 try:
-                    candidate = lower_text(verilog, cand_aig_path, remaining(max(abc_timeout, 30.0)))
-                except (OSError, ValueError, TimeoutError, Exception) as exc:
+                    candidate = lower_text(
+                        verilog, cand_aig_path, remaining(max(abc_timeout, 30.0))
+                    )
+                except (OSError, ValueError, TimeoutError, subprocess.SubprocessError) as exc:
                     proof = {
                         "status": "unknown",
                         "method": "unified-combinational-kernel",
@@ -283,7 +488,7 @@ def check_artifact(
                     }
                     candidate = None
 
-                if candidate is not None and interface(candidate) != interface(original):
+                if candidate is not None and _port_interface(candidate) != _port_interface(original):
                     proof = {
                         "status": "refuted",
                         "method": "unified-combinational-kernel",
@@ -292,7 +497,7 @@ def check_artifact(
                         "outputs": [{"po": w.name, "width": w.width, "status": "refuted"} for w in original.out_words],
                     }
                 elif candidate is not None:
-                    # Pillar 3 Stage 0: Millisecond CEX bank replay + multi-density simulation filter!
+                    # L0: Millisecond CEX bank replay + multi-density simulation filter
                     cex_bank = store.load_cex_bank(source_sha, session.legal)
                     sim = multi_density_sim_refute(
                         original, candidate, legal=session.legal, cex_bank=cex_bank, n_random=256, max_cexs=4
@@ -311,12 +516,10 @@ def check_artifact(
                                 for w in original.out_words
                             ],
                         }
-                        # Fast selector-guarded multi-CEX fault localization (Jose'11 + Safarpour'07)
-                        loc_budget = min(2.5, max(0.3, (deadline_monotonic - time.monotonic()) * 0.4) if deadline_monotonic else 2.5)
-                        fault_loc = localize_candidate_fault(original, candidate, verilog, sim["cexs"], loc_budget)
+                        diag_cex_records = sim["cexs"]
                     elif strategy is not None:
                         from netx.verify.strategy import execute_strategy
-                        # Reserve 2.5s for white-box timeout telemetry when budget allows
+
                         outer_left = remaining(abc_timeout)
                         strat_budget = max(0.5, outer_left - (2.5 if outer_left > 8.0 else 0.0))
                         proof = execute_strategy(
@@ -326,25 +529,12 @@ def check_artifact(
                         proof["artifact_sha256"] = artifact_sha
                         if proof["status"] == "refuted" and proof.get("counterexample"):
                             store.add_cex(source_sha, proof["counterexample"], session.legal)
-                            loc_budget = min(2.5, max(0.3, (deadline_monotonic - time.monotonic()) * 0.5) if deadline_monotonic else 2.5)
-                            fault_loc = localize_candidate_fault(
-                                original, candidate, verilog, [{"inputs": proof["counterexample"]}], loc_budget
-                            )
-                        elif proof["status"] == "unknown":
-                            unp = [o["po"] for o in proof.get("outputs", []) if o.get("status") != "proved"]
-                            tel_budget = min(5.5, max(0.5, (deadline_monotonic - time.monotonic()) - 0.2) if deadline_monotonic else 5.5)
-                            if tel_budget >= 0.5:
-                                timeout_tel = collect_timeout_telemetry(
-                                    original, candidate, verilog, unp, tel_budget,
-                                    legal=session.legal, cut_dependency_graph=proof.get("dependency_graph"),
-                                    orig_source_sha=source_sha,
-                                )
                     else:
-                        # Unified L1 (EPS) -> L2 (Auto-Poly + &dc2-SCA) -> L3 (Adaptive CEC + Cache)
+                        # Unified L1 (EPS) -> L2 (Auto-Poly + &dc2-SCA) -> L3 (Adaptive CEC + Portfolio)
                         outer_left = remaining(abc_timeout)
                         reserve_tel = 5.0 if outer_left > 25.0 else (2.5 if outer_left > 8.0 else 0.0)
                         work_deadline = time.monotonic() + max(0.5, outer_left - reserve_tel)
-                        # L1: Complete-domain SIMD EPS when total legal patterns <= 2^24 (e.g. 24-bit `sin`)
+
                         eps = eps_prove_pair(original, candidate, max(0.1, work_deadline - time.monotonic()), legal=session.legal)
                         if eps["status"] == "proved":
                             proof = {
@@ -366,13 +556,7 @@ def check_artifact(
                                 "counterexample": eps["counterexample"],
                                 "outputs": [{"po": w.name, "width": w.width, "status": "refuted" if w.name in fset else "unknown"} for w in original.out_words],
                             }
-                            loc_budget = min(2.5, max(0.3, (deadline_monotonic - time.monotonic()) * 0.5) if deadline_monotonic else 2.5)
-                            fault_loc = localize_candidate_fault(
-                                original, candidate, verilog, [{"inputs": eps["counterexample"]}], loc_budget
-                            )
 
-                        # L2: Automatic Polynomial-RTL + &dc2-Normalized SCA (proves multiplier/square/polynomials!)
-                        sca_diag = None
                         if proof is None and not session.legal and (work_deadline - time.monotonic()) > 1.0:
                             sca_budget = min((work_deadline - time.monotonic()) * 0.80, max(15.0, abc_timeout * 0.80))
                             auto_sca = auto_poly_sca_prove(original, verilog, sca_budget)
@@ -386,132 +570,18 @@ def check_artifact(
                                         artifact_sha256=artifact_sha,
                                     )
 
-                        # L3: Adaptive Multi-Engine CEC + Automatic Word-Frontier Compositional Portfolio
                         if proof is None:
                             cec_left = max(0.2, work_deadline - time.monotonic())
-                            from netx.verify.cut_utils import has_multi_word_candidates
-                            from netx.verify.kernel import effective_verify_workers
-                            from netx.verify.word_frontier import auto_word_frontier_cec
-                            workers = effective_verify_workers(2)
-                            use_wfront = (
-                                not session.legal
-                                and len(original.gates) >= 1000
-                                and cec_left >= 20.0
-                                and has_multi_word_candidates(verilog, min_wires=4, min_width=4)
+                            proof = _run_cec_portfolio(
+                                original, candidate, verilog, orig_aig_path, cand_aig_path,
+                                cec_left, work_deadline, session.legal, store,
                             )
-                            if not use_wfront:
-                                proof = adaptive_cec_prove(
-                                    original, candidate, orig_aig_path, cand_aig_path, cec_left,
-                                    legal=session.legal, store=store, deadline_monotonic=work_deadline,
-                                )
-                            elif workers <= 1:
-                                # Strict single-core sequential scheduling (zero competing ABC/Yosys processes):
-                                # brief monolithic probe (catches easy proofs with zero Yosys overhead), then
-                                # sequential word-frontier CEC, then hand any leftover budget back to monolithic CEC.
-                                probe_budget = min(cec_left * 0.15, 6.0)
-                                mono_res = adaptive_cec_prove(
-                                    original, candidate, orig_aig_path, cand_aig_path, probe_budget,
-                                    legal=session.legal, store=store,
-                                    deadline_monotonic=min(work_deadline, time.monotonic() + probe_budget),
-                                )
-                                if mono_res.get("status") in ("proved", "refuted"):
-                                    proof = mono_res
-                                else:
-                                    rem_wf = work_deadline - time.monotonic()
-                                    wf_budget = max(0.0, min(rem_wf * 0.85, rem_wf - 5.0)) if rem_wf >= 6.0 else 0.0
-                                    wf_res = (
-                                        auto_word_frontier_cec(
-                                            original, verilog, wf_budget,
-                                            legal=session.legal, store=store,
-                                            deadline_monotonic=min(work_deadline, time.monotonic() + wf_budget),
-                                            max_workers=1,
-                                        )
-                                        if wf_budget >= 5.0 else {"status": "unknown"}
-                                    )
-                                    if wf_res.get("status") in ("proved", "refuted"):
-                                        proof = wf_res
-                                    else:
-                                        rem_tail = work_deadline - time.monotonic()
-                                        proof = (
-                                            adaptive_cec_prove(
-                                                original, candidate, orig_aig_path, cand_aig_path, rem_tail,
-                                                legal=session.legal, store=store, deadline_monotonic=work_deadline,
-                                            )
-                                            if rem_tail >= 1.0 else mono_res
-                                        )
-                            else:
-                                from concurrent.futures import FIRST_COMPLETED, ThreadPoolExecutor, wait as cf_wait
-                                import threading
-                                cancel_ev = threading.Event()
-
-                                def _run_mono():
-                                    return adaptive_cec_prove(
-                                        original, candidate, orig_aig_path, cand_aig_path, cec_left,
-                                        legal=session.legal, store=store,
-                                        deadline_monotonic=work_deadline, cancel_event=cancel_ev,
-                                    )
-
-                                def _run_wfront():
-                                    # Wait 1.5s before spawning Yosys so easy monolithic proofs incur zero overhead
-                                    if cancel_ev.wait(1.5):
-                                        return {"status": "unknown", "method": "auto-word-frontier-cec", "reason": "cancelled"}
-                                    rem_wf = work_deadline - time.monotonic()
-                                    if rem_wf < 5.0:
-                                        return {"status": "unknown", "method": "auto-word-frontier-cec", "reason": "deadline"}
-                                    return auto_word_frontier_cec(
-                                        original, verilog, rem_wf,
-                                        legal=session.legal, store=None,
-                                        deadline_monotonic=work_deadline, cancel_event=cancel_ev,
-                                    )
-
-                                with ThreadPoolExecutor(max_workers=2) as pool:
-                                    fut_mono = pool.submit(_run_mono)
-                                    fut_wf = pool.submit(_run_wfront)
-                                    pending = {fut_mono, fut_wf}
-                                    mono_res = None
-                                    wf_res = None
-                                    winner = None
-                                    while pending:
-                                        done, pending = cf_wait(pending, return_when=FIRST_COMPLETED)
-                                        for f in done:
-                                            res = f.result()
-                                            if f is fut_mono:
-                                                mono_res = res
-                                            else:
-                                                wf_res = res
-                                            if winner is None and res.get("status") in ("proved", "refuted"):
-                                                winner = res
-                                                cancel_ev.set()
-                                if winner is not None:
-                                    proof = winner
-                                    if winner is wf_res and winner.get("status") == "proved" and store is not None and store._db_path is not None:
-                                        from netx.verify.cache import canonical_cone_digest
-                                        c_outs = {w.name: w for w in candidate.out_words}
-                                        for w in original.out_words:
-                                            o_sha = canonical_cone_digest(original, w.bits)
-                                            c_sha = canonical_cone_digest(candidate, c_outs[w.name].bits)
-                                            store.put_proved_cert(store.cert_key(o_sha, c_sha, {}, scope="po"), "auto-word-frontier-cec")
-                                else:
-                                    proof = mono_res if mono_res is not None else wf_res
                             proof["artifact_sha256"] = artifact_sha
                             if proof["status"] == "proved":
                                 proof["kernel_method"] = proof.get("method", "adaptive-cec")
                                 proof["method"] = "public-hybrid-output-certificates"
-                            if proof["status"] == "refuted" and proof.get("counterexample"):
+                            elif proof["status"] == "refuted" and proof.get("counterexample"):
                                 store.add_cex(source_sha, proof["counterexample"], session.legal)
-                                loc_budget = min(2.5, max(0.3, (deadline_monotonic - time.monotonic()) * 0.5) if deadline_monotonic else 2.5)
-                                fault_loc = localize_candidate_fault(
-                                    original, candidate, verilog, [{"inputs": proof["counterexample"]}], loc_budget
-                                )
-                            elif proof["status"] == "unknown":
-                                unp = [o["po"] for o in proof.get("outputs", []) if o.get("status") != "proved"]
-                                tel_budget = min(5.5, max(0.5, (deadline_monotonic - time.monotonic()) - 0.2) if deadline_monotonic else 5.5)
-                                if tel_budget >= 0.5:
-                                    timeout_tel = collect_timeout_telemetry(
-                                        original, candidate, verilog, unp, tel_budget,
-                                        legal=session.legal, sca_diagnostic=sca_diag,
-                                        orig_source_sha=source_sha,
-                                    )
             else:
                 if decomposition is not None:
                     result = arithmetic_check()
@@ -531,9 +601,25 @@ def check_artifact(
                 proof["decomposition_attempt"] = attempt
             if arithmetic_attempt is not None:
                 proof["arithmetic_attempt"] = arithmetic_attempt
-        if not stable():
-            return unknown("original source changed during artifact check")
-        remaining(abc_timeout)
+
+            # Lock verdict against original stability and proof deadline BEFORE optional diagnostics!
+            if not stable():
+                return unknown("original source changed during artifact check")
+            if proof["status"] == "proved":
+                remaining(abc_timeout)
+            elif proof["status"] == "unknown" and deadline_monotonic is not None and time.monotonic() >= deadline_monotonic:
+                raise TimeoutError("owned artifact operation deadline")
+
+            # Optional diagnostics consume strictly remaining headroom and NEVER downgrade a locked verdict.
+            if candidate is not None and proof["status"] in ("refuted", "unknown"):
+                fault_loc, timeout_tel = _collect_optional_diagnostics(
+                    proof, original, candidate, verilog,
+                    cex_records=diag_cex_records,
+                    legal=session.legal,
+                    source_sha=source_sha,
+                    sca_diag=sca_diag,
+                    deadline_monotonic=deadline_monotonic,
+                )
     except TimeoutError as exc:
         return unknown(str(exc))
     out = {
@@ -580,11 +666,9 @@ def _bound_rewrite(session, baseline):
 
 def check_rewrite(session, baseline, verilog, abc_timeout=30., *, deadline_monotonic):
     """Verify an exact revised artifact starting from a host-validated proof."""
+    from netx.verify.bridge import bitwuzla_rtl_equiv
     from netx.verify.cache import VerifyStore
     from netx.verify.kernel import adaptive_cec_prove, multi_density_sim_refute
-    from netx.verify.localize import localize_candidate_fault
-    from netx.verify.strategy import _bitwuzla_rtl_equiv
-    from netx.verify.telemetry import collect_timeout_telemetry
 
     abc_timeout = _budget(abc_timeout)
     path, source_sha = _bound_rewrite(session, baseline)
@@ -596,6 +680,8 @@ def check_rewrite(session, baseline, verilog, abc_timeout=30., *, deadline_monot
     store = VerifyStore()
     fault_loc = None
     timeout_tel = None
+    candidate = None
+    diag_cex_records = None
     with tempfile.TemporaryDirectory(prefix='netx-rewrite-') as directory:
         ref_aig = Path(directory) / 'baseline.aig'
         cand_aig = Path(directory) / 'candidate.aig'
@@ -616,8 +702,7 @@ def check_rewrite(session, baseline, verilog, abc_timeout=30., *, deadline_monot
             }
         else:
             candidate = lower_text(verilog, cand_aig, max(0.5, min(left, deadline_monotonic - time.monotonic())))
-            iface = lambda nl: {(w.name, w.width, w.is_input) for w in nl.in_words + nl.out_words}
-            if iface(candidate) != iface(reference):
+            if _port_interface(candidate) != _port_interface(reference):
                 equivalence = {'status': 'refuted', 'artifact_sha256': artifact_sha, 'reason': 'emitted artifact interface mismatch',
                                'outputs': [{'po': w.name, 'width': w.width, 'status': 'refuted'} for w in reference.out_words]}
             else:
@@ -631,12 +716,15 @@ def check_rewrite(session, baseline, verilog, abc_timeout=30., *, deadline_monot
                         'counterexample': sim['cexs'][0]['inputs'],
                         'outputs': [{'po': w.name, 'width': w.width, 'status': 'refuted' if w.name in fset else 'unknown'} for w in reference.out_words],
                     }
-                    fault_loc = localize_candidate_fault(reference, candidate, verilog, sim['cexs'], min(2.0, max(0.3, (deadline_monotonic - time.monotonic()) * 0.4)))
+                    diag_cex_records = sim['cexs']
                 else:
                     equivalence = None
                     rem_now = min(abc_timeout, deadline_monotonic - time.monotonic())
                     if not session.legal and rem_now > 2.0 and len(reference.gates) <= 50000:
-                        bw = _bitwuzla_rtl_equiv(baseline['verilog'], verilog, reference.in_words, reference.out_words, min(rem_now * 0.35, 10.0))
+                        bw = bitwuzla_rtl_equiv(
+                            baseline['verilog'], verilog, reference.in_words, reference.out_words,
+                            min(rem_now * 0.35, 10.0),
+                        )
                         if bw['status'] == 'proved':
                             equivalence = {
                                 'status': 'proved', 'method': bw['method'], 'artifact_sha256': artifact_sha,
@@ -648,15 +736,20 @@ def check_rewrite(session, baseline, verilog, abc_timeout=30., *, deadline_monot
                         equivalence['artifact_sha256'] = artifact_sha
                         if equivalence['status'] == 'refuted' and equivalence.get('counterexample'):
                             store.add_cex(source_sha, equivalence['counterexample'], session.legal)
-                            fault_loc = localize_candidate_fault(reference, candidate, verilog, [{'inputs': equivalence['counterexample']}], min(2.0, max(0.3, (deadline_monotonic - time.monotonic()) * 0.5)))
-                        elif equivalence['status'] == 'unknown' and (deadline_monotonic - time.monotonic()) > 0.6:
-                            unp = [o['po'] for o in equivalence.get('outputs', []) if o.get('status') != 'proved']
-                            timeout_tel = collect_timeout_telemetry(reference, candidate, verilog, unp, min(5.0, deadline_monotonic - time.monotonic() - 0.2), legal=session.legal)
+
     status = equivalence['status']
-    if (equivalence['artifact_sha256']!=artifact_sha
-            or hashlib.sha256(path.read_bytes()).hexdigest()!=source_sha
-            or time.monotonic()>=deadline_monotonic):
+    if (equivalence['artifact_sha256'] != artifact_sha
+            or hashlib.sha256(path.read_bytes()).hexdigest() != source_sha
+            or (status == 'proved' and time.monotonic() >= deadline_monotonic)):
         status = 'unknown'
+    if candidate is not None and status in ('refuted', 'unknown'):
+        fault_loc, timeout_tel = _collect_optional_diagnostics(
+            equivalence, reference, candidate, verilog,
+            cex_records=diag_cex_records,
+            legal=session.legal,
+            source_sha=source_sha,
+            deadline_monotonic=deadline_monotonic,
+        )
     proof = {'status':status,'artifact_sha256':artifact_sha,'method':'transitive-source-rtl-equivalence',
              'outputs':equivalence['outputs'],'rewrite_equivalence':equivalence,
              'baseline':{k:baseline[k] for k in ('evidence_id','revision','artifact_sha256')}}
