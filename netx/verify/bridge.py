@@ -25,7 +25,7 @@ from netx.contracts.strategy import MAX_BRIDGE_STEPS
 from .cache import VerifyStore
 from .cec import YOSYS
 from .elaborate import COMB_PROC, run_cancellable_cmd, run_yosys_verilog_with_fallback
-from .kernel import adaptive_cec_prove, auto_poly_sca_prove
+from .kernel import adaptive_cec_prove, auto_poly_sca_prove, eps_prove_pair
 from .rtl_text import lower_text, validate_text
 
 
@@ -304,14 +304,22 @@ def execute_bridge_chain(
                 )
             else:
                 res = {}
-                if step_idx == 0 and len(cur_rtl) <= 32_000:
-                    res = auto_poly_sca_prove(orig, cur_rtl, min(leg_budget * 0.25, 10.0)) or {}
-                elif prev_rtl is not None and not legal and len(prev_rtl) <= 64_000 and len(cur_rtl) <= 64_000:
-                    from .polynomial_pair import matching_outputs
-                    matched = matching_outputs(prev_rtl, cur_rtl, orig.in_words, orig.out_words, min(leg_budget * 0.25, 5.0))
-                    if len(matched) == len(orig.out_words):
-                        res = {"status": "proved", "method": "bridge-polynomial-pair"}
-                if res.get("status") != "proved":
+                eps_leg = eps_prove_pair(
+                    prev_nl, cur_nl,
+                    max(0.1, min(leg_budget * 0.45, 15.0, deadline - time.monotonic())),
+                    legal=legal,
+                )
+                if eps_leg.get("status") in ("proved", "refuted"):
+                    res = eps_leg
+                if res.get("status") not in ("proved", "refuted"):
+                    if step_idx == 0 and len(cur_rtl) <= 32_000:
+                        res = auto_poly_sca_prove(orig, cur_rtl, min(leg_budget * 0.25, 10.0)) or {}
+                    elif prev_rtl is not None and not legal and len(prev_rtl) <= 64_000 and len(cur_rtl) <= 64_000:
+                        from .polynomial_pair import matching_outputs
+                        matched = matching_outputs(prev_rtl, cur_rtl, orig.in_words, orig.out_words, min(leg_budget * 0.25, 5.0))
+                        if len(matched) == len(orig.out_words):
+                            res = {"status": "proved", "method": "bridge-polynomial-pair"}
+                if res.get("status") not in ("proved", "refuted"):
                     res = adaptive_cec_prove(
                         prev_nl, cur_nl, prev_aig, cur_aig,
                         max(0.2, min(leg_budget, deadline - time.monotonic())),
@@ -400,18 +408,21 @@ def execute_single_bridge(
                 "outputs": [{"po": w.name, "width": w.width, "status": "unknown"} for w in orig.out_words],
             }
 
-        left1 = (deadline - time.monotonic()) * max(0.5, (n_legs - 1) / max(1, n_legs))
+        base_share = 0.75 if bridge.get("strategy") else 0.50
+        left1 = (deadline - time.monotonic()) * max(base_share, (n_legs - 1) / max(1, n_legs))
         if bridge.get("strategy"):
             leg1 = execute_strategy_fn(
                 orig, br_nl, bridge_rtl, orig_aig, br_aig, bridge["strategy"],
                 max(0.5, left1), legal=legal, store=store,
             )
         else:
-            leg1 = (
-                auto_poly_sca_prove(orig, bridge_rtl, min(left1 * 0.25, 10.0))
-                if len(bridge_rtl) <= 32_000 else None
-            ) or {}
-            if leg1.get("status") != "proved":
+            leg1 = {}
+            eps1 = eps_prove_pair(orig, br_nl, max(0.1, min(left1 * 0.45, 15.0)), legal=legal)
+            if eps1.get("status") in ("proved", "refuted"):
+                leg1 = eps1
+            if leg1.get("status") not in ("proved", "refuted") and len(bridge_rtl) <= 32_000:
+                leg1 = auto_poly_sca_prove(orig, bridge_rtl, min(left1 * 0.25, 10.0)) or {}
+            if leg1.get("status") not in ("proved", "refuted"):
                 leg1 = adaptive_cec_prove(orig, br_nl, orig_aig, br_aig, max(0.5, left1), legal=legal, store=store)
 
         left2 = deadline - time.monotonic()
@@ -425,14 +436,17 @@ def execute_single_bridge(
             if len(matched) == len(orig.out_words):
                 leg2 = {"status": "proved", "method": "bridge-polynomial-pair"}
             else:
-                if not legal and len(bridge_rtl) <= 32_000 and len(cand_verilog) <= 32_000:
+                eps2 = eps_prove_pair(br_nl, cand, max(0.1, min(left2 * 0.45, 15.0)), legal=legal)
+                if eps2.get("status") in ("proved", "refuted"):
+                    leg2 = eps2
+                if leg2.get("status") not in ("proved", "refuted") and not legal and len(bridge_rtl) <= 32_000 and len(cand_verilog) <= 32_000:
                     bw = bitwuzla_rtl_equiv(
                         bridge_rtl, cand_verilog, orig.in_words, orig.out_words,
                         min(left2 * 0.35, 10.0),
                     )
                     if bw["status"] in ("proved", "refuted"):
                         leg2 = bw
-                if leg2.get("status") != "proved" and (leg2_deadline - time.monotonic()) > 0.2:
+                if leg2.get("status") not in ("proved", "refuted") and (leg2_deadline - time.monotonic()) > 0.2:
                     leg2 = adaptive_cec_prove(br_nl, cand, br_aig, cand_aig, leg2_deadline - time.monotonic(), legal=legal, store=store)
 
         if leg1.get("status") == "proved" and leg2.get("status") == "proved" and time.monotonic() < deadline:

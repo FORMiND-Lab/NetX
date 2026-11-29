@@ -332,7 +332,8 @@ def recover(session, flow='netx', abc_timeout=10.0, egraph=False, *,
             shifted_proof_timeout=None, deadline_monotonic=None):
     if flow == 'netx':
         from netx.flow.netxflow import NetxFlow
-        engine = NetxFlow(session.nl, seed=session.seed, abc_timeout=abc_timeout, use_egraph=egraph)
+        engine = NetxFlow(session.nl, seed=session.seed, abc_timeout=abc_timeout,
+                          use_egraph=egraph, deadline_monotonic=deadline_monotonic)
         if not egraph:
             direct = _direct_recovery(session, engine, abc_timeout, deadline_monotonic,
                                       abc_timeout if shifted_proof_timeout is None else shifted_proof_timeout)

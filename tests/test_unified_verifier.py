@@ -1372,6 +1372,162 @@ def test_p1_5_bridge_steps_mismatch_and_fixed_grader_budget(tmp_path):
     assert args["abc_timeout"] == 30.0, args
 
 
+def test_exhaustive_pmux_unpacked_rom_accepted_and_oob_rejected(tmp_path):
+    """Total 2^W unpacked array reads lower bit-exact; OOB arrays and real 4-state logic fail closed."""
+    from netx.verify.cec import _abc_cec
+
+    rom_v = (
+        "module top(input [3:0] sel, output [7:0] y);\n"
+        "  localparam [127:0] tab = 128'h0123456789abcdef_fedcba9876543210;\n"
+        "  wire [7:0] rom [0:15];\n"
+        "  genvar i;\n"
+        "  generate for (i = 0; i < 16; i = i + 1) assign rom[i] = tab[i*8 +: 8]; endgenerate\n"
+        "  assign y = rom[sel];\n"
+        "endmodule\n"
+    )
+    ref_v = (
+        "module top(input [3:0] sel, output [7:0] y);\n"
+        "  localparam [127:0] tab = 128'h0123456789abcdef_fedcba9876543210;\n"
+        "  assign y = tab >> (sel * 8);\n"
+        "endmodule\n"
+    )
+    a1 = tmp_path / "rom_ok.aig"
+    a2 = tmp_path / "rom_ref.aig"
+    lower_text(rom_v, a1, 15.0)
+    lower_text(ref_v, a2, 15.0)
+    st, det = _abc_cec(str(a1), str(a2), 15.0)
+    assert st == "equiv", det
+
+    for lbl, bad_v in [
+        ("oob_12", "module top(input [3:0] sel, output [3:0] y); wire [3:0] r [0:11]; genvar i; generate for(i=0;i<12;i=i+1) assign r[i]=i[3:0]; endgenerate assign y=r[sel]; endmodule"),
+        ("rom_x_entry", "module top(input [1:0] sel, output [3:0] y); wire [3:0] r [0:3]; assign r[0]=4'h1; assign r[1]=4'hx; assign r[2]=4'h3; assign r[3]=4'h4; assign y=r[sel]; endmodule"),
+        ("explicit_x", "module top(input sel, output [3:0] y); assign y = sel ? 4'hx : 4'h2; endmodule"),
+    ]:
+        with pytest.raises(ValueError, match="."):
+            lower_text(bad_v, tmp_path / f"bad_{lbl}.aig", 10.0)
+
+
+def test_bridge_uses_eps_on_small_pi_single_and_chain(tmp_path, monkeypatch):
+    """Single bridge and delta-chain bridge legs prove <=24-PI circuits via L1 EPS and refute bugs."""
+    import netx.verify.bridge as vbridge
+    import netx.verify.strategy as vstrat
+
+    monkeypatch.setenv("NETX_VERIFY_CACHE_DIR", str(tmp_path / "eps_br_cache"))
+    orig_v = "module top(input [5:0] x, output [5:0] y); assign y = (x * x) ^ 6'h15; endmodule\n"
+    br_v = "module top(input [5:0] x, output [5:0] y); wire [11:0] sq = x * x; assign y = sq[5:0] ^ 6'h15; endmodule\n"
+    cand_v = "module top(input [5:0] x, output [5:0] y); wire [5:0] sq = x * x; assign y = ~(sq ^ 6'h2a); endmodule\n"
+    bad_v = "module top(input [5:0] x, output [5:0] y); assign y = (x * x) ^ 6'h14; endmodule\n"
+
+    orig_aig = tmp_path / "o.aig"
+    cand_aig = tmp_path / "c.aig"
+    bad_aig = tmp_path / "b.aig"
+    o_nl = lower_text(orig_v, orig_aig, 10.0)
+    c_nl = lower_text(cand_v, cand_aig, 10.0)
+    b_nl = lower_text(bad_v, bad_aig, 10.0)
+    monkeypatch.setattr(vbridge, "adaptive_cec_prove", lambda *a, **kw: {"status": "unknown", "method": "blocked"})
+
+    # 1. Single bridge proves via EPS even with adaptive_cec_prove blocked
+    res = vbridge.execute_single_bridge(
+        o_nl, c_nl, cand_v, orig_aig, cand_aig,
+        {"bridge": {"verilog": br_v}}, 15.0, vstrat.execute_strategy,
+    )
+    assert res["status"] == "proved", res
+    assert res["leg1_orig_vs_bridge"]["method"] == "chunked-simd-exhaustive-aig-pair"
+
+    # 2. Multi-step reverse-delta bridge chain proves via EPS and refutes bad final candidate
+    enc_ok = vbridge.encode_reverse_delta_chain([br_v], cand_v)
+    res_ch = vbridge.execute_bridge_chain(
+        o_nl, c_nl, cand_v, orig_aig, cand_aig, enc_ok, 15.0, vstrat.execute_strategy,
+    )
+    assert res_ch["status"] == "proved", res_ch
+    assert res_ch["legs"][0]["method"] == "chunked-simd-exhaustive-aig-pair"
+
+    enc_bad = vbridge.encode_reverse_delta_chain([br_v], bad_v)
+    res_bad = vbridge.execute_bridge_chain(
+        o_nl, b_nl, bad_v, orig_aig, bad_aig, enc_bad, 15.0, vstrat.execute_strategy,
+    )
+    assert res_bad["status"] == "refuted", res_bad
+
+
+def test_single_core_cec_portfolio_preserves_monolithic_tail_budget(tmp_path, monkeypatch):
+    """Single-core _run_cec_portfolio caps word-frontier at <=35%/30s so monolithic CEC keeps >=65%."""
+    import netx.verify.kernel as vkernel
+    import netx.verify.word_frontier as vwf
+
+    orig_v = (
+        "module top(input [7:0] a, b, output [7:0] y);\n"
+        "  wire [7:0] w1 = a + b; wire [7:0] w2 = w1 ^ a;\n"
+        "  wire [7:0] w3 = w2 + b; wire [7:0] w4 = w3 ^ w1;\n"
+        "  assign y = w4;\n"
+        "endmodule\n"
+    )
+    o_nl = lower_text(orig_v, tmp_path / "sc_o.aig", 10.0)
+    c_nl = lower_text(orig_v, tmp_path / "sc_c.aig", 10.0)
+    extra = [Gate("buf", o_nl.n_nets + i, (o_nl.pis[0],)) for i in range(1000)]
+    o_big = Netlist(
+        o_nl.name, o_nl.n_nets + 1000, dict(o_nl.net_names), list(o_nl.gates) + extra,
+        o_nl.pis, o_nl.pos, o_nl.in_words, o_nl.out_words, o_nl.const0, o_nl.const1,
+    )
+    seen_wf: list[float] = []
+    seen_mono: list[float] = []
+    monkeypatch.setattr(vkernel, "effective_verify_workers", lambda cap=4: 1)
+
+    def _mock_wf(_orig, _v, budget, **kw):
+        seen_wf.append(budget)
+        return {"status": "unknown", "method": "mock-wf"}
+
+    def _mock_mono(_orig, _cand, _oa, _ca, budget, **kw):
+        seen_mono.append(budget)
+        if len(seen_mono) == 1:
+            return {"status": "unknown", "method": "mock-probe"}
+        return {"status": "proved", "method": "mock-tail", "outputs": [{"po": "y", "width": 8, "status": "proved"}]}
+
+    monkeypatch.setattr(vwf, "auto_word_frontier_cec", _mock_wf)
+    monkeypatch.setattr(vkernel, "adaptive_cec_prove", _mock_mono)
+    res = rtl_artifact._run_cec_portfolio(
+        o_big, c_nl, orig_v, tmp_path / "sc_o.aig", tmp_path / "sc_c.aig",
+        100.0, time.monotonic() + 100.0, {}, None,
+    )
+    assert res["status"] == "proved" and res["method"] == "mock-tail", res
+    assert len(seen_wf) == 1 and seen_wf[0] <= 30.01, seen_wf
+    assert len(seen_mono) == 2 and seen_mono[1] >= 65.0, seen_mono
+
+
+def test_netxflow_and_sr_predicate_bounded_on_wide_inputs():
+    """_search_predicate, lcf_comparator, and NetxFlow terminate fast on wide single-bit/wide-word nets."""
+    import random
+    from netx.regress.lcf import lcf_comparator
+    from netx.regress.sr import SRProblem, _search_predicate
+    from netx.flow.netxflow import NetxFlow
+
+    # 1. _search_predicate with 40 1-bit variables must not explode in O(N^4)
+    names = [f"b{i}" for i in range(40)]
+    rng = random.Random(0)
+    samples = [({n: rng.randint(0, 1) for n in names}, rng.randint(0, 1)) for _ in range(32)]
+    t0 = time.monotonic()
+    _search_predicate(SRProblem(names, samples, None, ()), time.time() + 1.0)
+    assert time.monotonic() - t0 < 1.5
+
+    # 2. lcf_comparator skips >128-bit single word instead of 1001-step binary search
+    t0 = time.monotonic()
+    res = lcf_comparator(None, None, ["wide"], {"wide": 256}, lambda e: 0, rng,
+                         deadline_monotonic=time.monotonic() + 1.0)
+    assert res is None and time.monotonic() - t0 < 0.5
+
+    # 3. NetxFlow honors tight deadline_monotonic cleanly
+    from netx.circuit.netlist import Word
+    in_words = [Word(f"p{i}", [i], True) for i in range(40)]
+    out_words = [Word(f"q{i}", [40 + i], False) for i in range(40)]
+    gates = [Gate("xor", 40 + i, (i, (i + 1) % 40)) for i in range(40)]
+    nl = Netlist("wide_ctrl", 80, {}, gates, list(range(40)), list(range(40, 80)), in_words, out_words, None, None)
+    t0 = time.monotonic()
+    eng = NetxFlow(nl, seed=0, abc_timeout=5.0, use_egraph=False, deadline_monotonic=time.monotonic() + 0.2)
+    flow_res = eng.run()
+    assert len(flow_res.pos) == 40
+    assert time.monotonic() - t0 < 2.0
+
+
+
 
 
 

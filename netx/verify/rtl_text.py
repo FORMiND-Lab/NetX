@@ -105,7 +105,101 @@ class WordClosureUnsupported(ValueError):
 
 
 
-def _binary(design, allowed, *, stage='elaborated', check_netnames=True):
+def _is_exhaustive_pmux_default(module: dict, cell: dict, bit_drivers: dict[int, dict]) -> bool:
+    """Prove mathematically that a `$pmux` cell's default `A` port is unreachable in 2-state logic.
+
+    Yosys elaborates dynamic in-bounds unpacked array indexing (e.g. `rom[sel]` where `rom`
+    has `2^W` entries and `sel` is `W` bits wide) into a `$pmux` with `2^W` `$eq(sel, c)`
+    arms on `S` and an unreachable `'x'` fallback on `A`. We accept this ONLY when:
+      1. `len(S) == 2^W` for `1 <= W <= 12`, with every bit of `S` a unique driven net ID;
+      2. every `s_i` is driven by a `$eq` cell of equal signedness and width `W` comparing
+         the exact same `W`-bit 2-state vector `sel` against a distinct `W`-bit constant `c_i`;
+      3. `{c_0, ..., c_{2^W-1}} == {0, ..., 2^W - 1}` (complete 2-state tautology `|S == 1'b1`).
+    Out-of-bounds array accesses (`len(S) < 2^W`), incomplete `case` statements, and any
+    `'x'`/`'z'` on `B`, `S`, `$mux`, or wires still fail closed.
+    """
+    if cell.get('type') != '$pmux':
+        return False
+    conns = cell.get('connections', {})
+    s_bits = conns.get('S', [])
+    b_bits = conns.get('B', [])
+    n_arms = len(s_bits)
+    if n_arms < 2 or (n_arms & (n_arms - 1)) != 0 or n_arms > (1 << 12):
+        return False
+    width = n_arms.bit_length() - 1
+    if any(type(bit) is not int and bit not in ('0', '1') for bit in b_bits):
+        return False
+    sel_vec = None
+    sel_signed = None
+    covered: set[int] = set()
+    for sb in s_bits:
+        if type(sb) is not int:
+            return False
+        drv = bit_drivers.get(sb)
+        if drv is None:
+            return False
+        dtype = drv.get('type')
+        dconns = drv.get('connections', {})
+        if dconns.get('Y') != [sb]:
+            return False
+        params = drv.get('parameters', {})
+        try:
+            a_w = int(str(params.get('A_WIDTH', '0')), 2)
+            y_w = int(str(params.get('Y_WIDTH', '0')), 2)
+        except ValueError:
+            return False
+        if dtype == '$logic_not':
+            if a_w != width or y_w != 1:
+                return False
+            var_bits = dconns.get('A', [])
+            if len(var_bits) != width or any(type(bit) is not int and bit not in ('0', '1') for bit in var_bits):
+                return False
+            var_key = tuple(var_bits)
+            if sel_vec is None:
+                sel_vec = var_key
+            elif var_key != sel_vec:
+                return False
+            covered.add(0)
+            continue
+        if dtype != '$eq':
+            return False
+        try:
+            b_w = int(str(params.get('B_WIDTH', '0')), 2)
+            a_s = int(str(params.get('A_SIGNED', '0')), 2)
+            b_s = int(str(params.get('B_SIGNED', '0')), 2)
+        except ValueError:
+            return False
+        if a_w != width or b_w != width or y_w != 1 or a_s != b_s:
+            return False
+        a_bits = dconns.get('A', [])
+        b_eq_bits = dconns.get('B', [])
+        if len(a_bits) != width or len(b_eq_bits) != width:
+            return False
+        a_const = all(bit in ('0', '1') for bit in a_bits)
+        b_const = all(bit in ('0', '1') for bit in b_eq_bits)
+        if a_const == b_const:
+            return False
+        var_bits, const_bits = (b_eq_bits, a_bits) if a_const else (a_bits, b_eq_bits)
+        if any(type(bit) is not int and bit not in ('0', '1') for bit in var_bits):
+            return False
+        var_key = tuple(var_bits)
+        if sel_vec is None:
+            sel_vec = var_key
+            sel_signed = a_s
+        elif var_key != sel_vec or (sel_signed is not None and a_s != sel_signed):
+            return False
+        elif sel_signed is None:
+            sel_signed = a_s
+        val = 0
+        for idx, bit in enumerate(const_bits):
+            if bit == '1':
+                val |= 1 << idx
+        covered.add(val)
+    return len(covered) == n_arms
+
+
+def _binary(design, allowed, *, stage='elaborated', check_netnames=True, sanitize_dead_pmux_a=False):
+    mutated = False
     for module in design['modules'].values():
         bad_cells = sorted({c['type'] for c in module['cells'].values() if c['type'] not in allowed})
         if bad_cells:
@@ -115,6 +209,7 @@ def _binary(design, allowed, *, stage='elaborated', check_netnames=True):
         init_nets = [n for n, w in module['netnames'].items() if 'init' in w.get('attributes', {})]
         if init_nets:
             raise ValueError(f'initialized state is unsupported (stage={stage}, signals={init_nets[:6]})')
+        bit_drivers: dict[int, dict] | None = None
         bad_signals: list[str] = []
         for pname, p in module['ports'].items():
             if any(type(bit) is not int and bit not in ('0', '1') for bit in p['bits']):
@@ -126,6 +221,21 @@ def _binary(design, allowed, *, stage='elaborated', check_netnames=True):
         for cname, c in module['cells'].items():
             for pin, bits in c['connections'].items():
                 if any(type(bit) is not int and bit not in ('0', '1') for bit in bits):
+                    if stage == 'elaborated' and c['type'] == '$pmux' and pin == 'A':
+                        if bit_drivers is None:
+                            bit_drivers = {}
+                            for cell_obj in module['cells'].values():
+                                pdirs = cell_obj.get('port_directions', {})
+                                for cpin, cbits in cell_obj['connections'].items():
+                                    if pdirs.get(cpin) == 'output':
+                                        for cb in cbits:
+                                            if type(cb) is int:
+                                                bit_drivers[cb] = cell_obj
+                        if _is_exhaustive_pmux_default(module, c, bit_drivers):
+                            if sanitize_dead_pmux_a:
+                                c['connections']['A'] = ['0' for _ in bits]
+                                mutated = True
+                            continue
                     bad_signals.append(f'cell:{cname}.{pin}')
                     break
         if bad_signals:
@@ -134,6 +244,7 @@ def _binary(design, allowed, *, stage='elaborated', check_netnames=True):
             )
         if any(p['direction'] not in ('input', 'output') for p in module['ports'].values()):
             raise ValueError(f'bidirectional ports are unsupported (stage={stage})')
+    return mutated
 
 
 def _check_connectivity(design, *, stage='elaborated'):
@@ -271,13 +382,18 @@ def lower_text(text,aig_path,timeout,top='top',*,max_source_bytes=MAX_SOURCE_BYT
         try:subprocess.run([YOSYS,'-Q','-q','-p',script],cwd=cwd,check=True,capture_output=True,timeout=left)
         except subprocess.CalledProcessError as exc:
             raise ValueError('RTL frontend: '+exc.stderr.decode(errors='replace')[-2000:]) from exc
-    def validate_json(path, allowed, stage, *, check_netnames=True, check_drivers=False):
+    def validate_json(path, allowed, stage, *, check_netnames=True, check_drivers=False, sanitize_dead_pmux_a=False):
         try:
             with path.open() as stream:
                 parsed = json.load(stream)
-            _binary(parsed, allowed, stage=stage, check_netnames=check_netnames)
+            mutated = _binary(
+                parsed, allowed, stage=stage, check_netnames=check_netnames,
+                sanitize_dead_pmux_a=sanitize_dead_pmux_a,
+            )
             if check_drivers:
                 _check_connectivity(parsed, stage=stage)
+            if mutated:
+                path.write_text(json.dumps(parsed))
         except json.JSONDecodeError as exc:
             size = path.stat().st_size
             available = shutil.disk_usage(path.parent).free
@@ -306,7 +422,10 @@ def lower_text(text,aig_path,timeout,top='top',*,max_source_bytes=MAX_SOURCE_BYT
             'read_verilog -icells candidate.v; ' + tail,
             root,
         )
-        validate_json(design, _COMBINATIONAL | _PRIMITIVES, 'elaborated', check_netnames=True, check_drivers=True)
+        validate_json(
+            design, _COMBINATIONAL | _PRIMITIVES, 'elaborated',
+            check_netnames=True, check_drivers=True, sanitize_dead_pmux_a=True,
+        )
 
         # Map the validated design in memory, then reuse its scratch file for
         # the mapped-design check so only one JSON netlist occupies disk space.

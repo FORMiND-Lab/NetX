@@ -86,7 +86,7 @@ def _run_cec_portfolio(
             legal=legal, store=store, deadline_monotonic=work_deadline,
         )
     if workers <= 1:
-        probe_budget = min(cec_left * 0.15, 6.0)
+        probe_budget = min(cec_left * 0.12, 6.0)
         mono_res = adaptive_cec_prove(
             original, candidate, orig_aig_path, cand_aig_path, probe_budget,
             legal=legal, store=store,
@@ -95,7 +95,9 @@ def _run_cec_portfolio(
         if mono_res.get("status") in ("proved", "refuted"):
             return mono_res
         rem_wf = work_deadline - time.monotonic()
-        wf_budget = max(0.0, min(rem_wf * 0.85, rem_wf - 5.0)) if rem_wf >= 6.0 else 0.0
+        # Cap word-frontier CEC at 35% / 30s on single-core runs so monolithic
+        # adaptive CEC always keeps >=65% of the remaining proof budget.
+        wf_budget = max(0.0, min(rem_wf * 0.35, 30.0, rem_wf - 5.0)) if rem_wf >= 8.0 else 0.0
         wf_res = (
             auto_word_frontier_cec(
                 original, verilog, wf_budget,
@@ -248,7 +250,7 @@ def _collect_optional_diagnostics(
             orig_source_sha=source_sha,
         )
         return None, tel
-    except (OSError, ValueError, TimeoutError, subprocess.SubprocessError):
+    except (OSError, ValueError, TimeoutError, subprocess.SubprocessError, NotImplementedError, RuntimeError):
         return None, None
 
 
@@ -668,7 +670,7 @@ def check_rewrite(session, baseline, verilog, abc_timeout=30., *, deadline_monot
     """Verify an exact revised artifact starting from a host-validated proof."""
     from netx.verify.bridge import bitwuzla_rtl_equiv
     from netx.verify.cache import VerifyStore
-    from netx.verify.kernel import adaptive_cec_prove, multi_density_sim_refute
+    from netx.verify.kernel import adaptive_cec_prove, eps_prove_pair, multi_density_sim_refute
 
     abc_timeout = _budget(abc_timeout)
     path, source_sha = _bound_rewrite(session, baseline)
@@ -720,7 +722,27 @@ def check_rewrite(session, baseline, verilog, abc_timeout=30., *, deadline_monot
                 else:
                     equivalence = None
                     rem_now = min(abc_timeout, deadline_monotonic - time.monotonic())
-                    if not session.legal and rem_now > 2.0 and len(reference.gates) <= 50000:
+                    if rem_now > 0.5:
+                        eps_rw = eps_prove_pair(
+                            reference, candidate, min(rem_now * 0.45, 15.0), legal=session.legal,
+                        )
+                        if eps_rw["status"] == "proved":
+                            equivalence = {
+                                'status': 'proved', 'method': eps_rw['method'], 'artifact_sha256': artifact_sha,
+                                'coverage_digest': eps_rw.get('coverage_digest'),
+                                'covered_patterns': eps_rw['covered_patterns'],
+                                'outputs': [{'po': w.name, 'width': w.width, 'status': 'proved', 'method': eps_rw['method']} for w in reference.out_words],
+                            }
+                        elif eps_rw["status"] == "refuted":
+                            store.add_cex(source_sha, eps_rw['counterexample'], session.legal)
+                            fset = set(eps_rw.get('failing_outputs') or [])
+                            equivalence = {
+                                'status': 'refuted', 'method': eps_rw['method'], 'artifact_sha256': artifact_sha,
+                                'counterexample': eps_rw['counterexample'],
+                                'outputs': [{'po': w.name, 'width': w.width, 'status': 'refuted' if w.name in fset else 'unknown'} for w in reference.out_words],
+                            }
+                    rem_now = min(abc_timeout, deadline_monotonic - time.monotonic())
+                    if equivalence is None and not session.legal and rem_now > 2.0 and len(reference.gates) <= 50000:
                         bw = bitwuzla_rtl_equiv(
                             baseline['verilog'], verilog, reference.in_words, reference.out_words,
                             min(rem_now * 0.35, 10.0),

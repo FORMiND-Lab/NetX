@@ -231,8 +231,11 @@ def _search_predicate(prob: SRProblem, deadline: float) -> Expr | None:
     """1-bit targets: comparisons of arithmetic combinations vs constants."""
     V = [Var(n) for n in prob.var_names]
     bases: list[Expr] = list(V)
-    for a, b in itertools.combinations(V, 2):
-        bases += [Add(a, b), Sub(a, b), Sub(b, a)]
+    if len(V) <= 24:
+        for a, b in itertools.combinations(V, 2):
+            if time.time() > deadline:
+                return None
+            bases += [Add(a, b), Sub(a, b), Sub(b, a)]
     for base in bases:
         if time.time() > deadline:
             return None
@@ -268,14 +271,15 @@ def _search_predicate(prob: SRProblem, deadline: float) -> Expr | None:
         for e in cands:
             if prob.fits(e):
                 return e
-    # comparisons between two word combinations
-    for a, b in itertools.permutations(bases, 2):
-        if time.time() > deadline:
-            return None
-        for op in ("<", "<=", ">", ">="):
-            e = Cmp(op, a, b)
-            if prob.fits(e):
-                return e
+    # comparisons between two word combinations (bounded to prevent O(N^4) explosion)
+    if len(bases) <= 48:
+        for a, b in itertools.permutations(bases, 2):
+            if time.time() > deadline:
+                return None
+            for op in ("<", "<=", ">", ">="):
+                e = Cmp(op, a, b)
+                if prob.fits(e):
+                    return e
     return None
 
 

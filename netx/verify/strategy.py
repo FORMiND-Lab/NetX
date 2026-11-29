@@ -202,6 +202,15 @@ def _build_free_cut_view(
     )
 
 
+def _nets_with_pi_support(nl: Netlist) -> set[int]:
+    """Compute the exact set of nets reachable from any primary input in one O(|gates|) pass."""
+    supported: set[int] = set(nl.pis)
+    for g in nl.topo_gates():
+        if any(inp in supported for inp in g.ins):
+            supported.add(g.out)
+    return supported
+
+
 def _po_distances(nl: Netlist) -> dict[int, int]:
     """Backwards BFS distance from POs (prefers cut hits closest to outputs)."""
     from collections import deque
@@ -838,6 +847,8 @@ def _execute_cuts(
         orig.const0, orig.const1,
     )
     orig_tap_map: dict[int, int] = {}
+    orig_has_pi = _nets_with_pi_support(orig_work)
+    cand_has_pi = _nets_with_pi_support(cand_nl)
 
     cand_word_mod = _elaborate_word_json(cand_verilog, min(timeout * 0.20, 8.0)) if any(c.get("spec") for c in cuts_spec) else None
     cut_sig_map: dict[str, str] = {}
@@ -1135,7 +1146,7 @@ def _execute_cuts(
                     or cb in existing_c or cb_raw in existing_c_raw or cb in c_consts or cb_raw in c_consts
                     or ob_raw not in o_drv_map or cb_raw not in c_drv_map
                     or ob in seen_o or ob_raw in seen_o_raw or cb in seen_c or cb_raw in seen_c_raw
-                    or not orig_work.support_pis([ob_raw]) or not cand_nl.support_pis([cb_raw])
+                    or ob_raw not in orig_has_pi or cb_raw not in cand_has_pi
                     or _sim_is_const(v_cand, cb) or _sim_is_const(v_orig, ob_raw)
                 ):
                     if full_desc_ok:

@@ -223,12 +223,19 @@ def localize_candidate_fault(
         "suspect_lines": [],
     }
 
+    pysat_solver_cls = None
     try:
-        from pysat.solvers import Cadical195
-        use_pysat = True
+        from pysat.solvers import Glucose42 as pysat_solver_cls
     except ImportError:
-        Cadical195 = None
-        use_pysat = False
+        try:
+            from pysat.solvers import Glucose4 as pysat_solver_cls
+        except ImportError:
+            try:
+                from pysat.solvers import Minisat22 as pysat_solver_cls
+            except ImportError:
+                pysat_solver_cls = None
+    use_pysat = pysat_solver_cls is not None
+    if not use_pysat:
         try:
             import z3 as _z3  # noqa: F401
         except ImportError:
@@ -416,7 +423,7 @@ def localize_candidate_fault(
 
     suspects = []
     if use_pysat:
-        with Cadical195(bootstrap_with=clauses) as solver:
+        with pysat_solver_cls(bootstrap_with=clauses) as solver:
             def _solve_bounded(assumps: list[int]) -> bool | None:
                 rem_s = deadline - time.monotonic()
                 if rem_s <= 0.02:
