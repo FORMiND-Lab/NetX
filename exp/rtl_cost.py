@@ -257,3 +257,34 @@ def gate_reduction(candidate_cost, original_audit):
     return {'original_gate_count':gates,'reduction_denominator':'input-primitive-gate-count',
             'reduction':1-candidate_cost/gates,
             'passes_reduction_threshold':10*candidate_cost<=3*gates}
+
+
+def cost_hotspots(audit: dict, *, text: str | None = None, top_n: int = 10) -> list[dict]:
+    """Aggregate exact Appendix A/B operator costs by source line from `source_cost()` output."""
+    ops = audit.get("operations") or []
+    total_cost = int(audit.get("cost") or 0)
+    if not ops or total_cost <= 0 or top_n <= 0:
+        return []
+    line_cost: Counter[int] = Counter()
+    line_ops: dict[int, Counter[str]] = {}
+    for op in ops:
+        ln = int(op.get("line") or 0)
+        c = int(op.get("cost") or 0)
+        if ln <= 0 or c <= 0:
+            continue
+        line_cost[ln] += c
+        bucket = line_ops.setdefault(ln, Counter())
+        bucket[str(op.get("operator") or "?")] += c
+    src_lines = text.splitlines() if isinstance(text, str) else []
+    hotspots: list[dict] = []
+    for ln, c in line_cost.most_common(top_n):
+        row = {
+            "line": ln,
+            "cost": c,
+            "share_pct": round(100.0 * c / total_cost, 1),
+            "cost_by_operator": dict(sorted(line_ops[ln].items(), key=lambda kv: (-kv[1], kv[0]))),
+        }
+        if 1 <= ln <= len(src_lines):
+            row["code"] = src_lines[ln - 1].strip()[:140]
+        hotspots.append(row)
+    return hotspots

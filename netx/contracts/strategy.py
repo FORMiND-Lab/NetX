@@ -40,6 +40,7 @@ def validate_rtl_text(text, max_bytes: int = MAX_RTL_SOURCE_BYTES, *, allow_proc
 STRATEGY_SCHEMA = {
     "type": "object",
     "properties": {
+        "schema": {"const": "netx.proof_strategy.v1"},
         "cuts": {
             "type": "array",
             "minItems": 1,
@@ -117,9 +118,11 @@ def validate_strategy(strategy: dict) -> dict:
     """Validate an untrusted `netx.proof_strategy.v1` object."""
     if not isinstance(strategy, dict) or not strategy:
         raise ValueError("strategy must be a non-empty JSON object")
-    unknown = set(strategy) - {"cuts", "split", "bridge"}
+    unknown = set(strategy) - {"schema", "cuts", "split", "bridge"}
     if unknown:
         raise ValueError(f"unsupported strategy keys: {sorted(unknown)}")
+    if "schema" in strategy and strategy["schema"] != "netx.proof_strategy.v1":
+        raise ValueError(f"unsupported strategy schema: {strategy['schema']!r}")
     keys = {k for k in ("cuts", "split", "bridge") if k in strategy}
     if keys not in ({"cuts"}, {"split"}, {"bridge"}, {"cuts", "split"}):
         raise ValueError(

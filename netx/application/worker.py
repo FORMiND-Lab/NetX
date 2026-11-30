@@ -108,52 +108,72 @@ def main():
             result=improve(inputs,request['selected_artifact'],search_runner,
                            deadline_monotonic=request['worker_deadline_monotonic'],**options)
         elif target['task']=='reverse':
-            from netx.providers.reverse import restore,snapshot,invoke
-            s=restore(inputs/target['primary'],target['seed'],state)
-            if op=='inspect_ir':
-                from netx.providers.mixed import inspect
-                result=inspect(s,target['target_digest'],**args)
-            elif op=='export_ir':
-                from netx.providers.mixed import inspect,compose
-                result={'ir':inspect(s,target['target_digest']),'verilog':compose(s)}
-            elif op=='verify_ir':
-                from netx.providers.mixed import verify
-                result=verify(s,**args)
-            elif op=='check_artifact':
-                from netx.providers.rtl_artifact import check_artifact
-                options={k:v for k,v in args.items() if k!='component_proofs'}
-                result=check_artifact(s,deadline_monotonic=request['worker_deadline_monotonic'],
-                                      authorized_component_proofs=request.get('component_proofs',[]),**options)
-            elif op=='prove_component_chunk':
-                from netx.verify.component_chunks import prove
-                result=prove(s,deadline_monotonic=request['worker_deadline_monotonic'],**args)
-            elif op=='propose_shifted_hierarchy':
-                from netx.providers.recovery import propose_shifted_hierarchy
-                result=propose_shifted_hierarchy(s,deadline_monotonic=request['worker_deadline_monotonic'],**args)
-            elif op=='check_rewrite':
-                from netx.providers.rtl_artifact import check_rewrite
-                result=check_rewrite(s,request['selected_artifact'],args['verilog'],
-                                     abc_timeout=args.get('abc_timeout',30.),
-                                     deadline_monotonic=request['worker_deadline_monotonic'])
-            elif op=='pack_weighted_sum':
-                from netx.providers.rtl_artifact import pack_weighted_sum
-                options = {key: args[key] for key in ('module', 'signal', 'lanes', 'group_sizes', 'order_trials') if key in args}
-                result = pack_weighted_sum(s, request['selected_artifact'],
-                                           deadline_monotonic=request['worker_deadline_monotonic'], **options)
-            elif op=='finalize':
-                from netx.providers.recovery import finalize
-                result=finalize(s,**args)
-            elif op=='recover_idioms':
-                from netx.providers.idioms import recover_idioms
-                result=recover_idioms(s,deadline_monotonic=request['worker_deadline_monotonic'],**args)
-            elif op=='recover_arithmetic':
-                from netx.providers.arithmetic import recover_arithmetic
-                result=recover_arithmetic(s,deadline_monotonic=request['worker_deadline_monotonic'],**args)
-            elif op=='recover':
-                from netx.providers.recovery import recover
-                result=recover(s,deadline_monotonic=request['worker_deadline_monotonic'],**args)
-            else: result=invoke(s,op,args,check_proofs=request.get('check_proofs',[]))
-            state=snapshot(s)
+            if op=='audit_cost':
+                from netx.providers.rtl_cost import audit_source_cost
+                result=audit_source_cost(inputs/target['primary'],args['verilog'])
+            else:
+                fast_result=None
+                if (op=='check_artifact' and args.get('sim_only') is True
+                        and not state.get('focus')
+                        and not args.get('component_proofs')
+                        and args.get('decomposition') is None
+                        and args.get('strategy') is None
+                        and args.get('decomposition_backend','expressions')=='expressions'):
+                    from netx.providers.rtl_artifact import check_artifact_sim_only_cached
+                    fast_result=check_artifact_sim_only_cached(
+                        inputs/target['primary'],args['verilog'],
+                        abc_timeout=args.get('abc_timeout',30.),
+                        deadline_monotonic=request['worker_deadline_monotonic'],
+                        skipped_formal_hints=bool(args.get('witnesses')))
+                if fast_result is not None:
+                    result=fast_result
+                else:
+                    from netx.providers.reverse import restore,snapshot,invoke
+                    s=restore(inputs/target['primary'],target['seed'],state)
+                    if op=='inspect_ir':
+                        from netx.providers.mixed import inspect
+                        result=inspect(s,target['target_digest'],**args)
+                    elif op=='export_ir':
+                        from netx.providers.mixed import inspect,compose
+                        result={'ir':inspect(s,target['target_digest']),'verilog':compose(s)}
+                    elif op=='verify_ir':
+                        from netx.providers.mixed import verify
+                        result=verify(s,**args)
+                    elif op=='check_artifact':
+                        from netx.providers.rtl_artifact import check_artifact
+                        options={k:v for k,v in args.items() if k!='component_proofs'}
+                        result=check_artifact(s,deadline_monotonic=request['worker_deadline_monotonic'],
+                                              authorized_component_proofs=request.get('component_proofs',[]),**options)
+                    elif op=='prove_component_chunk':
+                        from netx.verify.component_chunks import prove
+                        result=prove(s,deadline_monotonic=request['worker_deadline_monotonic'],**args)
+                    elif op=='propose_shifted_hierarchy':
+                        from netx.providers.recovery import propose_shifted_hierarchy
+                        result=propose_shifted_hierarchy(s,deadline_monotonic=request['worker_deadline_monotonic'],**args)
+                    elif op=='check_rewrite':
+                        from netx.providers.rtl_artifact import check_rewrite
+                        result=check_rewrite(s,request['selected_artifact'],args['verilog'],
+                                             abc_timeout=args.get('abc_timeout',30.),
+                                             deadline_monotonic=request['worker_deadline_monotonic'])
+                    elif op=='pack_weighted_sum':
+                        from netx.providers.rtl_artifact import pack_weighted_sum
+                        options = {key: args[key] for key in ('module', 'signal', 'lanes', 'group_sizes', 'order_trials') if key in args}
+                        result = pack_weighted_sum(s, request['selected_artifact'],
+                                                   deadline_monotonic=request['worker_deadline_monotonic'], **options)
+                    elif op=='finalize':
+                        from netx.providers.recovery import finalize
+                        result=finalize(s,**args)
+                    elif op=='recover_idioms':
+                        from netx.providers.idioms import recover_idioms
+                        result=recover_idioms(s,deadline_monotonic=request['worker_deadline_monotonic'],**args)
+                    elif op=='recover_arithmetic':
+                        from netx.providers.arithmetic import recover_arithmetic
+                        result=recover_arithmetic(s,deadline_monotonic=request['worker_deadline_monotonic'],**args)
+                    elif op=='recover':
+                        from netx.providers.recovery import recover
+                        result=recover(s,deadline_monotonic=request['worker_deadline_monotonic'],**args)
+                    else: result=invoke(s,op,args,check_proofs=request.get('check_proofs',[]))
+                    state=snapshot(s)
         else:
             from netx.providers.eco import invoke
             result,state=invoke(target['task'],inputs,target['seed'],state,op,args)

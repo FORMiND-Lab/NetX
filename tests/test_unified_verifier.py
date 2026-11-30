@@ -1577,6 +1577,360 @@ def test_audit_trajectory_allows_readonly_codex_resource_discovery(tmp_path):
     assert res["policy_violations"] == ["bad1", "bad2"], res
 
 
+def test_strategy_schema_key_accepted_by_contract_and_grader(tmp_path):
+    """strategy.schema='netx.proof_strategy.v1' is valid and strategy_kind skips 'schema'."""
+    import json
+    from benchmarks.programming_grade import _submission_arguments, grade_final_rtl
+    from netx.contracts.strategy import validate_strategy
+
+    strat = {
+        "schema": "netx.proof_strategy.v1",
+        "split": {"controls": ["s"], "max_cases": 2},
+    }
+    assert validate_strategy(strat) == strat
+
+    with pytest.raises(ValueError, match="unsupported strategy schema"):
+        validate_strategy({"schema": "netx.proof_strategy.v999", "split": {"controls": ["s"]}})
+    with pytest.raises(ValueError, match="specify cuts, split, bridge"):
+        validate_strategy({"schema": "netx.proof_strategy.v1"})
+
+    orig = (
+        "module top(s, a, b, y);\n"
+        "  input s, a, b;\n"
+        "  output y;\n"
+        "  wire ns, t0, t1;\n"
+        "  not(ns, s);\n"
+        "  and(t0, s, a);\n"
+        "  and(t1, ns, b);\n"
+        "  or(y, t0, t1);\n"
+        "endmodule\n"
+    )
+    cand = "module top(input s, input a, input b, output y); assign y = s ? a : b; endmodule\n"
+    case_dir = tmp_path / "case"
+    case_dir.mkdir()
+    (case_dir / "top_primitive.v").write_text(orig)
+    anon = tmp_path / "anon"
+    (anon / "work").mkdir(parents=True)
+    (anon / "work" / "candidate.v").write_text(cand)
+    sha = hashlib.sha256(cand.encode()).hexdigest()
+    (anon / "work" / "witnesses.json").write_text(json.dumps({
+        "artifact_sha256": sha,
+        "outputs": {},
+        "strategy": strat,
+    }))
+    args, summary = _submission_arguments(case_dir, anon, cand, sha, 15.0, "work/witnesses.json")
+    assert summary["status"] == "untrusted-proposals", summary
+    assert summary["strategy_kind"] == "split"
+    assert args["strategy"] == strat
+
+    out_dir = tmp_path / "out"
+    out_dir.mkdir()
+    graded = grade_final_rtl(case_dir, anon, out_dir, timeout=20.0)
+    assert graded["status"] == "proved", graded
+    assert graded["witnesses"]["status"] == "untrusted-proposals"
+    assert graded["witnesses"]["strategy_kind"] == "split"
+
+
+def test_end_to_end_1001_term_voter_witness_no_recursion_error(tmp_path):
+    """Full pipeline (parse -> ast -> simplify -> _rename -> cec lanes -> sca -> expr_to_verilog -> verify) is stack-safe on 1001-term sums."""
+    from netx.expr.ast import (
+        Var,
+        cost as expr_cost,
+        evaluate,
+        expr_to_verilog,
+        substitute,
+        to_string,
+        variables as expr_vars,
+    )
+    from netx.expr.parse import parse_expr
+    from netx.expr.simplify import simplify
+    from netx.verify.artifact import _rename
+    from netx.verify.cec import _lane_bits, _lanes
+    from netx.verify.sca import _polynomial, _spec
+
+    # Exact Seed voter witness shape: (11'd0+A[0]+A[1]+...+A[1000]) >= 501
+    sum_terms = " + ".join(["11'd0"] + [f"A[{i}]" for i in range(1001)])
+    voter_witness = f"({sum_terms}) >= 501"
+    widths = {"A": 1001}
+    expr = parse_expr(voter_witness, widths)
+
+    assert expr_vars(expr) == {"A"}
+    assert expr_cost(expr) > 1000
+    assert evaluate(expr, {"A": (1 << 501) - 1}) == 1
+    assert evaluate(expr, {"A": (1 << 500) - 1}) == 0
+    s = to_string(expr)
+    assert ">= 501" in s
+
+    sub = substitute(expr, {"A": Var("B")})
+    assert expr_vars(sub) == {"B"}
+    assert evaluate(sub, {"B": (1 << 501) - 1}) == 1
+
+    simp = simplify(expr)
+    assert evaluate(simp, {"A": (1 << 501) - 1}) == 1
+    assert evaluate(simp, {"A": (1 << 500) - 1}) == 0
+
+    import numpy as np
+    from netx.circuit.netlist import Word
+
+    ren = _rename(expr, {"A": "in_bus"})
+    assert expr_vars(ren) == {"in_bus"}
+
+    in_words = [Word("A", list(range(1001)), True)]
+    v_text = expr_to_verilog("top", in_words, {"y": (expr, 1, False)})
+    assert "assign y =" in v_text
+
+    # Test _lane_bits and _lanes on 1001-deep expressions (both overflowed Add and lane-fitting Mod2k/Neg)
+    _lane_bits(expr, widths)
+    deep_narrow = parse_expr(" + ".join(["x"] * 1001), {"x": 4})
+    assert _lane_bits(deep_narrow, {"x": 4}) is None
+    lane_out = _lanes(deep_narrow, {"x": np.array([1, 2], dtype=np.int64)})
+    assert list(lane_out) == [1001, 2002]
+    from netx.expr.ast import Mod2k
+    deep_mod = Var("x")
+    for _ in range(1001):
+        deep_mod = Mod2k(deep_mod, 4, False)
+    assert _lane_bits(deep_mod, {"x": 4}) == 4
+    assert list(_lanes(deep_mod, {"x": np.array([5, 10], dtype=np.int64)})) == [5, 10]
+
+    # Also test deep 1001-term Add chain through sca._polynomial and sca._spec
+    deep_sum = parse_expr(" + ".join(f"A[{i}]" for i in range(1001)), widths)
+    assert _polynomial(deep_sum, 11, widths) is True
+    spec_s = _spec(deep_sum, {"A": (0, 1001)}, set())
+    assert spec_s and "[1:1000]" in spec_s
+
+
+def test_audit_cost_bypasses_session_and_reports_official_hotspots(tmp_path):
+    """audit_cost returns official Appendix A/B cost, exact 30% cap, line hotspots, and quality_warning without Session."""
+    from exp.rtl_cost import cost_hotspots, source_cost
+    from netx.application.service import Investigation
+    from netx.providers.rtl_cost import audit_source_cost
+
+    # 10 primitive gates -> max_allowed_cost = floor(3 * 10 / 10) = 3
+    orig_v = (
+        "module top(a, b, c, d, y);\n"
+        "  input a, b, c, d;\n"
+        "  output y;\n"
+        "  wire w0, w1, w2, w3, w4, w5, w6, w7, w8;\n"
+        "  and g0(w0, a, b);\n"
+        "  and g1(w1, w0, c);\n"
+        "  or  g2(w2, w1, d);\n"
+        "  xor g3(w3, w2, a);\n"
+        "  and g4(w4, w3, b);\n"
+        "  or  g5(w5, w4, c);\n"
+        "  xor g6(w6, w5, d);\n"
+        "  and g7(w7, w6, a);\n"
+        "  or  g8(w8, w7, b);\n"
+        "  not g9(y, w8);\n"
+        "endmodule\n"
+    )
+    high_cost_cand = (
+        "module top(input a, b, c, d, output y);\n"
+        "  wire t1 = (a & b) | (c ^ d);\n"
+        "  wire t2 = ~(t1 & a) ^ (b | c);\n"
+        "  assign y = t2;\n"
+        "endmodule\n"
+    )
+    low_cost_cand = (
+        "module top(input a, b, c, d, output y);\n"
+        "  assign y = a ^ b;\n"
+        "endmodule\n"
+    )
+    src = tmp_path / "top_primitive.v"
+    src.write_text(orig_v)
+
+    # Verify cost_hotspots sums strictly equal source_cost()["cost"]
+    sc = source_cost(high_cost_cand, top="top")
+    hotspots = cost_hotspots(sc, text=high_cost_cand, top_n=10)
+    assert hotspots and sum(h["cost"] for h in hotspots) == sc["cost"]
+    assert hotspots[0]["cost"] >= hotspots[-1]["cost"]
+
+    # Standalone audit_source_cost (zero Session needed)
+    direct = audit_source_cost(src, high_cost_cand)
+    assert direct["status"] == "observed"
+    assert direct["proof_admission"] is False
+    assert direct["original_gate_count"] == 10
+    assert direct["max_allowed_cost"] == 3
+    assert direct["passes_reduction_threshold"] is False
+    assert direct["remaining_cost_to_cut"] == direct["candidate_cost"] - 3
+    assert "quality_warning" in direct and "QUALITY THRESHOLD FAILED" in direct["quality_warning"]
+
+    # Through Investigation worker subprocess
+    app = Investigation(tmp_path / "db")
+    sid = app.open({"path": str(src)})["session_id"]
+    rec_hi = app.call({"session_id": sid, "operation": "audit_cost", "arguments": {"verilog": high_cost_cand}, "timeout": 15.0})
+    assert rec_hi["status"] == "observed", rec_hi
+    assert rec_hi["result"]["passes_reduction_threshold"] is False
+    assert "quality_warning" in rec_hi["result"]
+
+    rec_lo = app.call({"session_id": sid, "operation": "audit_cost", "arguments": {"verilog": low_cost_cand}, "timeout": 15.0})
+    assert rec_lo["status"] == "observed"
+    assert rec_lo["result"]["passes_reduction_threshold"] is True
+    assert rec_lo["result"]["remaining_cost_to_cut"] == 0
+    assert "quality_warning" not in rec_lo["result"]
+
+
+def test_check_artifact_sim_only_screen_and_cached_aig_fast_path(tmp_path):
+    """check_artifact(sim_only=True) screens legally & fast via cached AIG, never proves, and rejects check_rewrite baseline."""
+    from netx.application.service import Investigation
+
+    orig_v = (
+        "module top(a, b, c, y);\n"
+        "  input a, b, c;\n"
+        "  output [1:0] y;\n"
+        "  wire x, p, q, r, k;\n"
+        "  xor(x, a, b);\n"
+        "  xor(y[0], x, c);\n"
+        "  and(p, a, b);\n"
+        "  and(q, a, c);\n"
+        "  and(r, b, c);\n"
+        "  or(k, p, q);\n"
+        "  or(y[1], k, r);\n"
+        "endmodule\n"
+    )
+    good_cand = "module top(input a, b, c, output [1:0] y); assign y = {1'b0, a} + {1'b0, b} + {1'b0, c}; endmodule\n"
+    bug_cand = "module top(input a, b, c, output [1:0] y); assign y = {1'b0, a ^ b}; endmodule\n"
+    src = tmp_path / "top_primitive.v"
+    src.write_text(orig_v)
+
+    app = Investigation(tmp_path / "db")
+    opened = app.open({"path": str(src)})
+    sid = opened["session_id"]
+    assert "recommended_timeouts" in opened["result"]
+    rec_to = opened["result"]["recommended_timeouts"]
+    assert "abc_timeout" in rec_to and "arithmetic_timeout" in rec_to and "outer_timeout" in rec_to
+
+    # 1. Cold sim_only on valid candidate -> status='candidate', NEVER 'proved'
+    r_cold = app.call({
+        "session_id": sid,
+        "operation": "check_artifact",
+        "arguments": {"verilog": good_cand, "sim_only": True},
+        "timeout": 20.0,
+    })
+    assert r_cold["status"] == "candidate", r_cold
+    assert r_cold["result"]["sim_only"] is True
+    assert r_cold["result"]["proof_admission"] is False
+    assert r_cold["result"]["artifact_status"] == "unverified"
+    assert r_cold["result"]["proved_outputs"] == 0
+
+    # Soundness: sim_only candidate CANNOT be used as check_rewrite baseline!
+    sha = hashlib.sha256(good_cand.encode()).hexdigest()
+    with pytest.raises(ValueError, match="authenticated complete original-source artifact proof"):
+        app.call({
+            "session_id": sid,
+            "operation": "check_rewrite",
+            "arguments": {"evidence_id": r_cold["evidence_id"], "artifact_sha256": sha, "verilog": good_cand},
+            "timeout": 20.0,
+        })
+
+    # 2. sim_only on buggy candidate -> status='refuted' with fault_localization
+    r_bug = app.call({
+        "session_id": sid,
+        "operation": "check_artifact",
+        "arguments": {"verilog": bug_cand, "sim_only": True},
+        "timeout": 20.0,
+    })
+    assert r_bug["status"] == "refuted", r_bug
+    assert r_bug["result"]["sim_only"] is True
+    assert r_bug["result"]["proof_admission"] is False
+
+    # 3. Full check_artifact populates cached binary original AIG; subsequent sim_only hits cached-AIG fast path!
+    r_full = app.call({
+        "session_id": sid,
+        "operation": "check_artifact",
+        "arguments": {"verilog": good_cand, "abc_timeout": 15.0, "arithmetic_timeout": 0},
+        "timeout": 30.0,
+    })
+    assert r_full["status"] == "proved", r_full
+
+    r_warm = app.call({
+        "session_id": sid,
+        "operation": "check_artifact",
+        "arguments": {"verilog": good_cand, "sim_only": True},
+        "timeout": 20.0,
+    })
+    assert r_warm["status"] == "candidate", r_warm
+    assert "cached binary original AIG (sim_only fast path)" in r_warm["result"]["original_frontend"]
+
+
+def test_budget_warning_covers_both_abc_and_arithmetic_timeouts_and_quality_warning(tmp_path):
+    """budget_warning catches under-budgeted abc_timeout and arithmetic_timeout; quality_warning fires on >30% proved RTL."""
+    from netx.providers.rtl_artifact import _budget_warning, check_artifact
+    from netx.api.session import Session
+
+    # 1. Both abc_timeout and arithmetic_timeout are checked (like GPT-6.2 passing arithmetic_timeout=12 on 421k hyp)
+    w_arith_only = _budget_warning(421_390, abc_timeout=300.0, arithmetic_timeout=12.0)
+    assert w_arith_only is not None and "arithmetic_timeout=12s" in w_arith_only and "arithmetic_timeout>=120" in w_arith_only
+
+    w_abc_only = _budget_warning(421_390, abc_timeout=20.0, arithmetic_timeout=120.0)
+    assert w_abc_only is not None and "abc_timeout=20s" in w_abc_only and "abc_timeout>=300" in w_abc_only
+
+    w_both = _budget_warning(421_390, abc_timeout=15.0, arithmetic_timeout=12.0)
+    assert w_both is not None and "abc_timeout=15s" in w_both and "arithmetic_timeout=12s" in w_both
+
+    w_ok = _budget_warning(421_390, abc_timeout=300.0, arithmetic_timeout=120.0)
+    assert w_ok is None
+
+    w_zero_arith = _budget_warning(421_390, abc_timeout=300.0, arithmetic_timeout=0.0)
+    assert w_zero_arith is None
+
+    # 2. Proved candidate exceeding 30% cost emits quality_warning and quality_accepted=False
+    orig_v = (
+        "module top(a, b, c, y);\n"
+        "  input a, b, c;\n"
+        "  output y;\n"
+        "  wire w0, w1;\n"
+        "  and g0(w0, a, b);\n"
+        "  xor g1(w1, w0, c);\n"
+        "  not g2(y, w1);\n"
+        "endmodule\n"
+    )
+    cand_v = (
+        "module top(input a, b, c, output y);\n"
+        "  wire w0 = a & b;\n"
+        "  wire w1 = w0 ^ c;\n"
+        "  assign y = ~w1;\n"
+        "endmodule\n"
+    )
+    src = tmp_path / "small.v"
+    src.write_text(orig_v)
+    s = Session(str(src))
+    res = check_artifact(s, cand_v, abc_timeout=15.0, arithmetic_timeout=0)
+    assert res["status"] == "proved", res
+    assert res["quality_accepted"] is False
+    assert "quality_warning" in res and "QUALITY THRESHOLD FAILED" in res["quality_warning"]
+
+
+def test_two_arm_prompt_symmetry_for_scoring_and_semantic_guidance():
+    """Appendix A/B scoring and Semantic-First rules are symmetric across Pure and NetX arms; NetX adds tool guidance only."""
+    from benchmarks.agent_only import instructions
+
+    pure = instructions("reverse", 1800, None, "hybrid")
+    netx = instructions("reverse", 1800, "mixed", "hybrid")
+
+    # Shared symmetric guidance present in BOTH arms identically
+    for phrase in (
+        "Appendix A/B scoring, bitwise operators",
+        "cost 1 regardless of bit width",
+        "Prioritize recovering the true high-level word-level or architectural semantics first",
+        "never overwrite work/candidate.v with an unverified or higher-cost candidate",
+    ):
+        assert phrase in pure, f"missing from pure arm: {phrase}"
+        assert phrase in netx, f"missing from netx arm: {phrase}"
+
+    # NetX-specific tool instructions present ONLY in NetX arm
+    for tool_phrase in (
+        "overview.recommended_timeouts",
+        "audit_cost(verilog=TEXT)",
+        "sim_only=true",
+        "budget_warning",
+        "quality_warning",
+        "check_artifact",
+    ):
+        assert tool_phrase not in pure, f"leaked NetX tool into pure arm: {tool_phrase}"
+        assert tool_phrase in netx, f"missing NetX tool in netx arm: {tool_phrase}"
+
+
+
 
 
 

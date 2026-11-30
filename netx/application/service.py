@@ -298,8 +298,10 @@ class Investigation:
                                 if k in source and len(json.dumps(source[k]))<=8192})
             if record.get('operation') in ('check_artifact', 'check_rewrite'):
                 source = record['result']
-                for key in ('artifact_status', 'outputs_total', 'proved_outputs', 'original_source_sha256',
-                            'rtl_cost_audit', 'quality_accepted', 'fault_localization', 'timeout_telemetry'):
+                for key in ('artifact_status', 'sim_only', 'proof_admission', 'sim_patterns_tested',
+                            'outputs_total', 'proved_outputs', 'original_source_sha256',
+                            'rtl_cost_audit', 'quality_accepted', 'quality_warning', 'budget_warning',
+                            'note', 'fault_localization', 'timeout_telemetry'):
                     if key in source and len(json.dumps(source[key])) <= 16384:
                         omitted[key] = source[key]
                 sha = source.get('artifact_proof', {}).get('artifact_sha256')

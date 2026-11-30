@@ -174,7 +174,14 @@ def isolation_probe(anonymous,out,programs,forbidden_source):
 
 def instructions(suite,budget,netx_policy=None,grader='raw'):
     if suite in REVERSE_SUITES:
-        task='Recover compact synthesizable Verilog for every original output of inputs/circuit.v. Write your final module top with exactly the original port names and widths to work/candidate.v. The candidate Appendix A/B source-operator cost must be at most 30 percent of the primitive-gate count in the original input netlist (at least 70 percent reduction). Input pin selectors do not add primitive gates to that denominator. Plainly copying the original gates can be functionally correct but fails the quality threshold.'
+        task=('Recover compact synthesizable Verilog for every original output of inputs/circuit.v. '
+              'Write your final module top with exactly the original port names and widths to work/candidate.v. '
+              'The candidate Appendix A/B source-operator cost must be at most 30 percent of the primitive-gate count in the original input netlist (at least 70 percent reduction). '
+              'Input pin selectors do not add primitive gates to that denominator. '
+              'Under Appendix A/B scoring, bitwise operators (&, |, ^, ~, ~&, ~|, ~^) are charged by their bit width, whereas word-level arithmetic, comparison, shift, and ternary operators (+, -, *, /, %, ==, <, <=, >, >=, <<, >>, ?:) cost 1 regardless of bit width; concatenation costs its operand count and bit/slice selection costs 1. '
+              'Prioritize recovering the true high-level word-level or architectural semantics first rather than emitting a gate-level copy or bit-packed encoding: a functionally proved candidate with cost above 30 percent fails the quality threshold. '
+              'Plainly copying the original gates can be functionally correct but fails the quality threshold. '
+              'Save a verified candidate early, then use remaining time to seek a strictly lower cost with independent proof; never overwrite work/candidate.v with an unverified or higher-cost candidate.')
     elif suite=='eco2017':
         task=('inputs/F.v is a gate-level implementation whose undriven wires t_0, t_1, ... are rectification targets; inputs/G.v is the golden specification; '
               'inputs/weight.txt gives the resource weight of each implementation signal a patch may read (signals not listed cannot be read). '
@@ -220,10 +227,13 @@ def instructions(suite,budget,netx_policy=None,grader='raw'):
             'No prebuilt NetX recovery, IR, patching or verification APIs are available.',
             'The netx MCP server adds schema-discovered symbolic analysis and proof operations for this same snapshot; the lab still cannot import NetX source.')
         prompt+=(' Discover netx operation_schemas(summary=true), then request exact schemas using operation=NAME. You may combine your own programs with the NetX tools. '
-                 'For reverse RTL use check_artifact(verilog=TEXT,witnesses=OPTIONAL_PI_EXPRESSIONS,strategy=OPTIONAL_PROOF_STRATEGY) to check all original outputs; candidate or unknown is not proof. '
+                 'For reverse RTL, inspect overview.recommended_timeouts first for size-derived abc_timeout, arithmetic_timeout, and outer invoke timeout. '
+                 'Use audit_cost(verilog=TEXT) for fast (<0.5s warm) official Appendix A/B cost, 70-percent threshold gap, and top_cost_lines hotspots before investing in heavy proofs. '
+                 'Use check_artifact(verilog=TEXT,sim_only=true) for fast synthesis-legality, port-interface, CEX-bank, multi-density simulation, fault-localization, and cost screening (status=candidate is NOT a proof). '
+                 'Use check_artifact(verilog=TEXT,witnesses=OPTIONAL_PI_EXPRESSIONS,strategy=OPTIONAL_PROOF_STRATEGY) with at least the recommended abc_timeout, arithmetic_timeout, and outer invoke timeout to formally prove all original outputs; candidate or unknown is not proof. '
+                 'Never conclude a candidate or NetX cannot be proved after an under-budgeted call (watch budget_warning): retry with recommended budgets or inspect timeout_telemetry (proved outputs, cross-AIG matched cut frontier, bit cliff, XOR density, lookahead splitters, and dependency priority) and propose an untrusted strategy ({cuts:[...]}, {split:{controls:[...]}}, or {bridge:{verilog:...}}) rather than blindly retrying monolithic CEC. '
                  'When check_artifact returns refuted, inspect fault_localization (minimal care-bit CEX cube and suspect RTL source lines) to repair locally; unchanged outputs reuse verified certificates incrementally. '
-                 'When check_artifact returns unknown/timeout, inspect timeout_telemetry (proved outputs, cross-AIG matched cut frontier, bit cliff, XOR density, lookahead splitters, and dependency priority) and propose an untrusted strategy ({cuts:[...]}, {split:{controls:[...]}}, or {bridge:{verilog:...}}) rather than blindly retrying monolithic CEC. '
-                 'After that whole-source proof, check_rewrite(verilog=REVISED_TEXT,evidence_id=SELECTED_ID,artifact_sha256=EXACT_BASELINE_SHA) can verify simplifications against the exact proved RTL. '
+                 'If quality_warning appears because cost exceeds 30 percent, keep refining semantically or simplify from the proved baseline with check_rewrite(verilog=REVISED_TEXT,evidence_id=SELECTED_ID,artifact_sha256=EXACT_BASELINE_SHA). '
                  'For ECO use propose_patch and combine. After a whole-source proof, improve_patch(evidence_id=SELECTED_ID,artifact_sha256=EXACT_SHA,budget_s=SECONDS) seeks a strictly cheaper independently proved patch and retains the selected incumbent on an inconclusive attempt; it does not stage the returned result. A proof alone does not submit a file. '
                  'To save a selected NetX result without copying its RTL through your text, call netx.export_artifact with that exact evidence_id and artifact_sha256 '
                  '(available in artifact_proof, artifact_application, rtl_cost_audit.candidate_sha256 or retained-field text_sha256). '

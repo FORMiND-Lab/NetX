@@ -970,6 +970,11 @@ def _execute_cuts(
                 rem = deadline - time.monotonic()
                 if rem <= 0.2:
                     final_row = {"name": cname, "signal": sig_name, "width": len(c_bits), "status": "unknown", "reason": "deadline"}
+                    if c.get("spec") and len(c_bits) >= 64:
+                        final_row["hint"] = (
+                            "wide (>=64-bit) arithmetic cut reached deadline before solving; "
+                            "retry with abc_timeout>=120..300 and outer invoke timeout>=360..480"
+                        )
                     break
                 try:
                     o_view = _build_free_cut_view(orig_work, [Word(cname, o_bits, False)], used_orig, tap_map=orig_tap_map)
@@ -1033,6 +1038,16 @@ def _execute_cuts(
                             local,
                             status="mismatch_under_free_cut",
                             note="counterexample under upstream cuts may be unreachable; tighten with cut `invariant` or adjust cut boundaries",
+                        )
+                    elif st == "refuted" and not auto_mode and not cut_deps[cname]:
+                        local = dict(
+                            local,
+                            hint="explicit original_nets mismatched (check bit order/polarity); omit original_nets to let auto-locate match automatically",
+                        )
+                    elif st == "unknown" and c.get("spec") and len(c_bits) >= 64 and float(local.get("seconds", 0.0)) < 30.0:
+                        local = dict(
+                            local,
+                            hint="wide (>=64-bit) arithmetic cut timed out with <30s elapsed; retry with abc_timeout>=120..300 and outer invoke timeout>=360..480 (128x128 SCA typically needs 15-60s)",
                         )
                     final_row = {
                         "name": cname, "signal": sig_name, "width": len(c_bits),

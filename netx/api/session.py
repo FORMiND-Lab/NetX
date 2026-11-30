@@ -50,6 +50,36 @@ def _some(names, limit=12) -> str:
     return f"[{head}{', ...' if len(names) > limit else ''}] ({len(names)} total)"
 
 
+def recommended_timeouts_for_gates(n_gates: int, total_pi_bits: int = 0) -> dict:
+    """Size-derived recommended proof budgets covering both `abc_timeout` and `arithmetic_timeout`."""
+    if n_gates <= 5_000:
+        abc_s, arith_s, outer_s, cold_s = 45, 30, 120, 15
+        min_abc, min_arith = 20, 15
+    elif n_gates <= 50_000:
+        abc_s, arith_s, outer_s, cold_s = 120, 60, 240, 30
+        min_abc, min_arith = 45, 30
+    elif n_gates <= 200_000:
+        abc_s, arith_s, outer_s, cold_s = 180, 90, 360, 60
+        min_abc, min_arith = 60, 45
+    else:
+        abc_s, arith_s, outer_s, cold_s = 300, 120, 480, 120
+        min_abc, min_arith = 120, 60
+    return {
+        "abc_timeout": abc_s,
+        "arithmetic_timeout": arith_s,
+        "outer_timeout": outer_s,
+        "cold_first_call_extra_s": cold_s,
+        "min_recommended_abc_timeout": min_abc,
+        "min_recommended_arithmetic_timeout": min_arith,
+        "note": (
+            f"For {n_gates} gates, use abc_timeout>={abc_s}, arithmetic_timeout>={arith_s}, and "
+            f"outer invoke timeout>={outer_s} (first cold check_artifact may spend ~{cold_s}s lowering "
+            f"and caching the original AIG). Use audit_cost (<0.5s warm) for exact cost and "
+            f"check_artifact(..., sim_only=True) for fast frontend+simulation screening."
+        ),
+    }
+
+
 class Session:
     def __init__(self, path: str, seed: int = 0, *, load_overlay: bool = True):
         from ..flow.runner import load_netlist
@@ -235,10 +265,11 @@ class Session:
                     "in_words": len(self.nl.in_words), "out_words": len(self.nl.out_words),
                     "state_bits": len(self.states), "defined_words": sorted(self.words),
                     "focus": self.focus_spec or None,
+                    "recommended_timeouts": recommended_timeouts_for_gates(len(self.nl.gates), total_pi_bits),
                     "verification_guidance": (
                         f"Total primary input width is {total_pi_bits} bits (<=24): check_artifact proves exact equivalence automatically via built-in complete-domain SIMD evaluation."
                         if (not self.states and total_pi_bits <= 24)
-                        else "Use check_artifact early to test candidate RTL (includes fast built-in multi-density simulation, fault localization, incremental per-output caching, and timeout telemetry) rather than writing a custom gate-level simulator."
+                        else "Use audit_cost for instant official cost+hotspots, check_artifact(sim_only=True) for fast frontend+simulation screening, and check_artifact with recommended_timeouts for formal proofs."
                     ),
                     "ports": [{"name": w.name, "width": w.width, "input": w.is_input} for w in ports]} | self._entry_summary()
         outs = []
@@ -250,9 +281,9 @@ class Session:
                 "solved": w.name in self.solved})
         total_pi_bits = sum(w.width for w in self.nl.in_words)
         verify_hint = (
-            f"Total primary input width is {total_pi_bits} bits (<=24): check_artifact proves exact equivalence automatically via built-in complete-domain SIMD evaluation; submit candidate RTL early instead of writing a custom simulator."
+            f"Total primary input width is {total_pi_bits} bits (<=24): check_artifact proves exact equivalence automatically via built-in complete-domain SIMD evaluation; use audit_cost and check_artifact early."
             if (not self.states and total_pi_bits <= 24)
-            else "Use check_artifact early to test candidate RTL (includes fast built-in multi-density simulation, fault localization, auto-SCA, and timeout telemetry) rather than writing a custom gate-level simulator."
+            else "Use audit_cost for instant official cost+hotspots, check_artifact(sim_only=True) for fast frontend+simulation screening, and check_artifact with recommended_timeouts for formal proofs."
         )
         return {"case": self.nl.name, "path": self.path,
                 "gates": len(self.nl.gates),
@@ -260,6 +291,7 @@ class Session:
                              for w in self.nl.in_words],
                 "out_words": outs, "state_bits": len(self.states),
                 "defined_words": sorted(self.words), "focus": self.focus_spec or None,
+                "recommended_timeouts": recommended_timeouts_for_gates(len(self.nl.gates), total_pi_bits),
                 "verification_guidance": verify_hint} | self._entry_summary()
 
     def _entry_summary(self) -> dict:

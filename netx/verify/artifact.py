@@ -17,13 +17,45 @@ from netx.verify.cec import _to_aig, check_expr
 
 
 def _rename(value, names):
-    if isinstance(value, ast.Var):
-        return ast.Var(names[value.name])
-    if isinstance(value, ast.Expr):
-        return type(value)(**{key:_rename(getattr(value,key),names) for key in value.__dataclass_fields__})
-    if isinstance(value, tuple):return tuple(_rename(x,names) for x in value)
-    if isinstance(value, list):return [_rename(x,names) for x in value]
-    return value
+    vals = []
+    stack = [(value, False)]
+    while stack:
+        cur, done = stack.pop()
+        if not done:
+            if isinstance(cur, ast.Var):
+                vals.append(ast.Var(names[cur.name]))
+            elif isinstance(cur, ast.Expr):
+                stack.append((cur, True))
+                fields = [getattr(cur, k) for k in cur.__dataclass_fields__]
+                for fv in reversed(fields):
+                    stack.append((fv, False))
+            elif isinstance(cur, (tuple, list)):
+                stack.append((cur, True))
+                for x in reversed(cur):
+                    stack.append((x, False))
+            else:
+                vals.append(cur)
+        else:
+            if isinstance(cur, ast.Expr):
+                keys = list(cur.__dataclass_fields__)
+                n = len(keys)
+                svals = vals[-n:] if n else []
+                if n:
+                    del vals[-n:]
+                vals.append(type(cur)(**dict(zip(keys, svals))))
+            elif isinstance(cur, tuple):
+                n = len(cur)
+                svals = vals[-n:] if n else []
+                if n:
+                    del vals[-n:]
+                vals.append(tuple(svals))
+            elif isinstance(cur, list):
+                n = len(cur)
+                svals = vals[-n:] if n else []
+                if n:
+                    del vals[-n:]
+                vals.append(list(svals))
+    return vals[0]
 
 
 def verify_closed_source_pair(original, original_top, candidate, expected_ports, timeout):
@@ -152,6 +184,7 @@ def verify_hybrid_public(original, text, expressions, legal=None, timeout=30.0, 
                            and len(canonical_original.gates) < len(original.gates))
     proof={'method':'public-hybrid-output-certificates',
            'artifact_sha256':hashlib.sha256(text.encode()).hexdigest(),'outputs':[]}
+    deadline = time.monotonic() + timeout
     verdict=lambda status:{'equiv':'proved','cex':'refuted','presumed':'unknown'}.get(status,status)
     with tempfile.TemporaryDirectory(prefix='netx-hybrid-artifact-') as tmp:
         source,aig=Path(tmp)/'candidate.v',Path(tmp)/'candidate.aig';source.write_text(text)
@@ -218,22 +251,28 @@ def verify_hybrid_public(original, text, expressions, legal=None, timeout=30.0, 
                 continue
             if expr is not None:
                 # The witness is only a proposal until both independent checks pass.
+                # Cap untrusted witness effort so direct orig-vs-candidate CEC retains budget on fallback.
+                rem_w = max(0.5, deadline - time.monotonic())
+                witness_budget = max(0.5, min(rem_w * 0.50, timeout * 0.50))
                 original_certificate = certificate = None
                 if use_canonical_shift and isinstance(_unwrapped(expr, w.width), ast.Shr):
                     certificate = emitted_witness_certificate(w, expr)
                     if certificate == 'typed-rtl-shifted-polynomial':
                         original_certificate = prove_canonical_shift(
-                            canonical_original, original, w, expr, min(timeout / 2, 25.0), Path(tmp))
+                            canonical_original, original, w, expr, min(witness_budget, 25.0), Path(tmp))
                 if original_certificate:
                     first = CecResult('equiv', detail='canonical-weighted-shifted-residual-and-raw-source-cec')
                 else:
-                    first = check_expr(original, w, expr, signed_inputs=set(), legal=legal, abc_timeout=timeout)
+                    first = check_expr(original, w, expr, signed_inputs=set(), legal=legal, abc_timeout=witness_budget)
                 if strict_source and first.status == 'equiv':
                     certificate = certificate or emitted_witness_certificate(w, expr)
                 if certificate and first.status == 'equiv':
                     second=CecResult('equiv',detail=certificate)
+                elif first.status in ('equiv', 'cex'):
+                    rem_s = max(0.5, min(deadline - time.monotonic(), witness_budget))
+                    second=check_expr(candidate,ports[w.name],expr,signed_inputs=set(),legal=legal,abc_timeout=rem_s)
                 else:
-                    second=check_expr(candidate,ports[w.name],expr,signed_inputs=set(),legal=legal,abc_timeout=timeout)
+                    second=CecResult('presumed',detail='skipped after undecided original witness check')
                 checks=[{'side':side,'status':verdict(r.status),'method':r.detail,'counterexample':r.cex}
                         for side,r in (('original',first),('emitted',second))]
                 if original_certificate:
@@ -244,10 +283,14 @@ def verify_hybrid_public(original, text, expressions, legal=None, timeout=30.0, 
             if expr is None or row['status']=='unknown':
                 # Two failed witness checks do not refute equivalence: both
                 # circuits may simply differ from the same incorrect proposal.
-                status,detail=miter_texts(netlist_to_verilog(original,[w],'top'),
-                                          netlist_to_verilog(candidate,[ports[w.name]],'top'),
-                                          original.in_words,w,legal or {},timeout,None)
-                row.update(status=verdict(status),method='direct-output-miter' if expr is None else 'witness-fallback-output-miter',detail=detail[-2000:])
+                rem_m = deadline - time.monotonic()
+                if rem_m > 0.5:
+                    status,detail=miter_texts(netlist_to_verilog(original,[w],'top'),
+                                              netlist_to_verilog(candidate,[ports[w.name]],'top'),
+                                              original.in_words,w,legal or {},rem_m,None)
+                    row.update(status=verdict(status),method='direct-output-miter' if expr is None else 'witness-fallback-output-miter',detail=detail[-2000:])
+                else:
+                    row.update(status='unknown',method='direct-output-miter' if expr is None else 'witness-fallback-output-miter',detail='deadline reached before direct fallback miter')
             proof['outputs'].append(row)
     states=[r['status'] for r in proof['outputs']]
     status='proved' if states and all(s=='proved' for s in states) else 'refuted' if 'refuted' in states else 'unknown'

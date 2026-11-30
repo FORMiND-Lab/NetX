@@ -70,7 +70,7 @@ def _submission_arguments(case, anonymous, text, sha, timeout, witness_path, *,
         arguments['strategy']=strategy
     summary={'status':status,'outputs':sorted(witnesses),
              'decomposition_entries':len(decomposition['entries']) if decomposition else 0,
-             'strategy_kind':next(iter(strategy)) if isinstance(strategy,dict) and strategy else None}
+             'strategy_kind':next((k for k in ('cuts','split','bridge') if k in strategy),None) if isinstance(strategy,dict) and strategy else None}
     if extended_witness:
         summary['backend_timeout_seconds'] = backend_timeout
     return arguments,summary

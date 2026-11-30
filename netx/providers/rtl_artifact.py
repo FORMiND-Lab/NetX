@@ -4,14 +4,16 @@ from __future__ import annotations
 import hashlib
 import math
 from pathlib import Path
+import re
 import subprocess
 import tempfile
 import time
+from netx.api.session import recommended_timeouts_for_gates
 from netx.contracts.strategy import validate_strategy
 from netx.expr.parse import parse_expr
 from netx.domain.identity import digest
 from netx.expr.ast import variables
-from netx.providers.rtl_cost import audit_result
+from netx.providers.rtl_cost import audit_result, audit_result_for_path
 from netx.verify.artifact import verify_hybrid_public
 from netx.verify.rtl_text import lower_text, validate_text
 from netx.verify.source_patch import _primitive_keywords
@@ -254,6 +256,288 @@ def _collect_optional_diagnostics(
         return None, None
 
 
+def _budget_warning(n_gates, abc_timeout, arithmetic_timeout, *, total_pi_bits=0, hit_deadline=False):
+    """Warn when an unknown/timeout result used budgets below size-derived minimums."""
+    rec = recommended_timeouts_for_gates(n_gates, total_pi_bits)
+    abc_low = abc_timeout < rec["min_recommended_abc_timeout"]
+    arith_low = 0 < arithmetic_timeout < rec["min_recommended_arithmetic_timeout"]
+    if not (abc_low or arith_low or hit_deadline):
+        return None
+    issues = []
+    if abc_low:
+        issues.append(
+            f"abc_timeout={abc_timeout:g}s < recommended minimum {rec['min_recommended_abc_timeout']}s"
+        )
+    if arith_low:
+        issues.append(
+            f"arithmetic_timeout={arithmetic_timeout:g}s < recommended minimum {rec['min_recommended_arithmetic_timeout']}s"
+        )
+    if hit_deadline and not issues:
+        issues.append("outer invoke timeout expired before backend proof finished")
+    return (
+        f"UNDER-BUDGETED PROOF ({'; '.join(issues)} for {n_gates} gates): "
+        f"status=unknown does NOT mean the candidate is wrong or unprovable. "
+        f"Retry with abc_timeout>={rec['abc_timeout']}, arithmetic_timeout>={rec['arithmetic_timeout']}, "
+        f"and outer invoke timeout>={rec['outer_timeout']} (add ~{rec['cold_first_call_extra_s']}s on a cold first call), "
+        f"or inspect timeout_telemetry to add strategy cuts/split/bridge."
+    )
+
+
+def _single_module_name(text: str) -> str | None:
+    """Return the sole top module name from structural Verilog, or None if ambiguous."""
+    cleaned = re.sub(r"//[^\n]*", "", text)
+    cleaned = re.sub(r"/\*.*?\*/", "", cleaned, flags=re.S)
+    mods = re.findall(r"\bmodule\s+([A-Za-z_][A-Za-z0-9_$]*)\b", cleaned)
+    return mods[0] if len(mods) == 1 else None
+
+
+def _run_sim_only_screen(
+    original,
+    original_path: Path,
+    source_sha: str,
+    verilog: str,
+    *,
+    legal: dict,
+    orig_frontend: str,
+    normalization: list,
+    abc_timeout: float,
+    deadline_monotonic=None,
+    skipped_formal_hints: bool = False,
+):
+    """Frontend legality + interface + CEX bank + multi-density simulation + localization + cost audit.
+
+    NEVER emits `proved` or admits any proof; returns `candidate` (0 CEX), `refuted` (CEX/interface
+    mismatch), or `unknown` (candidate synthesis error/timeout).
+    """
+    from netx.verify.cache import VerifyStore
+    from netx.verify.kernel import multi_density_sim_refute
+
+    artifact_sha = hashlib.sha256(verilog.encode()).hexdigest()
+
+    def remaining(requested):
+        if deadline_monotonic is None:
+            return requested
+        left = deadline_monotonic - time.monotonic()
+        if left <= 0:
+            raise TimeoutError("owned artifact operation deadline")
+        return min(requested, left)
+
+    def stable():
+        return hashlib.sha256(original_path.read_bytes()).hexdigest() == source_sha
+
+    store = VerifyStore()
+    fault_loc = None
+    candidate = None
+    diag_cex_records = None
+    sim_patterns = 0
+    note_extra = (
+        " Formal witnesses/strategy/decomposition were skipped because sim_only=True."
+        if skipped_formal_hints
+        else ""
+    )
+
+    try:
+        with tempfile.TemporaryDirectory(prefix="netx-rtl-sim-") as directory:
+            cand_aig_path = Path(directory) / "candidate.aig"
+            try:
+                candidate = lower_text(
+                    verilog, cand_aig_path, remaining(max(abc_timeout, 30.0))
+                )
+            except (OSError, ValueError, TimeoutError, subprocess.SubprocessError) as exc:
+                proof = {
+                    "status": "unknown",
+                    "method": "sim-only-screen",
+                    "artifact_sha256": artifact_sha,
+                    "reason": f"artifact synthesis: {exc}",
+                    "outputs": [{"po": w.name, "width": w.width, "status": "unknown"} for w in original.out_words],
+                }
+                return audit_result_for_path(
+                    original_path,
+                    {
+                        "status": "unknown",
+                        "artifact_status": "unknown",
+                        "sim_only": True,
+                        "proof_admission": False,
+                        "reason": proof["reason"],
+                        "artifact_proof": proof,
+                        "candidate_verilog": verilog,
+                        "original_source_sha256": source_sha,
+                        "original_frontend": orig_frontend,
+                        "original_primitive_case_normalization": normalization,
+                        "scope": "combinational-sim-only-screen",
+                        "legal_domain": dict(legal),
+                        "outputs_total": len(original.out_words),
+                        "proved_outputs": 0,
+                    },
+                )
+
+            if _port_interface(candidate) != _port_interface(original):
+                proof = {
+                    "status": "refuted",
+                    "method": "sim-only-screen",
+                    "artifact_sha256": artifact_sha,
+                    "reason": "emitted artifact interface mismatch",
+                    "outputs": [{"po": w.name, "width": w.width, "status": "refuted"} for w in original.out_words],
+                }
+                status = "refuted"
+                artifact_status = "refuted"
+            else:
+                cex_bank = store.load_cex_bank(source_sha, legal)
+                sim = multi_density_sim_refute(
+                    original, candidate, legal=legal, cex_bank=cex_bank, n_random=256, max_cexs=4
+                )
+                sim_patterns = int(sim.get("patterns_tested", 0))
+                if sim["status"] == "cex":
+                    for rec in sim["cexs"]:
+                        store.add_cex(source_sha, rec["inputs"], legal)
+                    failing_set = set(sim["cexs"][0]["failing_outputs"])
+                    proof = {
+                        "status": "refuted",
+                        "method": "cex-bank-replay" if sim["cexs"][0].get("from_cex_bank") else "multi-density-simulation",
+                        "artifact_sha256": artifact_sha,
+                        "patterns_tested": sim_patterns,
+                        "counterexample": sim["cexs"][0]["inputs"],
+                        "outputs": [
+                            {"po": w.name, "width": w.width, "status": "refuted" if w.name in failing_set else "unknown"}
+                            for w in original.out_words
+                        ],
+                    }
+                    diag_cex_records = sim["cexs"]
+                    status = "refuted"
+                    artifact_status = "refuted"
+                else:
+                    proof = {
+                        "status": "unverified",
+                        "method": "sim-only-screen",
+                        "artifact_sha256": artifact_sha,
+                        "patterns_tested": sim_patterns,
+                        "outputs": [
+                            {"po": w.name, "width": w.width, "status": "unverified"}
+                            for w in original.out_words
+                        ],
+                    }
+                    status = "candidate"
+                    artifact_status = "unverified"
+
+            if not stable():
+                return audit_result_for_path(
+                    original_path,
+                    {
+                        "status": "unknown",
+                        "artifact_status": "unknown",
+                        "sim_only": True,
+                        "proof_admission": False,
+                        "reason": "original source changed during artifact check",
+                        "candidate_verilog": verilog,
+                        "original_source_sha256": source_sha,
+                        "scope": "combinational-sim-only-screen",
+                        "legal_domain": dict(legal),
+                    },
+                )
+
+            if status == "refuted" and diag_cex_records:
+                fault_loc, _ = _collect_optional_diagnostics(
+                    proof, original, candidate, verilog,
+                    cex_records=diag_cex_records,
+                    legal=legal,
+                    source_sha=source_sha,
+                    deadline_monotonic=deadline_monotonic,
+                )
+    except TimeoutError as exc:
+        return audit_result_for_path(
+            original_path,
+            {
+                "status": "unknown",
+                "artifact_status": "unknown",
+                "sim_only": True,
+                "proof_admission": False,
+                "reason": str(exc),
+                "candidate_verilog": verilog,
+                "original_source_sha256": source_sha,
+                "scope": "combinational-sim-only-screen",
+                "legal_domain": dict(legal),
+            },
+        )
+
+    out = {
+        "status": status,
+        "artifact_status": artifact_status,
+        "sim_only": True,
+        "proof_admission": False,
+        "sim_patterns_tested": sim_patterns,
+        "artifact_proof": proof,
+        "candidate_verilog": verilog,
+        "scope": "combinational-sim-only-screen",
+        "original_source_sha256": source_sha,
+        "original_frontend": orig_frontend,
+        "original_primitive_case_normalization": normalization,
+        "legal_domain": dict(legal),
+        "outputs_total": len(original.out_words),
+        "proved_outputs": 0,
+        "note": (
+            f"SIMULATION SCREEN ONLY (sim_only=True, {sim_patterns} patterns + CEX bank): "
+            f"{'0 counterexamples found — NOT a formal equivalence proof. Run check_artifact(..., sim_only=False) with recommended timeouts to prove.' if status == 'candidate' else 'counterexample found; inspect fault_localization to fix locally.'}"
+            f"{note_extra}"
+        ),
+        "limitations": [
+            "sim_only=True checks candidate synthesis legality, port interface, CEX bank, multi-density simulation, fault localization, and source cost only",
+            "sim_only=True NEVER establishes formal equivalence; status=candidate requires a full check_artifact(..., sim_only=False) proof",
+        ],
+    }
+    if fault_loc is not None:
+        out["fault_localization"] = fault_loc
+    return audit_result_for_path(original_path, out)
+
+
+def check_artifact_sim_only_cached(
+    original_path,
+    verilog,
+    *,
+    abc_timeout=30.0,
+    deadline_monotonic=None,
+    skipped_formal_hints=False,
+):
+    """Fast `check_artifact(..., sim_only=True)` using the cached binary original AIG without `Session` parse.
+
+    Returns None when the original AIG is not cached or the target uses cell/contract step views,
+    so the worker can cleanly fall back to `restore(...)` + `check_artifact(..., sim_only=True)`.
+    """
+    from netx.circuit.aiger import parse_aiger
+    from netx.verify.cache import load_cached_original_aig
+
+    orig_path = Path(original_path)
+    if orig_path.suffix != ".v":
+        return None
+    if orig_path.with_name("cells.v").is_file() or orig_path.with_name("contract.json").is_file():
+        return None
+    abc_timeout = _budget(abc_timeout)
+    validate_text(verilog)
+    raw = orig_path.read_bytes()
+    source_sha = hashlib.sha256(raw).hexdigest()
+    text, normalization = _primitive_keywords(raw.decode())
+    top_name = _single_module_name(text)
+    if not top_name:
+        return None
+    norm_sha = hashlib.sha256(text.encode()).hexdigest()
+    with tempfile.TemporaryDirectory(prefix="netx-orig-aig-cache-") as directory:
+        orig_aig_path = Path(directory) / "original.aig"
+        if not load_cached_original_aig(source_sha, top_name, norm_sha, orig_aig_path):
+            return None
+        original = parse_aiger(str(orig_aig_path))
+    return _run_sim_only_screen(
+        original,
+        orig_path,
+        source_sha,
+        verilog,
+        legal={},
+        orig_frontend="cached binary original AIG (sim_only fast path)",
+        normalization=normalization,
+        abc_timeout=abc_timeout,
+        deadline_monotonic=deadline_monotonic,
+        skipped_formal_hints=skipped_formal_hints,
+    )
+
+
 def check_artifact(
     session,
     verilog,
@@ -264,24 +548,32 @@ def check_artifact(
     polynomial_backend="sparse",
     decomposition_backend="expressions",
     strategy=None,
+    sim_only=False,
     *,
     deadline_monotonic=None,
     authorized_component_proofs=None,
 ):
     """Check exactly this independent candidate at every original output.
 
+    Set `sim_only=True` for fast candidate synthesis-legality, interface,
+    CEX-bank, multi-density simulation, fault localization, and Appendix A/B
+    cost screening without running heavy formal proof engines (returns
+    `candidate` on 0 CEX — never `proved` — or `refuted`).
+
     Untrusted optional witnesses, decomposition, or declarative `strategy`
     (cuts / split / bridge) are independently certified. Immutable original
     lowering is content-addressed cached; refuted artifacts receive fast
     multi-CEX selector-guarded fault localization; timed-out/unknown proofs
-    retain partial proved output certificates and emit bounded white-box
-    timeout telemetry.
+    retain partial proved output certificates, bounded white-box timeout
+    telemetry, and budget warnings when timeouts are below size-derived minimums.
     """
     if session.focus_spec or session.states:
         return {
             "status": "unsupported",
             "reason": "external RTL check requires the original combinational view",
         }
+    if type(sim_only) is not bool:
+        raise ValueError("invalid sim_only flag")
     if type(polynomial_backend) is not str or polynomial_backend not in ("sparse", "weighted"):
         raise ValueError("invalid polynomial backend")
     if type(decomposition_backend) is not str or decomposition_backend not in ("expressions", "actual", "actual_partition", "actual_refined"):
@@ -303,6 +595,35 @@ def check_artifact(
     raw = original_path.read_bytes()
     source_sha = hashlib.sha256(raw).hexdigest()
     artifact_sha = hashlib.sha256(verilog.encode()).hexdigest()
+
+    if sim_only:
+        from netx.circuit.aiger import parse_aiger
+        from netx.verify.cache import load_cached_original_aig
+
+        original = session.base
+        normalization = []
+        orig_frontend = "bound structural netlist (sim_only cold screen)"
+        if original_path.suffix == ".v":
+            text, normalization = _primitive_keywords(raw.decode())
+            norm_sha = hashlib.sha256(text.encode()).hexdigest()
+            with tempfile.TemporaryDirectory(prefix="netx-orig-aig-cache-") as directory:
+                orig_aig_path = Path(directory) / "original.aig"
+                if load_cached_original_aig(source_sha, session.base.name, norm_sha, orig_aig_path):
+                    original = parse_aiger(str(orig_aig_path))
+                    orig_frontend = "cached binary original AIG (sim_only screen)"
+        return _run_sim_only_screen(
+            original,
+            original_path,
+            source_sha,
+            verilog,
+            legal=session.legal,
+            orig_frontend=orig_frontend,
+            normalization=normalization,
+            abc_timeout=abc_timeout,
+            deadline_monotonic=deadline_monotonic,
+            skipped_formal_hints=bool(witnesses or strategy is not None or decomposition is not None),
+        )
+
     witnesses = {} if witnesses is None else witnesses
     expected = {w.name for w in session.base.out_words}
     if not isinstance(witnesses, dict) or set(witnesses) - expected:
@@ -326,6 +647,8 @@ def check_artifact(
         "PI proposals or untrusted cut/component/strategy definitions; independent complete "
         "artifact proof may bypass unused witnesses; no saved overlay assertions"
     )
+    base_n_gates = len(session.base.gates)
+    base_pi_bits = sum(w.width for w in session.base.in_words)
 
     def remaining(requested):
         if deadline_monotonic is None:
@@ -351,20 +674,25 @@ def check_artifact(
         }
         if arithmetic_attempt is not None:
             proof["arithmetic_attempt"] = arithmetic_attempt
-        return audit_result(
-            session,
-            {
-                "status": "unknown",
-                "artifact_status": "unknown",
-                "reason": reason,
-                "artifact_proof": proof,
-                "candidate_verilog": verilog,
-                "original_source_sha256": source_sha,
-                "scope": "combinational-all-original-outputs",
-                "legal_domain": dict(session.legal),
-                "witness_policy": witness_policy,
-            },
+        payload = {
+            "status": "unknown",
+            "artifact_status": "unknown",
+            "reason": reason,
+            "artifact_proof": proof,
+            "candidate_verilog": verilog,
+            "original_source_sha256": source_sha,
+            "scope": "combinational-all-original-outputs",
+            "legal_domain": dict(session.legal),
+            "witness_policy": witness_policy,
+        }
+        bwarn = _budget_warning(
+            base_n_gates, abc_timeout, arithmetic_timeout,
+            total_pi_bits=base_pi_bits,
+            hit_deadline=("deadline" in str(reason).lower()),
         )
+        if bwarn is not None:
+            payload["budget_warning"] = bwarn
+        return audit_result(session, payload)
 
     def arithmetic_check():
         nonlocal arithmetic_attempt
@@ -457,6 +785,117 @@ def check_artifact(
                     "independent original frontend interface disagrees with bound target"
                 )
 
+            def _run_unified_kernel(*, use_strategy=None):
+                nonlocal candidate, diag_cex_records, sca_diag
+                if candidate is None:
+                    try:
+                        candidate = lower_text(
+                            verilog, cand_aig_path, remaining(max(abc_timeout, 30.0))
+                        )
+                    except (OSError, ValueError, TimeoutError, subprocess.SubprocessError) as exc:
+                        candidate = None
+                        return {
+                            "status": "unknown",
+                            "method": "unified-combinational-kernel",
+                            "artifact_sha256": artifact_sha,
+                            "reason": f"artifact synthesis: {exc}",
+                            "outputs": [{"po": w.name, "width": w.width, "status": "unknown"} for w in original.out_words],
+                        }
+                if _port_interface(candidate) != _port_interface(original):
+                    return {
+                        "status": "refuted",
+                        "method": "unified-combinational-kernel",
+                        "artifact_sha256": artifact_sha,
+                        "reason": "emitted artifact interface mismatch",
+                        "outputs": [{"po": w.name, "width": w.width, "status": "refuted"} for w in original.out_words],
+                    }
+                # L0: Millisecond CEX bank replay + multi-density simulation filter
+                cex_bank = store.load_cex_bank(source_sha, session.legal)
+                sim = multi_density_sim_refute(
+                    original, candidate, legal=session.legal, cex_bank=cex_bank, n_random=256, max_cexs=4
+                )
+                if sim["status"] == "cex":
+                    for rec in sim["cexs"]:
+                        store.add_cex(source_sha, rec["inputs"], session.legal)
+                    failing_set = set(sim["cexs"][0]["failing_outputs"])
+                    diag_cex_records = sim["cexs"]
+                    return {
+                        "status": "refuted",
+                        "method": "cex-bank-replay" if sim["cexs"][0].get("from_cex_bank") else "multi-density-simulation",
+                        "artifact_sha256": artifact_sha,
+                        "counterexample": sim["cexs"][0]["inputs"],
+                        "outputs": [
+                            {"po": w.name, "width": w.width, "status": "refuted" if w.name in failing_set else "unknown"}
+                            for w in original.out_words
+                        ],
+                    }
+                if use_strategy is not None:
+                    from netx.verify.strategy import execute_strategy
+
+                    outer_left = remaining(abc_timeout)
+                    strat_budget = max(0.5, outer_left - (2.5 if outer_left > 8.0 else 0.0))
+                    res = execute_strategy(
+                        original, candidate, verilog, orig_aig_path, cand_aig_path,
+                        use_strategy, strat_budget, legal=session.legal, store=store,
+                    )
+                    res["artifact_sha256"] = artifact_sha
+                    if res["status"] == "refuted" and res.get("counterexample"):
+                        store.add_cex(source_sha, res["counterexample"], session.legal)
+                    return res
+
+                # Unified L1 (EPS) -> L2 (Auto-Poly + &dc2-SCA) -> L3 (Adaptive CEC + Portfolio)
+                outer_left = remaining(abc_timeout)
+                reserve_tel = 5.0 if outer_left > 25.0 else (2.5 if outer_left > 8.0 else 0.0)
+                work_deadline = time.monotonic() + max(0.5, outer_left - reserve_tel)
+
+                eps = eps_prove_pair(original, candidate, max(0.1, work_deadline - time.monotonic()), legal=session.legal)
+                if eps["status"] == "proved":
+                    return {
+                        "status": "proved",
+                        "method": "public-hybrid-output-certificates",
+                        "kernel_method": eps["method"],
+                        "artifact_sha256": artifact_sha,
+                        "coverage_digest": eps.get("coverage_digest"),
+                        "covered_patterns": eps["covered_patterns"],
+                        "outputs": [{"po": w.name, "width": w.width, "status": "proved", "method": eps["method"]} for w in original.out_words],
+                    }
+                if eps["status"] == "refuted":
+                    store.add_cex(source_sha, eps["counterexample"], session.legal)
+                    fset = set(eps.get("failing_outputs") or [])
+                    return {
+                        "status": "refuted",
+                        "method": eps["method"],
+                        "artifact_sha256": artifact_sha,
+                        "counterexample": eps["counterexample"],
+                        "outputs": [{"po": w.name, "width": w.width, "status": "refuted" if w.name in fset else "unknown"} for w in original.out_words],
+                    }
+
+                if not session.legal and (work_deadline - time.monotonic()) > 1.0:
+                    sca_budget = min((work_deadline - time.monotonic()) * 0.80, max(15.0, abc_timeout * 0.80))
+                    auto_sca = auto_poly_sca_prove(original, verilog, sca_budget)
+                    if auto_sca is not None:
+                        sca_diag = {k: v for k, v in auto_sca.items() if k != "outputs"}
+                        if auto_sca["status"] == "proved":
+                            return dict(
+                                auto_sca,
+                                method="public-hybrid-output-certificates",
+                                kernel_method=auto_sca.get("method", "auto-polynomial-sca"),
+                                artifact_sha256=artifact_sha,
+                            )
+
+                cec_left = max(0.2, work_deadline - time.monotonic())
+                res = _run_cec_portfolio(
+                    original, candidate, verilog, orig_aig_path, cand_aig_path,
+                    cec_left, work_deadline, session.legal, store,
+                )
+                res["artifact_sha256"] = artifact_sha
+                if res["status"] == "proved":
+                    res["kernel_method"] = res.get("method", "adaptive-cec")
+                    res["method"] = "public-hybrid-output-certificates"
+                elif res["status"] == "refuted" and res.get("counterexample"):
+                    store.add_cex(source_sha, res["counterexample"], session.legal)
+                return res
+
             attempt = None
             proof = None
             if decomposition is not None:
@@ -480,129 +919,43 @@ def check_artifact(
             elif strategy is not None or not expressions:
                 # Unified Minimal-Kernel Path (used for explicit `strategy` OR clean candidate.v
                 # checks without legacy PI expression witnesses).
-                try:
-                    candidate = lower_text(
-                        verilog, cand_aig_path, remaining(max(abc_timeout, 30.0))
-                    )
-                except (OSError, ValueError, TimeoutError, subprocess.SubprocessError) as exc:
-                    proof = {
-                        "status": "unknown",
-                        "method": "unified-combinational-kernel",
-                        "artifact_sha256": artifact_sha,
-                        "reason": f"artifact synthesis: {exc}",
-                        "outputs": [{"po": w.name, "width": w.width, "status": "unknown"} for w in original.out_words],
-                    }
-                    candidate = None
-
-                if candidate is not None and _port_interface(candidate) != _port_interface(original):
-                    proof = {
-                        "status": "refuted",
-                        "method": "unified-combinational-kernel",
-                        "artifact_sha256": artifact_sha,
-                        "reason": "emitted artifact interface mismatch",
-                        "outputs": [{"po": w.name, "width": w.width, "status": "refuted"} for w in original.out_words],
-                    }
-                elif candidate is not None:
-                    # L0: Millisecond CEX bank replay + multi-density simulation filter
-                    cex_bank = store.load_cex_bank(source_sha, session.legal)
-                    sim = multi_density_sim_refute(
-                        original, candidate, legal=session.legal, cex_bank=cex_bank, n_random=256, max_cexs=4
-                    )
-                    if sim["status"] == "cex":
-                        for rec in sim["cexs"]:
-                            store.add_cex(source_sha, rec["inputs"], session.legal)
-                        failing_set = set(sim["cexs"][0]["failing_outputs"])
-                        proof = {
-                            "status": "refuted",
-                            "method": "cex-bank-replay" if sim["cexs"][0].get("from_cex_bank") else "multi-density-simulation",
-                            "artifact_sha256": artifact_sha,
-                            "counterexample": sim["cexs"][0]["inputs"],
-                            "outputs": [
-                                {"po": w.name, "width": w.width, "status": "refuted" if w.name in failing_set else "unknown"}
-                                for w in original.out_words
-                            ],
-                        }
-                        diag_cex_records = sim["cexs"]
-                    elif strategy is not None:
-                        from netx.verify.strategy import execute_strategy
-
-                        outer_left = remaining(abc_timeout)
-                        strat_budget = max(0.5, outer_left - (2.5 if outer_left > 8.0 else 0.0))
-                        proof = execute_strategy(
-                            original, candidate, verilog, orig_aig_path, cand_aig_path,
-                            strategy, strat_budget, legal=session.legal, store=store,
-                        )
-                        proof["artifact_sha256"] = artifact_sha
-                        if proof["status"] == "refuted" and proof.get("counterexample"):
-                            store.add_cex(source_sha, proof["counterexample"], session.legal)
-                    else:
-                        # Unified L1 (EPS) -> L2 (Auto-Poly + &dc2-SCA) -> L3 (Adaptive CEC + Portfolio)
-                        outer_left = remaining(abc_timeout)
-                        reserve_tel = 5.0 if outer_left > 25.0 else (2.5 if outer_left > 8.0 else 0.0)
-                        work_deadline = time.monotonic() + max(0.5, outer_left - reserve_tel)
-
-                        eps = eps_prove_pair(original, candidate, max(0.1, work_deadline - time.monotonic()), legal=session.legal)
-                        if eps["status"] == "proved":
-                            proof = {
-                                "status": "proved",
-                                "method": "public-hybrid-output-certificates",
-                                "kernel_method": eps["method"],
-                                "artifact_sha256": artifact_sha,
-                                "coverage_digest": eps.get("coverage_digest"),
-                                "covered_patterns": eps["covered_patterns"],
-                                "outputs": [{"po": w.name, "width": w.width, "status": "proved", "method": eps["method"]} for w in original.out_words],
-                            }
-                        elif eps["status"] == "refuted":
-                            store.add_cex(source_sha, eps["counterexample"], session.legal)
-                            fset = set(eps.get("failing_outputs") or [])
-                            proof = {
-                                "status": "refuted",
-                                "method": eps["method"],
-                                "artifact_sha256": artifact_sha,
-                                "counterexample": eps["counterexample"],
-                                "outputs": [{"po": w.name, "width": w.width, "status": "refuted" if w.name in fset else "unknown"} for w in original.out_words],
-                            }
-
-                        if proof is None and not session.legal and (work_deadline - time.monotonic()) > 1.0:
-                            sca_budget = min((work_deadline - time.monotonic()) * 0.80, max(15.0, abc_timeout * 0.80))
-                            auto_sca = auto_poly_sca_prove(original, verilog, sca_budget)
-                            if auto_sca is not None:
-                                sca_diag = {k: v for k, v in auto_sca.items() if k != "outputs"}
-                                if auto_sca["status"] == "proved":
-                                    proof = dict(
-                                        auto_sca,
-                                        method="public-hybrid-output-certificates",
-                                        kernel_method=auto_sca.get("method", "auto-polynomial-sca"),
-                                        artifact_sha256=artifact_sha,
-                                    )
-
-                        if proof is None:
-                            cec_left = max(0.2, work_deadline - time.monotonic())
-                            proof = _run_cec_portfolio(
-                                original, candidate, verilog, orig_aig_path, cand_aig_path,
-                                cec_left, work_deadline, session.legal, store,
-                            )
-                            proof["artifact_sha256"] = artifact_sha
-                            if proof["status"] == "proved":
-                                proof["kernel_method"] = proof.get("method", "adaptive-cec")
-                                proof["method"] = "public-hybrid-output-certificates"
-                            elif proof["status"] == "refuted" and proof.get("counterexample"):
-                                store.add_cex(source_sha, proof["counterexample"], session.legal)
+                proof = _run_unified_kernel(use_strategy=strategy)
             else:
                 if decomposition is not None:
                     result = arithmetic_check()
                     if result is not None:
                         result["artifact_proof"]["decomposition_attempt"] = attempt
                         return result
-                proof = verify_hybrid_public(
-                    original,
-                    verilog,
-                    expressions,
-                    legal=session.legal,
-                    timeout=remaining(abc_timeout),
-                    strict_source=True,
-                    canonical_original=session.base if original_path.suffix == ".v" else None,
-                )
+                try:
+                    proof = verify_hybrid_public(
+                        original,
+                        verilog,
+                        expressions,
+                        legal=session.legal,
+                        timeout=remaining(abc_timeout),
+                        strict_source=True,
+                        canonical_original=session.base if original_path.suffix == ".v" else None,
+                    )
+                except RecursionError:
+                    proof = {
+                        "status": "unknown",
+                        "method": "public-hybrid-output-certificates",
+                        "artifact_sha256": artifact_sha,
+                        "reason": "witness expression exceeded nesting limit",
+                        "outputs": [{"po": w.name, "width": w.width, "status": "unknown"} for w in original.out_words],
+                    }
+                # Untrusted PI witnesses must never prevent a valid candidate from being proved
+                # by the unified kernel when budget remains.
+                if proof["status"] == "unknown" and decomposition is None:
+                    try:
+                        rem_fb = remaining(abc_timeout)
+                    except TimeoutError:
+                        rem_fb = 0.0
+                    if rem_fb > 1.0:
+                        fb = _run_unified_kernel(use_strategy=None)
+                        if fb["status"] in ("proved", "refuted"):
+                            fb["witness_attempt"] = proof
+                            proof = fb
             if attempt is not None and proof is not attempt:
                 proof["decomposition_attempt"] = attempt
             if arithmetic_attempt is not None:
@@ -654,6 +1007,14 @@ def check_artifact(
         out["fault_localization"] = fault_loc
     if timeout_tel is not None:
         out["timeout_telemetry"] = timeout_tel
+    if proof["status"] == "unknown":
+        bwarn = _budget_warning(
+            base_n_gates, abc_timeout, arithmetic_timeout,
+            total_pi_bits=base_pi_bits,
+            hit_deadline=False,
+        )
+        if bwarn is not None:
+            out["budget_warning"] = bwarn
     if strategy is not None and proof["status"] == "proved":
         out["verification_hints"] = {"artifact_sha256": artifact_sha, "outputs": dict(witnesses), "strategy": strategy}
     return audit_result(session, out)
