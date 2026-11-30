@@ -220,42 +220,51 @@ def width(e: Expr) -> int | None:
 
 
 def cost(e: Expr) -> int:
-    if isinstance(e, (Var, Const)):
-        return 0
-    if isinstance(e, Neg):
-        # -x is realized as 0 - x → one operator; -const folds for free
-        return 0 if isinstance(e.a, Const) else 1 + cost(e.a)
-    if isinstance(e, (Add, Sub, Mul, Shl)):
-        return 1 + cost(e.a) + cost(e.b)
-    if isinstance(e, Shr):
-        return 1 + cost(e.a)
-    if isinstance(e, Pow):
-        # x**k is a single Verilog `**` operator (the contest counts it once,
-        # e.g. paper test11 in1**3 = cost 1, not two multiplications)
-        return 1 + cost(e.a)
-    if isinstance(e, (Cmp, Eq, Ne)):
-        return 1 + cost(e.a) + cost(e.b)
-    if isinstance(e, Ite):
-        return 1 + cost(e.c) + cost(e.t) + cost(e.f)
-    if isinstance(e, Mod2k):
-        return cost(e.a)          # narrow intermediate wire: free
-    if isinstance(e, (BitAnd, BitOr, BitXor)):
-        return 1 + cost(e.a) + cost(e.b)
-    if isinstance(e, (BitNot, Slice)):
-        return 1 + cost(e.a)
-    if isinstance(e, Concat):
-        return sum(cost(p) for p, _w in e.parts)   # wiring, not an operator
-    raise TypeError(e)
+    total = 0
+    stack: list[Expr] = [e]
+    while stack:
+        cur = stack.pop()
+        if isinstance(cur, (Var, Const)):
+            continue
+        if isinstance(cur, Neg):
+            # -x is realized as 0 - x → one operator; -const folds for free
+            if not isinstance(cur.a, Const):
+                total += 1
+                stack.append(cur.a)
+        elif isinstance(cur, (Add, Sub, Mul, Shl, Cmp, Eq, Ne, BitAnd, BitOr, BitXor)):
+            total += 1
+            stack.append(cur.a)
+            stack.append(cur.b)
+        elif isinstance(cur, (Shr, Pow, BitNot, Slice)):
+            # x**k is a single Verilog `**` operator (contest counts it once)
+            total += 1
+            stack.append(cur.a)
+        elif isinstance(cur, Ite):
+            total += 1
+            stack.append(cur.c)
+            stack.append(cur.t)
+            stack.append(cur.f)
+        elif isinstance(cur, Mod2k):
+            # narrow intermediate wire: free
+            stack.append(cur.a)
+        elif isinstance(cur, Concat):
+            # wiring, not an operator
+            for p, _w in cur.parts:
+                stack.append(p)
+        else:
+            raise TypeError(cur)
+    return total
 
 
 def variables(e: Expr) -> set[str]:
-    if isinstance(e, Var):
-        return {e.name}
-    if isinstance(e, Const):
-        return set()
     out: set[str] = set()
-    for child in children(e):
-        out |= variables(child)
+    stack: list[Expr] = [e]
+    while stack:
+        cur = stack.pop()
+        if isinstance(cur, Var):
+            out.add(cur.name)
+        elif not isinstance(cur, Const):
+            stack.extend(children(cur))
     return out
 
 

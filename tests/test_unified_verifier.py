@@ -1527,6 +1527,57 @@ def test_netxflow_and_sr_predicate_bounded_on_wide_inputs():
     assert time.monotonic() - t0 < 2.0
 
 
+def test_deep_expr_variables_cost_and_grader_recursion_safety(tmp_path):
+    """Iterative ast.variables()/cost() handle 1001-term sums; grader catches deeply nested witness RecursionError."""
+    import json
+    from benchmarks.programming_grade import _submission_arguments
+    from netx.expr.ast import cost as expr_cost, variables as expr_vars
+    from netx.expr.parse import parse_expr
+
+    # 1. 1001-term sum (like EPFL voter popcount witness) must not hit RecursionError
+    expr_1001 = " + ".join(f"((A >> {i}) & 1)" for i in range(1001)) + " >= 501"
+    parsed = parse_expr(expr_1001, {"A": 1001})
+    assert expr_vars(parsed) == {"A"}
+    assert expr_cost(parsed) > 1000
+
+    # 2. Adversarially deeply parenthesized witness must be ignored cleanly, never crash grading
+    v0 = "module top(input a, output y); assign y = a; endmodule\n"
+    case_dir = tmp_path / "case"
+    case_dir.mkdir()
+    (case_dir / "top_primitive.v").write_text(v0)
+    anon = tmp_path / "anon"
+    (anon / "work").mkdir(parents=True)
+    sha = hashlib.sha256(v0.encode()).hexdigest()
+    import sys
+    depth = sys.getrecursionlimit() + 200
+    deep_paren = "(" * depth + "a" + ")" * depth
+    (anon / "work" / "witnesses.json").write_text(json.dumps({
+        "artifact_sha256": sha,
+        "outputs": {"y": deep_paren},
+    }))
+    args, summary = _submission_arguments(case_dir, anon, v0, sha, 10.0, "work/witnesses.json")
+    assert args["witnesses"] == {}
+    assert summary["status"].startswith("ignored-invalid:"), summary
+
+
+def test_audit_trajectory_allows_readonly_codex_resource_discovery(tmp_path):
+    """Read-only codex.list_mcp_resources is allowed; codex.read_mcp_resource and unknown tools stay blocked."""
+    import json
+    from benchmarks.agent_only import audit_trajectory
+
+    p = tmp_path / "events.jsonl"
+    events = [
+        {"type": "item.completed", "item": {"id": "ok1", "type": "mcp_tool_call", "server": "codex", "tool": "list_mcp_resources"}},
+        {"type": "item.completed", "item": {"id": "ok2", "type": "mcp_tool_call", "server": "codex", "tool": "list_mcp_resource_templates"}},
+        {"type": "item.completed", "item": {"id": "bad1", "type": "mcp_tool_call", "server": "codex", "tool": "read_mcp_resource"}},
+        {"type": "item.completed", "item": {"id": "bad2", "type": "mcp_tool_call", "server": "other", "tool": "exec"}},
+    ]
+    p.write_text("\n".join(json.dumps(e) for e in events) + "\n")
+    res = audit_trajectory(p, "mixed")
+    assert res["policy_violations"] == ["bad1", "bad2"], res
+
+
+
 
 
 

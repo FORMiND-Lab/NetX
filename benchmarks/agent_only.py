@@ -100,7 +100,11 @@ def audit_trajectory(path,netx_policy=None):
         if kind=='error':diagnostics.append(event)
         if kind=='item.completed' and item.get('type')=='mcp_tool_call':
             calls.append({k:item.get(k) for k in ('server','tool','arguments','status','error')})
-            allowed=(item.get('server')=='lab' and item.get('tool') in TOOLS) or (netx_policy in POLICIES and item.get('server')=='netx' and item.get('tool') in ('operation_schemas','invoke','invoke_batch','read_evidence','export_artifact'))
+            allowed=(
+                (item.get('server')=='lab' and item.get('tool') in TOOLS)
+                or (netx_policy in POLICIES and item.get('server')=='netx' and item.get('tool') in ('operation_schemas','invoke','invoke_batch','read_evidence','export_artifact'))
+                or (item.get('server')=='codex' and item.get('tool') in ('list_mcp_resources','list_mcp_resource_templates'))
+            )
             if not allowed:violations.append(item.get('id'))
         elif kind=='item.completed' and item.get('type')=='error':diagnostics.append(event)
         elif kind=='item.completed' and item.get('type') not in ('agent_message','reasoning','plan','todo_list',None):violations.append(item.get('type'))

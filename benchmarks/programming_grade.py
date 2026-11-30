@@ -58,7 +58,7 @@ def _submission_arguments(case, anonymous, text, sha, timeout, witness_path, *,
         witnesses=outputs;status='untrusted-proposals'
     except FileNotFoundError:
         pass
-    except (ValueError,TypeError,AssertionError,OSError) as exc:
+    except (ValueError,TypeError,AssertionError,OSError,RecursionError) as exc:
         status='ignored-invalid: '+str(exc)[:500]
     backend_timeout = timeout
     if extended_witness and witnesses and decomposition is None:

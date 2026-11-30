@@ -312,8 +312,12 @@ def check_artifact(
     for name, text in witnesses.items():
         if not isinstance(text, str) or not 0 < len(text) <= 65536:
             raise ValueError("witness must contain1..65536 characters")
-        expr = parse_expr(text, widths)
-        if variables(expr) - widths.keys():
+        try:
+            expr = parse_expr(text, widths)
+            used_vars = variables(expr)
+        except RecursionError as exc:
+            raise ValueError("witness expression exceeds nesting limit") from exc
+        if used_vars - widths.keys():
             raise ValueError("witnesses may use original primary inputs only")
         expressions[name] = expr
 
