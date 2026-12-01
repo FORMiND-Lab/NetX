@@ -164,26 +164,38 @@ def _to_aig(vpath: str, apath: str, module: str, timeout: float, *, source_forma
     if source_format not in {"verilog", "json"}:
         raise ValueError("unsupported Yosys input format")
     from .power import CONSTANT_POWER_MAP
+    from .rtl_text import CONSTANT_SHR_BMUX_MAP
     with tempfile.TemporaryDirectory(prefix="netx-power-map-") as directory:
         mapping = Path(directory) / "constant_power.v"
         mapping.write_text(CONSTANT_POWER_MAP)
+        shr_map = Path(directory) / "shr_bmux.v"
+        shr_map.write_text(CONSTANT_SHR_BMUX_MAP)
+        vsize = Path(vpath).stat().st_size if Path(vpath).is_file() else 0
+        opt_step = "opt_expr; opt_clean" if vsize > 150_000 else "opt"
         cmd = [YOSYS, "-q", "-p",
                f"read_{source_format} {vpath}; hierarchy -top {module}; proc; flatten; "
-               f"opt_expr; opt_clean; techmap -autoproc -map {mapping}; opt_expr; opt_clean; "
-               f"techmap; opt; aigmap; write_aiger -symbols {apath}"]
+               f"wreduce; peepopt; opt_expr; opt_clean; techmap -autoproc -map {mapping}; "
+               f"techmap -map {shr_map}; opt_expr; opt_clean; "
+               f"techmap; {opt_step}; aigmap; write_aiger -symbols {apath}"]
         subprocess.run(cmd, check=True, capture_output=True, timeout=timeout)
 
 
-def _abc_cec(a1: str, a2: str, timeout: float) -> tuple[str, str]:
+def _abc_cec(a1: str, a2: str, timeout: float, *, cancel_event=None) -> tuple[str, str]:
     """Returns (status in equiv|cex|presumed|error, abc stdout)."""
+    from .elaborate import run_cancellable_cmd
+
     cmd = [ABC, "-c", f"cec {a1} {a2}"]
     try:
-        r = subprocess.run(cmd, capture_output=True, text=True, timeout=timeout)
-    except subprocess.TimeoutExpired:
+        outcome, rc, stdout, stderr = run_cancellable_cmd(cmd, timeout=timeout, cancel_event=cancel_event)
+    except OSError as exc:
+        return "error", f"ABC launch failed: {exc}"
+    if outcome == "cancelled":
+        return "presumed", "cancelled"
+    if outcome == "timeout":
         return "presumed", "abc timeout"
-    out = r.stdout + r.stderr
-    if r.returncode != 0:
-        return "error", f"ABC exit {r.returncode}: {out}"
+    out = stdout + stderr
+    if rc != 0:
+        return "error", f"ABC exit {rc}: {out}"
     if "Networks are equivalent" in out:
         return "equiv", out
     if "Networks are NOT EQUIVALENT" in out:
@@ -192,17 +204,31 @@ def _abc_cec(a1: str, a2: str, timeout: float) -> tuple[str, str]:
 
 
 _CEX_BIT = re.compile(r"([A-Za-z_$][\w$.]*(?:\[\d+\])?)\s*=\s*([01])")
+_CEX_RADIX = re.compile(r"([A-Za-z_$][\w$.]*)\s*=\s*(\d+)'([hb])([0-9A-Fa-f]+)")
 
 
 def _parse_cex(text: str, in_words: list[Word]) -> dict[str, int] | None:
+    original = {verilog_name(w.name): w.name for w in in_words}
+    # Prefer ABC's untruncated word-level `INPUT: w = N'hHEX, ...` line first:
+    # on wide (>100 PI) miters, `Input pattern:` is truncated by ABC at ~1024 chars!
+    m_in = re.search(r"INPUT:(.*?)(?:OUTPUT:|\n|$)", text, re.S)
+    if m_in:
+        parsed_hex = {w.name: 0 for w in in_words}
+        found_hex = False
+        for name, _width, base, digits in _CEX_RADIX.findall(m_in.group(1)):
+            wn = original.get(name)
+            if wn is not None:
+                parsed_hex[wn] = int(digits, 16 if base == "h" else 2)
+                found_hex = True
+        if found_hex:
+            return parsed_hex
     m = re.search(r"Input pattern:([^\n]*)", text)
     if not m:
         return None
     vals: dict[str, dict[int, int]] = {w.name: {} for w in in_words}
-    original = {verilog_name(w.name): w.name for w in in_words}
     for name, bit in _CEX_BIT.findall(m.group(1)):
-        m = re.match(r"^(.*)\[(\d+)\]$", name)
-        base, idx = (m.group(1), int(m.group(2))) if m else (name, 0)
+        mb = re.match(r"^(.*)\[(\d+)\]$", name)
+        base, idx = (mb.group(1), int(mb.group(2))) if mb else (name, 0)
         if original.get(base) in vals:
             vals[original[base]][idx] = int(bit)
     if not any(vals.values()):
@@ -239,89 +265,131 @@ _CHUNK = 1 << 16
 def _lane_bits(e: Expr, widths: dict[str, int]) -> int | None:
     """b with |value| < 2^b at every node of `e`, or None when a node may
     leave int64 and lanes could not evaluate `e` exactly."""
-    kids = [_lane_bits(c, widths) for c in ast.children(e)]
-    if None in kids:
-        return None
-    if isinstance(e, ast.Var):
-        b = widths[e.name]
-    elif isinstance(e, ast.Const):
-        b = abs(e.val).bit_length()
-    elif isinstance(e, (ast.Add, ast.Sub, ast.BitAnd, ast.BitOr, ast.BitXor)):
-        b = max(kids) + 1
-    elif isinstance(e, (ast.Neg, ast.Shr)):
-        b = kids[0]
-    elif isinstance(e, ast.BitNot):
-        b = kids[0] + 1
-    elif isinstance(e, ast.Mul):
-        b = sum(kids)
-    elif isinstance(e, ast.Pow):
-        b = kids[0] * e.k if e.k else 1
-    elif isinstance(e, ast.Shl):
-        b = kids[0] + (e.b.val if isinstance(e.b, ast.Const) else (1 << kids[1]) - 1)
-    elif isinstance(e, (ast.Cmp, ast.Eq, ast.Ne)):
-        b = 1
-    elif isinstance(e, ast.Ite):
-        b = max(kids[1:])
-    elif isinstance(e, ast.Mod2k):
-        b = e.k
-    elif isinstance(e, ast.Slice):
-        b = e.hi - e.lo + 1
-    elif isinstance(e, ast.Concat):
-        b = sum(w for _, w in e.parts)
-    else:
-        return None
-    return b if b <= 62 else None
+    vals: list[int | None] = []
+    stack: list[tuple[Expr, bool]] = [(e, False)]
+    while stack:
+        cur, done = stack.pop()
+        if not done:
+            kids = ast.children(cur)
+            if not kids:
+                if isinstance(cur, ast.Var):
+                    b = widths[cur.name]
+                elif isinstance(cur, ast.Const):
+                    b = abs(cur.val).bit_length()
+                else:
+                    return None
+                if b > 62:
+                    return None
+                vals.append(b)
+            else:
+                stack.append((cur, True))
+                for k in reversed(kids):
+                    stack.append((k, False))
+        else:
+            kids_list = ast.children(cur)
+            n = len(kids_list)
+            kids = vals[-n:] if n else []
+            if n:
+                del vals[-n:]
+            if None in kids:
+                return None
+            if isinstance(cur, (ast.Add, ast.Sub, ast.BitAnd, ast.BitOr, ast.BitXor)):
+                b = max(kids) + 1
+            elif isinstance(cur, (ast.Neg, ast.Shr)):
+                b = kids[0]
+            elif isinstance(cur, ast.BitNot):
+                b = kids[0] + 1
+            elif isinstance(cur, ast.Mul):
+                b = sum(kids)
+            elif isinstance(cur, ast.Pow):
+                b = kids[0] * cur.k if cur.k else 1
+            elif isinstance(cur, ast.Shl):
+                b = kids[0] + (cur.b.val if isinstance(cur.b, ast.Const) else (1 << kids[1]) - 1)
+            elif isinstance(cur, (ast.Cmp, ast.Eq, ast.Ne)):
+                b = 1
+            elif isinstance(cur, ast.Ite):
+                b = max(kids[1:])
+            elif isinstance(cur, ast.Mod2k):
+                b = cur.k
+            elif isinstance(cur, ast.Slice):
+                b = cur.hi - cur.lo + 1
+            elif isinstance(cur, ast.Concat):
+                b = sum(w for _, w in cur.parts)
+            else:
+                return None
+            if b > 62:
+                return None
+            vals.append(b)
+    return vals[0]
 
 
 def _lanes(e: Expr, env: dict[str, np.ndarray]):
     """`evaluate` on int64 arrays; exact when `_lane_bits` bounds `e`."""
-    f = lambda x: _lanes(x, env)
-    if isinstance(e, ast.Var):
-        return env[e.name]
-    if isinstance(e, ast.Const):
-        return np.int64(e.val)
-    if isinstance(e, ast.Add):
-        return f(e.a) + f(e.b)
-    if isinstance(e, ast.Sub):
-        return f(e.a) - f(e.b)
-    if isinstance(e, ast.Neg):
-        return -f(e.a)
-    if isinstance(e, ast.Mul):
-        return f(e.a) * f(e.b)
-    if isinstance(e, ast.Pow):
-        return f(e.a) ** e.k
-    if isinstance(e, ast.Shl):
-        return np.left_shift(f(e.a), f(e.b))
-    if isinstance(e, ast.Shr):
-        return f(e.a) >> e.k
-    if isinstance(e, ast.Cmp):
-        compare = {"<": np.less, "<=": np.less_equal, ">": np.greater, ">=": np.greater_equal}[e.op]
-        return compare(f(e.a), f(e.b)).astype(np.int64)
-    if isinstance(e, ast.Eq):
-        return (f(e.a) == f(e.b)).astype(np.int64)
-    if isinstance(e, ast.Ne):
-        return (f(e.a) != f(e.b)).astype(np.int64)
-    if isinstance(e, ast.Ite):
-        return np.where(f(e.c) != 0, f(e.t), f(e.f))
-    if isinstance(e, ast.Mod2k):
-        v = f(e.a) & np.int64((1 << e.k) - 1)
-        return v - (((v >> (e.k - 1)) & 1) << e.k) if e.signed and e.k > 0 else v
-    if isinstance(e, ast.BitAnd):
-        return f(e.a) & f(e.b)
-    if isinstance(e, ast.BitOr):
-        return f(e.a) | f(e.b)
-    if isinstance(e, ast.BitXor):
-        return f(e.a) ^ f(e.b)
-    if isinstance(e, ast.BitNot):
-        return ~f(e.a)
-    if isinstance(e, ast.Slice):
-        return (f(e.a) >> e.lo) & np.int64((1 << (e.hi - e.lo + 1)) - 1)
-    if isinstance(e, ast.Concat):
-        v = np.int64(0)
-        for part, w in e.parts:
-            v = (v << w) | (f(part) & np.int64((1 << w) - 1))
-        return v
-    raise TypeError(e)
+    vals = []
+    stack: list[tuple[Expr, bool]] = [(e, False)]
+    while stack:
+        cur, done = stack.pop()
+        if not done:
+            if isinstance(cur, ast.Var):
+                vals.append(env[cur.name])
+            elif isinstance(cur, ast.Const):
+                vals.append(np.int64(cur.val))
+            else:
+                stack.append((cur, True))
+                kids = [p for p, _w in cur.parts] if isinstance(cur, ast.Concat) else ast.children(cur)
+                for k in reversed(kids):
+                    stack.append((k, False))
+        else:
+            if isinstance(cur, ast.Add):
+                b, a = vals.pop(), vals.pop(); vals.append(a + b)
+            elif isinstance(cur, ast.Sub):
+                b, a = vals.pop(), vals.pop(); vals.append(a - b)
+            elif isinstance(cur, ast.Neg):
+                vals.append(-vals.pop())
+            elif isinstance(cur, ast.Mul):
+                b, a = vals.pop(), vals.pop(); vals.append(a * b)
+            elif isinstance(cur, ast.Pow):
+                vals.append(vals.pop() ** cur.k)
+            elif isinstance(cur, ast.Shl):
+                b, a = vals.pop(), vals.pop(); vals.append(np.left_shift(a, b))
+            elif isinstance(cur, ast.Shr):
+                vals.append(vals.pop() >> cur.k)
+            elif isinstance(cur, ast.Cmp):
+                b, a = vals.pop(), vals.pop()
+                compare = {"<": np.less, "<=": np.less_equal, ">": np.greater, ">=": np.greater_equal}[cur.op]
+                vals.append(compare(a, b).astype(np.int64))
+            elif isinstance(cur, ast.Eq):
+                b, a = vals.pop(), vals.pop(); vals.append((a == b).astype(np.int64))
+            elif isinstance(cur, ast.Ne):
+                b, a = vals.pop(), vals.pop(); vals.append((a != b).astype(np.int64))
+            elif isinstance(cur, ast.Ite):
+                f_v, t_v, c_v = vals.pop(), vals.pop(), vals.pop()
+                vals.append(np.where(c_v != 0, t_v, f_v))
+            elif isinstance(cur, ast.Mod2k):
+                v = vals.pop() & np.int64((1 << cur.k) - 1)
+                vals.append(v - (((v >> (cur.k - 1)) & 1) << cur.k) if cur.signed and cur.k > 0 else v)
+            elif isinstance(cur, ast.BitAnd):
+                b, a = vals.pop(), vals.pop(); vals.append(a & b)
+            elif isinstance(cur, ast.BitOr):
+                b, a = vals.pop(), vals.pop(); vals.append(a | b)
+            elif isinstance(cur, ast.BitXor):
+                b, a = vals.pop(), vals.pop(); vals.append(a ^ b)
+            elif isinstance(cur, ast.BitNot):
+                vals.append(~vals.pop())
+            elif isinstance(cur, ast.Slice):
+                vals.append((vals.pop() >> cur.lo) & np.int64((1 << (cur.hi - cur.lo + 1)) - 1))
+            elif isinstance(cur, ast.Concat):
+                n = len(cur.parts)
+                pvals = vals[-n:] if n else []
+                if n:
+                    del vals[-n:]
+                v = np.int64(0)
+                for pv, (_p, w) in zip(pvals, cur.parts):
+                    v = (v << w) | (pv & np.int64((1 << w) - 1))
+                vals.append(v)
+            else:
+                raise TypeError(cur)
+    return vals[0]
 
 
 def _pack(bits: np.ndarray, lanes: int) -> np.ndarray:
@@ -391,8 +459,9 @@ def check_expr(nl: Netlist, po: Word, expr: Expr, signed_out: bool = False,
     amulet or abc."""
     rng = rng or random.Random(12345)
     legal = {nm: v for nm, v in (legal or {}).items() if nm in {w.name for w in nl.in_words}}
+    eff_sim = min(sim_patterns, 512) if ast.cost(expr) > 200 else sim_patterns
     with stage('simulation') as observation:
-        cex = sim_refute(nl, po, expr, signed_out, rng, n_random=sim_patterns,
+        cex = sim_refute(nl, po, expr, signed_out, rng, n_random=eff_sim,
                          signed_inputs=signed_inputs, legal=legal)
         observation['status'] = 'counterexample' if cex is not None else 'no-counterexample-in-samples'
     if cex is not None:
@@ -453,7 +522,7 @@ def miter_texts(original: str, candidate: str, in_words: list[Word], po: Word, l
         f.write(_gated(original, in_words, po, legal))
     with open(v2, "w") as f:
         f.write(_gated(candidate, in_words, po, legal))
-    yosys_timeout = max(180.0, abc_timeout)
+    yosys_timeout = max(5.0, abc_timeout)
     try:
         _to_aig(v1, a1, "top", yosys_timeout)
         _to_aig(v2, a2, "top", yosys_timeout)

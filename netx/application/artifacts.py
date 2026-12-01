@@ -64,14 +64,88 @@ def _install(directory,files,deadline,clean_hints):
         os.close(fd)
 
 
-def _hints(record,sha,include_decomposition):
+def _rewrite_bridge_strategy(ledger, record, *, max_depth=64, max_raw_bytes=850_000):
+    """Build an untrusted transitive bridge strategy from an authenticated check_rewrite chain.
+
+    For short chains whose raw RTLs fit well under 1 MB, emits a plain nested `bridge.verilog`.
+    For multi-step chains (e.g. 5..64 incremental rewrites), emits a lossless zlib+base64
+    reverse-delta chain anchored to the exported `candidate.v`, fitting 16+ MB of intermediate
+    netlists cleanly inside the 1 MB `witnesses.json` envelope!
+    """
+    chain = []
+    cur = record
+    total_raw = 0
+    seen = {record.get('evidence_id')}
+    for _ in range(max_depth):
+        if cur.get('operation') != 'check_rewrite':
+            break
+        base_id = (cur.get('arguments') or {}).get('evidence_id')
+        if not isinstance(base_id, str) or base_id in seen:
+            break
+        seen.add(base_id)
+        try:
+            base = ledger.evidence(base_id)
+        except (KeyError, ValueError):
+            break
+        if (base.get('session_id') != record.get('session_id')
+                or base.get('target_digest') != record.get('target_digest')):
+            break
+        base_rtl = (base.get('result') or {}).get('candidate_verilog')
+        if not isinstance(base_rtl, str) or not base_rtl:
+            break
+        total_raw += len(base_rtl.encode())
+        chain.append((base_rtl, base))
+        cur = base
+    if not chain:
+        return None
+    # Ordered root -> ... -> immediate predecessor of record
+    ordered = list(reversed(chain))
+    root_rtl, root_rec = ordered[0]
+    root_strat = None
+    if root_rec.get('operation') == 'check_artifact':
+        cand_strat = (root_rec.get('arguments') or {}).get('strategy')
+        if isinstance(cand_strat, dict) and cand_strat:
+            root_strat = cand_strat
+
+    # Single small hop: plain human-readable `bridge.verilog`
+    if len(ordered) == 1 and total_raw <= 300_000:
+        return {'bridge': {'verilog': root_rtl, **({'strategy': root_strat} if root_strat else {})}}
+    if len(ordered) <= 3 and total_raw <= max_raw_bytes:
+        strat = {'bridge': {'verilog': root_rtl, **({'strategy': root_strat} if root_strat else {})}}
+        for rtl, _ in ordered[1:]:
+            strat = {'bridge': {'verilog': rtl, 'strategy': strat}}
+        return strat
+
+    # Multi-step or large rewrite chain: compact lossless reverse-delta chain from final candidate.v
+    final_rtl = (record.get('result') or {}).get('candidate_verilog')
+    if not isinstance(final_rtl, str) or not final_rtl:
+        return None
+    from netx.verify.strategy import encode_reverse_delta_chain
+    try:
+        encoded = encode_reverse_delta_chain([rtl for rtl, _ in ordered], final_rtl)
+    except ValueError:
+        return None
+    if len(encoded['reverse_deltas_b64']) > 900_000:
+        return None
+    bridge_obj = dict(encoded)
+    if root_strat is not None:
+        bridge_obj['strategy'] = root_strat
+    return {'bridge': bridge_obj}
+
+
+def _hints(record,sha,include_decomposition,ledger=None):
     result=record['result'];hints=result.get('verification_hints')
     if hints is None and record['operation']=='check_artifact':
         arguments=record['arguments']
         hints={'artifact_sha256':sha,'outputs':arguments.get('witnesses',{})}
         if 'decomposition' in arguments:hints['decomposition']=arguments['decomposition']
+        if 'strategy' in arguments:hints['strategy']=arguments['strategy']
+    elif hints is None and record['operation']=='check_rewrite' and ledger is not None:
+        bridge = _rewrite_bridge_strategy(ledger, record)
+        if bridge is not None:
+            hints={'artifact_sha256':sha,'outputs':{},'strategy':bridge}
     if hints is None:return None
-    if (not isinstance(hints,dict) or set(hints)-{'artifact_sha256','outputs','decomposition'}
+    if (not isinstance(hints,dict) or set(hints)-{'artifact_sha256','outputs','decomposition','strategy'}
             or hints.get('artifact_sha256')!=sha):raise ValueError('verification hint artifact binding mismatch')
     outputs=hints.get('outputs',{})
     if not isinstance(outputs,dict) or len(outputs)>256 or any(
@@ -81,9 +155,14 @@ def _hints(record,sha,include_decomposition):
     if include_decomposition and 'decomposition' in hints:
         from netx.contracts.decomposition import validate
         value['decomposition']=validate(hints['decomposition'])
-    if not outputs and 'decomposition' not in value:return None
+    if 'strategy' in hints and hints['strategy'] is not None:
+        from netx.contracts.strategy import validate_strategy
+        value['strategy']=validate_strategy(hints['strategy'])
+    if not outputs and 'decomposition' not in value and 'strategy' not in value:return None
     data=(json.dumps(value,sort_keys=True,ensure_ascii=False)+'\n').encode()
-    if len(data)>1_000_000:raise ValueError('verification hints exceed1MB')
+    if len(data)>1_000_000:
+        if record['operation']=='check_rewrite':return None
+        raise ValueError('verification hints exceed1MB')
     return data
 
 
@@ -189,7 +268,7 @@ def export_artifact(ledger,session_id,evidence_id,artifact_sha256,directory,*,de
         if not isinstance(companion,str) or not companion:raise ValueError('selected evidence has no patched implementation')
         files['out.v']=companion.encode()
     if task=='reverse':
-        hints=_hints(record,artifact_sha256,include_decomposition)
+        hints=_hints(record,artifact_sha256,include_decomposition,ledger=ledger)
         if hints is not None:files['witnesses.json']=hints
         if (record['operation']=='recover_portfolio' and record['status']=='proved' and include_decomposition
                 and record['result'].get('portfolio', {}).get('selected_strategy')=='shifted-hierarchy'):

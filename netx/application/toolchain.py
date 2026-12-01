@@ -1,10 +1,50 @@
 """Bind configured external executables to an investigation's evidence."""
 from functools import lru_cache
 import hashlib
+import importlib.metadata
 import os
 from pathlib import Path
 import shutil
 import sys
+
+
+def extra_tool_dirs() -> list[str]:
+    """Standard non-login install locations checked after PATH for EDA binaries."""
+    home = Path.home()
+    candidates = (
+        Path(sys.executable).parent,
+        home / ".local" / "bin",
+        home / ".local" / "opt" / "oss-cad-suite" / "bin",
+        Path("/opt/oss-cad-suite/bin"),
+        Path("/usr/local/bin"),
+        Path("/opt/homebrew/bin"),
+    )
+    out: list[str] = []
+    seen: set[str] = set()
+    for p in candidates:
+        s = str(p)
+        if s not in seen and p.is_dir():
+            seen.add(s)
+            out.append(s)
+    return out
+
+
+def ensure_tool_path() -> None:
+    """Append existing standard EDA directories to PATH without overriding user PATH."""
+    cur = os.environ.get("PATH", "")
+    parts = [p for p in cur.split(os.pathsep) if p]
+    seen = set(parts)
+    added = [d for d in extra_tool_dirs() if d not in seen]
+    if added:
+        os.environ["PATH"] = os.pathsep.join(parts + added)
+
+
+def _search_path() -> str:
+    cur = os.environ.get("PATH", "")
+    parts = [str(Path(sys.executable).parent)] + [p for p in cur.split(os.pathsep) if p] + extra_tool_dirs()
+    dedup = list(dict.fromkeys(parts))
+    return os.pathsep.join(dedup)
+
 
 @lru_cache(maxsize=64)
 def _hash(path, size, mtime_ns, ctime_ns):
@@ -16,7 +56,7 @@ def _hash(path, size, mtime_ns, ctime_ns):
 
 def fingerprints():
     result={}
-    search=str(Path(sys.executable).parent)+os.pathsep+os.environ.get('PATH','')
+    search=_search_path()
     for name,configured in (('yosys',os.environ.get('NETX_YOSYS','yosys')),
                             ('yosys-abc',os.environ.get('NETX_ABC','yosys-abc')),
                             ('sby','sby'), ('arisca',os.environ.get('NETX_ARISCA','arisca')),
@@ -29,3 +69,81 @@ def fingerprints():
             item.update(realpath=str(p),sha256=_hash(str(p),s.st_size,s.st_mtime_ns,s.st_ctime_ns))
         result[name]=item
     return result
+
+
+def diagnose_environment(workspace=None) -> dict:
+    """Inspect EDA binaries and Python dependencies for `netx doctor` and MCP health checks."""
+    search = _search_path()
+    bin_specs = (
+        ('yosys', 'NETX_YOSYS', 'yosys', True, 'RTL elaboration and AIG lowering'),
+        ('yosys-abc', 'NETX_ABC', 'yosys-abc', True, 'Combinational equivalence checking (CEC)'),
+        ('arisca', 'NETX_ARISCA', 'arisca', False, 'Algebraic SCA verifier for wide multipliers/squarers'),
+        ('bitwuzla', 'NETX_BITWUZLA', 'bitwuzla', False, 'Word-level SMT solver for compact RTL-to-RTL bridges'),
+        ('sby', None, 'sby', False, 'Optional sequential/BMC frontend'),
+        ('amulet', 'NETX_AMULET', 'amulet', False, 'Optional multiplier verifier'),
+    )
+    binaries = {}
+    missing_req = []
+    missing_opt = []
+    for name, env_var, default_bin, required, role in bin_specs:
+        configured = os.environ.get(env_var, default_bin) if env_var else default_bin
+        found = shutil.which(configured, path=search)
+        if not found and configured != default_bin:
+            found = shutil.which(default_bin, path=search)
+        avail = bool(found)
+        binaries[name] = {
+            'available': avail,
+            'required': required,
+            'configured': configured,
+            'env_var': env_var,
+            'path': str(Path(found).resolve()) if found else None,
+            'role': role,
+        }
+        if not avail:
+            (missing_req if required else missing_opt).append(name)
+
+    pkg_specs = (
+        ('mcp', 'mcp', False, 'Stdio MCP server for Claude Code / Codex / DeepSeek DSH'),
+        ('pyslang', 'pyslang', False, 'Official ICCAD Appendix A/B source-RTL cost auditing (audit_cost)'),
+        ('python-sat', 'pysat', False, 'Fault localization (UNSAT-core MCS) and ECO SAT synthesis'),
+        ('z3-solver', 'z3', True, 'Symbolic range/SMT reasoning'),
+        ('numpy', 'numpy', True, 'Bit-parallel multi-density simulation'),
+        ('scipy', 'scipy', False, 'Optional numeric solver backend'),
+    )
+    packages = {}
+    for dist_name, mod_name, required, role in pkg_specs:
+        try:
+            ver = importlib.metadata.version(dist_name)
+            avail = True
+        except importlib.metadata.PackageNotFoundError:
+            ver = None
+            avail = False
+        packages[dist_name] = {'available': avail, 'required': required, 'version': ver, 'role': role}
+        if not avail:
+            (missing_req if required else missing_opt).append(dist_name)
+
+    native_ok = False
+    try:
+        import netx._native  # noqa: F401
+        native_ok = True
+    except Exception:
+        native_ok = False
+    packages['netx._native'] = {
+        'available': native_ok,
+        'required': False,
+        'version': 'compiled' if native_ok else None,
+        'role': 'Optional C++ SIMD accelerator for exhaustive <=24-bit EPS proofs',
+    }
+
+    resolved_ws = str(Path(workspace or os.environ.get('NETX_WORKSPACE') or '.netx').expanduser().resolve())
+    return {
+        'status': 'ready' if not missing_req else 'missing-required-tools',
+        'ready': not missing_req,
+        'python': {'executable': sys.executable, 'version': sys.version.split()[0]},
+        'workspace': resolved_ws,
+        'binaries': binaries,
+        'python_packages': packages,
+        'missing_required': missing_req,
+        'missing_optional': missing_opt,
+        'install_hint': 'bash scripts/install.sh',
+    }

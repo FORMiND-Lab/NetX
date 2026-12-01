@@ -16,7 +16,7 @@ import re
 from .netlist import GATE_TYPES, Netlist, Word
 
 _COMMENT = re.compile(r"//[^\n]*|/\*.*?\*/", re.S)
-_DECL = re.compile(r"^(input|output|wire)\b\s*(?:\[(\d+)\s*:\s*(\d+)\]\s*)?(.+)$", re.S)
+_DECL = re.compile(r"^(?:(input|output)\b\s*|(wire)\b\s*(?:signed\s+)?)(?:\[(\d+)\s*:\s*(\d+)\]\s*)?(.+)$", re.S)
 # gate: `kind [instname] ( ports )` — instance name optional (ICCAD-2017
 # benchmarks write `and ( g1 , a , b )` with no instance name)
 _INST = re.compile(r"^([a-zA-Z_]\w*)\s*(?:([\\\w$]+)\s*)?\((.*)\)$", re.S)
@@ -82,7 +82,7 @@ def parse_verilog_netlist(text: str, *, allow_undriven: bool = False) -> Netlist
     # continuous assignment.
     split=[]
     for stmt in statements:
-        w=re.match(r'^wire\s*((?:\[\d+\s*:\s*\d+\]\s*)?)(\\\S+|[A-Za-z_$][\w$]*)\s*=\s*(.+)$',stmt)
+        w=re.match(r'^wire\s+(?:signed\s+)?((?:\[\d+\s*:\s*\d+\]\s*)?)(\\\S+|[A-Za-z_$][\w$]*)\s*=\s*(.+)$',stmt)
         split += [f'wire {w.group(1)}{w.group(2)}'.replace('  ',' '),f'assign {w.group(2)} = {w.group(3)}'] if w else [stmt]
     statements=split
     def identifier(ref):
@@ -96,7 +96,8 @@ def parse_verilog_netlist(text: str, *, allow_undriven: bool = False) -> Netlist
     for stmt in statements:
         d=_DECL.match(stmt)
         if not d:continue
-        kind,msb,lsb,names=d.groups()
+        k_port,k_wire,msb,lsb,names=d.groups()
+        kind=k_port or k_wire
         span=(int(msb),int(lsb)) if msb is not None else None
         if span and span[0]<span[1]:raise ValueError('ascending declarations are unsupported')
         for raw_name in _split_terms(names):

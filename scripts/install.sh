@@ -1,0 +1,265 @@
+#!/usr/bin/env bash
+# Probe-first one-command installer for NetX + EDA toolchain (Yosys/ABC/Bitwuzla + Arisca)
+# and optional cross-agent MCP + Skill registration (Claude Code, Codex CLI, DeepSeek DSH).
+#
+# Usage:
+#   bash scripts/install.sh                          # probe & install missing tools + NetX[all]
+#   bash scripts/install.sh --agents claude,codex,dsh
+#   bash scripts/install.sh --agents dsh --dsh-dir /path/to/dsh
+#   bash scripts/install.sh --check-only             # probe only, install nothing
+set -euo pipefail
+
+REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+PREFIX="${NETX_INSTALL_PREFIX:-$HOME/.local}"
+BIN_DIR="$PREFIX/bin"
+OPT_DIR="$PREFIX/opt"
+ARISCA_REPO="https://github.com/LittleBlackCQ/arisca.git"
+ARISCA_REV="ba259cd574a38e1770acd5edca18f4658183bb03"
+
+AGENTS=""
+AGENT_SCOPE="user"
+DSH_DIR=""
+PYTHON_BIN=""
+CHECK_ONLY=0
+SKIP_PYTHON=0
+SKIP_EDA=0
+SKIP_ARISCA=0
+USE_UV=1
+
+usage() {
+  cat <<'EOF'
+NetX probe-first installer (reuses existing local tools; installs only what is missing)
+
+Options:
+  --prefix DIR         Install prefix for EDA binaries (default: ~/.local)
+  --python PATH        Use an explicit Python interpreter (e.g. conda env python) instead of uv
+  --agents LIST        Register MCP + Skill after install: comma-separated claude,codex,dsh,all
+  --scope user|project Agent registration scope (default: user)
+  --dsh-dir DIR        DeepSeek Harness (DSH) root directory (for --agents dsh)
+  --check-only         Only probe local tools and print status (make no changes)
+  --skip-python        Skip Python/NetX package installation
+  --skip-eda           Skip OSS CAD Suite (yosys, yosys-abc, bitwuzla) installation
+  --skip-arisca        Skip Arisca arithmetic verifier installation
+  -h, --help           Show this help
+EOF
+}
+
+while [[ $# -gt 0 ]]; do
+  case "$1" in
+    --prefix) PREFIX="$2"; BIN_DIR="$PREFIX/bin"; OPT_DIR="$PREFIX/opt"; shift 2 ;;
+    --python) PYTHON_BIN="$2"; USE_UV=0; shift 2 ;;
+    --agents) AGENTS="$2"; shift 2 ;;
+    --scope) AGENT_SCOPE="$2"; shift 2 ;;
+    --dsh-dir) DSH_DIR="$2"; shift 2 ;;
+    --check-only) CHECK_ONLY=1; shift ;;
+    --skip-python) SKIP_PYTHON=1; shift ;;
+    --skip-eda) SKIP_EDA=1; shift ;;
+    --skip-arisca) SKIP_ARISCA=1; shift ;;
+    -h|--help) usage; exit 0 ;;
+    *) echo "Unknown option: $1" >&2; usage; exit 2 ;;
+  esac
+done
+
+export PATH="$BIN_DIR:$OPT_DIR/oss-cad-suite/bin:/opt/oss-cad-suite/bin:/usr/local/bin:/opt/homebrew/bin:$HOME/.cargo/bin:$PATH"
+
+log()  { printf '[netx-install] %s\n' "$*"; }
+warn() { printf '[netx-install] WARN: %s\n' "$*" >&2; }
+
+find_tool() {
+  local name="$1" env_var="${2:-}"
+  if [[ -n "$env_var" && -n "${!env_var:-}" && -x "${!env_var}" ]]; then
+    printf '%s\n' "${!env_var}"
+    return 0
+  fi
+  if command -v "$name" >/dev/null 2>&1; then
+    command -v "$name"
+    return 0
+  fi
+  for p in "$BIN_DIR/$name" "$OPT_DIR/oss-cad-suite/bin/$name" "/opt/oss-cad-suite/bin/$name" "/usr/local/bin/$name"; do
+    if [[ -x "$p" ]]; then
+      printf '%s\n' "$p"
+      return 0
+    fi
+  done
+  return 1
+}
+
+detect_oss_cad_platform() {
+  local os arch
+  os="$(uname -s)"
+  arch="$(uname -m)"
+  case "$os:$arch" in
+    Linux:x86_64)   printf 'linux-x64\n' ;;
+    Linux:aarch64|Linux:arm64) printf 'linux-arm64\n' ;;
+    Darwin:arm64)   printf 'darwin-arm64\n' ;;
+    Darwin:x86_64)  printf 'darwin-x64\n' ;;
+    *) return 1 ;;
+  esac
+}
+
+install_oss_cad_suite() {
+  local plat api_url asset_url tmpdir tarball
+  plat="$(detect_oss_cad_platform)" || { warn "Unsupported OS/arch for OSS CAD Suite auto-install; please install yosys + yosys-abc manually."; return 1; }
+  log "Querying latest YosysHQ/oss-cad-suite-build release for $plat..."
+  api_url="https://api.github.com/repos/YosysHQ/oss-cad-suite-build/releases/latest"
+  asset_url="$(
+    curl -fsSL "$api_url" | python3 -c "
+import json, sys
+plat = sys.argv[1]
+rel = json.load(sys.stdin)
+for a in rel.get('assets', []):
+    name = a.get('name', '')
+    if f'oss-cad-suite-{plat}-' in name and name.endswith('.tgz'):
+        print(a['browser_download_url'])
+        break
+" "$plat"
+  )"
+  if [[ -z "$asset_url" ]]; then
+    warn "Could not resolve OSS CAD Suite release URL (check GitHub connectivity)."
+    return 1
+  fi
+  mkdir -p "$OPT_DIR" "$BIN_DIR"
+  tmpdir="$(mktemp -d)"
+  trap 'rm -rf "$tmpdir"' RETURN
+  tarball="$tmpdir/oss-cad-suite.tgz"
+  log "Downloading $asset_url ..."
+  curl -fL --progress-bar "$asset_url" -o "$tarball"
+  log "Extracting OSS CAD Suite into $OPT_DIR/oss-cad-suite ..."
+  rm -rf "$OPT_DIR/oss-cad-suite"
+  tar -xzf "$tarball" -C "$OPT_DIR"
+  for tool in yosys yosys-abc bitwuzla sby; do
+    if [[ -x "$OPT_DIR/oss-cad-suite/bin/$tool" ]]; then
+      cat > "$BIN_DIR/$tool" <<WRAP
+#!/bin/sh
+exec "$OPT_DIR/oss-cad-suite/bin/$tool" "\$@"
+WRAP
+      chmod +x "$BIN_DIR/$tool"
+    fi
+  done
+  log "Installed OSS CAD Suite binaries to $BIN_DIR"
+}
+
+install_arisca() {
+  if ! command -v git >/dev/null 2>&1; then
+    warn "git not found; skipping Arisca build."
+    return 1
+  fi
+  if ! command -v cargo >/dev/null 2>&1; then
+    log "cargo not found; installing Rust toolchain via rustup (minimal profile)..."
+    curl -fsSL https://sh.rustup.rs | sh -s -- -y --profile minimal --no-modify-path
+    export PATH="$HOME/.cargo/bin:$PATH"
+  fi
+  mkdir -p "$OPT_DIR" "$BIN_DIR"
+  local src_dir="$OPT_DIR/arisca"
+  if [[ ! -d "$src_dir/.git" ]]; then
+    log "Cloning Arisca ($ARISCA_REPO) into $src_dir ..."
+    git clone "$ARISCA_REPO" "$src_dir"
+  fi
+  log "Building Arisca release binary at $ARISCA_REV ..."
+  git -C "$src_dir" fetch --all --tags >/dev/null 2>&1 || true
+  git -C "$src_dir" checkout "$ARISCA_REV" >/dev/null 2>&1 || true
+  (cd "$src_dir" && cargo build --release)
+  if [[ -x "$src_dir/target/release/arisca" ]]; then
+    ln -sf "$src_dir/target/release/arisca" "$BIN_DIR/arisca"
+    log "Installed arisca -> $BIN_DIR/arisca"
+  else
+    warn "Arisca build finished without target/release/arisca"
+    return 1
+  fi
+}
+
+# --- 1. Probe local EDA tools ---
+YOSYS_PATH="$(find_tool yosys NETX_YOSYS || true)"
+ABC_PATH="$(find_tool yosys-abc NETX_ABC || true)"
+BITWUZLA_PATH="$(find_tool bitwuzla NETX_BITWUZLA || true)"
+ARISCA_PATH="$(find_tool arisca NETX_ARISCA || true)"
+
+log "Local tool probe:"
+log "  yosys     : ${YOSYS_PATH:-MISSING}"
+log "  yosys-abc : ${ABC_PATH:-MISSING}"
+log "  bitwuzla  : ${BITWUZLA_PATH:-MISSING}"
+log "  arisca    : ${ARISCA_PATH:-MISSING}"
+
+if [[ "$CHECK_ONLY" -eq 1 ]]; then
+  if [[ -n "$PYTHON_BIN" ]]; then
+    "$PYTHON_BIN" -m netx.cli doctor || true
+  elif [[ -x "$REPO_ROOT/.venv/bin/python" ]]; then
+    "$REPO_ROOT/.venv/bin/python" -m netx.cli doctor || true
+  elif command -v python3 >/dev/null 2>&1; then
+    PYTHONPATH="$REPO_ROOT" python3 -m netx.cli doctor || true
+  fi
+  exit 0
+fi
+
+# --- 2. Install missing OSS CAD Suite (yosys / yosys-abc / bitwuzla) ---
+if [[ "$SKIP_EDA" -eq 0 ]]; then
+  if [[ -n "$YOSYS_PATH" && -n "$ABC_PATH" && -n "$BITWUZLA_PATH" ]]; then
+    log "[OK] Reusing local yosys, yosys-abc, and bitwuzla."
+  else
+    install_oss_cad_suite || warn "Continuing without OSS CAD Suite auto-install."
+  fi
+fi
+
+# --- 3. Install missing Arisca ---
+if [[ "$SKIP_ARISCA" -eq 0 ]]; then
+  if [[ -n "$ARISCA_PATH" ]]; then
+    log "[OK] Reusing local arisca ($ARISCA_PATH)."
+  else
+    install_arisca || warn "Arisca install skipped/failed; core NetX still works, wide multiplier/squarer SCA requires Arisca."
+  fi
+fi
+
+# --- 4. Install Python environment + NetX[all] ---
+NETX_PY=""
+if [[ "$SKIP_PYTHON" -eq 0 ]]; then
+  if [[ -n "$PYTHON_BIN" ]]; then
+    NETX_PY="$PYTHON_BIN"
+    log "Installing NetX[all] into explicit Python ($NETX_PY)..."
+    "$NETX_PY" -m pip install -e "$REPO_ROOT[all]"
+  elif [[ -n "${CONDA_PREFIX:-}" && -x "$CONDA_PREFIX/bin/python" ]]; then
+    NETX_PY="$CONDA_PREFIX/bin/python"
+    log "Active conda env detected ($CONDA_PREFIX); installing NetX[all]..."
+    "$NETX_PY" -m pip install -e "$REPO_ROOT[all]"
+  elif [[ "$USE_UV" -eq 1 ]]; then
+    if ! command -v uv >/dev/null 2>&1; then
+      log "uv not found; installing uv..."
+      curl -LsSf https://astral.sh/uv/install.sh | sh
+      export PATH="$HOME/.local/bin:$HOME/.cargo/bin:$PATH"
+    fi
+    log "Syncing NetX environment with uv (--all-extras)..."
+    (cd "$REPO_ROOT" && uv sync --all-extras)
+    NETX_PY="$REPO_ROOT/.venv/bin/python"
+  fi
+else
+  if [[ -n "$PYTHON_BIN" ]]; then
+    NETX_PY="$PYTHON_BIN"
+  elif [[ -x "$REPO_ROOT/.venv/bin/python" ]]; then
+    NETX_PY="$REPO_ROOT/.venv/bin/python"
+  else
+    NETX_PY="$(command -v python3)"
+  fi
+fi
+
+# --- 5. Run netx doctor ---
+log "Running netx doctor..."
+PYTHONPATH="$REPO_ROOT" "$NETX_PY" -m netx.cli doctor || true
+
+# --- 6. Optional cross-agent MCP + Skill registration ---
+if [[ -n "$AGENTS" ]]; then
+  IFS=',' read -r -a AGENT_ARR <<< "$AGENTS"
+  for ag in "${AGENT_ARR[@]}"; do
+    ag="${ag// /}"
+    [[ -z "$ag" ]] && continue
+    log "Installing NetX MCP + Skill integration for agent: $ag (scope=$AGENT_SCOPE)..."
+    extra_args=(--agent "$ag" --scope "$AGENT_SCOPE" --install)
+    if [[ -n "$DSH_DIR" ]]; then
+      extra_args+=(--dsh-dir "$DSH_DIR")
+    fi
+    PYTHONPATH="$REPO_ROOT" "$NETX_PY" -m netx.cli setup-agent "${extra_args[@]}"
+  done
+else
+  log "Done! To register NetX MCP + Skill in Claude Code, Codex CLI, or DeepSeek DSH, run:"
+  log "  $NETX_PY -m netx.cli setup-agent --agent claude --install"
+  log "  $NETX_PY -m netx.cli setup-agent --agent codex  --install"
+  log "  $NETX_PY -m netx.cli setup-agent --agent dsh --dsh-dir /path/to/dsh --install"
+fi

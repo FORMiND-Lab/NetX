@@ -28,33 +28,53 @@ def _partition_jobs(anonymous, digest, decomposition, path='work/partition_plan.
 
 def _submission_arguments(case, anonymous, text, sha, timeout, witness_path, *,
                           extended_witness=False):
-    witnesses={};decomposition=None;status='absent'
+    witnesses={};decomposition=None;strategy=None;status='absent';ignored_fields=[]
     try:
         hints=json.loads(_read_bytes(anonymous,witness_path,1_000_000))
         if not isinstance(hints,dict) or hints.get('artifact_sha256')!=sha:
             raise ValueError('witness artifact SHA mismatch')
-        outputs=hints.get('outputs',{})
-        if not isinstance(outputs,dict) or len(outputs)>256:
-            raise ValueError('invalid witness outputs')
-        if any(not isinstance(v,str) or not 0<len(v)<=65536 for v in outputs.values()):
-            raise ValueError('invalid witness expression')
-        from netx.api.session import Session
-        from netx.expr.parse import parse_expr
-        from netx.expr.ast import variables
-        original=Session(str(case/'top_primitive.v'))
-        widths={w.name:w.width for w in original.base.in_words}
-        if set(outputs)-{w.name for w in original.base.out_words}:
-            raise ValueError('unknown witness output')
-        for expression in outputs.values():
-            if variables(parse_expr(expression,widths))-widths.keys():
-                raise ValueError('non-PI witness')
-        if 'decomposition' in hints:
-            from netx.contracts.decomposition import validate
-            decomposition=validate(hints['decomposition'])
-        witnesses=outputs;status='untrusted-proposals'
+        # Validate optional hint sections independently so an invalid PI expression
+        # does not discard a valid declarative strategy or decomposition.
+        if 'outputs' in hints and hints['outputs'] is not None:
+            try:
+                outputs=hints['outputs']
+                if not isinstance(outputs,dict) or len(outputs)>256:
+                    raise ValueError('invalid witness outputs')
+                if any(not isinstance(v,str) or not 0<len(v)<=65536 for v in outputs.values()):
+                    raise ValueError('invalid witness expression')
+                if outputs:
+                    from netx.api.session import Session
+                    from netx.expr.parse import parse_expr
+                    from netx.expr.ast import variables
+                    original=Session(str(case/'top_primitive.v'))
+                    widths={w.name:w.width for w in original.base.in_words}
+                    if set(outputs)-{w.name for w in original.base.out_words}:
+                        raise ValueError('unknown witness output')
+                    for expression in outputs.values():
+                        if variables(parse_expr(expression,widths))-widths.keys():
+                            raise ValueError('non-PI witness')
+                witnesses=outputs
+            except (ValueError,TypeError,AssertionError,OSError,RecursionError) as exc:
+                ignored_fields.append(f'outputs: {exc}'[:300])
+        if 'decomposition' in hints and hints['decomposition'] is not None:
+            try:
+                from netx.contracts.decomposition import validate
+                decomposition=validate(hints['decomposition'])
+            except (ValueError,TypeError,AssertionError,OSError,RecursionError) as exc:
+                ignored_fields.append(f'decomposition: {exc}'[:300])
+        if 'strategy' in hints and hints['strategy'] is not None:
+            try:
+                from netx.contracts.strategy import validate_strategy
+                strategy=validate_strategy(hints['strategy'])
+            except (ValueError,TypeError,AssertionError,OSError,RecursionError) as exc:
+                ignored_fields.append(f'strategy: {exc}'[:300])
+        if witnesses or decomposition is not None or strategy is not None or not ignored_fields:
+            status='untrusted-proposals'
+        else:
+            status='ignored-invalid: '+'; '.join(ignored_fields)[:500]
     except FileNotFoundError:
         pass
-    except (ValueError,TypeError,AssertionError,OSError) as exc:
+    except (ValueError,TypeError,AssertionError,OSError,RecursionError) as exc:
         status='ignored-invalid: '+str(exc)[:500]
     backend_timeout = timeout
     if extended_witness and witnesses and decomposition is None:
@@ -62,8 +82,13 @@ def _submission_arguments(case, anonymous, text, sha, timeout, witness_path, *,
     arguments={'verilog':text,'witnesses':witnesses,'abc_timeout':backend_timeout}
     if decomposition is not None:
         arguments['decomposition']=decomposition
+    if strategy is not None:
+        arguments['strategy']=strategy
     summary={'status':status,'outputs':sorted(witnesses),
-             'decomposition_entries':len(decomposition['entries']) if decomposition else 0}
+             'decomposition_entries':len(decomposition['entries']) if decomposition else 0,
+             'strategy_kind':next((k for k in ('cuts','split','bridge') if k in strategy),None) if isinstance(strategy,dict) and strategy else None}
+    if ignored_fields and status=='untrusted-proposals':
+        summary['ignored_fields']=ignored_fields
     if extended_witness:
         summary['backend_timeout_seconds'] = backend_timeout
     return arguments,summary

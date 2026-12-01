@@ -125,6 +125,28 @@ def test_linux_profile_accepts_user_bwrap_and_out_of_runtime_yosys(tmp_path, mon
         linux_sandbox(case, {'yosys':yosys})
 
 
+def test_linux_profile_mounts_self_contained_eda_suite_prefix_read_only(tmp_path, monkeypatch):
+    case = tmp_path/'case'
+    suite = tmp_path/'oss-cad-suite'
+    for rel in ('bin', 'lib', 'libexec'):
+        (suite/rel).mkdir(parents=True)
+    yosys = suite/'bin'/'yosys'
+    yosys.write_text('#!/usr/bin/env bash\n')
+    (suite/'libexec'/'yosys').write_text('')
+    (suite/'lib'/'ld-linux-x86-64.so.2').write_text('')
+    wrapper = tmp_path/'local_bin'/'yosys'
+    wrapper.parent.mkdir()
+    wrapper.write_text(f'#!/bin/sh\nexec "{yosys}" "$@"\n')
+    monkeypatch.setenv('NETX_LAB_BWRAP', '/opt/bwrap/bin/bwrap')
+    command, programs = linux_sandbox(case, {'yosys': wrapper})
+    mounts = {(option, command[i+1], command[i+2]) for i, option in enumerate(command)
+              if option in ('--bind','--ro-bind','--ro-bind-try')}
+    assert ('--ro-bind', str(suite), str(suite)) in mounts
+    assert programs['yosys'] == str(yosys)
+    symlinks = {(command[i+1], command[i+2]) for i, option in enumerate(command) if option == '--symlink'}
+    assert (str(yosys), '/tools/yosys') in symlinks
+
+
 def test_fifo_and_other_nonregular_artifacts_cannot_block_file_tools_or_grader(tmp_path):
     import os
     from benchmarks.agent_only import grade

@@ -14,6 +14,7 @@ from __future__ import annotations
 
 import itertools
 import random
+import time
 from fractions import Fraction
 
 from ..expr.ast import Add, Cmp, Const, Expr, Ite, Mul, Sub, Var, evaluate
@@ -312,7 +313,8 @@ def lcf_ctrl_quadratic(samples: list[tuple[dict[str, int], int]],
 def lcf_comparator(nl, po, names: list[str], widths: dict[str, int],
                    sample_fn, rng: random.Random,
                    signed_views: set[str] | None = None,
-                   n_ctx: int = 24, batch_fn=None) -> Expr | None:
+                   n_ctx: int = 24, batch_fn=None,
+                   deadline_monotonic: float | None = None) -> Expr | None:
     """Fit Y = (X1 op f(rest)) by boundary binary search (Sec. IV-E).
 
     sample_fn(env) -> PO value (0/1) for a raw env of word values;
@@ -332,8 +334,12 @@ def lcf_comparator(nl, po, names: list[str], widths: dict[str, int],
         return raw
 
     for x1 in names:
-        rest = [n for n in names if n != x1]
+        if deadline_monotonic is not None and time.monotonic() >= deadline_monotonic:
+            return None
         w1 = widths[x1]
+        if w1 > 128 or (w1 <= 1 and len(names) > 16):
+            continue
+        rest = [n for n in names if n != x1]
         n_dom = 1 << w1
         half = 1 << (w1 - 1)
 
@@ -378,6 +384,8 @@ def lcf_comparator(nl, po, names: list[str], widths: dict[str, int],
         lo = {j: 0 for j in active}
         hi = {j: n_dom - 1 for j in active}
         while any(lo[j] + 1 < hi[j] for j in active):
+            if deadline_monotonic is not None and time.monotonic() >= deadline_monotonic:
+                return None
             mids = {j: (lo[j] + hi[j]) // 2 for j in active}
             idxs = [mids.get(j, 0) for j in range(len(ctxs))]
             ys = probe(idxs)

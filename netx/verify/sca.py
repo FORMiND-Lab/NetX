@@ -77,21 +77,34 @@ def _boolean_guard(e: ast.Expr, widths: dict[str, int]) -> ast.Expr | None:
 
 def _polynomial(e: ast.Expr, width: int, widths: dict[str, int] | None = None) -> bool:
     widths = widths or {}
-    if isinstance(e, (ast.Var, ast.Const)) or _input_view(e, widths):
-        return True
-    if isinstance(e, ast.Concat):
-        from .finite_views import admissible
-        return admissible(e, widths)
-    if isinstance(e, ast.Ite):
-        return (_boolean_guard(e.c, widths) is not None and
-                _polynomial(e.t, width, widths) and _polynomial(e.f, width, widths))
-    if isinstance(e, (ast.Add, ast.Sub, ast.Mul)):
-        return _polynomial(e.a, width, widths) and _polynomial(e.b, width, widths)
-    if isinstance(e, (ast.Neg, ast.Pow)):
-        return _polynomial(e.a, width, widths)
-    if isinstance(e, ast.Shl):
-        return isinstance(e.b, ast.Const) and e.b.val >= 0 and _polynomial(e.a, width, widths)
-    return _transparent(e, width) and _polynomial(e.a, width, widths)
+    stack: list[ast.Expr] = [e]
+    while stack:
+        cur = stack.pop()
+        if isinstance(cur, (ast.Var, ast.Const)) or _input_view(cur, widths):
+            continue
+        if isinstance(cur, ast.Concat):
+            from .finite_views import admissible
+            if not admissible(cur, widths):
+                return False
+        elif isinstance(cur, ast.Ite):
+            if _boolean_guard(cur.c, widths) is None:
+                return False
+            stack.append(cur.f)
+            stack.append(cur.t)
+        elif isinstance(cur, (ast.Add, ast.Sub, ast.Mul)):
+            stack.append(cur.b)
+            stack.append(cur.a)
+        elif isinstance(cur, (ast.Neg, ast.Pow)):
+            stack.append(cur.a)
+        elif isinstance(cur, ast.Shl):
+            if not (isinstance(cur.b, ast.Const) and cur.b.val >= 0):
+                return False
+            stack.append(cur.a)
+        elif _transparent(cur, width):
+            stack.append(cur.a)
+        else:
+            return False
+    return True
 
 
 def split_polynomial(e: ast.Expr, width: int, widths: dict[str, int] | None = None) -> tuple[ast.Expr, int] | None:
@@ -117,72 +130,102 @@ def _spec(e: ast.Expr, offsets: dict[str, tuple[int, int]], signed: set[str]) ->
     """Arisca's spec syntax: [n:i] is the unsigned n-bit value of inputs
     i..i+n-1. Arisca's --signed applies to every word, so a signed word is
     written as its unsigned value minus 2^n times its sign bit."""
-    s = lambda x: _spec(x, offsets, signed)
-    if isinstance(e, ast.Var):
-        offset, width = offsets[e.name]
-        if e.name in signed and width > 1:
-            return f"([{width}:{offset}]-{1 << width}*[1:{offset + width - 1}])"
-        return f"[{width}:{offset}]"
-    if _input_view(e, {name: bits for name, (_, bits) in offsets.items()}):
-        offset, native = offsets[e.a.name]
-        if isinstance(e, ast.Shr):
-            bits = native - e.k
-            unsigned = f"[{bits}:{offset+e.k}]"
-            return (f"({unsigned}-{1 << bits}*[1:{offset+native-1}])"
-                    if e.a.name in signed and native > 1 else unsigned)
-        if isinstance(e, ast.BitAnd):
-            return f"[{e.b.val.bit_length()}:{offset}]"
-        if isinstance(e, ast.Slice):
-            return f"[{e.hi-e.lo+1}:{offset+e.lo}]"
-        unsigned = f"[{e.k}:{offset}]"
-        return f"({unsigned}-{1 << e.k}*[1:{offset+e.k-1}])" if e.signed else unsigned
-    if isinstance(e, ast.Concat):
-        from .finite_views import specification
-        return specification(e, offsets, signed)
-    if isinstance(e, ast.Const):
-        return f"({e.val})" if e.val >= 0 else f"(-{-e.val})"
-    if isinstance(e, ast.Ite):
-        guard = _boolean_guard(e.c, {name: bits for name, (_, bits) in offsets.items()})
-        if guard is None:
-            raise ValueError('conditional guard is not a supported Boolean bit')
-        # Keep each branch once: f + g*(t-f) would exponentially duplicate
-        # nested false branches. This changes only the proof specification.
-        g = s(guard)
-        return f"(({g}*{s(e.t)})+((1-{g})*{s(e.f)}))"
-    if isinstance(e, ast.Add):
-        return f"({s(e.a)}+{s(e.b)})"
-    if isinstance(e, ast.Sub):
-        return f"({s(e.a)}-{s(e.b)})"
-    if isinstance(e, ast.Mul):
-        return f"({s(e.a)}*{s(e.b)})"
-    if isinstance(e, ast.Neg):
-        return f"(-{s(e.a)})"
-    if isinstance(e, ast.Pow):
-        return "(" + "*".join([s(e.a)] * e.k) + ")" if e.k else "(1)"
-    if isinstance(e, ast.Shl):
-        return f"({s(e.a)}*{1 << e.b.val})"
-    return s(e.a)
+    widths_map = {name: bits for name, (_, bits) in offsets.items()}
+    vals: list[str] = []
+    stack: list[tuple[ast.Expr, bool]] = [(e, False)]
+    while stack:
+        cur, done = stack.pop()
+        if not done:
+            if isinstance(cur, ast.Var):
+                offset, width = offsets[cur.name]
+                if cur.name in signed and width > 1:
+                    vals.append(f"([{width}:{offset}]-{1 << width}*[1:{offset + width - 1}])")
+                else:
+                    vals.append(f"[{width}:{offset}]")
+            elif _input_view(cur, widths_map):
+                offset, native = offsets[cur.a.name]
+                if isinstance(cur, ast.Shr):
+                    bits = native - cur.k
+                    unsigned = f"[{bits}:{offset+cur.k}]"
+                    vals.append(
+                        f"({unsigned}-{1 << bits}*[1:{offset+native-1}])"
+                        if cur.a.name in signed and native > 1 else unsigned
+                    )
+                elif isinstance(cur, ast.BitAnd):
+                    vals.append(f"[{cur.b.val.bit_length()}:{offset}]")
+                elif isinstance(cur, ast.Slice):
+                    vals.append(f"[{cur.hi-cur.lo+1}:{offset+cur.lo}]")
+                else:
+                    unsigned = f"[{cur.k}:{offset}]"
+                    vals.append(f"({unsigned}-{1 << cur.k}*[1:{offset+cur.k-1}])" if cur.signed else unsigned)
+            elif isinstance(cur, ast.Concat):
+                from .finite_views import specification
+                vals.append(specification(cur, offsets, signed))
+            elif isinstance(cur, ast.Const):
+                vals.append(f"({cur.val})" if cur.val >= 0 else f"(-{-cur.val})")
+            elif isinstance(cur, ast.Ite):
+                guard = _boolean_guard(cur.c, widths_map)
+                if guard is None:
+                    raise ValueError('conditional guard is not a supported Boolean bit')
+                stack.append((cur, True))
+                stack.append((cur.f, False))
+                stack.append((cur.t, False))
+                stack.append((guard, False))
+            elif isinstance(cur, (ast.Add, ast.Sub, ast.Mul)):
+                stack.append((cur, True))
+                stack.append((cur.b, False))
+                stack.append((cur.a, False))
+            elif isinstance(cur, (ast.Neg, ast.Pow, ast.Shl)):
+                stack.append((cur, True))
+                stack.append((cur.a, False))
+            else:
+                stack.append((cur.a, False))
+        else:
+            if isinstance(cur, ast.Ite):
+                f_s, t_s, g_s = vals.pop(), vals.pop(), vals.pop()
+                vals.append(f"(({g_s}*{t_s})+((1-{g_s})*{f_s}))")
+            elif isinstance(cur, ast.Add):
+                b, a = vals.pop(), vals.pop(); vals.append(f"({a}+{b})")
+            elif isinstance(cur, ast.Sub):
+                b, a = vals.pop(), vals.pop(); vals.append(f"({a}-{b})")
+            elif isinstance(cur, ast.Mul):
+                b, a = vals.pop(), vals.pop(); vals.append(f"({a}*{b})")
+            elif isinstance(cur, ast.Neg):
+                vals.append(f"(-{vals.pop()})")
+            elif isinstance(cur, ast.Pow):
+                a = vals.pop()
+                vals.append("(" + "*".join([a] * cur.k) + ")" if cur.k else "(1)")
+            elif isinstance(cur, ast.Shl):
+                vals.append(f"({vals.pop()}*{1 << cur.b.val})")
+    return vals[0]
 
 
 def _aig_literals(nl: Netlist, inputs: list[Word], po: Word, mask: int):
     bits = [b for w in inputs for b in w.bits]
     lit = {b: 2 * (k + 1) for k, b in enumerate(bits)}
     ands: dict[int, tuple[int, int]] = {}
+    strash: dict[tuple[int, int], int] = {}
 
     def conj(a, b):
+        if a == 0 or b == 0 or a == (b ^ 1):
+            return 0
+        if a == 1:
+            return b
+        if b == 1 or a == b:
+            return a
+        key = (a, b) if a <= b else (b, a)
+        hit = strash.get(key)
+        if hit is not None:
+            return hit
         out = 2 * (len(bits) + len(ands) + 1)
-        ands[out] = (a, b)
+        ands[out] = key
+        strash[key] = out
         return out
 
-    # Arisca ba259cd can leave the AIG constant node as symbolic x0 when
-    # a PO directly references it. Encode the same Boolean constants with
-    # x & ~x, whose gate polynomial reduces identically to zero. This is an
-    # exact AIG rewrite, not a special interpretation of a failed proof.
-    zero = conj(2, 3) if bits and (nl.const0 is not None or nl.const1 is not None) else 0
     if nl.const0 is not None:
-        lit[nl.const0] = zero
+        lit[nl.const0] = 0
     if nl.const1 is not None:
-        lit[nl.const1] = zero ^ 1
+        lit[nl.const1] = 1
 
     for g in nl.topo_gates():
         base = {"nand": "and", "nor": "or", "xnor": "xor", "not": "buf"}.get(g.kind, g.kind)
@@ -195,6 +238,14 @@ def _aig_literals(nl: Netlist, inputs: list[Word], po: Word, mask: int):
                  conj(conj(v, y ^ 1) ^ 1, conj(v ^ 1, y) ^ 1) ^ 1)
         lit[g.out] = v ^ (g.kind in ("nand", "nor", "xnor", "not"))
     outs = [lit[b] ^ ((mask >> i) & 1) for i, b in enumerate(po.bits)]
+    # Arisca ba259cd can leave the AIG constant node as symbolic x0 when
+    # a PO directly references literal 0/1. Encode ONLY top-level constant POs
+    # with x & ~x (after all internal constants are completely swept, preventing
+    # Arisca's "Constant signal is not completely reduced" panic!).
+    if bits and any(o in (0, 1) for o in outs):
+        zero_out = 2 * (len(bits) + len(ands) + 1)
+        ands[zero_out] = (2, 3)
+        outs = [(zero_out ^ o) if o in (0, 1) else o for o in outs]
     return len(bits), outs, ands
 
 
@@ -249,6 +300,89 @@ def binary_aig(nl: Netlist, inputs: list[Word], po: Word, mask: int) -> bytes:
         write_delta(output - high)
         write_delta(high - low)
     return bytes(encoded)
+
+
+def aag_to_binary_aig(aag_path: Path) -> bytes:
+    """Pure-Python ASCII AIGER (.aag) -> binary AIGER (.aig) conversion (zero Yosys overhead)."""
+    lines = aag_path.read_text().splitlines()
+    hdr = lines[0].split()
+    if len(hdr) < 6 or hdr[0] != "aag":
+        raise ValueError(f"not an ASCII AIGER file: {aag_path}")
+    _, m_s, i_s, l_s, o_s, a_s = hdr[:6]
+    n_in, n_latch, n_out, n_and = int(i_s), int(l_s), int(o_s), int(a_s)
+    if n_latch != 0:
+        raise ValueError("binary conversion requires combinational (0-latch) AIGER")
+    pos = 1
+    in_lits = [int(lines[pos + k]) for k in range(n_in)]
+    pos += n_in
+    out_lits = [int(lines[pos + k]) for k in range(n_out)]
+    pos += n_out
+    ands: dict[int, tuple[int, int]] = {}
+    for k in range(n_and):
+        lhs, r0, r1 = map(int, lines[pos + k].split())
+        ands[lhs] = (r0, r1)
+    renumbered = {0: 0}
+    for idx, lit in enumerate(in_lits):
+        renumbered[lit] = 2 * (idx + 1)
+    reachable = []
+
+    def remap(lit: int) -> int:
+        return renumbered[lit & ~1] ^ (lit & 1)
+
+    for o in out_lits:
+        pending = [(o & ~1, False)]
+        while pending:
+            node, ready = pending.pop()
+            if node in renumbered:
+                continue
+            r0, r1 = ands[node]
+            if ready:
+                dst = 2 * (n_in + len(reachable) + 1)
+                renumbered[node] = dst
+                reachable.append((dst, remap(r0), remap(r1)))
+            else:
+                pending.extend(((node, True), (r1 & ~1, False), (r0 & ~1, False)))
+
+    encoded = bytearray(f"aig {n_in + len(reachable)} {n_in} 0 {n_out} {len(reachable)}\n".encode("ascii"))
+    for o in out_lits:
+        encoded.extend(f"{remap(o)}\n".encode("ascii"))
+
+    def write_delta(v: int) -> None:
+        while v >= 128:
+            encoded.append((v & 127) | 128)
+            v >>= 7
+        encoded.append(v)
+
+    for dst, a, b in reachable:
+        hi, lo = (a, b) if a >= b else (b, a)
+        write_delta(dst - hi)
+        write_delta(hi - lo)
+    return bytes(encoded)
+
+
+def write_named_aig(nl: Netlist, in_words: list[Word], out_words: list[Word], path: Path) -> None:
+    """Directly emit binary AIGER with input/output symbol names for ABC `cec` (zero Yosys call)."""
+    all_out_bits = [b for w in out_words for b in w.bits]
+    _, cone = nl.fanin_cone(all_out_bits)
+    sub = Netlist(
+        nl.name, nl.n_nets, nl.net_names, cone,
+        [b for w in in_words for b in w.bits], all_out_bits,
+        list(in_words), [Word("out", all_out_bits, False)],
+        nl.const0, nl.const1,
+    )
+    raw = binary_aig(sub, in_words, sub.out_words[0], 0)
+    syms = []
+    idx = 0
+    for w in in_words:
+        for i in range(w.width):
+            syms.append(f"i{idx} {w.name}[{i}]" if w.width > 1 else f"i{idx} {w.name}")
+            idx += 1
+    oidx = 0
+    for w in out_words:
+        for i in range(w.width):
+            syms.append(f"o{oidx} {w.name}[{i}]" if w.width > 1 else f"o{oidx} {w.name}")
+            oidx += 1
+    path.write_bytes(raw + ("\n".join(syms) + "\n").encode("ascii"))
 
 
 def _product(p: ast.Expr, in_words: list[Word], width: int, signed: set[str]):

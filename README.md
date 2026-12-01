@@ -61,21 +61,64 @@ On jointly solved cases, cost was 653 vs 2,800 and NetX was 11% faster. NetX
 spent more total time, because it pursued and solved harder cases.
 [Generality beyond the contests](docs/framework/generality.md)
 
-## Install
+## Install (Probe-First One-Command Installer)
 
-Use Python 3.12+ for all extras, `uv`, and Yosys with `yosys-abc` on PATH:
+Run the probe-first installer to reuse any locally installed EDA tools (`yosys`, `yosys-abc`, `bitwuzla`, `arisca`) and automatically install only what is missing together with `netx[all]`:
+
+```sh
+bash scripts/install.sh
+# Or install and register NetX MCP + Skill in Claude Code, Codex CLI, and DeepSeek Harness (DSH):
+bash scripts/install.sh --agents claude,codex,dsh
+# Probe local environment without installing:
+bash scripts/install.sh --check-only
+```
+
+Or install Python dependencies manually with `uv` (Python 3.12+ for all extras, `yosys` + `yosys-abc` on PATH):
 
 ```sh
 uv sync --all-extras --locked
+.venv/bin/netx doctor
 .venv/bin/netx --help
 .venv/bin/netx-agent --help
 ```
 
-The basic package supports Python 3.10+. Optional extras include `mcp`, `agent`,
-`sat`, `egraph`, `scoring` and `dev`. `NETX_YOSYS` and `NETX_ABC` select checker
-executables. Optional arithmetic proof backends use `NETX_ARISCA` and
-`NETX_AMULET`. Missing backends do not count as proofs. The bounded worker
-currently requires POSIX process groups (Linux/macOS).
+The basic package supports Python 3.10+. Optional extras include `all`, `mcp`, `agent`,
+`sat`, `egraph`, `scoring` and `dev`. `NETX_YOSYS`, `NETX_ABC`, `NETX_ARISCA`, `NETX_BITWUZLA`,
+and `NETX_AMULET` select checker executables (standard `~/.local/bin` and `oss-cad-suite`
+locations are also probed automatically). Missing backends do not count as proofs. The bounded
+worker currently requires POSIX process groups (Linux/macOS).
+
+## Agent Integration: MCP + Skill (Claude Code / Codex / DeepSeek DSH)
+
+NetX ships with a production stdio MCP server (`netx-mcp` / `python -m netx.server.mcp`) and a
+portable Agent Skill ([`skills/netx/SKILL.md`](skills/netx/SKILL.md) +
+[`skills/netx/references/strategy-guide.md`](skills/netx/references/strategy-guide.md)) designed
+so users can invoke NetX with a single natural-language sentence (e.g., *"帮我恢复这个网表 `design.v`"*,
+*"Reverse-engineer `circuit.v` into compact behavioral Verilog"*, or *"Generate an ECO patch for `G1.v`"*).
+
+Use `netx setup-agent` to preview (default) or install (`--install`) both the MCP server config
+(with detected absolute binary paths and `NETX_ALLOW_EXPORT_PATH=1`) and `SKILL.md`:
+
+```sh
+# Claude Code (~/.claude.json + ~/.claude/skills/netx)
+netx setup-agent --agent claude --install
+
+# OpenAI Codex CLI (~/.codex/config.toml with tool_timeout_sec=600 + ~/.agents/skills/netx)
+netx setup-agent --agent codex --install
+
+# DeepSeek Harness / DSH (cordis.netx.patch.yml for @deepseek-ai/dsh-mcp-client + agents/skills/netx)
+netx setup-agent --agent dsh --dsh-dir /path/to/dsh --install
+
+# Preview configs without modifying files
+netx setup-agent --agent all
+```
+
+High-level file-path-friendly MCP tools (avoid copying large Verilog inline):
+`check_environment`, `open_target`, `audit_rtl_cost`, `check_rtl` (supports `verilog_path`,
+`sim_only=True`, auto-applied `recommended_timeouts`, and declarative `strategy: {cuts, split, bridge}`),
+`check_rtl_rewrite`, `recover_rtl`, `export_artifact`, plus the full immutable-ledger tools
+(`operations`, `invoke`, `invoke_batch`, `inspect_evidence`, `list_evidence`, `list_unknowns`,
+`export_evidence_bundle`).
 
 ## ICCAD command-line entry points
 

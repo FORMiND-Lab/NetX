@@ -39,13 +39,15 @@ MAX_CTRL_DEPTH = 4
 class NetxFlow:
     def __init__(self, nl: Netlist, seed: int = 0, abc_timeout: float = 30.0,
                  rewrite_budget: int = 150_000, verbose: bool = False,
-                 use_egraph: bool = True):
+                 use_egraph: bool = True,
+                 deadline_monotonic: float | None = None):
         self.use_egraph = use_egraph
         self.nl = nl
         self.rng = random.Random(seed)
         self.abc_timeout = abc_timeout
         self.rewrite_budget = rewrite_budget
         self.verbose = verbose
+        self.deadline_monotonic = deadline_monotonic
         self.widths = {w.name: w.width for w in nl.in_words}
         self.solved: dict[str, tuple[Expr, Word]] = {}
         self.signed_words: set[str] = set()
@@ -56,6 +58,14 @@ class NetxFlow:
             {nm: self.rng.getrandbits(w) for nm, w in self.widths.items()}
             for _ in range(96)]
         self._po_cache: dict[str, list[int]] = {}
+
+    def _expired(self) -> bool:
+        return self.deadline_monotonic is not None and time.monotonic() >= self.deadline_monotonic
+
+    def _remaining(self, cap: float) -> float:
+        if self.deadline_monotonic is None:
+            return cap
+        return max(0.0, min(cap, self.deadline_monotonic - time.monotonic()))
 
     def log(self, *a):
         if self.verbose:
@@ -155,11 +165,22 @@ class NetxFlow:
     def _leaf_pred(self, po: Word, fixed: dict[str, int], names: list[str],
                    signed_views: set[str],
                    exclude: set[str] | None = None) -> Expr | None:
+        if self._expired():
+            return None
         # sample-based quick predicate search over support + solved POs
         exclude = (exclude or set()) | {po.name}
         derived = {n: (self._solved_pi_expr(n), w) for n, (e, w) in
                    self.solved.items()
                    if n not in exclude and not (self._po_deps(n) & exclude)}
+        cand_names = names + [n for n in derived
+                              if derived[n][1].width > 1]
+        # Word-level arithmetic predicate / comparator fitting cannot synthesize
+        # dense unstructured Boolean logic over >16 single-bit control signals.
+        if len(cand_names) > 16 and all(
+            (self.widths[n] if n in self.widths else derived[n][1].width) == 1
+            for n in cand_names
+        ):
+            return None
 
         def viewed(env: dict[str, int]) -> dict[str, int]:
             v = signed_env(env, self.widths, signed_views)
@@ -174,16 +195,20 @@ class NetxFlow:
         envs = [dict(b, **fixed) for b in self.bank]
         ys = self._sim_po(po, envs)
         samples = [(viewed(e), y) for e, y in zip(envs, ys)]
-        cand_names = names + [n for n in derived
-                              if derived[n][1].width > 1]
         hints = tuple(sorted({self.widths[n] for n in names
                               if self.widths[n] > 1} |
                              {derived[n][1].width for n in derived
                               if derived[n][1].width > 1}))
         prob = SRProblem(cand_names, samples, None, hints)
-        e = _search_predicate(prob, time.time() + 10.0)
+        pred_cap = 10.0 if len(self.nl.out_words) <= 32 else 2.0
+        pred_budget = self._remaining(pred_cap)
+        if pred_budget <= 0.01:
+            return None
+        e = _search_predicate(prob, time.time() + pred_budget)
         if e is not None:
             return e
+        if self._expired():
+            return None
         # boundary binary search (exact thresholds, vectorized probes)
         ctx_fill = {nm: self.rng.getrandbits(self.widths[nm])
                     for nm in self.widths}
@@ -201,9 +226,11 @@ class NetxFlow:
                 fulls.append(full)
             return self._sim_po(po, fulls)
 
+        lcf_dl = time.monotonic() + self._remaining(pred_cap)
         return lcf_comparator(self.nl, po, names, self.widths, sample_fn,
                               self.rng, signed_views=signed_views,
-                              batch_fn=batch_fn)
+                              batch_fn=batch_fn,
+                              deadline_monotonic=lcf_dl)
 
     def _solved_pi_expr(self, name: str) -> Expr:
         return _substitute_po_vars(self.solved[name][0],
@@ -213,6 +240,8 @@ class NetxFlow:
     def _solve_rec(self, po: Word, fixed: dict[str, int], ctrls: list[str],
                    names: list[str], signed_views: set[str], P,
                    memo: dict, depth: int) -> Expr | None:
+        if self._expired():
+            return None
         # cofactor signature for de-duplication
         envs = [dict(b, **fixed) for b in self.bank[:48]]
         sig = tuple(self._sim_po(po, envs))
@@ -255,9 +284,16 @@ class NetxFlow:
         bit_inputs = {name for name, width in self.widths.items() if width == 1}
         if not bit_inputs:
             return None
+        all_single_bit = (
+            len(bit_inputs) == len(self.widths)
+            and all(w.width == 1 for w in self.nl.out_words)
+        )
         words = self._po_order()
         rng = random.Random(0)
-        deadline = time.monotonic() + 90.
+        cap = 15.0 if (all_single_bit and (len(self.nl.in_words) > 32 or len(self.nl.out_words) > 32)) else 90.0
+        deadline = time.monotonic() + cap
+        if self.deadline_monotonic is not None:
+            deadline = min(deadline, self.deadline_monotonic)
         zeros = dict.fromkeys(self.widths, 0)
         forms = {}
         for po in words:
@@ -282,6 +318,8 @@ class NetxFlow:
         words = self._po_order()
         rng = random.Random(0)
         deadline = time.monotonic() + 90.
+        if self.deadline_monotonic is not None:
+            deadline = min(deadline, self.deadline_monotonic)
         out = FlowResult(self.nl.name)
         for po in words:
             before = time.monotonic()
@@ -308,101 +346,125 @@ class NetxFlow:
 
     def run(self) -> FlowResult:
         t0 = time.time()
-        modular = self._modular_outputs(t0)
-        if modular is not None:
-            return modular
-        self._po_reports_signed = {}
-        out = FlowResult(self.nl.name)
-        for po in self._po_order():
-            t = time.time()
-            r = POResult(po.name)
-            sup = self._support_words(po)
-            names_all = [w.name for w in sup]
-            # Bound the complete control domain to 16 assignments. Prefer
-            # narrower words; data words outside this budget remain operands.
-            ctrls = []; control_bits = 0
-            for word in sorted(sup, key=lambda w:(w.width,w.name)):
-                if word.width <= 3 and control_bits + word.width <= MAX_CTRL_DEPTH:
-                    ctrls.append(word.name); control_bits += word.width
-            # A small bus may be arithmetic data. Keep it available until a
-            # branch assignment actually fixes it; retain the original Boolean
-            # control heuristic only for one-bit words.
-            arith_names = [n for n in names_all if n not in ctrls or self.widths[n] > 1]
-            P = self._pr_poly(po) if po.width > 1 else None
-            e = None
-            for views in WolfexFlow._views_list(self, po):
-                memo: dict = {}
-                cand = self._solve_rec(po, {}, ctrls,
-                                       arith_names or names_all, views, P,
-                                       memo, 0)
-                if cand is None:
+        t0_mono = time.monotonic()
+        # On large pure-single-bit control netlists (zero multi-bit ports), bound
+        # NetxFlow's arithmetic/word search so downstream idiom/agent stages keep budget.
+        prev_deadline = self.deadline_monotonic
+        all_single_bit = (
+            all(w.width == 1 for w in self.nl.in_words)
+            and all(w.width == 1 for w in self.nl.out_words)
+        )
+        if all_single_bit and (len(self.nl.in_words) > 32 or len(self.nl.out_words) > 32):
+            bit_cap = t0_mono + 20.0
+            self.deadline_monotonic = bit_cap if prev_deadline is None else min(prev_deadline, bit_cap)
+        try:
+            modular = self._modular_outputs(t0)
+            if modular is not None:
+                return modular
+            self._po_reports_signed = {}
+            out = FlowResult(self.nl.name)
+            for po in self._po_order():
+                t = time.time()
+                r = POResult(po.name)
+                if self._expired():
+                    r.seconds = time.time() - t
+                    out.pos.append(r)
                     continue
-                cand = simplify(cand)
-                # CEGIS at the PO level
-                ok = False
-                for _ in range(6):
-                    res = self._check(po, cand, views & set(self.widths))
-                    if res.ok:
-                        ok = True
-                        self._final_status = "verified" \
-                            if res.status == "equiv" else "presumed"
+                sup = self._support_words(po)
+                names_all = [w.name for w in sup]
+                # Bound the complete control domain to 16 assignments. Prefer
+                # narrower words; data words outside this budget remain operands.
+                ctrls = []; control_bits = 0
+                for word in sorted(sup, key=lambda w:(w.width,w.name)):
+                    if word.width <= 3 and control_bits + word.width <= MAX_CTRL_DEPTH:
+                        ctrls.append(word.name); control_bits += word.width
+                # A small bus may be arithmetic data. Keep it available until a
+                # branch assignment actually fixes it; retain the original Boolean
+                # control heuristic only for one-bit words.
+                arith_names = [n for n in names_all if n not in ctrls or self.widths[n] > 1]
+                P = self._pr_poly(po) if po.width > 1 else None
+                e = None
+                for views in WolfexFlow._views_list(self, po):
+                    if self._expired():
                         break
-                    if res.cex is None:
-                        break
-                    self.bank.append(res.cex)
-                    for _j in range(4):
-                        p = dict(res.cex)
-                        for nm in self.widths:
-                            if self.rng.random() < 0.3:
-                                p[nm] = (p[nm] + self.rng.randint(-2, 2)) \
-                                    % (1 << self.widths[nm])
-                        self.bank.append(p)
-                    memo = {}
+                    memo: dict = {}
                     cand = self._solve_rec(po, {}, ctrls,
                                            arith_names or names_all, views, P,
                                            memo, 0)
                     if cand is None:
-                        break
+                        continue
                     cand = simplify(cand)
-                if ok and cand is not None:
-                    e = cand
-                    self.signed_words |= views
+                    # CEGIS at the PO level
+                    ok = False
+                    for _ in range(6):
+                        if self._expired():
+                            break
+                        res = self._check(po, cand, views & set(self.widths))
+                        if res.ok:
+                            ok = True
+                            self._final_status = "verified" \
+                                if res.status == "equiv" else "presumed"
+                            break
+                        if res.cex is None:
+                            break
+                        self.bank.append(res.cex)
+                        for _j in range(4):
+                            p = dict(res.cex)
+                            for nm in self.widths:
+                                if self.rng.random() < 0.3:
+                                    p[nm] = (p[nm] + self.rng.randint(-2, 2)) \
+                                        % (1 << self.widths[nm])
+                            self.bank.append(p)
+                        memo = {}
+                        cand = self._solve_rec(po, {}, ctrls,
+                                               arith_names or names_all, views, P,
+                                               memo, 0)
+                        if cand is None:
+                            break
+                        cand = simplify(cand)
+                    if ok and cand is not None:
+                        e = cand
+                        self.signed_words |= views
+                        break
+                r.seconds = time.time() - t
+                if e is not None:
+                    e = simplify(e)
+                    r.expr, r.method = e, "NetX"
+                    r.status = getattr(self, "_final_status", "verified")
+                    r.signed = self._po_signed(po, e)
+                    self._po_reports_signed[po.name] = r.signed
+                    self.solved[po.name] = (e, po)
+                    self.log(f"{po.name} <- {to_string(e)} cost={cost(e)} "
+                             f"{r.seconds:.1f}s")
+                else:
+                    self.log(f"{po.name}: UNSOLVED {r.seconds:.1f}s")
+                out.pos.append(r)
+            # second pass: with the full solved pool, 1-bit POs may get cheaper
+            # forms (e.g. `out2 = out1 > 7` instead of re-deriving the sum)
+            for r in out.pos:
+                if self._expired():
                     break
-            r.seconds = time.time() - t
-            if e is not None:
-                e = simplify(e)
-                r.expr, r.method = e, "NetX"
-                r.status = getattr(self, "_final_status", "verified")
-                r.signed = self._po_signed(po, e)
-                self._po_reports_signed[po.name] = r.signed
-                self.solved[po.name] = (e, po)
-                self.log(f"{po.name} <- {to_string(e)} cost={cost(e)} "
-                         f"{r.seconds:.1f}s")
-            else:
-                self.log(f"{po.name}: UNSOLVED {r.seconds:.1f}s")
-            out.pos.append(r)
-        # second pass: with the full solved pool, 1-bit POs may get cheaper
-        # forms (e.g. `out2 = out1 > 7` instead of re-deriving the sum)
-        for r in out.pos:
-            if r.expr is None or r.status == "unsolved":
-                continue
-            po = next(w for w in self.nl.out_words if w.name == r.po)
-            if po.width != 1:
-                continue
-            sup = [w.name for w in self._support_words(po)]
-            e2 = self._leaf_pred(po, {}, sup, self.signed_words)
-            if e2 is None:
-                continue
-            e2 = simplify(e2)
-            if cost(e2) < r.cost and self._check(po, e2,
-                                                 self.signed_words).ok:
-                self.log(f"{r.po} improved: {to_string(e2)} cost={cost(e2)}")
-                r.expr = e2
-                self.solved[r.po] = (e2, po)
-        WolfexFlow._egraph_minimize(self, out)
-        out.seconds = time.time() - t0
-        out.stats = dict(self.stats)
-        return out
+                if r.expr is None or r.status == "unsolved":
+                    continue
+                po = next(w for w in self.nl.out_words if w.name == r.po)
+                if po.width != 1:
+                    continue
+                sup = [w.name for w in self._support_words(po)]
+                e2 = self._leaf_pred(po, {}, sup, self.signed_words)
+                if e2 is None:
+                    continue
+                e2 = simplify(e2)
+                if cost(e2) < r.cost and self._check(po, e2,
+                                                     self.signed_words).ok:
+                    self.log(f"{r.po} improved: {to_string(e2)} cost={cost(e2)}")
+                    r.expr = e2
+                    self.solved[r.po] = (e2, po)
+            WolfexFlow._egraph_minimize(self, out)
+            out.seconds = time.time() - t0
+            out.stats = dict(self.stats)
+            return out
+        finally:
+            self.deadline_monotonic = prev_deadline
 
     def _po_order(self) -> list[Word]:
         sized = [(len(self.nl.fanin_cone(w.bits)[0]), w)

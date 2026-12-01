@@ -172,22 +172,48 @@ class _Counter:
             raise ValueError(f"unsupported RTL node: {type(node).__name__}")
 
 
-def source_cost(text, *, top=None):
-    """Price one reachable hierarchy, retaining source operations and typed widths."""
+def _compile_text(text, *, top=None, language_version=None):
     options = ast.CompilationOptions()
     # Match the accepted Yosys dialect: forward net declarations retain their
     # declared widths and are charged without rewriting or optimizing the RTL.
     options.flags |= ast.CompilationFlags.AllowUseBeforeDeclare
     if top is not None:
         options.topModules = {top}
-    compilation = ast.Compilation(pyslang.Bag([options]))
+    bag_items = [options]
+    if language_version is not None:
+        options.languageVersion = language_version
+        for opt_cls in (pyslang.parsing.LexerOptions, pyslang.parsing.ParserOptions,
+                        pyslang.parsing.PreprocessorOptions):
+            opt = opt_cls()
+            opt.languageVersion = language_version
+            bag_items.append(opt)
+    bag = pyslang.Bag(bag_items)
+    compilation = ast.Compilation(bag)
+    if language_version is not None:
+        tree = syntax.SyntaxTree.fromText(text, pyslang.SourceManager(), "source", "", bag)
+    else:
+        tree = syntax.SyntaxTree.fromText(text)
+    compilation.addSyntaxTree(tree)
+    return compilation, tree
+
+
+def source_cost(text, *, top=None):
+    """Price one reachable hierarchy, retaining source operations and typed widths."""
     # Yosys accepts adjacent bitwise negations without parentheses. Slang's
     # stricter grammar needs grouping; retain both operators for source cost.
-    text = re.sub(r"~~([A-Za-z_$][A-Za-z0-9_$]*(?:\[[^\[\]\n]+\])*)", r"~(~\1)", text)
-    tree = syntax.SyntaxTree.fromText(text)
-    compilation.addSyntaxTree(tree)
-    roots = compilation.getRoot().topInstances
+    normalized = re.sub(r"~~([A-Za-z_$][A-Za-z0-9_$]*(?:\[[^\[\]\n]+\])*)", r"~(~\1)", text)
+    compilation, tree = _compile_text(normalized, top=top)
     diagnostics = compilation.getAllDiagnostics()
+    if any(d.isError() for d in diagnostics) and hasattr(pyslang, "LanguageVersion"):
+        # Verilog-2005 sources may use SystemVerilog-only keywords (e.g. `priority`)
+        # as ordinary port/signal identifiers. Retry cleanly in strict IEEE 1364-2005.
+        v05_comp, v05_tree = _compile_text(
+            normalized, top=top, language_version=pyslang.LanguageVersion.v1364_2005
+        )
+        v05_diags = v05_comp.getAllDiagnostics()
+        if not any(d.isError() for d in v05_diags):
+            compilation, tree, diagnostics = v05_comp, v05_tree, v05_diags
+    roots = compilation.getRoot().topInstances
     if any(d.isError() for d in diagnostics):
         raise ValueError(pyslang.DiagnosticEngine.reportAll(tree.sourceManager, [d for d in diagnostics if d.isError()]))
     if len(roots) != 1:
@@ -231,3 +257,34 @@ def gate_reduction(candidate_cost, original_audit):
     return {'original_gate_count':gates,'reduction_denominator':'input-primitive-gate-count',
             'reduction':1-candidate_cost/gates,
             'passes_reduction_threshold':10*candidate_cost<=3*gates}
+
+
+def cost_hotspots(audit: dict, *, text: str | None = None, top_n: int = 10) -> list[dict]:
+    """Aggregate exact Appendix A/B operator costs by source line from `source_cost()` output."""
+    ops = audit.get("operations") or []
+    total_cost = int(audit.get("cost") or 0)
+    if not ops or total_cost <= 0 or top_n <= 0:
+        return []
+    line_cost: Counter[int] = Counter()
+    line_ops: dict[int, Counter[str]] = {}
+    for op in ops:
+        ln = int(op.get("line") or 0)
+        c = int(op.get("cost") or 0)
+        if ln <= 0 or c <= 0:
+            continue
+        line_cost[ln] += c
+        bucket = line_ops.setdefault(ln, Counter())
+        bucket[str(op.get("operator") or "?")] += c
+    src_lines = text.splitlines() if isinstance(text, str) else []
+    hotspots: list[dict] = []
+    for ln, c in line_cost.most_common(top_n):
+        row = {
+            "line": ln,
+            "cost": c,
+            "share_pct": round(100.0 * c / total_cost, 1),
+            "cost_by_operator": dict(sorted(line_ops[ln].items(), key=lambda kv: (-kv[1], kv[0]))),
+        }
+        if 1 <= ln <= len(src_lines):
+            row["code"] = src_lines[ln - 1].strip()[:140]
+        hotspots.append(row)
+    return hotspots

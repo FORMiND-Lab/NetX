@@ -522,22 +522,27 @@ def _lower_polynomial_module(text, timeout):
         root = Path(directory)
         (root / "actual.v").write_text(text)
         (root / "power.v").write_text(CONSTANT_POWER_MAP)
-        subprocess.run(
-            [
-                YOSYS,
-                "-Q",
-                "-q",
-                "-p",
-                "read_verilog -sv actual.v; hierarchy -check -top top; proc; flatten -noscopeinfo; "
-                "opt_expr; opt_clean; techmap -autoproc -map power.v; opt_expr; opt_clean; "
-                "check -assert; scc -expect 0; write_json actual.json",
-            ],
-            cwd=root,
-            capture_output=True,
-            check=True,
-            timeout=timeout,
+        tail = (
+            "hierarchy -check -top top; proc; flatten -noscopeinfo; "
+            "opt_expr; opt_clean; techmap -autoproc -map power.v; opt_expr; opt_clean; "
+            "check -assert; scc -expect 0; write_json actual.json"
         )
-        return json.loads((root / "actual.json").read_text())["modules"]["top"]
+        last = None
+        for flag in ("-sv", ""):
+            r = subprocess.run(
+                [YOSYS, "-Q", "-q", "-p", f"read_verilog {flag} actual.v; {tail}"],
+                cwd=root,
+                capture_output=True,
+                text=True,
+                timeout=timeout,
+            )
+            last = r
+            if r.returncode == 0 and (root / "actual.json").is_file():
+                return json.loads((root / "actual.json").read_text())["modules"]["top"]
+            err = (r.stderr or "") + (r.stdout or "")
+            if "syntax error" not in err and "unexpected TOK_" not in err:
+                break
+        raise subprocess.CalledProcessError(last.returncode, last.args, last.stdout, last.stderr)
 
 
 def _check_ports(rtl, in_words, out_words):

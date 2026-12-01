@@ -60,13 +60,51 @@ def linux_sandbox(root: Path, programs, bwrap=None):
             command.extend(['--ro-bind-try', directory, directory])
     command.extend(['--ro-bind-try', '/etc/ld.so.cache', '/etc/ld.so.cache'])
     sandbox_programs = {}
+    bound_prefixes = set()
+
+    def _suite_target(binary: Path):
+        target = binary
+        try:
+            if target.is_file() and target.stat().st_size <= 512:
+                head = target.read_bytes()
+                if head.startswith(b'#!'):
+                    for line in head.decode('utf-8', 'ignore').splitlines()[1:]:
+                        s = line.strip()
+                        if s.startswith('exec '):
+                            parts = s[5:].split()
+                            if parts:
+                                cand = Path(parts[0].strip('"\''))
+                                if cand.is_absolute() and cand.is_file():
+                                    target = cand.resolve()
+                                    break
+        except OSError:
+            pass
+        if target.parent.name == 'bin':
+            prefix = target.parent.parent
+            if ((prefix / 'libexec' / target.name).is_file()
+                    and (prefix / 'lib' / 'ld-linux-x86-64.so.2').is_file()
+                    and not prefix.is_relative_to(root)
+                    and not root.is_relative_to(prefix)
+                    and str(prefix) not in ('/', '/usr', '/etc', '/home', '/var', '/tmp')):
+                return prefix, target
+        return None, binary
+
     for name, path in sorted(programs.items()):
         if name not in ('python','yosys','abc','arisca'):
             raise ValueError(f'unsupported Linux lab program: {name}')
         binary = Path(path).resolve()
         if binary.is_relative_to(root):
             raise ValueError('Linux lab executables must be outside the case')
-        if any(binary.is_relative_to(directory) for directory in runtime):
+        suite_prefix, suite_target = _suite_target(binary) if name in ('yosys', 'abc') else (None, binary)
+        if suite_prefix is not None:
+            if str(suite_prefix) not in bound_prefixes:
+                command.extend(['--ro-bind', str(suite_prefix), str(suite_prefix)])
+                bound_prefixes.add(str(suite_prefix))
+            command.extend(['--symlink', str(suite_target), '/tools/' + name])
+            if name == 'abc':
+                command.extend(['--symlink', str(suite_target), '/tools/yosys-abc'])
+            sandbox_programs[name] = str(suite_target)
+        elif any(binary.is_relative_to(directory) for directory in runtime):
             sandbox_programs[name] = str(binary)
         else:
             sandbox_programs[name] = '/tools/'+name

@@ -32,6 +32,8 @@ PAGED_PATHS = (
     ('improvement', 'attempts'),
 )
 OPERATION_TRACE_PATHS = {
+    'check_artifact': (('artifact_proof', 'outputs'),),
+    'check_rewrite': (('artifact_proof', 'outputs'),),
     'prove_component_chunk': (('leaves',),),
     'recover_portfolio': (('outputs',), ('artifact_proof','outputs'), ('artifact_proof','components'),
                           ('portfolio','strategy_trials')),

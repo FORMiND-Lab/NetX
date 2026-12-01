@@ -31,7 +31,11 @@ TOOLS=('list_files','read_file','write_file','run_program')
 PILOT=[('reverse','test01'),('eco2021','test01'),('reverse','test02'),('eco2021','test02')]
 PARTITIONED_GRADERS = ('partitioned', 'partitioned-extended')
 SYMBOLIC_GRADERS = ('hybrid', *PARTITIONED_GRADERS)
-GRADERS = ('raw', *SYMBOLIC_GRADERS)
+GRADERS = ('raw', 'session', *SYMBOLIC_GRADERS)
+SESSION_PROOF_OPS = (
+    'check_artifact', 'check_rewrite', 'pack_weighted_sum',
+    'recover_arithmetic', 'recover_idioms', 'recover_portfolio',
+)
 
 
 def evaluator_identity():
@@ -74,6 +78,8 @@ def configuration(root,anonymous,out,deadline,programs,reasoning,suite=None,star
                 'AGENT_ONLY_LOG':str(out/'tool-events.jsonl'),
                 'AGENT_ONLY_ARTIFACT':('candidate.v' if suite in REVERSE_SUITES else 'patch.v') if suite else '',
                 'AGENT_ONLY_STARTED_MONOTONIC':str(started) if started is not None else ''}}
+    if os.environ.get('NETX_LAB_BWRAP'):
+        config['mcp_servers.lab.env']['NETX_LAB_BWRAP']=os.environ['NETX_LAB_BWRAP']
     for tool in TOOLS:config[f'mcp_servers.lab.tools.{tool}.approval_mode']='approve'
     if netx_binding is not None:
         from benchmarks.gpt_agent import configuration as netx_configuration
@@ -98,7 +104,11 @@ def audit_trajectory(path,netx_policy=None):
         if kind=='error':diagnostics.append(event)
         if kind=='item.completed' and item.get('type')=='mcp_tool_call':
             calls.append({k:item.get(k) for k in ('server','tool','arguments','status','error')})
-            allowed=(item.get('server')=='lab' and item.get('tool') in TOOLS) or (netx_policy in POLICIES and item.get('server')=='netx' and item.get('tool') in ('operation_schemas','invoke','invoke_batch','read_evidence','export_artifact'))
+            allowed=(
+                (item.get('server')=='lab' and item.get('tool') in TOOLS)
+                or (netx_policy in POLICIES and item.get('server')=='netx' and item.get('tool') in ('operation_schemas','invoke','invoke_batch','read_evidence','export_artifact'))
+                or (item.get('server')=='codex' and item.get('tool') in ('list_mcp_resources','list_mcp_resource_templates'))
+            )
             if not allowed:violations.append(item.get('id'))
         elif kind=='item.completed' and item.get('type')=='error':diagnostics.append(event)
         elif kind=='item.completed' and item.get('type') not in ('agent_message','reasoning','plan','todo_list',None):violations.append(item.get('type'))
@@ -168,7 +178,14 @@ def isolation_probe(anonymous,out,programs,forbidden_source):
 
 def instructions(suite,budget,netx_policy=None,grader='raw'):
     if suite in REVERSE_SUITES:
-        task='Recover compact synthesizable Verilog for every original output of inputs/circuit.v. Write your final module top with exactly the original port names and widths to work/candidate.v. The candidate Appendix A/B source-operator cost must be at most 30 percent of the primitive-gate count in the original input netlist (at least 70 percent reduction). Input pin selectors do not add primitive gates to that denominator. Plainly copying the original gates can be functionally correct but fails the quality threshold.'
+        task=('Recover compact synthesizable Verilog for every original output of inputs/circuit.v. '
+              'Write your final module top with exactly the original port names and widths to work/candidate.v. '
+              'The candidate Appendix A/B source-operator cost must be at most 30 percent of the primitive-gate count in the original input netlist (at least 70 percent reduction). '
+              'Input pin selectors do not add primitive gates to that denominator. '
+              'Under Appendix A/B scoring, bitwise operators (&, |, ^, ~, ~&, ~|, ~^) are charged by their bit width, whereas word-level arithmetic, comparison, shift, and ternary operators (+, -, *, /, %, ==, <, <=, >, >=, <<, >>, ?:) cost 1 regardless of bit width; concatenation costs its operand count and bit/slice selection costs 1. '
+              'Prioritize recovering the true high-level word-level or architectural semantics first rather than emitting a gate-level copy or bit-packed encoding: a functionally proved candidate with cost above 30 percent fails the quality threshold. '
+              'Plainly copying the original gates can be functionally correct but fails the quality threshold. '
+              'Save a verified candidate early, then use remaining time to seek a strictly lower cost with independent proof; never overwrite work/candidate.v with an unverified or higher-cost candidate.')
     elif suite=='eco2017':
         task=('inputs/F.v is a gate-level implementation whose undriven wires t_0, t_1, ... are rectification targets; inputs/G.v is the golden specification; '
               'inputs/weight.txt gives the resource weight of each implementation signal a patch may read (signals not listed cannot be read). '
@@ -185,9 +202,14 @@ def instructions(suite,budget,netx_policy=None,grader='raw'):
         'You may write your own analysis, simulation, transformation and verification scripts, and call standard EDA programs. '
         'No prebuilt NetX recovery, IR, patching or verification APIs are available. Do not use prior benchmark answers or inspect data outside the anonymous case. '
         'Use evidence; simulation alone is not proof. Produce the smallest correct artifact you can and describe any unresolved issues. '
-        'An independent evaluator will verify and score the final file after the run; your text alone cannot establish success.')
-    if grader in SYMBOLIC_GRADERS and suite=='reverse':
-        prompt+=(' Optionally write work/witnesses.json with exactly {"artifact_sha256":"SHA256 of final candidate.v","outputs":{"OUTPUT":"PI-only expression"}}. '
+        + (
+            'Grading checks that the exact final work/candidate.v matches a whole-artifact proved NetX record (check_artifact or check_rewrite) from this session and scores its official Appendix A/B cost; custom scripts or text alone cannot establish success.'
+            if grader == 'session' and suite in REVERSE_SUITES else
+            'An independent evaluator will verify and score the final file after the run; your text alone cannot establish success.'
+        ))
+    if grader in SYMBOLIC_GRADERS and suite in REVERSE_SUITES:
+        prompt+=(' Optionally write work/witnesses.json with {"artifact_sha256":"SHA256 of final candidate.v","outputs":{"OUTPUT":"PI-only expression"}} '
+                 '(and optionally a "strategy" object matching netx.proof_strategy.v1 with cuts/split/bridge). '
                  'Expressions may use original input names, arithmetic/Boolean operators, fixed shifts, slices, concatenation and ternary conditionals. '
                  'These are untrusted proof hints checked against both original and final RTL; omit outputs without a witness. Simulation or a witness alone cannot prove correctness. '
                  'The same JSON may also contain a decomposition object with schema netx.decomposition.v1 and ordered entries. '
@@ -213,14 +235,23 @@ def instructions(suite,budget,netx_policy=None,grader='raw'):
             'No prebuilt NetX recovery, IR, patching or verification APIs are available.',
             'The netx MCP server adds schema-discovered symbolic analysis and proof operations for this same snapshot; the lab still cannot import NetX source.')
         prompt+=(' Discover netx operation_schemas(summary=true), then request exact schemas using operation=NAME. You may combine your own programs with the NetX tools. '
-                 'For reverse RTL use check_artifact(verilog=TEXT,witnesses=OPTIONAL_PI_EXPRESSIONS) to check all original outputs; candidate or unknown is not proof. '
-                 'After that whole-source proof, check_rewrite(verilog=REVISED_TEXT,evidence_id=SELECTED_ID,artifact_sha256=EXACT_BASELINE_SHA) can verify simplifications against the exact proved RTL. '
+                 'For reverse RTL, inspect overview.recommended_timeouts first for size-derived abc_timeout, arithmetic_timeout, and outer invoke timeout. '
+                 'Use audit_cost(verilog=TEXT) for fast (<0.5s warm) official Appendix A/B cost, 70-percent threshold gap, and top_cost_lines hotspots before investing in heavy proofs. '
+                 'Use check_artifact(verilog=TEXT,sim_only=true) for fast synthesis-legality, port-interface, CEX-bank, multi-density simulation, fault-localization, and cost screening (status=candidate is NOT a proof). '
+                 'Use check_artifact(verilog=TEXT,witnesses=OPTIONAL_PI_EXPRESSIONS,strategy=OPTIONAL_PROOF_STRATEGY) with at least the recommended abc_timeout, arithmetic_timeout, and outer invoke timeout to formally prove all original outputs; candidate or unknown is not proof. '
+                 'Never conclude a candidate or NetX cannot be proved after an under-budgeted call (watch budget_warning): retry with recommended budgets or inspect timeout_telemetry (proved outputs, cross-AIG matched cut frontier, bit cliff, XOR density, lookahead splitters, and dependency priority) and propose an untrusted strategy ({cuts:[...]}, {split:{controls:[...]}}, or {bridge:{verilog:...}}) rather than blindly retrying monolithic CEC. '
+                 'When check_artifact returns refuted, inspect fault_localization (minimal care-bit CEX cube and suspect RTL source lines) to repair locally; unchanged outputs reuse verified certificates incrementally. '
+                 'If quality_warning appears because cost exceeds 30 percent, keep refining semantically or simplify from the proved baseline with check_rewrite(verilog=REVISED_TEXT,evidence_id=SELECTED_ID,artifact_sha256=EXACT_BASELINE_SHA). '
                  'For ECO use propose_patch and combine. After a whole-source proof, improve_patch(evidence_id=SELECTED_ID,artifact_sha256=EXACT_SHA,budget_s=SECONDS) seeks a strictly cheaper independently proved patch and retains the selected incumbent on an inconclusive attempt; it does not stage the returned result. A proof alone does not submit a file. '
                  'To save a selected NetX result without copying its RTL through your text, call netx.export_artifact with that exact evidence_id and artifact_sha256 '
                  '(available in artifact_proof, artifact_application, rtl_cost_audit.candidate_sha256 or retained-field text_sha256). '
                  'This writes the recorded candidate.v or patch.v and compatible untrusted hints into work/; it does not choose a result or grade it. '
                  'You may instead write or edit the final file using lab tools. '
-                 'Only the final file is graded, with the same evaluator used for the lab-only arm; earlier proved files are not substituted.')
+                 + (
+                     'Only the final work/candidate.v is graded by matching its exact SHA-256 to a whole-artifact proved NetX record from this session; always verify your final candidate with check_artifact or check_rewrite and save it with netx.export_artifact.'
+                     if grader == 'session' and suite in REVERSE_SUITES else
+                     'Only the final file is graded, with the same evaluator used for the lab-only arm; earlier proved files are not substituted.'
+                 ))
         if suite=='eco2017':
             # The weighted ECO target has its own operations and a two-file submission.
             for old,new in (('For ECO use propose_patch and combine. After a whole-source proof, improve_patch(evidence_id=SELECTED_ID,artifact_sha256=EXACT_SHA,budget_s=SECONDS) seeks a strictly cheaper independently proved patch and retains the selected incumbent on an inconclusive attempt; it does not stage the returned result. A proof alone does not submit a file. ',
@@ -261,10 +292,99 @@ def instructions(suite,budget,netx_policy=None,grader='raw'):
 
 
 
+def grade_session_ledger(suite,case,anonymous,out):
+    """Authenticate final work/candidate.v directly against the host-owned NetX session ledger."""
+    if suite not in REVERSE_SUITES:
+        raise ValueError('session grader applies to reverse RTL suites only')
+    artifact=anonymous/'work'/'candidate.v'
+    if not artifact.exists():return {'status':'unknown','reason':'final artifact missing'}
+    if artifact.is_symlink() or not artifact.resolve().is_relative_to((anonymous/'work').resolve()):
+        return {'status':'invalid-artifact','reason':'artifact must be a regular file under work/'}
+    try:
+        with os.fdopen(safe_open(anonymous,'work/candidate.v'),'r') as stream:text=stream.read()
+    except (OSError,ValueError) as exc:
+        return {'status':'invalid-artifact','reason':'final artifact must be a readable regular UTF-8 file: '+str(exc)[:1000]}
+    saved=out/'candidate.v';saved.write_text(text)
+    artifact_sha=hashlib.sha256(text.encode()).hexdigest()
+    orig_path=case/'top_primitive.v'
+    source_sha=hashlib.sha256(orig_path.read_bytes()).hexdigest()
+    started=time.monotonic()
+    result={'status':'unknown','artifact_sha256':artifact_sha}
+    matched_rec=None
+    ledger_path=out/'netx-evidence.json'
+    if ledger_path.is_file():
+        try:
+            records=json.loads(ledger_path.read_text()).get('records',[])
+        except (OSError,ValueError):
+            records=[]
+        for rec in reversed(records):
+            if rec.get('operation') not in SESSION_PROOF_OPS or rec.get('status')!='proved':
+                continue
+            res=rec.get('result') or {}
+            proof=res.get('artifact_proof') or {}
+            total=res.get('outputs_total')
+            if (res.get('artifact_status')=='proved'
+                    and res.get('sim_only') is not True
+                    and res.get('proof_admission') is not False
+                    and res.get('scope')=='combinational-all-original-outputs'
+                    and res.get('original_source_sha256')==source_sha
+                    and isinstance(total,int) and total>0 and res.get('proved_outputs')==total
+                    and proof.get('status')=='proved'
+                    and proof.get('artifact_sha256')==artifact_sha):
+                matched_rec=rec
+                break
+    if matched_rec is not None:
+        mres=matched_rec.get('result') or {}
+        mproof=mres.get('artifact_proof') or {}
+        result['status']='proved'
+        result['proof']={
+            'method':mproof.get('kernel_method') or mproof.get('method') or 'session-ledger-artifact-proof',
+            'source':'session-ledger',
+            'source_operation':matched_rec.get('operation'),
+            'evidence_id':matched_rec.get('evidence_id'),
+            'revision':matched_rec.get('revision'),
+            'artifact_proof':mproof,
+        }
+        audit=mres.get('rtl_cost_audit') or {}
+        if (audit.get('status')=='measured'
+                and audit.get('candidate_sha256')==artifact_sha
+                and audit.get('original_source_sha256')==source_sha
+                and isinstance(audit.get('candidate_cost'),int)):
+            result['cost_audit']={
+                'cost':audit['candidate_cost'],
+                'original_cost':audit.get('original_cost'),
+                'original_gate_count':audit.get('original_gate_count'),
+                'reduction':audit.get('reduction'),
+                'passes_reduction_threshold':audit.get('passes_reduction_threshold'),
+                'metric':audit.get('metric','independent published-formula audit, not official checker'),
+            }
+    else:
+        result['reason']='no whole-artifact NetX proof in session ledger matches final candidate.v SHA-256'
+    if 'cost_audit' not in result:
+        try:
+            from netx.providers.rtl_cost import _measure_source_cost
+            audit=_measure_source_cost(orig_path,text,top='top')
+            if audit.get('status')=='measured':
+                result['cost_audit']={
+                    'cost':audit['candidate_cost'],
+                    'original_cost':audit.get('original_cost'),
+                    'original_gate_count':audit.get('original_gate_count'),
+                    'reduction':audit.get('reduction'),
+                    'passes_reduction_threshold':audit.get('passes_reduction_threshold'),
+                    'metric':audit.get('metric','independent published-formula audit, not official checker'),
+                }
+        except Exception as exc:
+            result['cost_audit']={'status':'unavailable','reason':f'{type(exc).__name__}: {exc}'[:1000]}
+    result['seconds']=time.monotonic()-started
+    return result
+
+
 def grade(suite,case,anonymous,out,timeout=120,mode='raw'):
     """Trusted evaluator only; no result from this function is returned to Agent."""
     if mode not in GRADERS:raise ValueError('unknown final grader')
-    if mode in SYMBOLIC_GRADERS and suite=='reverse':
+    if mode=='session':
+        return grade_session_ledger(suite,case,anonymous,out)
+    if mode in SYMBOLIC_GRADERS and suite in REVERSE_SUITES:
         from benchmarks.programming_grade import grade_final_rtl
         return grade_final_rtl(case,anonymous,out,timeout,partitioned=mode in PARTITIONED_GRADERS,
                                extended_witness=mode=='partitioned-extended')
@@ -336,7 +456,9 @@ def grade_weighted(case,anonymous,out,timeout):
 def run_trial(args,suite,case_name,trial_out,anonymous):
     case,provenance=public_input(suite,case_name);root=Path(__file__).resolve().parents[1]
     netx_policy=getattr(args,'netx_policy',None);grader=getattr(args,'grader','raw')
-    if suite in ('epfl','eco2017') and grader!='raw':raise ValueError(f'the {suite} suite uses its raw whole-output grader')
+    if suite=='eco2017' and grader!='raw':raise ValueError(f'the {suite} suite uses its raw whole-output grader')
+    if suite=='epfl' and grader not in ('raw','hybrid','session'):raise ValueError('the epfl suite supports raw, hybrid or session final grading')
+    if grader=='session' and netx_policy is None:raise ValueError('--grader session requires --netx-policy')
     if netx_policy is not None and netx_policy not in POLICIES:raise ValueError('invalid NetX policy')
     trial_out.mkdir(parents=True,exist_ok=False);anonymous.mkdir(parents=True,exist_ok=False)
     for name in ('inputs','work','tmp'):(anonymous/name).mkdir()
