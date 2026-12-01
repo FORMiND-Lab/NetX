@@ -1,11 +1,67 @@
 from __future__ import annotations
 import os
 from pathlib import Path
-from mcp.server.fastmcp import FastMCP
+import threading
+import time
+import anyio
+from mcp.server.fastmcp import Context, FastMCP
 from netx.application.service import Investigation
 from netx.application.presentation import present_evidence
 from netx.application.toolchain import diagnose_environment, ensure_tool_path
 from netx.domain.unknowns import RecordUnknown, UpdateUnknown, Status
+
+
+async def _run_with_progress(ctx: Context | None, label: str, budget_s: float, fn, *, heartbeat_s: float = 10.0):
+    """Run blocking Investigation work in a worker thread with periodic MCP progress heartbeats.
+
+    Keeps the FastMCP event loop responsive to lightweight calls (operations/check_environment)
+    even during long formal proofs, resets progress-aware MCP client timeouts, and triggers
+    immediate worker process-tree cancellation if the client cancels the RPC.
+    """
+    cancel_event = threading.Event()
+    done = anyio.Event()
+    started = time.monotonic()
+    outcome: dict = {}
+
+    async def _heartbeat():
+        while not done.is_set():
+            with anyio.move_on_after(heartbeat_s):
+                await done.wait()
+            if done.is_set():
+                break
+            elapsed = time.monotonic() - started
+            if ctx is not None:
+                try:
+                    await ctx.report_progress(
+                        round(elapsed, 1),
+                        round(budget_s, 1) if budget_s > 0 else None,
+                        f'{label} running ({elapsed:.0f}s/{budget_s:.0f}s)',
+                    )
+                except Exception:
+                    pass
+
+    async def _runner():
+        try:
+            outcome['value'] = await anyio.to_thread.run_sync(
+                lambda: fn(cancel_event),
+                abandon_on_cancel=True,
+            )
+        except Exception as exc:
+            outcome['error'] = exc
+        finally:
+            done.set()
+
+    try:
+        async with anyio.create_task_group() as tg:
+            tg.start_soon(_heartbeat)
+            await _runner()
+            tg.cancel_scope.cancel()
+    except BaseException:
+        cancel_event.set()
+        raise
+    if 'error' in outcome:
+        raise outcome['error']
+    return outcome['value']
 
 
 _SERVER_INSTRUCTIONS = (
@@ -62,77 +118,84 @@ def create_server(workspace=None,response_view='compact',artifact_directory=None
     server=FastMCP('netx',instructions=_SERVER_INSTRUCTIONS)
 
     @server.tool()
-    def check_environment()->dict:
+    async def check_environment()->dict:
         """Check local EDA binaries (yosys, yosys-abc, arisca, bitwuzla) and Python extras (pyslang, pysat, mcp)."""
-        return diagnose_environment(app.ledger.root)
+        return await anyio.to_thread.run_sync(lambda: diagnose_environment(app.ledger.root))
 
     @server.tool()
-    def open_target(path:str,task:str='reverse',golden:str|None=None,old_spec:str|None=None,weights:str|None=None,seed:int=0,structural_view:bool=False)->dict:
+    async def open_target(path:str,task:str='reverse',golden:str|None=None,old_spec:str|None=None,weights:str|None=None,seed:int=0,structural_view:bool=False,ctx:Context|None=None)->dict:
         """Snapshot a reverse/ECO target and bind an explicit provider. Returns session_id, overview, and recommended_timeouts. Functional ECO (task='eco') needs old_spec and golden; 'eco-weighted' needs golden and optional weights. structural_view=true analyzes an AIGER target through a primitive-gate Verilog view proved equivalent to it."""
-        return view(app.open(dict(path=path,task=task,golden=golden,old_spec=old_spec,weights=weights,seed=seed,structural_view=structural_view)))
+        req=dict(path=path,task=task,golden=golden,old_spec=old_spec,weights=weights,seed=seed,structural_view=structural_view)
+        rec=await _run_with_progress(ctx,'open_target',60.0,lambda _ce: app.open(req))
+        return view(rec)
 
     @server.tool()
-    def audit_rtl_cost(session_id:str,verilog:str|None=None,verilog_path:str|None=None)->dict:
+    async def audit_rtl_cost(session_id:str,verilog:str|None=None,verilog_path:str|None=None,ctx:Context|None=None)->dict:
         """Fast (<0.5s warm) official Appendix A/B source-RTL cost audit against the opened target. Pass verilog_path (preferred for files on disk) or inline verilog. Returns candidate_cost, max_allowed_cost (<=30%), reduction_pct, top_cost_lines hotspots, and quality_warning; does not check functional equivalence."""
         text=_read_verilog_arg(verilog,verilog_path)
-        return view(app.call(dict(session_id=session_id,operation='audit_cost',arguments={'verilog':text},timeout=60.0)))
+        rec=await _run_with_progress(ctx,'audit_cost',60.0,lambda ce: app.call(dict(session_id=session_id,operation='audit_cost',arguments={'verilog':text},timeout=60.0),cancel_event=ce))
+        return view(rec)
 
     @server.tool()
-    def check_rtl(session_id:str,verilog:str|None=None,verilog_path:str|None=None,sim_only:bool=False,strategy:dict|None=None,witnesses:dict[str,str]|None=None,abc_timeout:float|None=None,arithmetic_timeout:float|None=None,timeout:float|None=None,expected_revision:int|None=None)->dict:
+    async def check_rtl(session_id:str,verilog:str|None=None,verilog_path:str|None=None,sim_only:bool=False,strategy:dict|None=None,witnesses:dict[str,str]|None=None,abc_timeout:float|None=None,arithmetic_timeout:float|None=None,timeout:float|None=None,expected_revision:int|None=None,ctx:Context|None=None)->dict:
         """Verify closed combinational candidate RTL against every original output. Pass verilog_path (preferred) or inline verilog. Set sim_only=True for fast legality/interface/simulation/fault_localization/cost screening (returns candidate, NEVER proved). When timeouts are omitted in full mode, automatically applies overview.recommended_timeouts. Optional untrusted strategy supports {cuts:[...]}, {split:{controls:[...]}}, or {bridge:{verilog:...}}."""
         text=_read_verilog_arg(verilog,verilog_path)
-        rec=_recommended_timeouts(app,session_id)
+        rec_to=_recommended_timeouts(app,session_id)
         if sim_only:
             eff_abc=float(abc_timeout if abc_timeout is not None else 60.0)
             eff_outer=float(timeout if timeout is not None else max(120.0,eff_abc+30.0))
             args={'verilog':text,'sim_only':True,'abc_timeout':eff_abc}
         else:
-            eff_abc=float(abc_timeout if abc_timeout is not None else rec['abc_timeout'])
-            eff_arith=float(arithmetic_timeout if arithmetic_timeout is not None else rec.get('arithmetic_timeout',min(eff_abc,60.0)))
-            default_outer=max(float(rec.get('outer_timeout',eff_abc+60.0))+float(rec.get('cold_first_call_extra_s',30.0)),eff_abc+60.0)
+            eff_abc=float(abc_timeout if abc_timeout is not None else rec_to['abc_timeout'])
+            eff_arith=float(arithmetic_timeout if arithmetic_timeout is not None else rec_to.get('arithmetic_timeout',min(eff_abc,60.0)))
+            default_outer=max(float(rec_to.get('outer_timeout',eff_abc+60.0))+float(rec_to.get('cold_first_call_extra_s',30.0)),eff_abc+60.0)
             eff_outer=min(1800.0,float(timeout if timeout is not None else default_outer))
             args={'verilog':text,'abc_timeout':eff_abc,'arithmetic_timeout':eff_arith}
             if strategy is not None:args['strategy']=strategy
             if witnesses is not None:args['witnesses']=witnesses
-        return view(app.call(dict(session_id=session_id,operation='check_artifact',arguments=args,timeout=eff_outer,expected_revision=expected_revision)))
+        rec=await _run_with_progress(ctx,'check_rtl',eff_outer,lambda ce: app.call(dict(session_id=session_id,operation='check_artifact',arguments=args,timeout=eff_outer,expected_revision=expected_revision),cancel_event=ce))
+        return view(rec)
 
     @server.tool()
-    def check_rtl_rewrite(session_id:str,evidence_id:str,artifact_sha256:str,verilog:str|None=None,verilog_path:str|None=None,abc_timeout:float=60.0,timeout:float=180.0,expected_revision:int|None=None)->dict:
+    async def check_rtl_rewrite(session_id:str,evidence_id:str,artifact_sha256:str,verilog:str|None=None,verilog_path:str|None=None,abc_timeout:float=60.0,timeout:float=180.0,expected_revision:int|None=None,ctx:Context|None=None)->dict:
         """Verify simplified candidate RTL against an already-proved same-session baseline (evidence_id + artifact_sha256) by transitivity. Pass verilog_path (preferred) or inline verilog."""
         text=_read_verilog_arg(verilog,verilog_path)
-        return view(app.call(dict(session_id=session_id,operation='check_rewrite',arguments={'evidence_id':evidence_id,'artifact_sha256':artifact_sha256,'verilog':text,'abc_timeout':abc_timeout},timeout=timeout,expected_revision=expected_revision)))
+        rec=await _run_with_progress(ctx,'check_rtl_rewrite',float(timeout),lambda ce: app.call(dict(session_id=session_id,operation='check_rewrite',arguments={'evidence_id':evidence_id,'artifact_sha256':artifact_sha256,'verilog':text,'abc_timeout':abc_timeout},timeout=timeout,expected_revision=expected_revision),cancel_event=ce))
+        return view(rec)
 
     @server.tool()
-    def recover_rtl(session_id:str,mode:str='idioms',abc_timeout:float=60.0,timeout:float=300.0,expected_revision:int|None=None)->dict:
-        """Run automatic bounded RTL recovery on an opened reverse target. mode='idioms' (fast general decoders/mux/shifts/popcount/LUTs), 'arithmetic' (exact polynomial arithmetic), or 'portfolio' (arithmetic + hierarchy + idioms)."""
+    async def recover_rtl(session_id:str,mode:str='idioms',abc_timeout:float=60.0,timeout:float=120.0,expected_revision:int|None=None,ctx:Context|None=None)->dict:
+        """Run automatic bounded RTL recovery on an opened reverse target (fast baseline probe; default timeout=120s). mode='idioms' (fast general decoders/mux/shifts/popcount/LUTs), 'arithmetic' (exact polynomial arithmetic), or 'portfolio' (arithmetic + hierarchy + idioms)."""
         op_map={'idioms':'recover_idioms','arithmetic':'recover_arithmetic','portfolio':'recover_portfolio'}
         if mode not in op_map:
             raise ValueError("mode must be one of 'idioms', 'arithmetic', or 'portfolio'")
         args={'budget_s':max(1.0,timeout-15.0)} if mode=='arithmetic' else {'abc_timeout':abc_timeout}
-        return view(app.call(dict(session_id=session_id,operation=op_map[mode],arguments=args,timeout=timeout,expected_revision=expected_revision)))
+        rec=await _run_with_progress(ctx,f'recover_rtl({mode})',float(timeout),lambda ce: app.call(dict(session_id=session_id,operation=op_map[mode],arguments=args,timeout=timeout,expected_revision=expected_revision),cancel_event=ce))
+        return view(rec)
 
     @server.tool()
-    def list_sessions()->list[dict]:
+    async def list_sessions()->list[dict]:
         """List durable investigations, including those created through CLI."""
-        return app.ledger.sessions()
+        return await anyio.to_thread.run_sync(app.ledger.sessions)
 
     @server.tool()
-    def operations(session_id:str,operation:str|None=None,summary:bool=False)->dict:
+    async def operations(session_id:str,operation:str|None=None,summary:bool=False)->dict:
         """Discover this target's operations. Use summary=true for names and short descriptions, or operation for one exact JSON schema."""
-        return app.operations(session_id,operation,summary)
+        return await anyio.to_thread.run_sync(lambda: app.operations(session_id,operation,summary))
 
     @server.tool()
-    def invoke(session_id:str,operation:str,arguments:dict,timeout:float=60.0,expected_revision:int|None=None)->dict:
+    async def invoke(session_id:str,operation:str,arguments:dict,timeout:float=60.0,expected_revision:int|None=None,ctx:Context|None=None)->dict:
         """Execute a validated symbolic operation with a hard deadline and atomic snapshot commit."""
-        return view(app.call(dict(session_id=session_id,operation=operation,arguments=arguments,timeout=timeout,expected_revision=expected_revision)))
+        rec=await _run_with_progress(ctx,f'invoke({operation})',float(timeout),lambda ce: app.call(dict(session_id=session_id,operation=operation,arguments=arguments,timeout=timeout,expected_revision=expected_revision),cancel_event=ce))
+        return view(rec)
 
     @server.tool()
-    def invoke_batch(session_id:str,calls:list[dict],timeout:float=60.0,expected_revision:int|None=None)->dict:
+    async def invoke_batch(session_id:str,calls:list[dict],timeout:float=60.0,expected_revision:int|None=None,ctx:Context|None=None)->dict:
         """Run 1–8 already planned calls in order. Items: operation, arguments, optional timeout.
         Stop on unknown/refuted/error; committed prefixes remain. Each item has
         its own evidence, not a batch proof. No dynamic references or branching.
         """
-        result=app.batch(dict(session_id=session_id,calls=calls,timeout=timeout,expected_revision=expected_revision))
+        result=await _run_with_progress(ctx,'invoke_batch',float(timeout),lambda ce: app.batch(dict(session_id=session_id,calls=calls,timeout=timeout,expected_revision=expected_revision),cancel_event=ce))
         result['records']=[view(r) for r in result['records']]
         return result
 

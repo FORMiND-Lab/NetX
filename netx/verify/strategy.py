@@ -202,6 +202,72 @@ def _build_free_cut_view(
     )
 
 
+def _build_stitched_residual_view(
+    orig_work: Netlist,
+    c_res: Netlist,
+    active_orig_cuts: list[tuple[str, list[int]]],
+) -> Netlist:
+    """Stitch `c_res` onto `orig_work`'s proved internal cut nets (congruence substitution).
+
+    Caller precondition: EVERY active cut bus in `active_orig_cuts` has been formally
+    proved equal to the corresponding `__cut_<nm>` bus of `cand_nl` on all primary inputs
+    (no unproved cuts or unproved Assume-Guarantee invariants). Under that precondition,
+    feeding `orig_work`'s proved internal cut nets into `c_res` yields a circuit
+    `stitched(PI) = c_res(PI, h_orig(PI))` identically equal to `cand(PI)` while sharing
+    `orig_work`'s entire upstream AIG cone (closing proofs even when synthesis shared or
+    bypassed internal carries around the cut boundary, or when free-cut abstraction hits
+    unreachable states).
+    """
+    stitched = Netlist(
+        name="stitched_residual",
+        n_nets=orig_work.n_nets,
+        net_names=dict(orig_work.net_names),
+        gates=list(orig_work.gates),
+        pis=list(orig_work.pis),
+        pos=[],
+        in_words=[Word(w.name, list(w.bits), True) for w in orig_work.in_words],
+        out_words=[],
+        const0=orig_work.const0,
+        const1=orig_work.const1,
+    )
+    o_in_map = {w.name: w.bits for w in orig_work.in_words}
+    o_cut_map = {f"__cut_{nm}": bits for nm, bits in active_orig_cuts}
+    net_map: dict[int, int] = {}
+    if c_res.const0 is not None:
+        net_map[c_res.const0] = stitched.get_const(0)
+    if c_res.const1 is not None:
+        net_map[c_res.const1] = stitched.get_const(1)
+    for w in c_res.in_words:
+        if w.name in o_cut_map:
+            target_bits = o_cut_map[w.name]
+        elif w.name in o_in_map:
+            target_bits = o_in_map[w.name]
+        else:
+            raise ValueError(f"stitched residual unknown input word: {w.name!r}")
+        if len(target_bits) != len(w.bits):
+            raise ValueError(f"stitched residual width mismatch on {w.name!r}")
+        for cb, ob in zip(w.bits, target_bits):
+            net_map[cb] = ob
+    for g in c_res.topo_gates():
+        mapped_ins = tuple(net_map[i] for i in g.ins)
+        out = stitched.new_net()
+        stitched.add_gate(g.kind, out, mapped_ins)
+        net_map[g.out] = out
+    c_out_map = {w.name: w for w in c_res.out_words}
+    out_words: list[Word] = []
+    pos: list[int] = []
+    for ow in orig_work.out_words:
+        cw = c_out_map.get(ow.name)
+        if cw is None or len(cw.bits) != len(ow.bits):
+            raise ValueError(f"stitched residual output mismatch on {ow.name!r}")
+        mapped_bits = [net_map[b] for b in cw.bits]
+        out_words.append(Word(ow.name, mapped_bits, False))
+        pos.extend(mapped_bits)
+    stitched.out_words = out_words
+    stitched.pos = pos
+    return stitched
+
+
 def _nets_with_pi_support(nl: Netlist) -> set[int]:
     """Compute the exact set of nets reachable from any primary input in one O(|gates|) pass."""
     supported: set[int] = set(nl.pis)
@@ -1207,6 +1273,12 @@ def _execute_cuts(
                 final_row["invariant_downstream_note"] = "cut matched partially or had unaligned constant/PI bits; invariant not exported downstream"
 
         # Final public-output residual check with all active cuts & Assume-Guarantee invariants
+        all_cuts_proved = (
+            bool(cut_rows)
+            and len(cut_rows) == len(cuts_spec)
+            and all(r["status"] == "proved" for r in cut_rows)
+            and not unproved_invariants
+        )
         rem = deadline - time.monotonic()
         po_deps: dict[str, set[str]] = {}
         residual_outputs: list[dict] = []
@@ -1241,30 +1313,77 @@ def _execute_cuts(
                     else:
                         o_res_check, c_res_check = o_g, c_g
 
+                o_all_sup = o_res.support_pis(o_res.pos)
+                c_all_sup = c_res.support_pis(c_res.pos)
+                c_in_map = {w.name: w.bits for w in cand_nl.in_words}
+                leaked_pis = {
+                    w.name: len(set(w.bits) & o_all_sup)
+                    for w in orig.in_words
+                    if set(w.bits) & o_all_sup
+                }
+                # Extra PIs read by `o_res` but NOT by `c_res` signify synthesis bypass/carry-sharing
+                # around the cut boundary (which no free-cut abstraction can disconnect).
+                extra_orig_pis = {
+                    w.name: sum(
+                        1 for idx_b, ob in enumerate(w.bits)
+                        if ob in o_all_sup and (w.name not in c_in_map or idx_b >= len(c_in_map[w.name]) or c_in_map[w.name][idx_b] not in c_all_sup)
+                    )
+                    for w in orig.in_words
+                }
+                extra_orig_pis = {k: v for k, v in extra_orig_pis.items() if v > 0}
+                free_rem = rem
+                if (
+                    all_cuts_proved
+                    and not guard_failed
+                    and residual_split is None
+                    and extra_orig_pis
+                    and len(o_res.gates) > max(200, len(orig.gates) // 2)
+                ):
+                    # Preserve budget for same-cone cut-stitching when synthesis leaked PIs past the cut.
+                    free_rem = min(rem * 0.35, 10.0)
+
                 if guard_failed:
                     res_check = {"status": "unknown", "method": "residual", "reason": "residual Assume-Guarantee guard failed to elaborate"}
                 elif residual_split is not None:
-                    res_check = _execute_split(o_res_check, c_res_check, residual_split, rem, legal=legal, store=store)
+                    res_check = _execute_split(o_res_check, c_res_check, residual_split, free_rem, legal=legal, store=store)
                 else:
                     res_check = _prove_local_obligation(
-                        o_res_check, c_res_check, rem, legal=legal, store=store, workdir=workdir
+                        o_res_check, c_res_check, free_rem, legal=legal, store=store, workdir=workdir
                     )
                 if res_check["status"] == "proved":
                     residual_outputs = [{"po": w.name, "width": w.width, "status": "proved", "method": res_check["method"]} for w in orig.out_words]
                 else:
-                    o_all_sup = o_res.support_pis(o_res.pos)
-                    leaked_pis = {
-                        w.name: len(set(w.bits) & o_all_sup)
-                        for w in orig.in_words
-                        if set(w.bits) & o_all_sup
-                    }
                     res_check = dict(res_check, residual_orig_gates=len(o_res.gates), residual_leaked_orig_pis=leaked_pis)
-                    if res_check["status"] == "refuted":
-                        res_check["note"] = (
-                            "Residual disagreed under upstream cuts (may be unreachable or missing a cut invariant); "
-                            "inspect residual_leaked_orig_pis or add cut `invariant` predicates."
-                        )
-                    residual_outputs = [{"po": w.name, "width": w.width, "status": "unknown", "method": res_check.get("method", "residual"), "reason": res_check.get("reason")} for w in orig.out_words]
+                    stitch_proved = False
+                    stitch_rem = deadline - time.monotonic()
+                    if all_cuts_proved and extra_orig_pis and stitch_rem > 0.5:
+                        try:
+                            stitched = _build_stitched_residual_view(orig_work, c_res, active_orig_cuts)
+                            stitch_res = _prove_local_obligation(
+                                orig, stitched, stitch_rem, legal=legal, store=store, workdir=workdir
+                            )
+                            res_check["stitched_fallback"] = stitch_res
+                            if stitch_res["status"] == "proved":
+                                stitch_proved = True
+                                stitch_method = f"same-cone-cut-stitching({stitch_res['method']})"
+                                res_check["free_cut_status"] = res_check.get("status")
+                                for stale_k in ("failing_outputs", "counterexample", "reason", "note"):
+                                    res_check.pop(stale_k, None)
+                                res_check["status"] = "proved"
+                                res_check["method"] = stitch_method
+                                residual_outputs = [
+                                    {"po": w.name, "width": w.width, "status": "proved", "method": stitch_method}
+                                    for w in orig.out_words
+                                ]
+                        except ValueError as exc:
+                            res_check["stitched_fallback"] = {"status": "unknown", "reason": str(exc)[:300]}
+                    if not stitch_proved:
+                        if res_check["status"] == "refuted":
+                            res_check["note"] = (
+                                "Residual disagreed under upstream cuts (may be unreachable or missing a cut invariant); "
+                                "inspect residual_leaked_orig_pis or add cut `invariant` predicates."
+                            )
+                        residual_outputs = [{"po": w.name, "width": w.width, "status": "unknown", "method": res_check.get("method", "residual"), "reason": res_check.get("reason")} for w in orig.out_words]
                 report["residual_check"] = res_check
             except ValueError as exc:
                 residual_outputs = [{"po": w.name, "width": w.width, "status": "unknown", "reason": str(exc)[:300]} for w in orig.out_words]
@@ -1277,12 +1396,6 @@ def _execute_cuts(
     if unproved_invariants:
         report["unproved_invariants"] = sorted(unproved_invariants)
 
-    all_cuts_proved = (
-        bool(cut_rows)
-        and len(cut_rows) == len(cuts_spec)
-        and all(r["status"] == "proved" for r in cut_rows)
-        and not unproved_invariants
-    )
     all_res_proved = bool(residual_outputs) and all(r["status"] == "proved" for r in residual_outputs)
     if all_cuts_proved and all_res_proved and time.monotonic() < deadline:
         report["status"] = "proved"

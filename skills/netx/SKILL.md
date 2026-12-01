@@ -33,7 +33,7 @@ If any NetX call fails due to missing binaries (`yosys`, `yosys-abc`, `arisca`),
 ### Step 2.1 — Open & Inspect Budgets
 1. Call `open_target(path=<absolute_netlist_path>, task="reverse")`.
 2. Record `session_id`, original module ports/widths, original primitive gate count, and **`overview.recommended_timeouts`** (`abc_timeout`, `arithmetic_timeout`, `outer_timeout`, `cold_first_call_extra_s`).
-3. If the target has `<= 50k` gates and looks like standard arithmetic or control idioms, you may run a quick baseline probe with `recover_rtl(session_id, mode="idioms")` or `recover_rtl(session_id, mode="portfolio", timeout=300)` first. If it returns `status="proved"` with `quality_accepted=True`, you already have a verified baseline!
+3. If the target has `<= 50k` gates and looks like standard arithmetic or control idioms, you may run a short baseline probe with `recover_rtl(session_id, mode="idioms", timeout=120)` or `recover_rtl(session_id, mode="portfolio", timeout=120)` first. If it returns `status="proved"` with `quality_accepted=True`, you already have a verified baseline; otherwise move promptly to structural analysis rather than increasing `recover_rtl` budgets.
 
 ### Step 2.2 — Semantic-First Goal, Structural Analysis & Appendix A/B Cost Rules
 Do **NOT** emit a flat gate-level copy or a monolithic bit-packed encoding of the whole circuit just because it is easy to prove — always aim to recover the **true high-level word-level or microarchitectural semantics** first (note: when a circuit's genuine hardware architecture combines compact lookup/coefficient tables with word-level arithmetic, shifter, or control stages, representing that table + word-level datapath cleanly is valid high-level RTL if it meets the cost threshold):

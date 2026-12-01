@@ -2189,6 +2189,121 @@ def test_mcp_ergonomic_file_tools_doctor_and_cross_agent_setup(tmp_path, monkeyp
     asyncio.run(_exercise_stdio())
 
 
+def test_same_cone_cut_stitching_proves_bypass_shortcuts_and_refutes_bugs(tmp_path):
+    """Same-cone cut-stitching closes proofs when synthesis bypasses a proved cut, and refutes buggy residuals."""
+    from netx.verify.telemetry import _yosys_mod_to_netlist, elaborate_word_frontier_gates
+
+    # Original has an explicit redundant bypass shortcut `(hi == 4)` straight from A[7:4],
+    # mirroring synthesis carry/shortcut sharing across a proved internal cut `cnt`.
+    orig_v = (
+        "module top(input [7:0] A, output maj);\n"
+        "  wire [2:0] lo = A[0] + A[1] + A[2] + A[3];\n"
+        "  wire [2:0] hi = A[4] + A[5] + A[6] + A[7];\n"
+        "  wire [3:0] cnt = lo + hi;\n"
+        "  assign maj = (hi == 3'd4) | (cnt >= 4'd4);\n"
+        "endmodule\n"
+    )
+    cand_good = (
+        "module top(input [7:0] A, output maj);\n"
+        "  wire [3:0] cnt = A[0] + A[1] + A[2] + A[3] + A[4] + A[5] + A[6] + A[7];\n"
+        "  assign maj = (cnt >= 4'd4);\n"
+        "endmodule\n"
+    )
+    cand_bad = (
+        "module top(input [7:0] A, output maj);\n"
+        "  wire [3:0] cnt = A[0] + A[1] + A[2] + A[3] + A[4] + A[5] + A[6] + A[7];\n"
+        "  assign maj = (cnt >= 4'd5);\n"
+        "endmodule\n"
+    )
+    orig_mod = elaborate_word_frontier_gates(orig_v, 15.0, keep_wires=["cnt"])
+    assert orig_mod is not None
+    orig_nl, _ = _yosys_mod_to_netlist(orig_mod)
+    cand_good_aig = tmp_path / "stitch_good.aig"
+    cand_bad_aig = tmp_path / "stitch_bad.aig"
+    cand_good_nl = lower_text(cand_good, cand_good_aig, 15.0)
+    cand_bad_nl = lower_text(cand_bad, cand_bad_aig, 15.0)
+    strat = {"schema": "netx.proof_strategy.v1", "cuts": [{"name": "cnt", "candidate_signal": "cnt"}]}
+
+    res_good = execute_strategy(orig_nl, cand_good_nl, cand_good, None, cand_good_aig, strat, 30.0)
+    assert res_good["status"] == "proved", res_good
+    rc = res_good["residual_check"]
+    assert rc["residual_leaked_orig_pis"], "expected bypass shortcut to leak original PIs in free-cut view"
+    assert rc["stitched_fallback"]["status"] == "proved", rc
+    assert "counterexample" not in rc and "failing_outputs" not in rc, rc
+    assert res_good["outputs"][0]["method"].startswith("same-cone-cut-stitching("), res_good["outputs"]
+
+    # Soundness check: buggy downstream comparator must NEVER be proved; stitched fallback must refute with real CEX!
+    res_bad = execute_strategy(orig_nl, cand_bad_nl, cand_bad, None, cand_bad_aig, strat, 30.0)
+    assert res_bad["status"] != "proved", res_bad
+    sf = res_bad["residual_check"]["stitched_fallback"]
+    assert sf["status"] == "refuted" and sf.get("counterexample"), sf
+    cex_a = int(sf["counterexample"]["A"])
+    assert bin(cex_a).count("1") == 4, f"expected popcount(A)==4 counterexample, got {cex_a:#x}"
+
+
+def test_mcp_async_nonblocking_cancellation_and_recover_default_120s(tmp_path):
+    """MCP long-running calls run non-blocking with progress/cancellation and recover_rtl defaults to 120s."""
+    import asyncio
+    import inspect
+    import time
+    import anyio
+    from netx.server.mcp import _run_with_progress, create_server
+
+    srv = create_server(workspace=str(tmp_path / "ws"), allow_export_to_path=True)
+
+    async def _check():
+        tools = {t.name: t for t in await srv.list_tools()}
+        # Context injection must stay hidden from LLM tool schemas
+        for nm in ("open_target", "audit_rtl_cost", "check_rtl", "check_rtl_rewrite", "recover_rtl", "invoke", "invoke_batch"):
+            assert "ctx" not in tools[nm].inputSchema.get("properties", {}), nm
+        # recover_rtl default timeout tightened to 120s
+        rec_props = tools["recover_rtl"].inputSchema["properties"]
+        assert rec_props["timeout"]["default"] == 120.0, rec_props
+
+        # Verify _run_with_progress sends progress heartbeats, never blocks sibling tasks, and sets cancel_event on cancel
+        progress_events = []
+
+        class _FakeCtx:
+            async def report_progress(self, progress, total=None, message=None):
+                progress_events.append((progress, total, message))
+
+        seen_cancel = []
+        sibling_ran = False
+
+        def _slow_job(ce):
+            seen_cancel.append(ce)
+            deadline = time.monotonic() + 5.0
+            while time.monotonic() < deadline and not ce.is_set():
+                time.sleep(0.02)
+            return "cancelled" if ce.is_set() else "finished"
+
+        async def _cancel_test():
+            nonlocal sibling_ran
+            with anyio.move_on_after(0.25):
+                async with anyio.create_task_group() as tg:
+                    async def _fast_sibling():
+                        nonlocal sibling_ran
+                        await anyio.sleep(0.05)
+                        sibling_ran = True
+                    tg.start_soon(_fast_sibling)
+                    await _run_with_progress(_FakeCtx(), "slow", 10.0, _slow_job, heartbeat_s=0.08)
+
+        await _cancel_test()
+        assert sibling_ran is True
+        assert seen_cancel and seen_cancel[0].is_set(), "cancel_event must be set immediately on client cancellation"
+        assert len(progress_events) >= 1, f"expected >=1 heartbeat, got {progress_events}"
+
+        # Regular ValueError from worker must propagate directly (not wrapped in ExceptionGroup)
+        try:
+            await _run_with_progress(None, "err", 5.0, lambda _ce: (_ for _ in ()).throw(ValueError("boom")))
+            assert False, "expected ValueError"
+        except ValueError as exc:
+            assert "boom" in str(exc)
+
+    asyncio.run(_check())
+
+
+
 
 
 

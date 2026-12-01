@@ -27,7 +27,7 @@ def kill_tree(process,*,own_group=True):
     process.wait()
 
 
-def run(request,directory,timeout,*,own_group=True):
+def run(request,directory,timeout,*,own_group=True,cancel_event=None):
     started=time.monotonic()
     directory=Path(directory)
     inp,out,log=directory/'request.json',directory/'response.json',directory/'worker.log'
@@ -46,6 +46,9 @@ def run(request,directory,timeout,*,own_group=True):
         p=subprocess.Popen([sys.executable,'-m','netx.application.worker',str(inp),str(out)],
                            cwd=directory,env=env,stdout=stream,stderr=stream,start_new_session=own_group)
         while p.poll() is None:
+            if cancel_event is not None and cancel_event.is_set():
+                stop(p)
+                return {'cancelled':True,'reason':'request cancelled by client; state not applied'}
             if time.monotonic()-started>=timeout:
                 stop(p)
                 return {'timeout':True,'reason':'wall-clock deadline exceeded; state not applied'}

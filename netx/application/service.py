@@ -55,6 +55,7 @@ def tool_versions():
 class Investigation:
     def __init__(self,root=None):
         self.ledger=Ledger(root or os.environ.get('NETX_WORKSPACE','.netx'))
+        self._cancel_event=None
 
     def _materialize_target(self, target):
         """Materialize immutable target snapshot files once under ledger cache."""
@@ -137,8 +138,9 @@ class Investigation:
         _,target,_=self.ledger.get(session_id)
         return describe_operations(operations(target['task']), operation, summary)
 
-    def call(self,request):
+    def call(self,request,*,cancel_event=None):
         call=Call.model_validate(request)
+        effective_cancel=cancel_event if cancel_event is not None else self._cancel_event
         rev,target,state=self.ledger.get(call.session_id)
         if call.expected_revision is not None and rev!=call.expected_revision:raise Conflict('stale expected_revision')
         if target['implementation']!=implementation_id():
@@ -176,13 +178,14 @@ class Investigation:
                 from .reverse_portfolio import result_for_session
 
                 isolated = Investigation(directory)
+                isolated._cancel_event = effective_cancel
                 session_id = uuid.uuid4().hex
                 isolated.ledger.create(session_id, target)
                 original = base64.b64decode(target['files'][target['primary']])
                 result = result_for_session(isolated, session_id, target, hashlib.sha256(original).hexdigest(),
                     deadline=started+call.timeout-.05, proof_timeout=call.arguments.get('abc_timeout',60.),
                     source_size=len(original))
-                answer = {'result':result}
+                answer = {'cancelled': True, 'reason': 'request cancelled by client; state not applied'} if (effective_cancel is not None and effective_cancel.is_set()) else {'result':result}
             else:
                 target_dir = self._materialize_target(target)
                 verify_cache = self.ledger.root / '_cache' / 'verify'
@@ -192,7 +195,9 @@ class Investigation:
                 answer=run({'target':light_target,'target_dir':str(target_dir),'verify_cache_dir':str(verify_cache),
                             'state':state,'operation':call.operation,'arguments':call.arguments,
                             'check_proofs':check_proofs,'selected_artifact':selected_artifact,
-                            'component_proofs':component_proofs},directory,call.timeout)
+                            'component_proofs':component_proofs},directory,call.timeout,cancel_event=effective_cancel)
+        if answer.get('cancelled'):
+            raise RuntimeError(answer.get('reason') or 'request cancelled by client')
         if call.operation=='recover_portfolio' and time.monotonic()-started>=call.timeout:
             finished = answer['result']
             answer = {'timeout':True, 'reason':'portfolio result assembly exceeded the deadline',
@@ -237,7 +242,7 @@ class Investigation:
         record=self.ledger.commit(call.session_id,rev,new_state,evidence)
         return self.compact(record)
 
-    def batch(self, request):
+    def batch(self, request, *, cancel_event=None):
         """Run a bounded explicit sequence; completed prefixes remain committed.
 
         This is scheduling, not a combined proof or an all-or-nothing transaction.
@@ -258,14 +263,17 @@ class Investigation:
                   'input_revision': revision, 'last_committed_revision': revision,
                   'scope': 'ordered calls; separate per-call evidence; no batch equivalence claim'}
         for index, item in enumerate(spec.calls):
+            if cancel_event is not None and cancel_event.is_set():
+                raise RuntimeError('request cancelled by client')
             left = deadline - time.monotonic()
             if left <= 0:
                 result.update(execution_status='deadline', next_index=index)
                 break
             try:
-                record = self.call({'session_id': spec.session_id,
-                                    'operation': item.operation, 'arguments': item.arguments,
-                                    'timeout': min(item.timeout, left), 'expected_revision': revision})
+                call_req = {'session_id': spec.session_id,
+                            'operation': item.operation, 'arguments': item.arguments,
+                            'timeout': min(item.timeout, left), 'expected_revision': revision}
+                record = self.call(call_req, cancel_event=cancel_event) if cancel_event is not None else self.call(call_req)
             except Exception as exc:
                 result.update(execution_status='stopped', next_index=index,
                               reason=f'{type(exc).__name__}: {exc}'[:1500])
