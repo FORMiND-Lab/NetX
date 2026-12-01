@@ -1998,6 +1998,34 @@ def test_session_ledger_grader_authenticates_final_sha_without_external_rerun(tm
     assert "check_artifact" in p_sess and "netx.export_artifact" in p_sess
 
 
+def test_programming_grade_isolates_invalid_outputs_from_valid_strategy(tmp_path):
+    """Invalid optional PI expression in outputs must not discard a valid strategy in witnesses.json."""
+    import json
+    from benchmarks.programming_grade import _submission_arguments
+
+    orig = "module top(input [3:0] a, output [3:0] y); assign y = a; endmodule\n"
+    cand = "module top(input [3:0] a, output [3:0] y); assign y = a; endmodule\n"
+    case_dir = tmp_path / "case"
+    case_dir.mkdir()
+    (case_dir / "top_primitive.v").write_text(orig)
+    anon = tmp_path / "anon"
+    (anon / "work").mkdir(parents=True)
+    sha = hashlib.sha256(cand.encode()).hexdigest()
+    strat = {"schema": "netx.proof_strategy.v1", "split": {"controls": ["a[3:2]"], "max_cases": 4}}
+    (anon / "work" / "witnesses.json").write_text(json.dumps({
+        "artifact_sha256": sha,
+        "outputs": {"y": "a >> a[1:0]"},  # variable shift -> invalid PI expression
+        "strategy": strat,
+    }))
+    args, summary = _submission_arguments(case_dir, anon, cand, sha, 30.0, "work/witnesses.json")
+    assert summary["status"] == "untrusted-proposals", summary
+    assert summary["strategy_kind"] == "split"
+    assert args["strategy"] == strat
+    assert args["witnesses"] == {}
+    assert any("outputs:" in w for w in summary.get("ignored_fields", []))
+
+
+
 
 
 

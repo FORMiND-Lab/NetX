@@ -837,7 +837,7 @@ def _execute_cuts(
 
     orig_po_dist = _po_distances(orig) if need_auto else {}
     if need_auto:
-        sim_pats = generate_multi_density_patterns(orig.in_words, legal=legal, n_random=384, seed=27182)
+        sim_pats = generate_multi_density_patterns(orig.in_words, legal=legal, n_random=1024, seed=27182)
         all_cut_cbits = [b for c in cuts_spec if c["candidate_signal"] in named_wires for b in named_wires[c["candidate_signal"]]["bits"]]
         _rebuild_sim_signatures()
 
@@ -914,7 +914,12 @@ def _execute_cuts(
     active_cand_cuts: list[tuple[str, list[int]]] = []
     cut_deps: dict[str, set[str]] = {}
     cut_rows: list[dict] = []
-    n_obligations = len(cuts_spec) + 1
+    # Give wide (>=64-bit) arithmetic `spec` cuts higher budget weight so many light CEC cuts
+    # do not starve cold Arisca/SCA proofs; unused time rolls forward automatically.
+    cut_weights = [
+        3.0 if (cs.get("spec") and cs["candidate_signal"] in named_wires and len(named_wires[cs["candidate_signal"]]["bits"]) >= 64) else 1.0
+        for cs in cuts_spec
+    ]
 
     with tempfile.TemporaryDirectory(prefix="netx-cuts-") as td:
         workdir = Path(td)
@@ -1005,7 +1010,8 @@ def _execute_cuts(
                         o_check, c_check = o_gated, c_gated
                         cut_deps[cname] |= {nm for nm in used_names if nm in cut_invariants}
 
-                    per_ob = max(1.0, rem / max(1, n_obligations - idx))
+                    rem_weight = sum(cut_weights[idx:]) + 1.0
+                    per_ob = max(1.0, rem * (cut_weights[idx] / rem_weight))
                     up_sigs = {nm: cut_sig_map[nm] for nm, _ in used_cand if nm in cut_sig_map}
                     local = _prove_local_obligation(
                         o_check, c_check, min(rem, per_ob * 1.4),
