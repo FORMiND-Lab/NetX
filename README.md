@@ -106,8 +106,10 @@ netx setup-agent --agent claude --install
 # OpenAI Codex CLI (~/.codex/config.toml with tool_timeout_sec=600 + ~/.agents/skills/netx)
 netx setup-agent --agent codex --install
 
-# DeepSeek Harness / DSH (cordis.netx.patch.yml for @deepseek-ai/dsh-mcp-client + agents/skills/netx)
-netx setup-agent --agent dsh --dsh-dir /path/to/dsh --install
+# DeepSeek Harness / DSH (auto-merges `- insert:` into ~/.dsh/profiles/desktop/cordis.patch.yml + links skills)
+netx setup-agent --agent dsh --install
+# Or target a specific DSH profile / directory:
+netx setup-agent --agent dsh --dsh-profile web --install
 
 # Preview configs without modifying files
 netx setup-agent --agent all

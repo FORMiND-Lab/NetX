@@ -2025,8 +2025,8 @@ def test_programming_grade_isolates_invalid_outputs_from_valid_strategy(tmp_path
     assert any("outputs:" in w for w in summary.get("ignored_fields", []))
 
 
-def test_mcp_ergonomic_file_tools_doctor_and_cross_agent_setup(tmp_path):
-    """End-to-end stdio netx-mcp file-path tools, netx doctor, and claude/codex/dsh setup-agent install."""
+def test_mcp_ergonomic_file_tools_doctor_and_cross_agent_setup(tmp_path, monkeypatch):
+    """End-to-end stdio netx-mcp file-path tools, netx doctor, venv-preserving paths, and claude/codex/dsh setup."""
     import asyncio
     import json
     import os
@@ -2034,16 +2034,27 @@ def test_mcp_ergonomic_file_tools_doctor_and_cross_agent_setup(tmp_path):
     import sys
     from mcp import ClientSession, StdioServerParameters
     from mcp.client.stdio import stdio_client
-    from netx.server.setup_agent import apply_agent_setup, skill_source_dir
+    from netx.server.setup_agent import apply_agent_setup, build_agent_plan, skill_source_dir
 
-    # 1. Verify SKILL.md and strategy guide exist and contain key 1-sentence guidance
+    # 1. Verify SKILL.md, strategy guide, and install.sh Arisca submodule init
     skill_dir = skill_source_dir()
     skill_md = (skill_dir / "SKILL.md").read_text(encoding="utf-8")
     assert "name: netx" in skill_md and "audit_rtl_cost" in skill_md and "check_rtl" in skill_md
     assert (skill_dir / "references" / "strategy-guide.md").is_file()
-
-    # 2. Test `netx doctor` CLI
     repo_root = Path(__file__).resolve().parents[1]
+    install_sh = (repo_root / "scripts" / "install.sh").read_text(encoding="utf-8")
+    assert "submodule update --init --recursive" in install_sh
+
+    # 2. Verify setup_agent preserves venv symlink instead of resolving outside the venv!
+    fake_venv_py = tmp_path / "fake_venv" / "bin" / "python"
+    fake_venv_py.parent.mkdir(parents=True)
+    os.symlink(sys.executable, fake_venv_py)
+    monkeypatch.setattr(sys, "executable", str(fake_venv_py))
+    venv_plan = build_agent_plan("claude", scope="project", project_dir=str(tmp_path), workspace=str(tmp_path / "ws"))
+    assert venv_plan["mcp_config"]["mcpServers"]["netx"]["command"] == str(fake_venv_py)
+    monkeypatch.undo()
+
+    # 3. Test `netx doctor` CLI
     env = dict(os.environ, PYTHONPATH=str(repo_root), PYTHONDONTWRITEBYTECODE="1")
     doc_run = subprocess.run(
         [sys.executable, "-m", "netx.cli", "doctor"],
@@ -2055,11 +2066,14 @@ def test_mcp_ergonomic_file_tools_doctor_and_cross_agent_setup(tmp_path):
     assert doc_json["binaries"]["yosys"]["available"] is True
     assert doc_json["binaries"]["yosys-abc"]["available"] is True
 
-    # 3. Test setup-agent install & idempotency for Claude Code, Codex, and DeepSeek DSH in tmp_path
+    # 4. Test setup-agent install & idempotency for Claude Code, Codex, and DeepSeek DSH desktop profile
     proj = tmp_path / "proj"
     proj.mkdir()
     dsh_dir = tmp_path / "dsh_home"
-    dsh_dir.mkdir()
+    dsh_desktop = dsh_dir / "profiles" / "desktop"
+    dsh_desktop.mkdir(parents=True)
+    existing_patch = "- insert:\n  - id: existing-plugin\n    config:\n      token: !!js process.env.TOK\n"
+    (dsh_desktop / "cordis.patch.yml").write_text(existing_patch, encoding="utf-8")
 
     r_claude = apply_agent_setup("claude", scope="project", project_dir=str(proj), workspace=str(tmp_path / "ws"), install=True)
     assert r_claude["installed"] is True
@@ -2076,10 +2090,16 @@ def test_mcp_ergonomic_file_tools_doctor_and_cross_agent_setup(tmp_path):
     assert "tool_timeout_sec = 600" in codex_toml
     assert (proj / ".agents" / "skills" / "netx" / "SKILL.md").is_file()
 
-    r_dsh = apply_agent_setup("dsh", dsh_dir=str(dsh_dir), workspace=str(tmp_path / "ws"), install=True)
-    assert r_dsh["installed"] is True
-    dsh_yml = (dsh_dir / "cordis.netx.patch.yml").read_text()
-    assert "@deepseek-ai/dsh-mcp-client" in dsh_yml and "serverName: netx" in dsh_yml
+    r_dsh1 = apply_agent_setup("dsh", dsh_dir=str(dsh_dir), workspace=str(tmp_path / "ws"), install=True)
+    r_dsh2 = apply_agent_setup("dsh", dsh_dir=str(dsh_dir), workspace=str(tmp_path / "ws"), install=True)
+    assert r_dsh1["installed"] and r_dsh2["installed"]
+    assert r_dsh1["dsh_profile"] == "desktop"
+    dsh_yml = (dsh_desktop / "cordis.patch.yml").read_text(encoding="utf-8")
+    assert "existing-plugin" in dsh_yml and "!!js process.env.TOK" in dsh_yml
+    assert dsh_yml.count("id: mcp-netx") == 1
+    assert "- insert:" in dsh_yml and "@deepseek-ai/dsh-mcp-client" in dsh_yml and "serverName: netx" in dsh_yml
+    assert (dsh_desktop / "cordis.patch.yml.bak").is_file()
+    assert (dsh_desktop / "agents" / "skills" / "netx" / "SKILL.md").is_file()
     assert (dsh_dir / "agents" / "skills" / "netx" / "SKILL.md").is_file()
 
     # 4. End-to-end stdio `netx-mcp` with verilog_path tools + NETX_ALLOW_EXPORT_PATH=1

@@ -17,7 +17,8 @@ def main(argv=None):
     sa.add_argument('--agent',choices=[*SUPPORTED_AGENTS,'all'],default='all')
     sa.add_argument('--scope',choices=['user','project'],default='user')
     sa.add_argument('--project-dir',default=None)
-    sa.add_argument('--dsh-dir',default=None,help='DeepSeek Harness (DSH) root directory for cordis.netx.patch.yml and agents/skills/netx')
+    sa.add_argument('--dsh-dir',default=None,help='DeepSeek Harness (DSH) home (~/.dsh) or profile directory')
+    sa.add_argument('--dsh-profile',default=None,help='DSH profile name (default: auto-detect desktop/web)')
     sa.add_argument('--install',action='store_true',help='Write MCP config and link skills/netx/SKILL.md (default prints dry-run plan)')
     op=commands.add_parser('open');op.add_argument('path');op.add_argument('--task',choices=['reverse','eco','eco-weighted','eco2017','eco2021'],default='reverse')
     op.add_argument('--golden');op.add_argument('--old-spec');op.add_argument('--weights');op.add_argument('--seed',type=int,default=0)
@@ -41,7 +42,7 @@ def main(argv=None):
             return 0 if result['ready'] else 1
         if a.command=='setup-agent':
             targets=('claude','codex','dsh') if a.agent=='all' else (a.agent,)
-            items=[apply_agent_setup(t,scope=a.scope,workspace=a.workspace,project_dir=a.project_dir,dsh_dir=a.dsh_dir,install=a.install) for t in targets]
+            items=[apply_agent_setup(t,scope=a.scope,workspace=a.workspace,project_dir=a.project_dir,dsh_dir=a.dsh_dir,dsh_profile=a.dsh_profile,install=a.install) for t in targets]
             result=items[0] if len(items)==1 else {'agents':items,'installed':a.install}
             print(json.dumps(result,indent=2))
             return 0

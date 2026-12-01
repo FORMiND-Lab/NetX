@@ -29,7 +29,8 @@ def _mcp_launch_spec(workspace: str | None = None, *, allow_export_path: bool = 
     """Build an absolute, non-login-shell-safe stdio MCP launch specification."""
     ensure_tool_path()
     diag = diagnose_environment(workspace or str(Path.home() / '.cache' / 'netx' / 'workspace'))
-    py_exe = str(Path(sys.executable).resolve())
+    # Preserve venv symlinks (never .resolve(), which dereferences .venv/bin/python outside the venv!)
+    py_exe = os.path.abspath(sys.executable)
     ws = diag['workspace']
     env: dict[str, str] = {
         'NETX_WORKSPACE': ws,
@@ -80,22 +81,80 @@ def _render_codex_toml_block(spec: dict) -> str:
     return '\n'.join(lines) + '\n'
 
 
-def _render_dsh_yaml_snippet(spec: dict) -> str:
+def _render_dsh_yaml_block(spec: dict) -> str:
     args_s = ', '.join(json.dumps(a) for a in spec['args'])
     lines = [
-        '# Add this entry to your DeepSeek Harness (DSH) cordis.patch.yml or profile plugin list:',
-        '- id: mcp-netx',
-        "  name: '@deepseek-ai/dsh-mcp-client'",
-        '  config:',
-        '    serverName: netx',
-        '    transport: stdio',
-        f"    command: {json.dumps(spec['command'])}",
-        f'    args: [{args_s}]',
-        '    env:',
+        '# >>> netx-mcp >>>',
+        '- insert:',
+        '  - id: mcp-netx',
+        "    name: '@deepseek-ai/dsh-mcp-client'",
+        '    config:',
+        '      serverName: netx',
+        '      transport: stdio',
+        f"      command: {json.dumps(spec['command'])}",
+        f'      args: [{args_s}]',
+        '      env:',
     ]
     for k, v in sorted(spec['env'].items()):
-        lines.append(f'      {k}: {json.dumps(v)}')
+        lines.append(f'        {k}: {json.dumps(v)}')
+    lines.append('# <<< netx-mcp <<<')
     return '\n'.join(lines) + '\n'
+
+
+def _upsert_dsh_cordis_patch(config_path: Path, block: str) -> str:
+    """Idempotently merge the NetX `- insert:` block into DSH `cordis.patch.yml` without disturbing custom YAML tags."""
+    existing = ''
+    if config_path.is_file():
+        existing = config_path.read_text(encoding='utf-8')
+        backup = config_path.with_suffix(config_path.suffix + '.bak')
+        if not backup.exists():
+            shutil.copyfile(config_path, backup)
+    marked = re.compile(r'# >>> netx-mcp >>>.*?# <<< netx-mcp <<<\n?', re.S)
+    if marked.search(existing):
+        updated = marked.sub(block, existing)
+    elif re.search(r'^\s*-\s*id:\s*[\'"]?mcp-netx[\'"]?\s*$', existing, re.M):
+        raise ValueError(
+            f'{config_path} already contains an unmanaged mcp-netx entry; '
+            'update or remove it before running --install'
+        )
+    else:
+        sep = '' if (not existing or existing.endswith('\n\n')) else ('\n' if existing.endswith('\n') else '\n\n')
+        updated = existing + sep + block
+    config_path.parent.mkdir(parents=True, exist_ok=True)
+    config_path.write_text(updated, encoding='utf-8')
+    return 'updated'
+
+
+def _resolve_dsh_profile_dir(dsh_dir: str | None, dsh_profile: str | None, *, scope: str, proj: Path, home: Path) -> tuple[Path, Path, str]:
+    """Return `(dsh_home, profile_dir, profile_name)` targeting the active DSH desktop/web profile."""
+    if dsh_dir:
+        raw = Path(dsh_dir).expanduser().resolve()
+        # Allow passing either DSH home (~/.dsh) or a direct profile dir (~/.dsh/profiles/desktop)
+        if dsh_profile is None and ((raw / 'cordis.patch.yml').is_file() or raw.parent.name == 'profiles'):
+            dsh_home = raw.parent.parent if raw.parent.name == 'profiles' else raw
+            return dsh_home, raw, raw.name
+        dsh_home = raw
+    elif scope == 'project':
+        dsh_home = proj / '.dsh'
+    else:
+        dsh_home = Path(os.environ.get('DSH_HOME') or (home / '.dsh')).expanduser().resolve()
+
+    profiles_root = dsh_home / 'profiles'
+    if dsh_profile:
+        prof = dsh_profile
+    elif (profiles_root / 'desktop').is_dir():
+        prof = 'desktop'
+    elif (profiles_root / 'web').is_dir():
+        prof = 'web'
+    elif profiles_root.is_dir():
+        existing = sorted(
+            d.name for d in profiles_root.iterdir()
+            if d.is_dir() and (d / 'cordis.patch.yml').is_file()
+        )
+        prof = existing[0] if existing else 'desktop'
+    else:
+        prof = 'desktop'
+    return dsh_home, profiles_root / prof, prof
 
 
 def _link_or_copy_skill(src: Path, dst: Path) -> str:
@@ -164,6 +223,7 @@ def build_agent_plan(
     workspace: str | None = None,
     project_dir: str | None = None,
     dsh_dir: str | None = None,
+    dsh_profile: str | None = None,
 ) -> dict:
     """Build exact MCP + Skill configuration plan for `claude`, `codex`, `dsh`, or `generic`."""
     if agent not in SUPPORTED_AGENTS:
@@ -208,18 +268,27 @@ def build_agent_plan(
         }
 
     if agent == 'dsh':
-        base_dsh = Path(dsh_dir).expanduser().resolve() if dsh_dir else (proj if scope == 'project' else home / '.config' / 'dsh')
-        mcp_path = base_dsh / 'cordis.netx.patch.yml'
-        skill_dst = base_dsh / 'agents' / 'skills' / 'netx'
-        yaml_snippet = _render_dsh_yaml_snippet(spec)
+        dsh_home, profile_dir, profile_name = _resolve_dsh_profile_dir(
+            dsh_dir, dsh_profile, scope=scope, proj=proj, home=home,
+        )
+        mcp_path = profile_dir / 'cordis.patch.yml'
+        skill_dst = profile_dir / 'agents' / 'skills' / 'netx'
+        global_skill_dst = dsh_home / 'agents' / 'skills' / 'netx'
+        yaml_block = _render_dsh_yaml_block(spec)
         return {
             'agent': 'dsh',
             'scope': scope,
+            'dsh_home': str(dsh_home),
+            'dsh_profile': profile_name,
             'skill_source': str(src_skill),
             'skill_target': str(skill_dst),
+            'global_skill_target': str(global_skill_dst),
             'mcp_config_path': str(mcp_path),
-            'mcp_yaml_snippet': yaml_snippet,
-            'note': 'Include or merge cordis.netx.patch.yml into your DSH cordis.patch.yml / profile config; DSH loads skills from agents/skills/netx/SKILL.md.',
+            'mcp_yaml_block': yaml_block,
+            'note': (
+                f'Merges the managed NetX MCP `- insert:` block directly into {mcp_path} '
+                f'(profile={profile_name}) and links skills/netx/SKILL.md.'
+            ),
             'spec': spec,
         }
 
@@ -243,10 +312,14 @@ def apply_agent_setup(
     workspace: str | None = None,
     project_dir: str | None = None,
     dsh_dir: str | None = None,
+    dsh_profile: str | None = None,
     install: bool = False,
 ) -> dict:
     """Preview (install=False) or install (install=True) NetX MCP + Skill for one agent."""
-    plan = build_agent_plan(agent, scope=scope, workspace=workspace, project_dir=project_dir, dsh_dir=dsh_dir)
+    plan = build_agent_plan(
+        agent, scope=scope, workspace=workspace,
+        project_dir=project_dir, dsh_dir=dsh_dir, dsh_profile=dsh_profile,
+    )
     spec = plan.pop('spec')
     result = dict(plan, installed=False, actions=[])
     if not install or agent == 'generic':
@@ -256,6 +329,9 @@ def apply_agent_setup(
 
     skill_action = _link_or_copy_skill(Path(plan['skill_source']), Path(plan['skill_target']))
     result['actions'].append({'kind': 'skill', 'target': plan['skill_target'], 'action': skill_action})
+    if agent == 'dsh' and plan.get('global_skill_target') and plan['global_skill_target'] != plan['skill_target']:
+        g_action = _link_or_copy_skill(Path(plan['skill_source']), Path(plan['global_skill_target']))
+        result['actions'].append({'kind': 'skill', 'target': plan['global_skill_target'], 'action': g_action})
 
     mcp_path = Path(plan['mcp_config_path'])
     if agent == 'claude':
@@ -263,9 +339,7 @@ def apply_agent_setup(
     elif agent == 'codex':
         act = _upsert_codex_toml(mcp_path, plan['mcp_toml_block'])
     elif agent == 'dsh':
-        mcp_path.parent.mkdir(parents=True, exist_ok=True)
-        mcp_path.write_text(plan['mcp_yaml_snippet'], encoding='utf-8')
-        act = 'written'
+        act = _upsert_dsh_cordis_patch(mcp_path, plan['mcp_yaml_block'])
     else:
         act = 'skipped'
     result['actions'].append({'kind': 'mcp_config', 'target': str(mcp_path), 'action': act})

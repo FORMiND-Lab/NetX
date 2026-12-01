@@ -19,6 +19,7 @@ ARISCA_REV="ba259cd574a38e1770acd5edca18f4658183bb03"
 AGENTS=""
 AGENT_SCOPE="user"
 DSH_DIR=""
+DSH_PROFILE=""
 PYTHON_BIN=""
 CHECK_ONLY=0
 SKIP_PYTHON=0
@@ -35,7 +36,8 @@ Options:
   --python PATH        Use an explicit Python interpreter (e.g. conda env python) instead of uv
   --agents LIST        Register MCP + Skill after install: comma-separated claude,codex,dsh,all
   --scope user|project Agent registration scope (default: user)
-  --dsh-dir DIR        DeepSeek Harness (DSH) root directory (for --agents dsh)
+  --dsh-dir DIR        DeepSeek Harness (DSH) home (~/.dsh) or profile directory
+  --dsh-profile NAME   DeepSeek Harness (DSH) profile name (default: auto-detect desktop/web)
   --check-only         Only probe local tools and print status (make no changes)
   --skip-python        Skip Python/NetX package installation
   --skip-eda           Skip OSS CAD Suite (yosys, yosys-abc, bitwuzla) installation
@@ -51,6 +53,7 @@ while [[ $# -gt 0 ]]; do
     --agents) AGENTS="$2"; shift 2 ;;
     --scope) AGENT_SCOPE="$2"; shift 2 ;;
     --dsh-dir) DSH_DIR="$2"; shift 2 ;;
+    --dsh-profile) DSH_PROFILE="$2"; shift 2 ;;
     --check-only) CHECK_ONLY=1; shift ;;
     --skip-python) SKIP_PYTHON=1; shift ;;
     --skip-eda) SKIP_EDA=1; shift ;;
@@ -152,12 +155,15 @@ install_arisca() {
   mkdir -p "$OPT_DIR" "$BIN_DIR"
   local src_dir="$OPT_DIR/arisca"
   if [[ ! -d "$src_dir/.git" ]]; then
-    log "Cloning Arisca ($ARISCA_REPO) into $src_dir ..."
-    git clone "$ARISCA_REPO" "$src_dir"
+    log "Cloning Arisca ($ARISCA_REPO) with submodules into $src_dir ..."
+    git clone --recursive "$ARISCA_REPO" "$src_dir"
   fi
   log "Building Arisca release binary at $ARISCA_REV ..."
   git -C "$src_dir" fetch --all --tags >/dev/null 2>&1 || true
   git -C "$src_dir" checkout "$ARISCA_REV" >/dev/null 2>&1 || true
+  log "Initializing Arisca git submodules..."
+  git -C "$src_dir" submodule sync --recursive
+  git -C "$src_dir" submodule update --init --recursive
   (cd "$src_dir" && cargo build --release)
   if [[ -x "$src_dir/target/release/arisca" ]]; then
     ln -sf "$src_dir/target/release/arisca" "$BIN_DIR/arisca"
@@ -255,11 +261,14 @@ if [[ -n "$AGENTS" ]]; then
     if [[ -n "$DSH_DIR" ]]; then
       extra_args+=(--dsh-dir "$DSH_DIR")
     fi
+    if [[ -n "$DSH_PROFILE" ]]; then
+      extra_args+=(--dsh-profile "$DSH_PROFILE")
+    fi
     PYTHONPATH="$REPO_ROOT" "$NETX_PY" -m netx.cli setup-agent "${extra_args[@]}"
   done
 else
   log "Done! To register NetX MCP + Skill in Claude Code, Codex CLI, or DeepSeek DSH, run:"
   log "  $NETX_PY -m netx.cli setup-agent --agent claude --install"
   log "  $NETX_PY -m netx.cli setup-agent --agent codex  --install"
-  log "  $NETX_PY -m netx.cli setup-agent --agent dsh --dsh-dir /path/to/dsh --install"
+  log "  $NETX_PY -m netx.cli setup-agent --agent dsh    --install   # merges into ~/.dsh/profiles/desktop/cordis.patch.yml"
 fi
