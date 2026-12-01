@@ -1930,6 +1930,75 @@ def test_two_arm_prompt_symmetry_for_scoring_and_semantic_guidance():
         assert tool_phrase in netx, f"missing NetX tool in netx arm: {tool_phrase}"
 
 
+def test_session_ledger_grader_authenticates_final_sha_without_external_rerun(tmp_path):
+    """--grader session trusts host-owned proved session ledger matching final candidate SHA-256 and rejects mismatches/sim_only."""
+    import json
+    from benchmarks.agent_only import grade, instructions
+    from netx.application.service import Investigation
+
+    orig_v = (
+        "module top(a, b, y);\n"
+        "  input a, b;\n"
+        "  output y;\n"
+        "  xor(y, a, b);\n"
+        "endmodule\n"
+    )
+    cand_v = "module top(input a, b, output y); assign y = b ^ a; endmodule\n"
+    case_dir = tmp_path / "case"
+    case_dir.mkdir()
+    (case_dir / "top_primitive.v").write_text(orig_v)
+
+    app = Investigation(tmp_path / "db")
+    sid = app.open({"path": str(case_dir / "top_primitive.v")})["session_id"]
+
+    # 1. sim_only record alone MUST NOT grade as proved
+    app.call({
+        "session_id": sid,
+        "operation": "check_artifact",
+        "arguments": {"verilog": cand_v, "sim_only": True},
+        "timeout": 20.0,
+    })
+    out1 = tmp_path / "out1"
+    out1.mkdir()
+    app.export(sid, out1 / "netx-evidence.json")
+    anon = tmp_path / "anon"
+    (anon / "work").mkdir(parents=True)
+    (anon / "work" / "candidate.v").write_text(cand_v)
+    g1 = grade("epfl", case_dir, anon, out1, mode="session")
+    assert g1["status"] == "unknown", g1
+
+    # 2. Full check_artifact proved record -> instant session-ledger proved with exact SHA & cost
+    rec = app.call({
+        "session_id": sid,
+        "operation": "check_artifact",
+        "arguments": {"verilog": cand_v, "abc_timeout": 15.0, "arithmetic_timeout": 0},
+        "timeout": 30.0,
+    })
+    assert rec["status"] == "proved"
+    out2 = tmp_path / "out2"
+    out2.mkdir()
+    app.export(sid, out2 / "netx-evidence.json")
+    g2 = grade("epfl", case_dir, anon, out2, mode="session")
+    assert g2["status"] == "proved", g2
+    assert g2["proof"]["source"] == "session-ledger"
+    assert g2["proof"]["evidence_id"] == rec["evidence_id"]
+    assert g2["cost_audit"]["cost"] == 1
+
+    # 3. Overwriting candidate.v with an unproved file -> unknown (SHA mismatch)
+    (anon / "work" / "candidate.v").write_text("module top(input a, b, output y); assign y = a & b; endmodule\n")
+    out3 = tmp_path / "out3"
+    out3.mkdir()
+    app.export(sid, out3 / "netx-evidence.json")
+    g3 = grade("epfl", case_dir, anon, out3, mode="session")
+    assert g3["status"] == "unknown", g3
+
+    # 4. Prompt in session mode omits external witnesses.json instructions and requires session check_artifact
+    p_sess = instructions("epfl", 3600, "mixed", "session")
+    assert "work/witnesses.json" not in p_sess
+    assert "check_artifact" in p_sess and "netx.export_artifact" in p_sess
+
+
+
 
 
 
