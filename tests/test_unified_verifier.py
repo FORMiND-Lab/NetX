@@ -2099,8 +2099,15 @@ def test_mcp_ergonomic_file_tools_doctor_and_cross_agent_setup(tmp_path, monkeyp
     assert dsh_yml.count("id: mcp-netx") == 1
     assert "- insert:" in dsh_yml and "@deepseek-ai/dsh-mcp-client" in dsh_yml and "serverName: netx" in dsh_yml
     assert (dsh_desktop / "cordis.patch.yml.bak").is_file()
+    assert (dsh_dir / "skills" / "netx" / "SKILL.md").is_file()
     assert (dsh_desktop / "agents" / "skills" / "netx" / "SKILL.md").is_file()
     assert (dsh_dir / "agents" / "skills" / "netx" / "SKILL.md").is_file()
+    assert r_dsh1["skill_target"] == str(dsh_dir / "skills" / "netx")
+
+    # 4b. Verify implementation_id excludes non-proof installer/CLI glue
+    from netx.domain.identity import _NON_PROOF_MODULES, implementation_id
+    assert "server/setup_agent.py" in _NON_PROOF_MODULES and "cli.py" in _NON_PROOF_MODULES
+    assert len(implementation_id()) == 64
 
     # 4. End-to-end stdio `netx-mcp` with verilog_path tools + NETX_ALLOW_EXPORT_PATH=1
     orig_v = (

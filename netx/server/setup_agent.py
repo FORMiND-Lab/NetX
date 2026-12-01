@@ -272,8 +272,11 @@ def build_agent_plan(
             dsh_dir, dsh_profile, scope=scope, proj=proj, home=home,
         )
         mcp_path = profile_dir / 'cordis.patch.yml'
-        skill_dst = profile_dir / 'agents' / 'skills' / 'netx'
+        # DSH discovers user skills from ~/.dsh/skills/<name>; also link legacy/profile paths for compatibility.
+        skill_dst = dsh_home / 'skills' / 'netx'
+        profile_skill_dst = profile_dir / 'agents' / 'skills' / 'netx'
         global_skill_dst = dsh_home / 'agents' / 'skills' / 'netx'
+        skill_targets = list(dict.fromkeys((str(skill_dst), str(profile_skill_dst), str(global_skill_dst))))
         yaml_block = _render_dsh_yaml_block(spec)
         return {
             'agent': 'dsh',
@@ -282,12 +285,13 @@ def build_agent_plan(
             'dsh_profile': profile_name,
             'skill_source': str(src_skill),
             'skill_target': str(skill_dst),
+            'skill_targets': skill_targets,
             'global_skill_target': str(global_skill_dst),
             'mcp_config_path': str(mcp_path),
             'mcp_yaml_block': yaml_block,
             'note': (
                 f'Merges the managed NetX MCP `- insert:` block directly into {mcp_path} '
-                f'(profile={profile_name}) and links skills/netx/SKILL.md.'
+                f'(profile={profile_name}) and links skills/netx/SKILL.md into {skill_dst}.'
             ),
             'spec': spec,
         }
@@ -327,11 +331,10 @@ def apply_agent_setup(
         result['missing_required'] = spec['diagnostics']['missing_required']
         return result
 
-    skill_action = _link_or_copy_skill(Path(plan['skill_source']), Path(plan['skill_target']))
-    result['actions'].append({'kind': 'skill', 'target': plan['skill_target'], 'action': skill_action})
-    if agent == 'dsh' and plan.get('global_skill_target') and plan['global_skill_target'] != plan['skill_target']:
-        g_action = _link_or_copy_skill(Path(plan['skill_source']), Path(plan['global_skill_target']))
-        result['actions'].append({'kind': 'skill', 'target': plan['global_skill_target'], 'action': g_action})
+    skill_targets = plan.get('skill_targets') or [plan['skill_target']]
+    for target in skill_targets:
+        skill_action = _link_or_copy_skill(Path(plan['skill_source']), Path(target))
+        result['actions'].append({'kind': 'skill', 'target': target, 'action': skill_action})
 
     mcp_path = Path(plan['mcp_config_path'])
     if agent == 'claude':

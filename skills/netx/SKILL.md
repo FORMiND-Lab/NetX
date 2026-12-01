@@ -35,14 +35,17 @@ If any NetX call fails due to missing binaries (`yosys`, `yosys-abc`, `arisca`),
 2. Record `session_id`, original module ports/widths, original primitive gate count, and **`overview.recommended_timeouts`** (`abc_timeout`, `arithmetic_timeout`, `outer_timeout`, `cold_first_call_extra_s`).
 3. If the target has `<= 50k` gates and looks like standard arithmetic or control idioms, you may run a quick baseline probe with `recover_rtl(session_id, mode="idioms")` or `recover_rtl(session_id, mode="portfolio", timeout=300)` first. If it returns `status="proved"` with `quality_accepted=True`, you already have a verified baseline!
 
-### Step 2.2 — Semantic-First Goal & Appendix A/B Cost Rules
-Do **NOT** emit a gate-level copy or bit-packed lookup table just because it is easy to prove — always aim to recover the **true high-level word-level or architectural semantics** first:
+### Step 2.2 — Semantic-First Goal, Structural Analysis & Appendix A/B Cost Rules
+Do **NOT** emit a flat gate-level copy or a monolithic bit-packed encoding of the whole circuit just because it is easy to prove — always aim to recover the **true high-level word-level or microarchitectural semantics** first (note: when a circuit's genuine hardware architecture combines compact lookup/coefficient tables with word-level arithmetic, shifter, or control stages, representing that table + word-level datapath cleanly is valid high-level RTL if it meets the cost threshold):
 - **Quality target**: Appendix A/B source-operator cost **`<= 30%`** of original primitive gate count (`>= 70%` reduction), preserving exact top module name `top` and exact original port names/widths (closed two-state combinational Verilog; no latches, `x`/`z`, combinational loops, preprocessor directives, or black boxes).
 - **Exact Appendix A/B pricing**:
   - **Bitwise operators** (`&`, `|`, `^`, `~`, `~&`, `~|`, `~^`) are charged **by their bit width** (a 128-bit `&` costs 128!).
   - **Word-level operators** (`+`, `-`, `*`, `/`, `%`, `==`, `!=`, `<`, `<=`, `>`, `>=`, `<<`, `>>`, `?:`) cost **1 regardless of bit width**!
   - Concatenation `{a, b, ...}` costs its operand count; bit/slice selection `x[hi:lo]` costs 1; wire declarations and constants cost 0.
-- Analyze the netlist structure (using local Python/Yosys scripts or NetX `invoke` ops like `cone`, `simulate`, `fit_linear`, `propose_shifted_hierarchy`) to identify multipliers, squarers, dividers, square-root/CORDIC/Horner stages, shifters, decoders, priority encoders, popcount/majority trees, or FSM/controller decoders.
+- **Structural + behavioral analysis (especially for `>5k` gate netlists)**:
+  - Derive behavior strictly from the netlist itself rather than assuming semantics from filenames or guessing closed-form formulas from top-level I/O samples alone.
+  - Combine **white-box graph analysis** with **internal-bus simulation** and NetX `invoke` ops (`cone`, `frontier`, `simulate`, `fit_linear`, `propose_shifted_hierarchy`): compute per-node input-support bitmasks and fanouts, locate **support-restricted boundaries** (nodes driven by narrow control/index subsets whose fanouts cross into wider datapaths — exposing decoders, selects, or lookup/coefficient tables), identify high-fanout hubs and repeated datapath structures (carry chains, XOR/adder trees, partial-product/MAC arrays, barrel shifters), and fit word-level operations on intermediate buses stage by stage.
+  - Keep temporary analysis/simulation scripts in a scratch directory (e.g. `/tmp/netx-scratch/`) rather than beside the user's netlist; only write the deliverable RTL to the target directory.
 
 ### Step 2.3 — Fast Pre-Proof Loop (Zero Token Waste)
 Write your candidate RTL to a file on disk (e.g. `recovered_candidate.v`) and pass **`verilog_path`** instead of copying large Verilog inline:
@@ -81,9 +84,10 @@ Write your candidate RTL to a file on disk (e.g. `recovered_candidate.v`) and pa
 
 ---
 
-## 4. Non-Negotiable Soundness & Reporting Rules
+## 4. Non-Negotiable Soundness, Isolation & Reporting Rules
 
 - **Only `status="proved"` establishes equivalence.** Never report `candidate`, `observed`, `sim_only`, `unknown`, or a custom Python/C simulation script as formally proved.
+- **Self-contained analysis only.** Never use web search, web fetch, or `curl`/`git` to look up or download external reference implementations or public benchmarks — analyze only the provided netlist with local and NetX tools (protecting both evaluation integrity and proprietary designs).
 - **Final response must include**:
   1. Output file path & exact `artifact_sha256`
   2. Verification verdict (`proved` / `unknown` / `refuted`), proof method, and NetX `evidence_id`

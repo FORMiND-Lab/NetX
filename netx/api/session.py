@@ -1227,12 +1227,17 @@ class Session:
                               for nm in pool} - {1}))
         prob = SRProblem(pool, samples, mod, hints)
         self.stats["fit_calls"] += 1
+        started = time.monotonic()
         e = symbolic_regression(prob, one_bit_vars=one_bit,
                                 timeout=float(timeout), small_vars=small)
         if e is None:
-            return {"ok": False, "error": "search exhausted its budget",
-                    "hint": "raise timeout, fix controls to shrink the "
-                            "space, or decompose via sim_signature splits"}
+            if time.monotonic() - started >= max(0.0, float(timeout) - 0.1):
+                return {"ok": False, "error": "search timed out",
+                        "hint": "raise timeout, fix controls to shrink the "
+                                "space, or decompose via sim_signature splits"}
+            return {"ok": False, "error": "no matching expression found in bounded template search",
+                    "hint": "fix controls, inspect internal structural/support boundaries, "
+                            "or decompose into intermediate sub-blocks"}
         return {"ok": True, **self._expr_out(simplify(e))}
 
     # ------------------------------------------------------------- verify
