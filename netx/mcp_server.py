@@ -1,11 +1,11 @@
-"""MCP (Model Context Protocol) server exposing the NetX atomic ops.
+"""DEPRECATED legacy in-memory MCP server exposing only basic atomic ops.
 
-Run over stdio:  python -m netx.mcp_server
-Claude Code registration:
-    claude mcp add netx -- python -m netx.mcp_server
+Prefer the full production NetX MCP server (`netx-mcp` / `python -m netx.server.mcp`),
+which provides durable sessions, `audit_rtl_cost`, `check_rtl` (with `sim_only`,
+declarative `cuts`/`split`/`bridge` strategies, fault localization, and timeout
+telemetry), `check_rtl_rewrite`, `recover_rtl`, `export_artifact`, and ECO tools:
 
-One session at a time; `load` (re)initializes it.  Tool semantics are
-identical to netx.api.cli — same registry, same JSON payloads.
+    netx setup-agent --agent claude --install   # or codex / dsh / generic
 """
 
 from __future__ import annotations

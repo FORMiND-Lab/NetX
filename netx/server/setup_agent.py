@@ -1,0 +1,275 @@
+"""Cross-agent MCP & Skill configuration generator/installer for Claude Code, Codex, and DeepSeek DSH."""
+from __future__ import annotations
+
+import json
+import os
+from pathlib import Path
+import re
+import shutil
+import sys
+from netx.application.toolchain import diagnose_environment, ensure_tool_path
+
+
+SUPPORTED_AGENTS = ('claude', 'codex', 'dsh', 'generic')
+
+
+def _repo_root() -> Path:
+    return Path(__file__).resolve().parents[2]
+
+
+def skill_source_dir() -> Path:
+    """Locate the packaged `skills/netx` directory containing SKILL.md."""
+    cand = _repo_root() / 'skills' / 'netx'
+    if (cand / 'SKILL.md').is_file():
+        return cand
+    raise FileNotFoundError(f'skills/netx/SKILL.md not found under {_repo_root()}')
+
+
+def _mcp_launch_spec(workspace: str | None = None, *, allow_export_path: bool = True) -> dict:
+    """Build an absolute, non-login-shell-safe stdio MCP launch specification."""
+    ensure_tool_path()
+    diag = diagnose_environment(workspace or str(Path.home() / '.cache' / 'netx' / 'workspace'))
+    py_exe = str(Path(sys.executable).resolve())
+    ws = diag['workspace']
+    env: dict[str, str] = {
+        'NETX_WORKSPACE': ws,
+        'NETX_RESPONSE_VIEW': 'compact',
+    }
+    if allow_export_path:
+        env['NETX_ALLOW_EXPORT_PATH'] = '1'
+    repo = _repo_root()
+    if (repo / 'netx' / '__init__.py').is_file():
+        env['PYTHONPATH'] = str(repo)
+    for bin_name, env_key in (
+        ('yosys', 'NETX_YOSYS'),
+        ('yosys-abc', 'NETX_ABC'),
+        ('arisca', 'NETX_ARISCA'),
+        ('bitwuzla', 'NETX_BITWUZLA'),
+    ):
+        p = diag['binaries'].get(bin_name, {}).get('path')
+        if p:
+            env[env_key] = p
+    return {
+        'command': py_exe,
+        'args': ['-m', 'netx.server.mcp'],
+        'env': env,
+        'workspace': ws,
+        'diagnostics': diag,
+    }
+
+
+def _toml_quote(value: str) -> str:
+    return json.dumps(value)
+
+
+def _render_codex_toml_block(spec: dict) -> str:
+    args_s = ', '.join(_toml_quote(a) for a in spec['args'])
+    lines = [
+        '# >>> netx-mcp >>>',
+        '[mcp_servers.netx]',
+        f"command = {_toml_quote(spec['command'])}",
+        f'args = [{args_s}]',
+        'startup_timeout_sec = 30',
+        'tool_timeout_sec = 600',
+        '',
+        '[mcp_servers.netx.env]',
+    ]
+    for k, v in sorted(spec['env'].items()):
+        lines.append(f'{k} = {_toml_quote(v)}')
+    lines.append('# <<< netx-mcp <<<')
+    return '\n'.join(lines) + '\n'
+
+
+def _render_dsh_yaml_snippet(spec: dict) -> str:
+    args_s = ', '.join(json.dumps(a) for a in spec['args'])
+    lines = [
+        '# Add this entry to your DeepSeek Harness (DSH) cordis.patch.yml or profile plugin list:',
+        '- id: mcp-netx',
+        "  name: '@deepseek-ai/dsh-mcp-client'",
+        '  config:',
+        '    serverName: netx',
+        '    transport: stdio',
+        f"    command: {json.dumps(spec['command'])}",
+        f'    args: [{args_s}]',
+        '    env:',
+    ]
+    for k, v in sorted(spec['env'].items()):
+        lines.append(f'      {k}: {json.dumps(v)}')
+    return '\n'.join(lines) + '\n'
+
+
+def _link_or_copy_skill(src: Path, dst: Path) -> str:
+    dst.parent.mkdir(parents=True, exist_ok=True)
+    if dst.is_symlink():
+        if dst.resolve() == src.resolve():
+            return 'unchanged-symlink'
+        dst.unlink()
+    elif dst.exists():
+        shutil.rmtree(dst)
+    try:
+        os.symlink(src, dst, target_is_directory=True)
+        return 'symlinked'
+    except OSError:
+        shutil.copytree(src, dst)
+        return 'copied'
+
+
+def _upsert_json_mcp(config_path: Path, spec: dict) -> str:
+    data: dict = {}
+    if config_path.is_file():
+        data = json.loads(config_path.read_text(encoding='utf-8'))
+        backup = config_path.with_suffix(config_path.suffix + '.bak')
+        if not backup.exists():
+            shutil.copyfile(config_path, backup)
+    servers = data.setdefault('mcpServers', {})
+    if not isinstance(servers, dict):
+        raise ValueError(f'expected mcpServers object in {config_path}')
+    servers['netx'] = {
+        'command': spec['command'],
+        'args': spec['args'],
+        'env': spec['env'],
+    }
+    config_path.parent.mkdir(parents=True, exist_ok=True)
+    config_path.write_text(json.dumps(data, indent=2) + '\n', encoding='utf-8')
+    return 'updated'
+
+
+def _upsert_codex_toml(config_path: Path, block: str) -> str:
+    existing = ''
+    if config_path.is_file():
+        existing = config_path.read_text(encoding='utf-8')
+        backup = config_path.with_suffix(config_path.suffix + '.bak')
+        if not backup.exists():
+            shutil.copyfile(config_path, backup)
+    marked = re.compile(r'# >>> netx-mcp >>>.*?# <<< netx-mcp <<<\n?', re.S)
+    if marked.search(existing):
+        updated = marked.sub(block, existing)
+    elif re.search(r'^\[mcp_servers\.netx\]\s*$', existing, re.M):
+        raise ValueError(
+            f'{config_path} already contains an unmanaged [mcp_servers.netx] section; '
+            'update it manually or remove it before running --install'
+        )
+    else:
+        sep = '' if (not existing or existing.endswith('\n\n')) else ('\n' if existing.endswith('\n') else '\n\n')
+        updated = existing + sep + block
+    config_path.parent.mkdir(parents=True, exist_ok=True)
+    config_path.write_text(updated, encoding='utf-8')
+    return 'updated'
+
+
+def build_agent_plan(
+    agent: str,
+    *,
+    scope: str = 'user',
+    workspace: str | None = None,
+    project_dir: str | None = None,
+    dsh_dir: str | None = None,
+) -> dict:
+    """Build exact MCP + Skill configuration plan for `claude`, `codex`, `dsh`, or `generic`."""
+    if agent not in SUPPORTED_AGENTS:
+        raise ValueError(f'unsupported agent {agent!r}; expected one of {SUPPORTED_AGENTS}')
+    if scope not in ('user', 'project'):
+        raise ValueError("scope must be 'user' or 'project'")
+
+    spec = _mcp_launch_spec(workspace=workspace)
+    src_skill = skill_source_dir()
+    home = Path.home()
+    proj = Path(project_dir).expanduser().resolve() if project_dir else Path.cwd().resolve()
+
+    if agent == 'claude':
+        mcp_path = (proj / '.mcp.json') if scope == 'project' else (home / '.claude.json')
+        skill_dst = (proj / '.claude' / 'skills' / 'netx') if scope == 'project' else (home / '.claude' / 'skills' / 'netx')
+        mcp_json = {'mcpServers': {'netx': {'command': spec['command'], 'args': spec['args'], 'env': spec['env']}}}
+        env_flags = ' '.join(f'-e {k}={v}' for k, v in sorted(spec['env'].items()))
+        cli_cmd = f"claude mcp add netx -s {scope} {env_flags} -- {spec['command']} {' '.join(spec['args'])}"
+        return {
+            'agent': 'claude',
+            'scope': scope,
+            'skill_source': str(src_skill),
+            'skill_target': str(skill_dst),
+            'mcp_config_path': str(mcp_path),
+            'mcp_config': mcp_json,
+            'claude_cli_command': cli_cmd,
+            'spec': spec,
+        }
+
+    if agent == 'codex':
+        mcp_path = (proj / '.codex' / 'config.toml') if scope == 'project' else (home / '.codex' / 'config.toml')
+        skill_dst = (proj / '.agents' / 'skills' / 'netx') if scope == 'project' else (home / '.agents' / 'skills' / 'netx')
+        toml_block = _render_codex_toml_block(spec)
+        return {
+            'agent': 'codex',
+            'scope': scope,
+            'skill_source': str(src_skill),
+            'skill_target': str(skill_dst),
+            'mcp_config_path': str(mcp_path),
+            'mcp_toml_block': toml_block,
+            'spec': spec,
+        }
+
+    if agent == 'dsh':
+        base_dsh = Path(dsh_dir).expanduser().resolve() if dsh_dir else (proj if scope == 'project' else home / '.config' / 'dsh')
+        mcp_path = base_dsh / 'cordis.netx.patch.yml'
+        skill_dst = base_dsh / 'agents' / 'skills' / 'netx'
+        yaml_snippet = _render_dsh_yaml_snippet(spec)
+        return {
+            'agent': 'dsh',
+            'scope': scope,
+            'skill_source': str(src_skill),
+            'skill_target': str(skill_dst),
+            'mcp_config_path': str(mcp_path),
+            'mcp_yaml_snippet': yaml_snippet,
+            'note': 'Include or merge cordis.netx.patch.yml into your DSH cordis.patch.yml / profile config; DSH loads skills from agents/skills/netx/SKILL.md.',
+            'spec': spec,
+        }
+
+    # generic
+    mcp_json = {'mcpServers': {'netx': {'command': spec['command'], 'args': spec['args'], 'env': spec['env']}}}
+    return {
+        'agent': 'generic',
+        'scope': scope,
+        'skill_source': str(src_skill),
+        'skill_target': str(src_skill),
+        'mcp_config_path': None,
+        'mcp_config': mcp_json,
+        'spec': spec,
+    }
+
+
+def apply_agent_setup(
+    agent: str,
+    *,
+    scope: str = 'user',
+    workspace: str | None = None,
+    project_dir: str | None = None,
+    dsh_dir: str | None = None,
+    install: bool = False,
+) -> dict:
+    """Preview (install=False) or install (install=True) NetX MCP + Skill for one agent."""
+    plan = build_agent_plan(agent, scope=scope, workspace=workspace, project_dir=project_dir, dsh_dir=dsh_dir)
+    spec = plan.pop('spec')
+    result = dict(plan, installed=False, actions=[])
+    if not install or agent == 'generic':
+        result['ready'] = spec['diagnostics']['ready']
+        result['missing_required'] = spec['diagnostics']['missing_required']
+        return result
+
+    skill_action = _link_or_copy_skill(Path(plan['skill_source']), Path(plan['skill_target']))
+    result['actions'].append({'kind': 'skill', 'target': plan['skill_target'], 'action': skill_action})
+
+    mcp_path = Path(plan['mcp_config_path'])
+    if agent == 'claude':
+        act = _upsert_json_mcp(mcp_path, spec)
+    elif agent == 'codex':
+        act = _upsert_codex_toml(mcp_path, plan['mcp_toml_block'])
+    elif agent == 'dsh':
+        mcp_path.parent.mkdir(parents=True, exist_ok=True)
+        mcp_path.write_text(plan['mcp_yaml_snippet'], encoding='utf-8')
+        act = 'written'
+    else:
+        act = 'skipped'
+    result['actions'].append({'kind': 'mcp_config', 'target': str(mcp_path), 'action': act})
+    result['installed'] = True
+    result['ready'] = spec['diagnostics']['ready']
+    result['missing_required'] = spec['diagnostics']['missing_required']
+    return result

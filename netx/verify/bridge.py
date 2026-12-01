@@ -13,6 +13,7 @@ import base64
 import difflib
 import hashlib
 import json
+import os
 from pathlib import Path
 import shutil
 import subprocess
@@ -128,7 +129,16 @@ def bitwuzla_rtl_equiv(
     rtl_a: str, rtl_b: str, in_words: list[Word], out_words: list[Word], timeout: float, *, top: str = "top"
 ) -> dict:
     """Optional word-level Bitwuzla SMT equivalence check for compact closed RTL-to-RTL bridges."""
-    bw = shutil.which("bitwuzla") or ("/opt/oss-cad-suite/bin/bitwuzla" if Path("/opt/oss-cad-suite/bin/bitwuzla").is_file() else None)
+    bw = os.environ.get("NETX_BITWUZLA") or shutil.which("bitwuzla")
+    if not bw:
+        for cand_bw in (
+            Path.home() / ".local" / "bin" / "bitwuzla",
+            Path.home() / ".local" / "opt" / "oss-cad-suite" / "bin" / "bitwuzla",
+            Path("/opt/oss-cad-suite/bin/bitwuzla"),
+        ):
+            if cand_bw.is_file():
+                bw = str(cand_bw)
+                break
     if bw is None or timeout <= 0.5:
         return {"status": "unknown", "reason": "bitwuzla unavailable"}
     started = time.monotonic()

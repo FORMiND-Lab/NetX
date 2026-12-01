@@ -1,19 +1,115 @@
+from __future__ import annotations
+import os
+from pathlib import Path
 from mcp.server.fastmcp import FastMCP
 from netx.application.service import Investigation
 from netx.application.presentation import present_evidence
+from netx.application.toolchain import diagnose_environment, ensure_tool_path
 from netx.domain.unknowns import RecordUnknown, UpdateUnknown, Status
 
 
-def create_server(workspace=None,response_view='compact',artifact_directory=None):
+_SERVER_INSTRUCTIONS = (
+    'NetX neuro-symbolic RTL reverse-engineering, formal equivalence verification, and functional ECO server.\n'
+    'Core soundness rules: candidate, observed, sim_only, and unknown results are NEVER proofs; only status="proved" '
+    'certifies equivalence. Every call records immutable evidence; use expected_revision to guard concurrent edits.\n'
+    'Default Reverse-RTL workflow (even when the user only gives a one-sentence prompt like "recover this netlist"):\n'
+    '1. Call open_target(path=...) first and inspect overview.recommended_timeouts, ports, and gate count.\n'
+    '2. Semantic-First goal: recover true high-level word-level/architectural RTL (target <=30% Appendix A/B operator cost: '
+    'bitwise &|^~ cost their bit width; word +,-,*,/,<<,>>,comparisons,?: cost 1). Never settle for a gate-level copy.\n'
+    '3. Prefer passing verilog_path (file on disk) to audit_rtl_cost / check_rtl / check_rtl_rewrite to avoid copying large RTL inline.\n'
+    '4. Fast loop: audit_rtl_cost -> check_rtl(sim_only=True) for syntax/latch/4-state/loop/interface/CEX/fault_localization screening '
+    '-> check_rtl(sim_only=False) for full formal proof (auto-applies recommended_timeouts when timeouts are omitted).\n'
+    '5. On unknown/timeout, inspect timeout_telemetry and pass strategy ({cuts:[...]}, {split:{controls:[...]}}, or {bridge:{verilog:...}}) '
+    'rather than blindly retrying monolithic CEC. On proved with cost >30% (quality_warning), iteratively simplify via check_rtl_rewrite.\n'
+    '6. Never overwrite a proved RTL file with an unproved draft. Use export_artifact (when enabled) or save the exact proved bytes.\n'
+    'For ECO: open_target(path=G1, task="eco", old_spec=R1, golden=R2) or open_target(path=F, task="eco-weighted", golden=G, weights=W), '
+    'then inspect operations(session_id, summary=True).'
+)
+
+
+def _read_verilog_arg(verilog: str | None, verilog_path: str | None) -> str:
+    if (verilog is None) == (verilog_path is None):
+        raise ValueError('provide exactly one of verilog or verilog_path')
+    if verilog is not None:
+        return verilog
+    p = Path(verilog_path).expanduser()
+    if not p.is_file():
+        raise ValueError(f'verilog_path does not exist or is not a regular file: {verilog_path}')
+    data = p.read_bytes()
+    if len(data) > 2_000_000:
+        raise ValueError('verilog_path exceeds 2 MB limit')
+    return data.decode('utf-8')
+
+
+def _recommended_timeouts(app: Investigation, session_id: str) -> dict:
+    default = {'abc_timeout': 60.0, 'arithmetic_timeout': 45.0, 'outer_timeout': 180.0, 'cold_first_call_extra_s': 30.0}
+    try:
+        items = app.ledger.page(session_id, 0, 5).get('items', [])
+        for item in items:
+            if item.get('operation') == 'overview':
+                rec = (item.get('result') or {}).get('recommended_timeouts')
+                if isinstance(rec, dict) and 'abc_timeout' in rec:
+                    return rec
+    except Exception:
+        pass
+    return default
+
+
+def create_server(workspace=None,response_view='compact',artifact_directory=None,allow_export_to_path=False):
     if response_view not in ('full','compact','focused'):raise ValueError('unknown response view')
     app=Investigation(workspace)
     def view(record):return present_evidence(app,record,response_view)
-    server=FastMCP('netx',instructions='Inspect operations after opening a target. Candidate and unknown results are never proofs. Every operation has immutable evidence. Use expected_revision to detect concurrent edits. Responses may omit repeated audit metadata; inspect_evidence with no field restores omitted metadata; large result fields may still require pagination. Retained-result-field references carry exact inspect_evidence arguments.')
+    server=FastMCP('netx',instructions=_SERVER_INSTRUCTIONS)
+
+    @server.tool()
+    def check_environment()->dict:
+        """Check local EDA binaries (yosys, yosys-abc, arisca, bitwuzla) and Python extras (pyslang, pysat, mcp)."""
+        return diagnose_environment(app.ledger.root)
 
     @server.tool()
     def open_target(path:str,task:str='reverse',golden:str|None=None,old_spec:str|None=None,weights:str|None=None,seed:int=0,structural_view:bool=False)->dict:
-        """Snapshot a reverse/ECO target and bind an explicit provider. Functional ECO (task='eco') needs old_spec and golden; 'eco-weighted' needs golden and optional weights. structural_view=true analyzes an AIGER target through a primitive-gate Verilog view proved equivalent to it."""
+        """Snapshot a reverse/ECO target and bind an explicit provider. Returns session_id, overview, and recommended_timeouts. Functional ECO (task='eco') needs old_spec and golden; 'eco-weighted' needs golden and optional weights. structural_view=true analyzes an AIGER target through a primitive-gate Verilog view proved equivalent to it."""
         return view(app.open(dict(path=path,task=task,golden=golden,old_spec=old_spec,weights=weights,seed=seed,structural_view=structural_view)))
+
+    @server.tool()
+    def audit_rtl_cost(session_id:str,verilog:str|None=None,verilog_path:str|None=None)->dict:
+        """Fast (<0.5s warm) official Appendix A/B source-RTL cost audit against the opened target. Pass verilog_path (preferred for files on disk) or inline verilog. Returns candidate_cost, max_allowed_cost (<=30%), reduction_pct, top_cost_lines hotspots, and quality_warning; does not check functional equivalence."""
+        text=_read_verilog_arg(verilog,verilog_path)
+        return view(app.call(dict(session_id=session_id,operation='audit_cost',arguments={'verilog':text},timeout=60.0)))
+
+    @server.tool()
+    def check_rtl(session_id:str,verilog:str|None=None,verilog_path:str|None=None,sim_only:bool=False,strategy:dict|None=None,witnesses:dict[str,str]|None=None,abc_timeout:float|None=None,arithmetic_timeout:float|None=None,timeout:float|None=None,expected_revision:int|None=None)->dict:
+        """Verify closed combinational candidate RTL against every original output. Pass verilog_path (preferred) or inline verilog. Set sim_only=True for fast legality/interface/simulation/fault_localization/cost screening (returns candidate, NEVER proved). When timeouts are omitted in full mode, automatically applies overview.recommended_timeouts. Optional untrusted strategy supports {cuts:[...]}, {split:{controls:[...]}}, or {bridge:{verilog:...}}."""
+        text=_read_verilog_arg(verilog,verilog_path)
+        rec=_recommended_timeouts(app,session_id)
+        if sim_only:
+            eff_abc=float(abc_timeout if abc_timeout is not None else 60.0)
+            eff_outer=float(timeout if timeout is not None else max(120.0,eff_abc+30.0))
+            args={'verilog':text,'sim_only':True,'abc_timeout':eff_abc}
+        else:
+            eff_abc=float(abc_timeout if abc_timeout is not None else rec['abc_timeout'])
+            eff_arith=float(arithmetic_timeout if arithmetic_timeout is not None else rec.get('arithmetic_timeout',min(eff_abc,60.0)))
+            default_outer=max(float(rec.get('outer_timeout',eff_abc+60.0))+float(rec.get('cold_first_call_extra_s',30.0)),eff_abc+60.0)
+            eff_outer=min(1800.0,float(timeout if timeout is not None else default_outer))
+            args={'verilog':text,'abc_timeout':eff_abc,'arithmetic_timeout':eff_arith}
+            if strategy is not None:args['strategy']=strategy
+            if witnesses is not None:args['witnesses']=witnesses
+        return view(app.call(dict(session_id=session_id,operation='check_artifact',arguments=args,timeout=eff_outer,expected_revision=expected_revision)))
+
+    @server.tool()
+    def check_rtl_rewrite(session_id:str,evidence_id:str,artifact_sha256:str,verilog:str|None=None,verilog_path:str|None=None,abc_timeout:float=60.0,timeout:float=180.0,expected_revision:int|None=None)->dict:
+        """Verify simplified candidate RTL against an already-proved same-session baseline (evidence_id + artifact_sha256) by transitivity. Pass verilog_path (preferred) or inline verilog."""
+        text=_read_verilog_arg(verilog,verilog_path)
+        return view(app.call(dict(session_id=session_id,operation='check_rewrite',arguments={'evidence_id':evidence_id,'artifact_sha256':artifact_sha256,'verilog':text,'abc_timeout':abc_timeout},timeout=timeout,expected_revision=expected_revision)))
+
+    @server.tool()
+    def recover_rtl(session_id:str,mode:str='idioms',abc_timeout:float=60.0,timeout:float=300.0,expected_revision:int|None=None)->dict:
+        """Run automatic bounded RTL recovery on an opened reverse target. mode='idioms' (fast general decoders/mux/shifts/popcount/LUTs), 'arithmetic' (exact polynomial arithmetic), or 'portfolio' (arithmetic + hierarchy + idioms)."""
+        op_map={'idioms':'recover_idioms','arithmetic':'recover_arithmetic','portfolio':'recover_portfolio'}
+        if mode not in op_map:
+            raise ValueError("mode must be one of 'idioms', 'arithmetic', or 'portfolio'")
+        args={'budget_s':max(1.0,timeout-15.0)} if mode=='arithmetic' else {'abc_timeout':abc_timeout}
+        return view(app.call(dict(session_id=session_id,operation=op_map[mode],arguments=args,timeout=timeout,expected_revision=expected_revision)))
 
     @server.tool()
     def list_sessions()->list[dict]:
@@ -97,13 +193,29 @@ def create_server(workspace=None,response_view='compact',artifact_directory=None
             a proof or chooses the best result. Existing regular slots replaced.
             """
             return app.export_artifact(session_id,evidence_id,artifact_sha256,artifact_directory)
+    elif allow_export_to_path:
+        @server.tool()
+        def export_artifact(session_id:str,evidence_id:str,artifact_sha256:str,directory:str)->dict:
+            """Save explicitly selected recorded RTL (candidate.v / patch.v) and hints to `directory`.
+            Exact SHA required; creates no symlinks and never grants a proof.
+            """
+            dest=Path(directory).expanduser().resolve()
+            dest.mkdir(parents=True,exist_ok=True)
+            return app.export_artifact(session_id,evidence_id,artifact_sha256,dest)
 
     return server
 
 
 def main():
-    import os
-    create_server(response_view=os.environ.get('NETX_RESPONSE_VIEW','compact'),artifact_directory=os.environ.get('NETX_ARTIFACT_DIRECTORY')).run()
+    ensure_tool_path()
+    workspace=os.environ.get('NETX_WORKSPACE') or str(Path.home()/'.cache'/'netx'/'workspace')
+    allow_export=os.environ.get('NETX_ALLOW_EXPORT_PATH','').strip().lower() in ('1','true','yes')
+    create_server(
+        workspace=workspace,
+        response_view=os.environ.get('NETX_RESPONSE_VIEW','compact'),
+        artifact_directory=os.environ.get('NETX_ARTIFACT_DIRECTORY'),
+        allow_export_to_path=allow_export,
+    ).run()
 
 
 if __name__=='__main__':main()

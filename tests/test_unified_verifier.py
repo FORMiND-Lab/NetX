@@ -2025,6 +2025,144 @@ def test_programming_grade_isolates_invalid_outputs_from_valid_strategy(tmp_path
     assert any("outputs:" in w for w in summary.get("ignored_fields", []))
 
 
+def test_mcp_ergonomic_file_tools_doctor_and_cross_agent_setup(tmp_path):
+    """End-to-end stdio netx-mcp file-path tools, netx doctor, and claude/codex/dsh setup-agent install."""
+    import asyncio
+    import json
+    import os
+    import subprocess
+    import sys
+    from mcp import ClientSession, StdioServerParameters
+    from mcp.client.stdio import stdio_client
+    from netx.server.setup_agent import apply_agent_setup, skill_source_dir
+
+    # 1. Verify SKILL.md and strategy guide exist and contain key 1-sentence guidance
+    skill_dir = skill_source_dir()
+    skill_md = (skill_dir / "SKILL.md").read_text(encoding="utf-8")
+    assert "name: netx" in skill_md and "audit_rtl_cost" in skill_md and "check_rtl" in skill_md
+    assert (skill_dir / "references" / "strategy-guide.md").is_file()
+
+    # 2. Test `netx doctor` CLI
+    repo_root = Path(__file__).resolve().parents[1]
+    env = dict(os.environ, PYTHONPATH=str(repo_root), PYTHONDONTWRITEBYTECODE="1")
+    doc_run = subprocess.run(
+        [sys.executable, "-m", "netx.cli", "doctor"],
+        env=env, capture_output=True, text=True, timeout=30,
+    )
+    assert doc_run.returncode == 0, doc_run.stdout + doc_run.stderr
+    doc_json = json.loads(doc_run.stdout)
+    assert doc_json["ready"] is True
+    assert doc_json["binaries"]["yosys"]["available"] is True
+    assert doc_json["binaries"]["yosys-abc"]["available"] is True
+
+    # 3. Test setup-agent install & idempotency for Claude Code, Codex, and DeepSeek DSH in tmp_path
+    proj = tmp_path / "proj"
+    proj.mkdir()
+    dsh_dir = tmp_path / "dsh_home"
+    dsh_dir.mkdir()
+
+    r_claude = apply_agent_setup("claude", scope="project", project_dir=str(proj), workspace=str(tmp_path / "ws"), install=True)
+    assert r_claude["installed"] is True
+    assert (proj / ".claude" / "skills" / "netx" / "SKILL.md").is_file()
+    claude_cfg = json.loads((proj / ".mcp.json").read_text())
+    assert claude_cfg["mcpServers"]["netx"]["args"] == ["-m", "netx.server.mcp"]
+    assert claude_cfg["mcpServers"]["netx"]["env"]["NETX_ALLOW_EXPORT_PATH"] == "1"
+
+    r_codex1 = apply_agent_setup("codex", scope="project", project_dir=str(proj), workspace=str(tmp_path / "ws"), install=True)
+    r_codex2 = apply_agent_setup("codex", scope="project", project_dir=str(proj), workspace=str(tmp_path / "ws"), install=True)
+    assert r_codex1["installed"] and r_codex2["installed"]
+    codex_toml = (proj / ".codex" / "config.toml").read_text()
+    assert codex_toml.count("[mcp_servers.netx]") == 1
+    assert "tool_timeout_sec = 600" in codex_toml
+    assert (proj / ".agents" / "skills" / "netx" / "SKILL.md").is_file()
+
+    r_dsh = apply_agent_setup("dsh", dsh_dir=str(dsh_dir), workspace=str(tmp_path / "ws"), install=True)
+    assert r_dsh["installed"] is True
+    dsh_yml = (dsh_dir / "cordis.netx.patch.yml").read_text()
+    assert "@deepseek-ai/dsh-mcp-client" in dsh_yml and "serverName: netx" in dsh_yml
+    assert (dsh_dir / "agents" / "skills" / "netx" / "SKILL.md").is_file()
+
+    # 4. End-to-end stdio `netx-mcp` with verilog_path tools + NETX_ALLOW_EXPORT_PATH=1
+    orig_v = (
+        "module top(a, b, c, y);\n"
+        "  input a, b, c;\n"
+        "  output [1:0] y;\n"
+        "  wire x, p, q, r, k;\n"
+        "  xor(x, a, b);\n"
+        "  xor(y[0], x, c);\n"
+        "  and(p, a, b);\n"
+        "  and(q, a, c);\n"
+        "  and(r, b, c);\n"
+        "  or(k, p, q);\n"
+        "  or(y[1], k, r);\n"
+        "endmodule\n"
+    )
+    cand1_v = "module top(input a, b, c, output [1:0] y); assign y = {1'b0, a} + {1'b0, b} + {1'b0, c}; endmodule\n"
+    cand2_v = "module top(input a, b, c, output [1:0] y); assign y = {1'b0, c} + {1'b0, b} + {1'b0, a}; endmodule\n"
+    orig_path = tmp_path / "orig.v"
+    cand1_path = tmp_path / "cand1.v"
+    cand2_path = tmp_path / "cand2.v"
+    export_dir = tmp_path / "exported"
+    orig_path.write_text(orig_v)
+    cand1_path.write_text(cand1_v)
+    cand2_path.write_text(cand2_v)
+
+    mcp_env = dict(
+        env,
+        NETX_WORKSPACE=str(tmp_path / "mcp_ws"),
+        NETX_ALLOW_EXPORT_PATH="1",
+    )
+
+    def _val(res):
+        assert not res.isError, str(res.content)
+        return res.structuredContent or json.loads(res.content[0].text)
+
+    async def _exercise_stdio():
+        params = StdioServerParameters(command=sys.executable, args=["-m", "netx.server.mcp"], env=mcp_env)
+        async with stdio_client(params) as (reader, writer):
+            async with ClientSession(reader, writer) as client:
+                await client.initialize()
+                tools = {t.name for t in (await client.list_tools()).tools}
+                assert {"check_environment", "open_target", "audit_rtl_cost", "check_rtl", "check_rtl_rewrite", "recover_rtl", "export_artifact"} <= tools
+
+                chk_env = _val(await client.call_tool("check_environment", {}))
+                assert chk_env["ready"] is True
+
+                opened = _val(await client.call_tool("open_target", {"path": str(orig_path)}))
+                sid = opened["session_id"]
+
+                audited = _val(await client.call_tool("audit_rtl_cost", {"session_id": sid, "verilog_path": str(cand1_path)}))
+                assert audited["status"] == "observed" and isinstance(audited["result"]["candidate_cost"], int)
+
+                screened = _val(await client.call_tool("check_rtl", {"session_id": sid, "verilog_path": str(cand1_path), "sim_only": True}))
+                assert screened["status"] == "candidate" and screened["result"]["proof_admission"] is False
+
+                proved = _val(await client.call_tool("check_rtl", {"session_id": sid, "verilog_path": str(cand1_path)}))
+                assert proved["status"] == "proved", proved
+                sha1 = proved["result"]["artifact_proof"]["artifact_sha256"]
+
+                rewritten = _val(await client.call_tool("check_rtl_rewrite", {
+                    "session_id": sid,
+                    "evidence_id": proved["evidence_id"],
+                    "artifact_sha256": sha1,
+                    "verilog_path": str(cand2_path),
+                }))
+                assert rewritten["status"] == "proved", rewritten
+                sha2 = rewritten["result"]["artifact_proof"]["artifact_sha256"]
+
+                exp_res = _val(await client.call_tool("export_artifact", {
+                    "session_id": sid,
+                    "evidence_id": rewritten["evidence_id"],
+                    "artifact_sha256": sha2,
+                    "directory": str(export_dir),
+                }))
+                assert exp_res["status"] == "observed"
+                assert (export_dir / "candidate.v").read_text() == cand2_v
+
+    asyncio.run(_exercise_stdio())
+
+
+
 
 
 

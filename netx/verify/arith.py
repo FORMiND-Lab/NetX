@@ -57,6 +57,10 @@ SPEC = re.compile(r"\s*(\[\d+\]|[-+*()])")
 
 def binary(name):
     path = os.environ.get("NETX_" + name.upper()) or shutil.which(name)
+    if not path:
+        fallback = Path.home() / ".local" / "bin" / name
+        if fallback.is_file() and os.access(fallback, os.X_OK):
+            path = str(fallback)
     return Path(path) if path else None
 
 

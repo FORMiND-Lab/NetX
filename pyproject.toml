@@ -16,6 +16,7 @@ scoring = ["pyslang==11.0.0"]
 mcp = ["mcp==1.30.0"]
 egraph = ["egglog==14.0.0; python_version >= '3.12'", "scipy==1.18.1; python_version >= '3.12'"]
 agent = ["anthropic"]
+all = ["python-sat", "scipy>=1.14", "pyslang==11.0.0", "mcp==1.30.0", "egglog==14.0.0; python_version >= '3.12'"]
 
 [project.scripts]
 netx = "netx.cli:main"
