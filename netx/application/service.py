@@ -134,9 +134,9 @@ class Investigation:
         self.ledger.create(session_id,target)
         return self.call({'session_id':session_id,'operation':'overview','timeout':float(timeout)})
 
-    def operations(self, session_id, operation=None, summary=False):
+    def operations(self, session_id, operation=None, summary=False, include_legacy=True):
         _,target,_=self.ledger.get(session_id)
-        return describe_operations(operations(target['task']), operation, summary)
+        return describe_operations(operations(target['task']), operation, summary, include_legacy=include_legacy)
 
     def call(self,request,*,cancel_event=None):
         call=Call.model_validate(request)
@@ -173,6 +173,7 @@ class Investigation:
                 check_proofs.append({'proof_key':proof['result']['proof_key'],
                                      'evidence_id':proof['evidence_id'],
                                      'method':proof['result'].get('method')})
+        assembled_at=None
         with tempfile.TemporaryDirectory(prefix='call-',dir=self.ledger.root) as directory:
             if call.operation=='recover_portfolio':
                 from .reverse_portfolio import result_for_session
@@ -182,9 +183,11 @@ class Investigation:
                 session_id = uuid.uuid4().hex
                 isolated.ledger.create(session_id, target)
                 original = base64.b64decode(target['files'][target['primary']])
+                margin = min(1.5, max(0.05, call.timeout * 0.04))
                 result = result_for_session(isolated, session_id, target, hashlib.sha256(original).hexdigest(),
-                    deadline=started+call.timeout-.05, proof_timeout=call.arguments.get('abc_timeout',60.),
+                    deadline=started+call.timeout-margin, proof_timeout=call.arguments.get('abc_timeout',60.),
                     source_size=len(original))
+                assembled_at = time.monotonic()
                 answer = {'cancelled': True, 'reason': 'request cancelled by client; state not applied'} if (effective_cancel is not None and effective_cancel.is_set()) else {'result':result}
             else:
                 target_dir = self._materialize_target(target)
@@ -198,7 +201,7 @@ class Investigation:
                             'component_proofs':component_proofs},directory,call.timeout,cancel_event=effective_cancel)
         if answer.get('cancelled'):
             raise RuntimeError(answer.get('reason') or 'request cancelled by client')
-        if call.operation=='recover_portfolio' and time.monotonic()-started>=call.timeout:
+        if call.operation=='recover_portfolio' and (assembled_at if assembled_at is not None else time.monotonic())-started>=call.timeout:
             finished = answer['result']
             answer = {'timeout':True, 'reason':'portfolio result assembly exceeded the deadline',
                       'result':{'status':'unknown', 'portfolio':finished.get('portfolio', {})}}
@@ -361,10 +364,32 @@ class Investigation:
                     'total':len(text),'next_offset':offset+limit if offset+limit<len(text) else None}
         return self.compact(record)
 
-    def export_artifact(self,session_id,evidence_id,artifact_sha256,directory,*,deadline=None,include_decomposition=True):
+    def export_artifact(
+        self,
+        session_id,
+        evidence_id,
+        artifact_sha256,
+        directory,
+        *,
+        deadline=None,
+        include_decomposition=True,
+        filename=None,
+        protect_proved=False,
+        force=False,
+    ):
         from .artifacts import export_artifact
-        return export_artifact(self.ledger,session_id,evidence_id,artifact_sha256,directory,
-                               deadline=deadline,include_decomposition=include_decomposition)
+        return export_artifact(
+            self.ledger,
+            session_id,
+            evidence_id,
+            artifact_sha256,
+            directory,
+            deadline=deadline,
+            include_decomposition=include_decomposition,
+            filename=filename,
+            protect_proved=protect_proved,
+            force=force,
+        )
 
     def export(self,session_id,path):
         bundle=self.ledger.bundle(session_id)

@@ -49,6 +49,15 @@ def _parse_sync_wait_cap(override: float | None = None) -> float | None:
         return None
 
 
+def _parse_toolset(override: str | None = None) -> str:
+    raw = (override if override is not None else os.environ.get('NETX_MCP_TOOLSET', '')).strip().lower()
+    if not raw:
+        return 'full'
+    if raw not in ('core', 'full'):
+        raise ValueError("toolset must be 'core' or 'full'")
+    return raw
+
+
 class _BackgroundJob:
     """In-process tracked worker job allowing long proofs to outlive short MCP client RPC caps."""
 
@@ -407,24 +416,34 @@ async def _run_with_progress(
     return val
 
 
-_SERVER_INSTRUCTIONS = (
+_CORE_INSTRUCTIONS = (
     'NetX neuro-symbolic RTL reverse-engineering, formal equivalence verification, and functional ECO server.\n'
     'Core soundness rules: candidate, observed, sim_only, pending, and unknown results are NEVER proofs; only status="proved" '
     'certifies equivalence. Every call records immutable evidence; use expected_revision to guard concurrent edits.\n'
-    'Default Reverse-RTL workflow (even when the user only gives a one-sentence prompt like "recover this netlist"):\n'
-    '1. Call open_target(path=...) first and inspect overview.recommended_timeouts, ports, and gate count.\n'
-    '2. Semantic-First goal: recover true high-level word-level/architectural RTL (target <=30% Appendix A/B operator cost: '
-    'bitwise &|^~ cost their bit width; word +,-,*,/,<<,>>,comparisons,?: cost 1). Never settle for a gate-level copy.\n'
-    '3. Prefer passing verilog_path (file on disk) to audit_rtl_cost / check_rtl / check_rtl_rewrite to avoid copying large RTL inline.\n'
-    '4. Fast loop: audit_rtl_cost -> check_rtl(sim_only=True) for syntax/latch/4-state/loop/interface/CEX/fault_localization screening '
-    '-> check_rtl(sim_only=False) for full formal proof (auto-applies recommended_timeouts when timeouts are omitted).\n'
-    '5. Long proofs on clients with short RPC timeouts (e.g. 60s): pass background=True or handle status="pending" with job_id '
-    'by calling poll_job(job_id=..., wait_seconds=45) until completion (or cancel_job(job_id=...) to abort).\n'
-    '6. On unknown/timeout, inspect timeout_telemetry and pass strategy ({cuts:[...]}, {split:{controls:[...]}}, or {bridge:{verilog:...}}) '
-    'rather than blindly retrying monolithic CEC. On proved with cost >30% (quality_warning), iteratively simplify via check_rtl_rewrite.\n'
-    '7. Never overwrite a proved RTL file with an unproved draft. Use export_artifact (when enabled) or save the exact proved bytes.\n'
+    'Default Reverse-RTL workflow (4 steps, even on a one-sentence request):\n'
+    '1. Call open_target(path=...) first to inspect ports, gate_histogram, max_depth, and recommended_timeouts.\n'
+    '2. Run a bounded automatic baseline probe: recover_rtl(session_id) (defaults to mode="portfolio", timeout=60s).\n'
+    '   - If status="proved" and quality_accepted=True (cost <=30% of original primitive gates): immediately materialize via '
+    'export_artifact(session_id, evidence_id, artifact_sha256, path=<target_file>).\n'
+    '   - If status="proved" with cost >30% (quality_warning): save as baseline and simplify via check_rtl_rewrite.\n'
+    '   - If status="unknown": move directly to white-box analysis and write high-level behavioral RTL.\n'
+    '3. Verify handwritten RTL directly via check_rtl(session_id, verilog_path=...) — do NOT run a mandatory audit_rtl_cost -> '
+    'sim_only -> full 3-call sequence, because check_rtl already runs CEX replay, multi-density simulation, and Appendix A/B cost '
+    'audit before formal proof. Call audit_rtl_cost alone only when trimming cost, or sim_only=True during rapid draft debugging.\n'
+    '   - Keep background=False by default so fast proofs (<30s) return immediately in the same call. Only call '
+    'poll_job(job_id=..., wait_seconds=45) when a call returns status="pending" (never poll with 1s sleeps).\n'
+    '   - On unknown/timeout, inspect timeout_telemetry and pass strategy ({cuts:[...]}, {split:{controls:[...]}}, or {bridge:{verilog:...}}).\n'
+    '4. Always deliver proved RTL via export_artifact (protected against overwriting a lower-cost proved file). After securing '
+    'your first proved baseline, inspect rtl_cost_audit and use check_rtl_rewrite to seek strictly lower operator cost while '
+    'meaningful reduction is possible and remaining time permits.\n'
     'For ECO: open_target(path=G1, task="eco", old_spec=R1, golden=R2) or open_target(path=F, task="eco-weighted", golden=G, weights=W), '
-    'then inspect operations(session_id, summary=True).'
+    'then call solve_eco(session_id) and export_artifact(...).'
+)
+
+_SERVER_INSTRUCTIONS = (
+    _CORE_INSTRUCTIONS
+    + '\nFull-toolset extras: operations(session_id, summary=True) lists stable symbolic ops (pass include_legacy=True for legacy ops), '
+    'and invoke/invoke_batch expose expert overlay ops (replace, focus, define, cone, frontier, simulate).'
 )
 
 
@@ -456,14 +475,15 @@ def _recommended_timeouts(app: Investigation, session_id: str) -> dict:
     return default
 
 
-def create_server(workspace=None,response_view='compact',artifact_directory=None,allow_export_to_path=False,max_concurrent_proofs:int|None=None,sync_wait_cap_s:float|None=None):
+def create_server(workspace=None,response_view='compact',artifact_directory=None,allow_export_to_path=False,max_concurrent_proofs:int|None=None,sync_wait_cap_s:float|None=None,toolset:str|None=None):
     if response_view not in ('full','compact','focused'):raise ValueError('unknown response view')
+    active_toolset=_parse_toolset(toolset)
     app=Investigation(workspace)
     max_proofs=_parse_max_concurrent_proofs(max_concurrent_proofs)
     wait_cap=_parse_sync_wait_cap(sync_wait_cap_s)
     mcp_log,log_path=_build_mcp_logger(app.ledger.root)
     jobs=_JobManager(max_proofs,logger=mcp_log)
-    mcp_log.info('startup pid=%d impl=%s workspace=%s max_concurrent_proofs=%d sync_wait_cap_s=%s',os.getpid(),implementation_id()[:12],app.ledger.root,max_proofs,wait_cap)
+    mcp_log.info('startup pid=%d impl=%s toolset=%s workspace=%s max_concurrent_proofs=%d sync_wait_cap_s=%s',os.getpid(),implementation_id()[:12],active_toolset,app.ledger.root,max_proofs,wait_cap)
     def view(record):return present_evidence(app,record,response_view)
     def view_batch(result):
         out=dict(result)
@@ -474,38 +494,40 @@ def create_server(workspace=None,response_view='compact',artifact_directory=None
         if background:
             return job.snapshot()
         return await jobs.wait_for(job,ctx,wait_s=wait_cap,cancel_on_abort=True)
-    server=FastMCP('netx',instructions=_SERVER_INSTRUCTIONS)
+    server=FastMCP('netx',instructions=_CORE_INSTRUCTIONS if active_toolset=='core' else _SERVER_INSTRUCTIONS)
 
-    @server.tool()
-    async def check_environment()->dict:
-        """Check local EDA binaries (yosys, yosys-abc, arisca, bitwuzla), Python extras, and live MCP server status/log path."""
-        diag=await anyio.to_thread.run_sync(lambda: diagnose_environment(app.ledger.root))
-        diag['mcp_server']={
-            'pid':os.getpid(),
-            'implementation':implementation_id()[:12],
-            'max_concurrent_proofs':max_proofs,
-            'active_proofs':jobs.active_proofs,
-            'active_jobs':jobs.active_jobs_count,
-            'sync_wait_cap_s':wait_cap,
-            'log_path':str(log_path) if log_path is not None else None,
-        }
-        return diag
+    if active_toolset=='full':
+        @server.tool()
+        async def check_environment()->dict:
+            """Check local EDA binaries (yosys, yosys-abc, arisca, bitwuzla), Python extras, and live MCP server status/log path."""
+            diag=await anyio.to_thread.run_sync(lambda: diagnose_environment(app.ledger.root))
+            diag['mcp_server']={
+                'pid':os.getpid(),
+                'implementation':implementation_id()[:12],
+                'toolset':active_toolset,
+                'max_concurrent_proofs':max_proofs,
+                'active_proofs':jobs.active_proofs,
+                'active_jobs':jobs.active_jobs_count,
+                'sync_wait_cap_s':wait_cap,
+                'log_path':str(log_path) if log_path is not None else None,
+            }
+            return diag
 
     @server.tool()
     async def open_target(path:str,task:str='reverse',golden:str|None=None,old_spec:str|None=None,weights:str|None=None,seed:int=0,structural_view:bool=False,ctx:Context|None=None)->dict:
-        """Snapshot a reverse/ECO target and bind an explicit provider. Returns session_id, overview, and recommended_timeouts. Functional ECO (task='eco') needs old_spec and golden; 'eco-weighted' needs golden and optional weights. structural_view=true analyzes an AIGER target through a primitive-gate Verilog view proved equivalent to it."""
+        """Snapshot a reverse/ECO target and bind an explicit provider. Returns session_id, overview (ports, gate_histogram, max_depth, recommended_timeouts), and next-step guidance. Functional ECO (task='eco') needs old_spec and golden; 'eco-weighted' needs golden and optional weights. structural_view=true analyzes an AIGER target through a primitive-gate Verilog view proved equivalent to it."""
         req=dict(path=path,task=task,golden=golden,old_spec=old_spec,weights=weights,seed=seed,structural_view=structural_view)
         return await _dispatch(ctx,'open_target',None,60.0,lambda _ce: app.open(req),heavy=False,view_fn=lambda r: r)
 
     @server.tool()
     async def audit_rtl_cost(session_id:str,verilog:str|None=None,verilog_path:str|None=None,ctx:Context|None=None)->dict:
-        """Fast (<0.5s warm) official Appendix A/B source-RTL cost audit against the opened target. Pass verilog_path (preferred for files on disk) or inline verilog. Returns candidate_cost, max_allowed_cost (<=30%), reduction_pct, top_cost_lines hotspots, and quality_warning; does not check functional equivalence."""
+        """Fast (<0.5s warm) official Appendix A/B source-RTL cost audit against the opened target (denominator = original primitive gate count). Pass verilog_path (preferred) or inline verilog. Use when actively trimming cost; check_rtl already includes cost audit."""
         text=_read_verilog_arg(verilog,verilog_path)
         return await _dispatch(ctx,'audit_cost',session_id,60.0,lambda ce: app.call(dict(session_id=session_id,operation='audit_cost',arguments={'verilog':text},timeout=60.0),cancel_event=ce),heavy=False)
 
     @server.tool()
     async def check_rtl(session_id:str,verilog:str|None=None,verilog_path:str|None=None,sim_only:bool=False,strategy:dict|None=None,witnesses:dict[str,str]|None=None,abc_timeout:float|None=None,arithmetic_timeout:float|None=None,timeout:float|None=None,expected_revision:int|None=None,background:bool=False,ctx:Context|None=None)->dict:
-        """Verify closed combinational candidate RTL against every original output. Pass verilog_path (preferred) or inline verilog. Set sim_only=True for fast legality/interface/simulation/fault_localization/cost screening (returns candidate, NEVER proved). When timeouts are omitted in full mode, automatically applies overview.recommended_timeouts. Optional untrusted strategy supports {cuts:[...]}, {split:{controls:[...]}}, or {bridge:{verilog:...}}. Set background=True (or follow returned status='pending' with poll_job) to run long proofs without hitting short MCP client timeouts."""
+        """Verify closed combinational candidate RTL against every original output. Pass verilog_path (preferred) or inline verilog. Full mode (sim_only=False) already runs CEX replay, multi-density simulation, Appendix A/B cost audit, and formal proof in one call (auto-applies recommended_timeouts when omitted). Keep background=False so fast proofs return immediately; only poll_job when status='pending' is returned. Optional untrusted strategy supports {cuts:[...]}, {split:{controls:[...]}}, or {bridge:{verilog:...}}."""
         text=_read_verilog_arg(verilog,verilog_path)
         rec_to=await anyio.to_thread.run_sync(lambda: _recommended_timeouts(app,session_id))
         if sim_only:
@@ -533,7 +555,7 @@ def create_server(workspace=None,response_view='compact',artifact_directory=None
 
     @server.tool()
     async def check_rtl_rewrite(session_id:str,evidence_id:str,artifact_sha256:str,verilog:str|None=None,verilog_path:str|None=None,abc_timeout:float=60.0,timeout:float=180.0,expected_revision:int|None=None,background:bool=False,ctx:Context|None=None)->dict:
-        """Verify simplified candidate RTL against an already-proved same-session baseline (evidence_id + artifact_sha256) by transitivity. Pass verilog_path (preferred) or inline verilog. Set background=True (or poll returned status='pending') for long rewrites."""
+        """Verify simplified candidate RTL against an already-proved same-session baseline (evidence_id + artifact_sha256) by transitivity. Pass verilog_path (preferred) or inline verilog. Keep background=False by default so fast rewrites return immediately."""
         text=_read_verilog_arg(verilog,verilog_path)
         enqueued=time.monotonic()
         return await _dispatch(
@@ -543,21 +565,48 @@ def create_server(workspace=None,response_view='compact',artifact_directory=None
         )
 
     @server.tool()
-    async def recover_rtl(session_id:str,mode:str='idioms',abc_timeout:float=60.0,timeout:float=120.0,expected_revision:int|None=None,background:bool=False,ctx:Context|None=None)->dict:
-        """Run automatic bounded RTL recovery on an opened reverse target (fast baseline probe; default timeout=120s). mode='idioms' (fast general decoders/mux/shifts/popcount/LUTs), 'arithmetic' (exact polynomial arithmetic), or 'portfolio' (arithmetic + hierarchy + idioms)."""
+    async def recover_rtl(session_id:str,mode:str='portfolio',abc_timeout:float=20.0,timeout:float=60.0,expected_revision:int|None=None,background:bool=False,ctx:Context|None=None)->dict:
+        """Run automatic bounded RTL recovery on an opened reverse target (fast first-step probe; defaults to mode='portfolio', timeout=60s). mode='portfolio' (recommended: arithmetic + weighted + idioms), 'idioms' (decoders/mux/shifts/popcount/LUTs), or 'arithmetic' (exact polynomial arithmetic). Returns proved candidate, cost audit, evidence_id, and artifact_sha256 ready for export_artifact or check_rtl_rewrite."""
         op_map={'idioms':'recover_idioms','arithmetic':'recover_arithmetic','portfolio':'recover_portfolio'}
         if mode not in op_map:
-            raise ValueError("mode must be one of 'idioms', 'arithmetic', or 'portfolio'")
+            raise ValueError("mode must be one of 'portfolio', 'idioms', or 'arithmetic'")
         enqueued=time.monotonic()
         def _run(ce):
             rem=max(1.0,float(timeout)-(time.monotonic()-enqueued))
-            args={'budget_s':max(1.0,rem-15.0)} if mode=='arithmetic' else {'abc_timeout':min(float(abc_timeout),rem)}
+            args={'budget_s':max(1.0,rem-10.0)} if mode=='arithmetic' else {'abc_timeout':min(float(abc_timeout),rem)}
             return app.call(dict(session_id=session_id,operation=op_map[mode],arguments=args,timeout=rem,expected_revision=expected_revision),cancel_event=ce)
         return await _dispatch(ctx,f'recover_rtl({mode})',session_id,float(timeout),_run,heavy=True,background=background)
 
     @server.tool()
+    async def solve_eco(session_id:str,strategy:str|None=None,budget_s:float=160.0,timeout:float|None=None,expected_revision:int|None=None,background:bool=False,ctx:Context|None=None)->dict:
+        """Run bounded ECO patch synthesis for an opened task='eco' (default strategy='guided', or 'bitwise'/'frontier') or task='eco-weighted' (default strategy='sequential', or 'joint'/'best') session. Returns proved patch, cost, evidence_id, and artifact_sha256 ready for export_artifact."""
+        def _resolve_strategy():
+            _,target,_=app.ledger.get(session_id)
+            task=target.get('task')
+            if task=='eco':
+                chosen=strategy or 'guided'
+                if chosen not in ('guided','bitwise','frontier'):
+                    raise ValueError("task='eco' strategy must be 'guided', 'bitwise', or 'frontier'")
+                return chosen
+            if task=='eco-weighted':
+                chosen=strategy or 'sequential'
+                if chosen not in ('sequential','joint','best'):
+                    raise ValueError("task='eco-weighted' strategy must be 'sequential', 'joint', or 'best'")
+                return chosen
+            raise ValueError("solve_eco requires a session opened with task='eco' or 'eco-weighted'")
+        eff_strategy=await anyio.to_thread.run_sync(_resolve_strategy)
+        eff_budget=max(1.0,min(float(budget_s),1800.0))
+        eff_timeout=min(1800.0,float(timeout if timeout is not None else eff_budget+30.0))
+        enqueued=time.monotonic()
+        return await _dispatch(
+            ctx,f'solve_eco({eff_strategy})',session_id,eff_timeout,
+            lambda ce: app.call(dict(session_id=session_id,operation='solve',arguments={'strategy':eff_strategy,'budget_s':eff_budget},timeout=max(1.0,eff_timeout-(time.monotonic()-enqueued)),expected_revision=expected_revision),cancel_event=ce),
+            heavy=True,background=background,
+        )
+
+    @server.tool()
     async def poll_job(job_id:str|None=None,wait_seconds:float=45.0,ctx:Context|None=None)->dict:
-        """Wait for a background/pending NetX proof job (or omit job_id to list active and recent jobs). Returns the complete evidence record as soon as the job finishes, or an updated status='pending' snapshot after wait_seconds (clamped to sync_wait_cap_s when configured)."""
+        """Wait for a background/pending NetX proof job (or omit job_id to list active and recent jobs). Defaults to wait_seconds=45s and returns immediately as soon as the job finishes (avoid short 1s polling loops)."""
         if job_id is None:
             return {
                 'jobs':jobs.list_snapshots(),
@@ -577,109 +626,127 @@ def create_server(workspace=None,response_view='compact',artifact_directory=None
         return jobs.cancel(job_id)
 
     @server.tool()
-    async def list_sessions()->list[dict]:
-        """List durable investigations, including those created through CLI."""
-        return await anyio.to_thread.run_sync(app.ledger.sessions)
-
-    @server.tool()
-    async def operations(session_id:str,operation:str|None=None,summary:bool=False)->dict:
-        """Discover this target's operations. Use summary=true for names and short descriptions, or operation for one exact JSON schema."""
-        return await anyio.to_thread.run_sync(lambda: app.operations(session_id,operation,summary))
-
-    @server.tool()
-    async def invoke(session_id:str,operation:str,arguments:dict,timeout:float=60.0,expected_revision:int|None=None,background:bool=False,ctx:Context|None=None)->dict:
-        """Execute a validated symbolic operation with a hard deadline and atomic snapshot commit. Set background=True (or poll returned status='pending') for long operations."""
-        is_heavy=operation in _HEAVY_OPERATIONS and not (operation=='check_artifact' and bool((arguments or {}).get('sim_only')))
-        enqueued=time.monotonic()
-        return await _dispatch(
-            ctx,f'invoke({operation})',session_id,float(timeout),
-            lambda ce: app.call(dict(session_id=session_id,operation=operation,arguments=arguments,timeout=max(1.0,float(timeout)-(time.monotonic()-enqueued)),expected_revision=expected_revision),cancel_event=ce),
-            heavy=is_heavy,background=background,
-        )
-
-    @server.tool()
-    async def invoke_batch(session_id:str,calls:list[dict],timeout:float=60.0,expected_revision:int|None=None,background:bool=False,ctx:Context|None=None)->dict:
-        """Run 1–8 already planned calls in order. Items: operation, arguments, optional timeout.
-        Stop on unknown/refuted/error; committed prefixes remain. Each item has
-        its own evidence, not a batch proof. No dynamic references or branching.
-        """
-        is_heavy=any(isinstance(c,dict) and c.get('operation') in _HEAVY_OPERATIONS for c in (calls or []))
-        enqueued=time.monotonic()
-        return await _dispatch(
-            ctx,'invoke_batch',session_id,float(timeout),
-            lambda ce: app.batch(dict(session_id=session_id,calls=calls,timeout=max(1.0,float(timeout)-(time.monotonic()-enqueued)),expected_revision=expected_revision),cancel_event=ce),
-            heavy=is_heavy,background=background,view_fn=view_batch,
-        )
-
-    @server.tool()
     async def inspect_evidence(evidence_id:str,field:str|None=None,offset:int=0,limit:int=100000)->dict:
         """Read evidence; field is an exact result key or /nested/JSON/pointer, paged in characters."""
         return await anyio.to_thread.run_sync(lambda: app.evidence(evidence_id,field,offset,limit))
 
-    @server.tool()
-    async def list_evidence(session_id:str,offset:int=0,limit:int=20)->dict:
-        """Page through chronological immutable evidence."""
-        def _load():
-            page=app.ledger.page(session_id,offset,limit)
-            page['items']=[view(app.compact(r)) for r in page['items']]
-            return page
-        return await anyio.to_thread.run_sync(_load)
+    if active_toolset=='full':
+        @server.tool()
+        async def list_sessions()->list[dict]:
+            """List durable investigations, including those created through CLI."""
+            return await anyio.to_thread.run_sync(app.ledger.sessions)
 
-    @server.tool()
-    async def list_unknowns(session_id:str)->list[dict]:
-        """Unresolved-at-observation records; a later proof cannot rewrite an old timeout."""
-        return await anyio.to_thread.run_sync(lambda: app.ledger.unknowns(session_id))
+        @server.tool()
+        async def operations(session_id:str,operation:str|None=None,summary:bool=False,include_legacy:bool=False)->dict:
+            """Discover this target's operations. Use summary=true for stable core operations (pass include_legacy=true to also list legacy/experimental ops), or operation for one exact JSON schema."""
+            return await anyio.to_thread.run_sync(lambda: app.operations(session_id,operation,summary,include_legacy=include_legacy))
 
-    @server.tool()
-    async def record_unknown(session_id:str,question:RecordUnknown,expected_session_revision:int|None=None)->dict:
-        """Record a scoped analyst question with immutable history; never a circuit proof.
-        question: question, domain, optional anchor_evidence_id, severity,
-        supporting_evidence_ids, contradicting_evidence_ids, recommended_probes
-        [{operation,rationale}], relationships [{type,unknown_id}].
-        """
-        return await anyio.to_thread.run_sync(lambda: app.record_unknown(session_id,question.model_dump(),expected_session_revision))
+        @server.tool()
+        async def invoke(session_id:str,operation:str,arguments:dict,timeout:float=60.0,expected_revision:int|None=None,background:bool=False,ctx:Context|None=None)->dict:
+            """Execute a validated symbolic operation with a hard deadline and atomic snapshot commit. Set background=True (or poll returned status='pending') for long operations."""
+            is_heavy=operation in _HEAVY_OPERATIONS and not (operation=='check_artifact' and bool((arguments or {}).get('sim_only')))
+            enqueued=time.monotonic()
+            return await _dispatch(
+                ctx,f'invoke({operation})',session_id,float(timeout),
+                lambda ce: app.call(dict(session_id=session_id,operation=operation,arguments=arguments,timeout=max(1.0,float(timeout)-(time.monotonic()-enqueued)),expected_revision=expected_revision),cancel_event=ce),
+                heavy=is_heavy,background=background,
+            )
 
-    @server.tool()
-    async def update_unknown(session_id:str,update:UpdateUnknown,expected_session_revision:int|None=None)->dict:
-        """Replace a question's mutable details with expected_revision and unknown_id.
-        status: open/investigating/blocked/contradicted/resolved. Resolved needs
-        resolution {disposition: verified/withdrawn/out-of-scope, rationale,
-        evidence_ids}. Verified needs a supporting proof matching the immutable
-        anchor's operation and semantic scope; prose alone cannot resolve it.
-        Supply all desired mutable fields; omitted collections become empty.
-        """
-        return await anyio.to_thread.run_sync(lambda: app.update_unknown(session_id,update.model_dump(),expected_session_revision))
+        @server.tool()
+        async def invoke_batch(session_id:str,calls:list[dict],timeout:float=60.0,expected_revision:int|None=None,background:bool=False,ctx:Context|None=None)->dict:
+            """Run 1–8 already planned calls in order. Items: operation, arguments, optional timeout.
+            Stop on unknown/refuted/error; committed prefixes remain. Each item has
+            its own evidence, not a batch proof. No dynamic references or branching.
+            """
+            is_heavy=any(isinstance(c,dict) and c.get('operation') in _HEAVY_OPERATIONS for c in (calls or []))
+            enqueued=time.monotonic()
+            return await _dispatch(
+                ctx,'invoke_batch',session_id,float(timeout),
+                lambda ce: app.batch(dict(session_id=session_id,calls=calls,timeout=max(1.0,float(timeout)-(time.monotonic()-enqueued)),expected_revision=expected_revision),cancel_event=ce),
+                heavy=is_heavy,background=background,view_fn=view_batch,
+            )
 
-    @server.tool()
-    async def list_unknown_registry(session_id:str,status:Status|None=None,offset:int=0,limit:int=50,history:bool=False)->dict:
-        """Page current analyst questions or complete immutable revisions.
-        list_unknowns separately preserves historical operation failures.
-        """
-        return await anyio.to_thread.run_sync(lambda: app.ledger.unknown_registry(session_id,status,offset,limit,history))
+        @server.tool()
+        async def list_evidence(session_id:str,offset:int=0,limit:int=20)->dict:
+            """Page through chronological immutable evidence."""
+            def _load():
+                page=app.ledger.page(session_id,offset,limit)
+                page['items']=[view(app.compact(r)) for r in page['items']]
+                return page
+            return await anyio.to_thread.run_sync(_load)
 
-    @server.tool()
-    async def export_evidence_bundle(session_id:str,path:str)->dict:
-        """Export an auditable evidence bundle to a new explicit file."""
-        return await anyio.to_thread.run_sync(lambda: app.export(session_id,path))
+        @server.tool()
+        async def list_unknowns(session_id:str)->list[dict]:
+            """Unresolved-at-observation records; a later proof cannot rewrite an old timeout."""
+            return await anyio.to_thread.run_sync(lambda: app.ledger.unknowns(session_id))
+
+        @server.tool()
+        async def record_unknown(session_id:str,question:RecordUnknown,expected_session_revision:int|None=None)->dict:
+            """Record a scoped analyst question with immutable history; never a circuit proof.
+            question: question, domain, optional anchor_evidence_id, severity,
+            supporting_evidence_ids, contradicting_evidence_ids, recommended_probes
+            [{operation,rationale}], relationships [{type,unknown_id}].
+            """
+            return await anyio.to_thread.run_sync(lambda: app.record_unknown(session_id,question.model_dump(),expected_session_revision))
+
+        @server.tool()
+        async def update_unknown(session_id:str,update:UpdateUnknown,expected_session_revision:int|None=None)->dict:
+            """Replace a question's mutable details with expected_revision and unknown_id.
+            status: open/investigating/blocked/contradicted/resolved. Resolved needs
+            resolution {disposition: verified/withdrawn/out-of-scope, rationale,
+            evidence_ids}. Verified needs a supporting proof matching the immutable
+            anchor's operation and semantic scope; prose alone cannot resolve it.
+            Supply all desired mutable fields; omitted collections become empty.
+            """
+            return await anyio.to_thread.run_sync(lambda: app.update_unknown(session_id,update.model_dump(),expected_session_revision))
+
+        @server.tool()
+        async def list_unknown_registry(session_id:str,status:Status|None=None,offset:int=0,limit:int=50,history:bool=False)->dict:
+            """Page current analyst questions or complete immutable revisions.
+            list_unknowns separately preserves historical operation failures.
+            """
+            return await anyio.to_thread.run_sync(lambda: app.ledger.unknown_registry(session_id,status,offset,limit,history))
+
+        @server.tool()
+        async def export_evidence_bundle(session_id:str,path:str)->dict:
+            """Export an auditable evidence bundle to a new explicit file."""
+            return await anyio.to_thread.run_sync(lambda: app.export(session_id,path))
 
     if artifact_directory is not None:
         @server.tool()
-        async def export_artifact(session_id:str,evidence_id:str,artifact_sha256:str)->dict:
+        async def export_artifact(session_id:str,evidence_id:str,artifact_sha256:str,filename:str|None=None,protect_proved:bool=True,force:bool=False)->dict:
             """Save explicitly selected recorded RTL and untrusted hints to the host-configured directory.
-            Fixed task filenames; exact SHA required. Copies bytes, never grants
-            a proof or chooses the best result. Existing regular slots replaced.
+            Exact SHA required. Optional filename (e.g. 'recovered.v') overrides default task slot name.
+            With protect_proved=True (default), refuses to overwrite an existing proved file with an unproved or higher-cost artifact unless force=True.
             """
-            return await anyio.to_thread.run_sync(lambda: app.export_artifact(session_id,evidence_id,artifact_sha256,artifact_directory))
+            return await anyio.to_thread.run_sync(lambda: app.export_artifact(session_id,evidence_id,artifact_sha256,artifact_directory,filename=filename,protect_proved=protect_proved,force=force))
     elif allow_export_to_path:
         @server.tool()
-        async def export_artifact(session_id:str,evidence_id:str,artifact_sha256:str,directory:str)->dict:
-            """Save explicitly selected recorded RTL (candidate.v / patch.v) and hints to `directory`.
+        async def export_artifact(session_id:str,evidence_id:str,artifact_sha256:str,directory:str|None=None,path:str|None=None,filename:str|None=None,protect_proved:bool=True,force:bool=False)->dict:
+            """Save explicitly selected recorded RTL to `path` (e.g. '/work/recovered.v') or `directory` (+ optional `filename`, default candidate.v/patch.v).
             Exact SHA required; creates no symlinks and never grants a proof.
+            With protect_proved=True (default), refuses to overwrite an existing proved file in this session with an unproved or higher-cost artifact unless force=True.
             """
             def _do():
-                dest=Path(directory).expanduser().resolve()
+                if path is not None:
+                    if directory is not None:
+                        raise ValueError('provide only one of path or directory')
+                    p=Path(path).expanduser().resolve()
+                    if p.suffix.lower() in ('.v','.sv'):
+                        if filename is not None and filename != p.name:
+                            raise ValueError('filename conflicts with file path basename')
+                        dest=p.parent
+                        eff_name=p.name
+                    else:
+                        dest=p
+                        eff_name=filename
+                elif directory is not None:
+                    dest=Path(directory).expanduser().resolve()
+                    eff_name=filename
+                else:
+                    raise ValueError('provide path or directory')
                 dest.mkdir(parents=True,exist_ok=True)
-                return app.export_artifact(session_id,evidence_id,artifact_sha256,dest)
+                return app.export_artifact(session_id,evidence_id,artifact_sha256,dest,filename=eff_name,protect_proved=protect_proved,force=force)
             return await anyio.to_thread.run_sync(_do)
 
     return server
@@ -694,6 +761,7 @@ def main():
         response_view=os.environ.get('NETX_RESPONSE_VIEW','compact'),
         artifact_directory=os.environ.get('NETX_ARTIFACT_DIRECTORY'),
         allow_export_to_path=allow_export,
+        toolset=os.environ.get('NETX_MCP_TOOLSET') or None,
     ).run()
 
 

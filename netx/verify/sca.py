@@ -408,6 +408,127 @@ def supports(expr: ast.Expr, width: int, widths: dict[str, int], signed: set[str
     return split_polynomial(expr,width,widths) is not None or shifted_supports(expr,width,widths)
 
 
+def _poly_bounds(e: ast.Expr, widths: dict[str, int], signed: set[str]) -> tuple[int, int] | None:
+    """Exact conservative integer range [lo, hi] of polynomial AST `e` over universal inputs."""
+    if isinstance(e, ast.Const):
+        return (e.val, e.val)
+    if isinstance(e, ast.Var):
+        w = widths.get(e.name)
+        if w is None or w <= 0:
+            return None
+        if e.name in signed and w > 1:
+            return (-(1 << (w - 1)), (1 << (w - 1)) - 1)
+        return (0, (1 << w) - 1)
+    if _input_view(e, widths):
+        native = widths[e.a.name]
+        if isinstance(e, ast.Shr):
+            bits = native - e.k
+            if e.a.name in signed and native > 1:
+                return (-(1 << (bits - 1)), (1 << (bits - 1)) - 1)
+            return (0, (1 << bits) - 1)
+        if isinstance(e, ast.BitAnd):
+            return (0, e.b.val)
+        if isinstance(e, ast.Slice):
+            return (0, (1 << (e.hi - e.lo + 1)) - 1)
+        if isinstance(e, ast.Mod2k):
+            if e.signed and e.k > 1:
+                return (-(1 << (e.k - 1)), (1 << (e.k - 1)) - 1)
+            return (0, (1 << e.k) - 1)
+        return None
+    if isinstance(e, ast.Neg):
+        b = _poly_bounds(e.a, widths, signed)
+        return None if b is None else (-b[1], -b[0])
+    if isinstance(e, ast.Add):
+        a, b = _poly_bounds(e.a, widths, signed), _poly_bounds(e.b, widths, signed)
+        return None if a is None or b is None else (a[0] + b[0], a[1] + b[1])
+    if isinstance(e, ast.Sub):
+        a, b = _poly_bounds(e.a, widths, signed), _poly_bounds(e.b, widths, signed)
+        return None if a is None or b is None else (a[0] - b[1], a[1] - b[0])
+    if isinstance(e, ast.Mul):
+        a, b = _poly_bounds(e.a, widths, signed), _poly_bounds(e.b, widths, signed)
+        if a is None or b is None:
+            return None
+        prods = (a[0] * b[0], a[0] * b[1], a[1] * b[0], a[1] * b[1])
+        return (min(prods), max(prods))
+    if isinstance(e, ast.Shl) and isinstance(e.b, ast.Const) and 0 <= e.b.val <= 256:
+        a = _poly_bounds(e.a, widths, signed)
+        return None if a is None else (a[0] << e.b.val, a[1] << e.b.val)
+    if isinstance(e, ast.Pow) and 0 <= e.k <= 8:
+        a = _poly_bounds(e.a, widths, signed)
+        if a is None:
+            return None
+        if e.k == 0:
+            return (1, 1)
+        lo_p, hi_p = a[0] ** e.k, a[1] ** e.k
+        if e.k % 2 == 0 and a[0] <= 0 <= a[1]:
+            return (0, max(lo_p, hi_p))
+        return (min(lo_p, hi_p), max(lo_p, hi_p))
+    if isinstance(e, ast.Ite):
+        t, f = _poly_bounds(e.t, widths, signed), _poly_bounds(e.f, widths, signed)
+        return None if t is None or f is None else (min(t[0], f[0]), max(t[1], f[1]))
+    return None
+
+
+def _effective_poly_width(
+    p: ast.Expr, mask: int, width: int, widths: dict[str, int], signed: set[str]
+) -> tuple[int, str] | None:
+    """Return `(k, 'const'|'signext')` when `p` provably fits in `k < width` active bits."""
+    if width <= 1:
+        return None
+    bounds = _poly_bounds(p, widths, signed)
+    if bounds is None:
+        return None
+    lo, hi = bounds
+    if lo >= 0:
+        k = max(1, hi.bit_length())
+        if k < width and hi < (1 << k):
+            return (k, "const")
+    elif mask == 0:
+        k = max(1, max((-lo - 1).bit_length(), hi.bit_length()) + 1)
+        if k < width and -(1 << (k - 1)) <= lo and hi < (1 << (k - 1)):
+            return (k, "signext")
+    return None
+
+
+def _prove_high_slice_bits(
+    nl: Netlist,
+    po: Word,
+    eff_k: int,
+    mode: str,
+    mask: int,
+    work: Path,
+    timeout: float,
+) -> str:
+    """Formally prove high bits `po.bits[eff_k:]` equal constant `(mask >> eff_k)` or sign-bit `po.bits[eff_k-1]`."""
+    from .cec import _abc_cec
+
+    hi_bits = list(po.bits[eff_k:])
+    if not hi_bits or timeout <= 0.1:
+        return "unknown"
+    hi_word = Word(f"{po.name}_hi", hi_bits, False)
+    oa = work / "hi_orig.aig"
+    ra = work / "hi_ref.aig"
+    write_named_aig(nl, nl.in_words, [hi_word], oa)
+    if mode == "const":
+        c0 = nl.const0 if nl.const0 is not None else nl.n_nets
+        c1 = nl.const1 if nl.const1 is not None else (c0 + 1 if nl.const0 is None else nl.n_nets)
+        n_nets = max(nl.n_nets, c0 + 1, c1 + 1)
+        ref_bits = [c1 if ((mask >> (eff_k + i)) & 1) else c0 for i in range(len(hi_bits))]
+        ref_word = Word(f"{po.name}_hi", ref_bits, False)
+        ref_nl = Netlist(
+            nl.name, n_nets, dict(nl.net_names), [],
+            [b for iw in nl.in_words for b in iw.bits], ref_bits,
+            list(nl.in_words), [ref_word], c0, c1,
+        )
+        write_named_aig(ref_nl, ref_nl.in_words, [ref_word], ra)
+    else:
+        sign_bit = po.bits[eff_k - 1]
+        ref_word = Word(f"{po.name}_hi", [sign_bit] * len(hi_bits), False)
+        write_named_aig(nl, nl.in_words, [ref_word], ra)
+    st, _det = _abc_cec(str(oa), str(ra), timeout)
+    return st
+
+
 def prove(nl: Netlist, po: Word, expr: ast.Expr, signed: set[str], timeout: float,
           workdir: str | None = None) -> str | None:
     """Prove po == expr modulo 2^width for every input, or return None.
@@ -476,11 +597,29 @@ def prove(nl: Netlist, po: Word, expr: ast.Expr, signed: set[str], timeout: floa
             # is the AND of inputs 0 and 1; here they are a's bits, then b's.
             backend = "arisca" if a.width > 1 and set(ands.get(outs[0] & ~1, ())) == {2, 4} else "auto"
         else:
-            write_aag(nl, nl.in_words, po, mask, work / "block.aag")
             offsets, k = {}, 0
             for w in nl.in_words:
                 offsets[w.name], k = (k, w.width), k + w.width
             spec, both_signed, backend = _spec(p, offsets, signed), False, "arisca"
+            eff = _effective_poly_width(p, mask, po.width, widths, signed)
+            if eff is not None:
+                eff_k, eff_mode = eff
+                hi_left = min(5.0, max(0.0, remaining() * 0.35))
+                hi_st = _prove_high_slice_bits(nl, po, eff_k, eff_mode, mask, work, hi_left)
+                if hi_st == "cex":
+                    return None
+                if hi_st == "equiv":
+                    lo_po = Word(po.name, list(po.bits[:eff_k]), False)
+                    lo_mask = mask & ((1 << eff_k) - 1)
+                    write_aag(nl, nl.in_words, lo_po, lo_mask, work / "block_low.aag")
+                    left = remaining()
+                    if left <= 0:
+                        return None
+                    lo_res = prove_aig(work / "block_low.aag", spec, both_signed, work, left, backend)
+                    if lo_res["status"] == "equiv" and remaining() > 0:
+                        return f"{lo_res['backend']}-effwidth({eff_k}/{po.width})"
+                    return None
+            write_aag(nl, nl.in_words, po, mask, work / "block.aag")
         left = remaining()
         if left <= 0:
             return None

@@ -52,20 +52,25 @@ def shifted_hierarchy_trial(app, sid, deadline):
 
 
 def run_portfolio(app, sid, *, deadline, remaining, proof_timeout, source_size):
-    """Choose one complete result using the fixed arithmetic/hierarchy policy."""
+    """Choose one complete result using the fixed arithmetic/hierarchy/idiom policy."""
     weighted_cap = (LARGE_WEIGHTED_FALLBACK_SECONDS
                     if source_size is not None and source_size >= LARGE_WEIGHTED_SOURCE_BYTES
                     else WEIGHTED_FALLBACK_SECONDS)
-    reserved = min(weighted_cap, remaining / 4)
-    initial_budget = remaining - reserved
-    effective = min(proof_timeout, initial_budget / 4)
-    shifted = min(max(proof_timeout, SHIFTED_PROOF_SECONDS), initial_budget / 4)
+    bounded = remaining <= 120.0
+    frac = 5.0 if bounded else 4.0
+    reserved = min(weighted_cap, remaining / frac)
+    idiom_reserved = (min(IDIOM_SECONDS, remaining / frac) if remaining >= 12.0 else 0.0) if bounded else 0.0
+    initial_budget = max(0.5, remaining - reserved - idiom_reserved)
+    div = 2.5 if bounded else 4.0
+    effective = min(proof_timeout, initial_budget / div)
+    shifted = min(max(proof_timeout, SHIFTED_PROOF_SECONDS), initial_budget / div)
     budget = {
         'requested_backend_seconds': proof_timeout,
         'effective_backend_seconds': effective,
         'operation_deadline_seconds': initial_budget,
         'shifted_backend_seconds': shifted,
         'weighted_operation_reservation_seconds': reserved,
+        'idiom_operation_reservation_seconds': idiom_reserved,
     }
     args = {'flow':'netx', 'abc_timeout':effective, 'egraph':False, 'shifted_proof_timeout':shifted}
     result = app.call(dict(session_id=sid, operation='recover', arguments=args, timeout=initial_budget))
@@ -74,7 +79,7 @@ def run_portfolio(app, sid, *, deadline, remaining, proof_timeout, source_size):
     selected = 'netx'
     trials = [{'strategy':selected, 'status':result['status'], 'evidence_id':result['evidence_id']}]
     hierarchy = None
-    hierarchy_deadline = deadline - reserved
+    hierarchy_deadline = deadline - reserved - idiom_reserved
     if (result['status'] != 'proved'
             and source_size is not None and source_size < LARGE_WEIGHTED_SOURCE_BYTES
             and hierarchy_deadline - time.monotonic()
@@ -87,13 +92,16 @@ def run_portfolio(app, sid, *, deadline, remaining, proof_timeout, source_size):
         if verified is not None:
             return verified, {'proof_budget':budget, 'strategy_trials':trials,
                               'selected_strategy':'shifted-hierarchy'}
-    left = min(reserved, deadline-time.monotonic())
+    rem_before_weighted = max(0.0, deadline - time.monotonic())
+    # Keep weighted bounded by `reserved` and protect `idiom_reserved` so idioms always gets its turn.
+    weighted_avail = max(0.0, rem_before_weighted - (idiom_reserved if result['status'] != 'proved' else 0.5))
+    left = min(reserved, weighted_avail)
     incumbent = result['result']
     method = incumbent.get('recovery_method')
     modular = method == 'modular-quadratic'
     old_cost = incumbent.get('rtl_cost_audit', {}).get('candidate_cost')
     refine = type(old_cost) is int and old_cost >= WEIGHTED_REFINEMENT_MIN_COST
-    if (result['status'] != 'proved' or modular or refine) and left >= .01:
+    if (result['status'] != 'proved' or modular or refine) and left >= .5:
         if result['status'] == incumbent.get('artifact_status') == 'proved' and method in (
                 'weighted-accumulator', 'priority-affine'):
             # These providers already recover arithmetic at the word boundaries.
@@ -115,11 +123,13 @@ def run_portfolio(app, sid, *, deadline, remaining, proof_timeout, source_size):
             if result['status'] != 'proved' or cheaper:
                 selected, result = 'weighted', candidate
     if result['status'] != 'proved' and source_size is not None and hierarchy is None:
-        verified, hierarchy = shifted_hierarchy_trial(app, sid, deadline)
-        if hierarchy is not None:
-            trials.append(hierarchy)
-        if verified is not None:
-            selected, result = 'shifted-hierarchy', verified
+        hier_dl = deadline - idiom_reserved
+        if hier_dl - time.monotonic() > COMPOSITION_RESERVE_SECONDS:
+            verified, hierarchy = shifted_hierarchy_trial(app, sid, hier_dl)
+            if hierarchy is not None:
+                trials.append(hierarchy)
+            if verified is not None:
+                selected, result = 'shifted-hierarchy', verified
     left = min(IDIOM_SECONDS, deadline - time.monotonic())
     if result['status'] != 'proved' and left >= 1.:
         # Last stage: general control/datapath idioms with the same complete

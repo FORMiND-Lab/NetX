@@ -79,8 +79,8 @@ def _run_cec_portfolio(
     use_wfront = (
         not legal
         and len(original.gates) >= 1000
-        and cec_left >= 20.0
-        and has_multi_word_candidates(verilog, min_wires=4, min_width=4)
+        and cec_left >= 15.0
+        and has_multi_word_candidates(verilog, min_wires=1, min_width=4)
     )
     if not use_wfront:
         return adaptive_cec_prove(
@@ -872,7 +872,7 @@ def check_artifact(
 
                 if not session.legal and (work_deadline - time.monotonic()) > 1.0:
                     sca_budget = min((work_deadline - time.monotonic()) * 0.80, max(15.0, abc_timeout * 0.80))
-                    auto_sca = auto_poly_sca_prove(original, verilog, sca_budget)
+                    auto_sca = auto_poly_sca_prove(original, verilog, sca_budget, cand=candidate)
                     if auto_sca is not None:
                         sca_diag = {k: v for k, v in auto_sca.items() if k != "outputs"}
                         if auto_sca["status"] == "proved":

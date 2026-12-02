@@ -2258,9 +2258,10 @@ def test_mcp_async_nonblocking_cancellation_and_recover_default_120s(tmp_path):
         # Context injection must stay hidden from LLM tool schemas
         for nm in ("open_target", "audit_rtl_cost", "check_rtl", "check_rtl_rewrite", "recover_rtl", "invoke", "invoke_batch"):
             assert "ctx" not in tools[nm].inputSchema.get("properties", {}), nm
-        # recover_rtl default timeout tightened to 120s
+        # recover_rtl default tightened to mode='portfolio', timeout=60s
         rec_props = tools["recover_rtl"].inputSchema["properties"]
-        assert rec_props["timeout"]["default"] == 120.0, rec_props
+        assert rec_props["mode"]["default"] == "portfolio", rec_props
+        assert rec_props["timeout"]["default"] == 60.0, rec_props
 
         # check_environment exposes live mcp_server metadata & rotating server log path
         env_res = await srv.call_tool("check_environment", {})
@@ -2758,6 +2759,232 @@ def test_presentation_helpful_field_errors_and_cli_args_file_verilog_path(tmp_pa
     assert cli_main(["--workspace", str(ws), "call", sid, "audit_cost", "--args-file", str(bad_args)]) == 1
     err_out2 = json.loads(capsys.readouterr().out)
     assert err_out2["status"] == "error" and "verilog_path" in err_out2["reason"]
+
+
+def test_core_mcp_toolset_protected_export_and_overview_topology(tmp_path):
+    """Verify 10-tool core MCP surface, legacy op hiding, protected export_artifact(path=...), and overview topology."""
+    import asyncio
+    import hashlib
+    import inspect
+    import json
+    from netx.server.mcp import create_server
+
+    ws = tmp_path / "ws"
+    srv_core = create_server(workspace=str(ws), allow_export_to_path=True, toolset="core")
+    core_names = {t.name for t in asyncio.run(srv_core.list_tools())}
+    assert core_names == {
+        "open_target",
+        "recover_rtl",
+        "check_rtl",
+        "check_rtl_rewrite",
+        "audit_rtl_cost",
+        "export_artifact",
+        "inspect_evidence",
+        "poll_job",
+        "cancel_job",
+        "solve_eco",
+    }
+
+    srv_full = create_server(workspace=str(ws), allow_export_to_path=True, toolset="full")
+    full_names = {t.name for t in asyncio.run(srv_full.list_tools())}
+    assert core_names < full_names
+    assert {"invoke", "operations", "list_unknowns"} <= full_names
+
+    # Verify recover_rtl defaults to portfolio / 60s
+    rec_tool = srv_core._tool_manager.get_tool("recover_rtl")
+    sig = inspect.signature(rec_tool.fn)
+    assert sig.parameters["mode"].default == "portfolio"
+    assert sig.parameters["timeout"].default == 60.0
+
+    # Flat primitive-gate 4-bit ripple-carry adder (parsed directly by Session)
+    prim_p = tmp_path / "top_primitive.v"
+    prim_p.write_text(
+        "module top(a, b, y);\n"
+        "  input [3:0] a, b;\n"
+        "  output [4:0] y;\n"
+        "  wire c1, c2, c3, p1, p2, p3, g1a, g1b, g2a, g2b, g3a, g3b;\n"
+        "  xor(y[0], a[0], b[0]);\n"
+        "  and(c1, a[0], b[0]);\n"
+        "  xor(p1, a[1], b[1]);\n"
+        "  xor(y[1], p1, c1);\n"
+        "  and(g1a, a[1], b[1]);\n"
+        "  and(g1b, p1, c1);\n"
+        "  or(c2, g1a, g1b);\n"
+        "  xor(p2, a[2], b[2]);\n"
+        "  xor(y[2], p2, c2);\n"
+        "  and(g2a, a[2], b[2]);\n"
+        "  and(g2b, p2, c2);\n"
+        "  or(c3, g2a, g2b);\n"
+        "  xor(p3, a[3], b[3]);\n"
+        "  xor(y[3], p3, c3);\n"
+        "  and(g3a, a[3], b[3]);\n"
+        "  and(g3b, p3, c3);\n"
+        "  or(y[4], g3a, g3b);\n"
+        "endmodule\n"
+    )
+
+    def _call(srv, name, args):
+        raw = asyncio.run(srv.call_tool(name, args))
+        blocks = raw[0] if isinstance(raw, tuple) else raw
+        return json.loads(blocks[0].text)
+
+    opened = _call(srv_core, "open_target", {"path": str(prim_p), "task": "reverse"})
+    sid = opened["session_id"]
+    ov = opened["result"]
+    assert ov["max_depth"] >= 4
+    assert isinstance(ov["gate_histogram"], dict) and sum(ov["gate_histogram"].values()) == ov["gates"]
+
+    # Legacy op hiding in full server's operations (consistent between summary=True and summary=False)
+    ops_default = _call(srv_full, "operations", {"session_id": sid, "summary": True})
+    ops_default_full = _call(srv_full, "operations", {"session_id": sid})
+    assert "rewrite" not in ops_default and set(ops_default.keys()) == set(ops_default_full.keys())
+    ops_all = _call(srv_full, "operations", {"session_id": sid, "summary": True, "include_legacy": True})
+    assert "rewrite" in ops_all and set(ops_default.keys()) < set(ops_all.keys())
+
+    # Check cheap proved RTL + export to explicit filename recovered.v
+    cheap_rtl = "module top(input [3:0] a, input [3:0] b, output [4:0] y);\n  assign y = a + b;\nendmodule\n"
+    costly_rtl = (
+        "module top(input [3:0] a, input [3:0] b, output [4:0] y);\n"
+        "  wire [4:0] t1 = ({1'b0, a} + {1'b0, b}) ^ 5'd0;\n"
+        "  assign y = t1;\n"
+        "endmodule\n"
+    )
+    bad_rtl = "module top(input [3:0] a, input [3:0] b, output [4:0] y);\n  assign y = a ^ b;\nendmodule\n"
+    p_cheap = _call(srv_core, "check_rtl", {"session_id": sid, "verilog": cheap_rtl})
+    assert p_cheap["status"] == "proved"
+    sha_cheap = hashlib.sha256(cheap_rtl.encode()).hexdigest()
+    out_file = tmp_path / "out_dir" / "recovered.v"
+    exp_res = _call(
+        srv_core,
+        "export_artifact",
+        {"session_id": sid, "evidence_id": p_cheap["evidence_id"], "artifact_sha256": sha_cheap, "path": str(out_file)},
+    )
+    assert out_file.is_file() and out_file.read_text() == cheap_rtl
+    assert "recovered.v" in exp_res["files"]
+
+    # Protected export refuses to overwrite proved file with higher-cost proved or unproved artifact
+    p_costly = _call(srv_core, "check_rtl", {"session_id": sid, "verilog": costly_rtl})
+    assert p_costly["status"] == "proved"
+    sha_costly = hashlib.sha256(costly_rtl.encode()).hexdigest()
+    with pytest.raises(Exception, match="refusing to overwrite lower-cost proved"):
+        _call(
+            srv_core,
+            "export_artifact",
+            {"session_id": sid, "evidence_id": p_costly["evidence_id"], "artifact_sha256": sha_costly, "path": str(out_file)},
+        )
+    assert out_file.read_text() == cheap_rtl
+
+    p_bad = _call(srv_core, "check_rtl", {"session_id": sid, "verilog": bad_rtl, "sim_only": True})
+    assert p_bad["status"] == "refuted"
+    sha_bad = hashlib.sha256(bad_rtl.encode()).hexdigest()
+    with pytest.raises(Exception, match="refusing to overwrite proved"):
+        _call(
+            srv_core,
+            "export_artifact",
+            {"session_id": sid, "evidence_id": p_bad["evidence_id"], "artifact_sha256": sha_bad, "path": str(out_file)},
+        )
+    assert out_file.read_text() == cheap_rtl
+
+
+def test_auto_poly_sca_effective_bitwidth_and_native_extra_pos(tmp_path):
+    """Verify effective bit-width auto-cut in auto_poly_sca_prove (sound + refutes high-bit bugs) and native extra_pos sim."""
+    import numpy as np
+    from netx.verify.elaborate import sim_netlist
+    from netx.verify.kernel import auto_poly_sca_prove
+    from netx.verify.rtl_text import lower_text
+
+    # 3*a + 5*b + 7*c over 8-bit inputs fits in 12 bits (max 15*255 = 3825 < 4096), zero-extended into 20 bits!
+    ref_v = (
+        "module top(input [7:0] a, input [7:0] b, input [7:0] c, output [19:0] y);\n"
+        "  assign y = 4'd3 * a + 4'd5 * b + 4'd7 * c;\n"
+        "endmodule\n"
+    )
+    cand_bad_hi = (
+        "module top(input [7:0] a, input [7:0] b, input [7:0] c, output [19:0] y);\n"
+        "  assign y = (4'd3 * a + 4'd5 * b + 4'd7 * c) | (20'd1 << 12);\n"
+        "endmodule\n"
+    )
+    orig = lower_text(ref_v, tmp_path / "orig.aig", 15.0)
+    cand_ok = lower_text(ref_v, tmp_path / "cand_ok.aig", 15.0)
+    cand_bad = lower_text(cand_bad_hi, tmp_path / "cand_bad.aig", 15.0)
+
+    res_ok = auto_poly_sca_prove(orig, ref_v, 15.0, cand=cand_ok)
+    assert res_ok is not None and res_ok["status"] == "proved", res_ok
+    assert res_ok["outputs"][0]["effective_width"] == 12
+    assert "auto-poly-sca-effwidth" in res_ok["outputs"][0]["method"]
+
+    # High-bit mutant must NEVER be proved
+    res_bad = auto_poly_sca_prove(orig, cand_bad_hi, 10.0, cand=cand_bad)
+    assert res_bad is None or res_bad["status"] != "proved", res_bad
+
+    # Native sim_netlist with extra_pos matches pure-Python fallback bit-for-bit
+    in_vals = {"a": [0, 1, 7, 255, 13], "b": [0, 2, 9, 255, 42], "c": [0, 3, 11, 255, 99]}
+    extra = [g.out for g in orig.gates[:16]]
+    v_nat = sim_netlist(orig, in_vals, 1, extra_pos=extra, prefer_native=True)
+    v_py = sim_netlist(orig, in_vals, 1, extra_pos=extra, prefer_native=False)
+    for nid in extra + list(orig.pos):
+        assert np.array_equal(v_nat[nid], v_py[nid]), f"mismatch at net {nid}"
+
+
+def test_sca_prove_effwidth_and_adaptive_dcec_fallback(tmp_path, monkeypatch):
+    """Verify sca.prove effective bit-width auto-cut (unsigned + signed + sound refutation) and adaptive dcec fallback."""
+    from netx.expr import ast
+    from netx.verify import kernel as kernel_mod, sca, scoped_polynomial
+    from netx.verify.rtl_text import lower_text
+
+    # Force sca.prove past scoped_polynomial to directly exercise the Arisca effwidth cut path
+    monkeypatch.setattr(scoped_polynomial, "prove", lambda *args, **kwargs: {"status": "unknown"})
+
+    # 1. Unsigned zero-extended polynomial in sca.prove
+    u_v = (
+        "module top(input [7:0] a, input [7:0] b, input [7:0] c, output [19:0] y);\n"
+        "  assign y = 4'd3 * a + 4'd5 * b + 4'd7 * c;\n"
+        "endmodule\n"
+    )
+    u_bad_v = (
+        "module top(input [7:0] a, input [7:0] b, input [7:0] c, output [19:0] y);\n"
+        "  assign y = (4'd3 * a + 4'd5 * b + 4'd7 * c) | (20'd1 << 12);\n"
+        "endmodule\n"
+    )
+    u_expr = ast.Add(
+        ast.Add(ast.Mul(ast.Const(3), ast.Var("a")), ast.Mul(ast.Const(5), ast.Var("b"))),
+        ast.Mul(ast.Const(7), ast.Var("c")),
+    )
+    u_orig = lower_text(u_v, tmp_path / "u_orig.aig", 15.0)
+    u_bad = lower_text(u_bad_v, tmp_path / "u_bad.aig", 15.0)
+    meth_u = sca.prove(u_orig, u_orig.out_words[0], u_expr, set(), 15.0)
+    assert meth_u is not None and "effwidth(12/20)" in meth_u, meth_u
+    assert sca.prove(u_bad, u_bad.out_words[0], u_expr, set(), 10.0) is None
+
+    # 2. Signed sign-extended polynomial in sca.prove
+    s_v = (
+        "module top(input signed [7:0] a, input signed [7:0] b, output signed [15:0] y);\n"
+        "  assign y = a - b;\n"
+        "endmodule\n"
+    )
+    s_orig = lower_text(s_v, tmp_path / "s_orig.aig", 15.0)
+    s_expr = ast.Sub(ast.Var("a"), ast.Var("b"))
+    meth_s = sca.prove(s_orig, s_orig.out_words[0], s_expr, {"a", "b"}, 15.0)
+    assert meth_s is not None and "effwidth(9/16)" in meth_s, meth_s
+
+    # 3. adaptive_cec_prove falls back to ABC dcec when direct cec times out (both equiv and cex)
+    a_v = "module top(input [3:0] a, input [3:0] b, output [4:0] y); assign y = a + b; endmodule\n"
+    b_v = "module top(input [3:0] a, input [3:0] b, output [4:0] y); assign y = b + a; endmodule\n"
+    c_v = "module top(input [3:0] a, input [3:0] b, output [4:0] y); assign y = a ^ b; endmodule\n"
+    a_aig, b_aig, c_aig = tmp_path / "a.aig", tmp_path / "b.aig", tmp_path / "c.aig"
+    a_nl = lower_text(a_v, a_aig, 10.0)
+    b_nl = lower_text(b_v, b_aig, 10.0)
+    c_nl = lower_text(c_v, c_aig, 10.0)
+
+    monkeypatch.setattr(kernel_mod, "_abc_run_cec", lambda *args, **kwargs: ("presumed", "forced timeout"))
+    eq_res = kernel_mod.adaptive_cec_prove(a_nl, b_nl, a_aig, b_aig, 30.0)
+    assert eq_res["status"] == "proved" and eq_res["method"] == "direct-whole-aig-dcec", eq_res
+
+    neq_res = kernel_mod.adaptive_cec_prove(a_nl, c_nl, a_aig, c_aig, 30.0)
+    assert neq_res["status"] == "refuted" and neq_res["method"] == "direct-whole-aig-dcec", neq_res
+    assert isinstance(neq_res.get("counterexample"), dict) and set(neq_res["counterexample"]) == {"a", "b"}, neq_res
+
+
 
 
 

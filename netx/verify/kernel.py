@@ -28,7 +28,7 @@ from netx.circuit.sim import pack_word_values, simulate, unpack_word_values
 from . import arith, sca
 from .bit_pair import _counter_inputs
 from .cache import VerifyStore, canonical_cone_digest
-from .cec import ABC, EXHAUSTIVE_CASES, _abc_cec, _gated, _parse_cex, _to_aig, netlist_to_verilog
+from .cec import ABC, EXHAUSTIVE_CASES, _abc_cec, _abc_dcec, _gated, _parse_cex, _to_aig, netlist_to_verilog
 
 
 _SIM_DENSITIES = (0.02, 0.1, 0.25, 0.5, 0.75, 0.9, 0.98)
@@ -561,6 +561,51 @@ def _poly_to_arisca_spec(
         if check_word_expr(ast.Add(ast.Mul(ast.Var(a), ast.Var(a)), ast.Mul(ast.Var(b), ast.Var(b)))):
             return f"([{wa}:{oa}]*[{wa}:{oa}])+([{wb}:{ob}]*[{wb}:{ob}])", list(in_words), False
 
+    # 3b. Exact word-level affine / weighted linear combination: c0 + sum(c_i * word_i)
+    if used_words and all(mon is None or len(mon) == 1 for mon in norm):
+        lin_terms = []
+        expr_nodes = []
+        half = mod >> 1
+        const_val = norm.get(None, 0)
+        if const_val:
+            c0 = const_val - mod if const_val >= half else const_val
+            lin_terms.append(f"({c0})" if c0 < 0 else str(c0))
+            expr_nodes.append(ast.Const(const_val))
+        word_ok = True
+        for nm in used_words:
+            wn = widths[nm]
+            on, _ = offsets[nm]
+            c_lsb = norm.get(frozenset({(nm, 0)}), 0)
+            # Every bit b of word nm must carry coefficient (c_lsb * 2^b) mod 2^width
+            if c_lsb == 0:
+                word_ok = False
+                break
+            for b in range(wn):
+                expected_c = (c_lsb << b) % mod
+                actual_c = norm.get(frozenset({(nm, b)}), 0)
+                if actual_c != expected_c:
+                    word_ok = False
+                    break
+            if not word_ok:
+                break
+            cs = c_lsb - mod if c_lsb >= half else c_lsb
+            wtok = f"[{wn}:{on}]"
+            if cs == 1:
+                lin_terms.append(wtok)
+            elif cs == -1:
+                lin_terms.append(f"(-{wtok})")
+            else:
+                lin_terms.append(f"({cs}*{wtok})")
+            expr_nodes.append(ast.Mul(ast.Const(c_lsb), ast.Var(nm)) if c_lsb != 1 else ast.Var(nm))
+        if word_ok and lin_terms and expr_nodes:
+            lin_expr = expr_nodes[0]
+            for nxt in expr_nodes[1:]:
+                lin_expr = ast.Add(lin_expr, nxt)
+            if check_word_expr(lin_expr):
+                spec = "+".join(lin_terms)
+                if len(spec) <= 65536:
+                    return spec, list(in_words), False
+
     # 4. General low-term / linear / degree-2 bit polynomial (e.g. popcount sum(A[i]), weighted sums)
     if 1 <= len(norm) <= 4096:
         terms = []
@@ -585,20 +630,119 @@ def _poly_to_arisca_spec(
     return None, list(in_words), False
 
 
+def _detect_effective_low_width(
+    poly: dict,
+    width: int,
+    cand_w: Word | None,
+    cand_vals: dict[int, np.ndarray] | None,
+    tail_mask: np.uint64 | None,
+) -> int | None:
+    """Detect if high output bits `[k..width-1]` are padding (constant 0/1 or sign-extension).
+
+    Returns `k` with `1 <= k < width` as an untrusted hint; soundness is always
+    established by formally proving `orig[k:] == cand[k:]` via ABC CEC AND
+    `orig[:k] == poly mod 2^k` via Arisca SCA.
+    """
+    if width <= 2:
+        return None
+    mod = 1 << width
+    half = mod >> 1
+    norm = {k: v % mod for k, v in poly.items() if v % mod}
+
+    # 1. Exact non-negative polynomial range bound (zero-extended high bits guaranteed)
+    if norm and all(v < half for v in norm.values()):
+        max_val = sum(norm.values())
+        eff = max(1, max_val.bit_length())
+        if eff < width:
+            return eff
+
+    # 2. Empirical constant-0 / constant-1 / sign-extension suffix on candidate simulation
+    if cand_w is not None and cand_vals is not None and tail_mask is not None and len(cand_w.bits) == width:
+        def _masked(b: int) -> np.ndarray:
+            arr = cand_vals[b].copy()
+            arr[-1] &= tail_mask
+            return arr
+
+        def _is_const(arr: np.ndarray) -> bool:
+            if not np.any(arr):
+                return True
+            ones = np.full_like(arr, np.uint64(0xFFFFFFFFFFFFFFFF))
+            ones[-1] &= tail_mask
+            return bool(np.array_equal(arr, ones))
+
+        # Suffix of constant high bits
+        k_const = width
+        while k_const > 1 and _is_const(_masked(cand_w.bits[k_const - 1])):
+            k_const -= 1
+        if k_const < width:
+            return k_const
+
+        # Suffix of sign-extended high bits (all equal to bit k-1)
+        msb_vec = _masked(cand_w.bits[width - 1])
+        k_sign = width
+        while k_sign > 1 and np.array_equal(_masked(cand_w.bits[k_sign - 2]), msb_vec):
+            k_sign -= 1
+        if k_sign < width:
+            return k_sign
+    return None
+
+
+def _prove_high_slice_abc(
+    orig: Netlist,
+    cand: Netlist,
+    orig_bits: list[int],
+    cand_bits: list[int],
+    po_name: str,
+    workdir: Path,
+    timeout: float,
+) -> str:
+    """Formally prove `orig_bits == cand_bits` (bit-for-bit) via fast ABC CEC."""
+    if not orig_bits or len(orig_bits) != len(cand_bits) or timeout <= 0.1:
+        return "unknown"
+    cand_in_by_name = {w.name: w for w in cand.in_words}
+    cand_in_order = [cand_in_by_name[w.name] for w in orig.in_words if w.name in cand_in_by_name]
+    if len(cand_in_order) != len(orig.in_words):
+        return "unknown"
+    o_word = Word(f"{po_name}_hi", list(orig_bits), False)
+    c_word = Word(f"{po_name}_hi", list(cand_bits), False)
+    _, o_cone = orig.fanin_cone(o_word.bits)
+    _, c_cone = cand.fanin_cone(c_word.bits)
+    o_sub = Netlist(
+        orig.name, orig.n_nets, dict(orig.net_names), o_cone,
+        [b for iw in orig.in_words for b in iw.bits], list(o_word.bits),
+        list(orig.in_words), [o_word], orig.const0, orig.const1,
+    )
+    c_sub = Netlist(
+        cand.name, cand.n_nets, dict(cand.net_names), c_cone,
+        [b for iw in cand_in_order for b in iw.bits], list(c_word.bits),
+        list(cand_in_order), [c_word], cand.const0, cand.const1,
+    )
+    oa = workdir / "hi_orig.aig"
+    ca = workdir / "hi_cand.aig"
+    sca.write_named_aig(o_sub, orig.in_words, [o_word], oa)
+    sca.write_named_aig(c_sub, cand_in_order, [c_word], ca)
+    st, _det = _abc_cec(str(oa), str(ca), timeout)
+    return st
+
+
 def auto_poly_sca_prove(
     orig: Netlist,
     cand_verilog: str,
     timeout: float,
     *,
     workdir: Path | None = None,
+    cand: Netlist | None = None,
 ) -> dict | None:
     """L2 Automatic Polynomial-RTL + Normalized SCA (Arisca/AMulet) Prover.
 
     Extracts exact polynomial output specs directly from closed candidate RTL
     using `PolynomialRTL` (ZERO LLM witness required), then proves each output
     of `orig` against that exact polynomial via Arisca (with sound &dc2+cec
-    normalization) / AMulet2. Returns full output proof dict if ALL outputs
-    prove, or partial dict if some prove, or None if candidate is not polynomial RTL.
+    normalization) / AMulet2. When an output has zero/constant/sign-extended
+    high bits above active width `k < W`, formally proves the high bits via
+    ABC CEC and the active low `k`-bit slice via SCA. Returns full output proof
+    dict if ALL outputs prove, or partial dict if some prove, or None if
+    candidate is not polynomial RTL.
     """
     from . import polynomial_rtl
 
@@ -620,6 +764,23 @@ def auto_poly_sca_prove(
     except Exception:
         return None
 
+    cand_outs = {w.name: w for w in cand.out_words} if cand is not None else {}
+    cand_vals = None
+    tail_mask = None
+    if cand is not None and any(w.width > 2 for w in orig.out_words):
+        try:
+            from .elaborate import sim_netlist
+
+            pats = generate_multi_density_patterns(orig.in_words, n_random=128, seed=13579)
+            n_pat = len(pats)
+            if n_pat > 0:
+                n_lanes = (n_pat + 63) // 64
+                in_vals = {w.name: [p[w.name] for p in pats] for w in orig.in_words}
+                cand_vals = sim_netlist(cand, in_vals, n_lanes)
+                tail_mask = np.uint64((1 << (n_pat % 64)) - 1) if (n_pat % 64) else np.uint64(0xFFFFFFFFFFFFFFFF)
+        except Exception:
+            cand_vals = None
+
     outputs = []
     with tempfile.TemporaryDirectory(prefix="netx-autosca-", dir=str(workdir) if workdir else None) as td:
         root = Path(td)
@@ -628,12 +789,55 @@ def auto_poly_sca_prove(
             if left <= 0.2:
                 outputs.append({"po": w.name, "width": w.width, "status": "unknown", "reason": "autosca deadline"})
                 continue
+            per_po = left / max(1, len(orig.out_words) - idx)
+            po_dir = root / f"po_{idx}"
+            po_dir.mkdir(exist_ok=True)
+
+            # Fast effective bit-width auto-cut: prove padded high bits via ABC CEC + active low k bits via SCA
+            cw = cand_outs.get(w.name)
+            eff_k = _detect_effective_low_width(actual_polys[w.name], w.width, cw, cand_vals, tail_mask)
+            proved_eff = False
+            if eff_k is not None and cand is not None and cw is not None and len(cw.bits) == w.width:
+                hi_budget = min(per_po * 0.30, 8.0, max(0.2, deadline - time.monotonic()))
+                hi_st = _prove_high_slice_abc(orig, cand, list(w.bits[eff_k:]), list(cw.bits[eff_k:]), w.name, po_dir, hi_budget)
+                if hi_st == "equiv" and (deadline - time.monotonic()) > 0.3:
+                    try:
+                        p_k = normal.wire(module["ports"][w.name]["bits"][:eff_k], eff_k)
+                        spec_k, in_order_k, is_signed_k = _poly_to_arisca_spec(p_k, orig.in_words, eff_k)
+                    except Exception:
+                        spec_k, in_order_k, is_signed_k = None, list(orig.in_words), False
+                    if spec_k is not None:
+                        eff_dir = po_dir / "eff_lo"
+                        eff_dir.mkdir(exist_ok=True)
+                        sub_w = Word(w.name, list(w.bits[:eff_k]), False)
+                        _, cone_k = orig.fanin_cone(sub_w.bits)
+                        sub_k = Netlist(
+                            orig.name, orig.n_nets, dict(orig.net_names), cone_k,
+                            [b for iw in in_order_k for b in iw.bits], list(sub_w.bits),
+                            list(in_order_k), [sub_w], orig.const0, orig.const1,
+                        )
+                        aag_k = eff_dir / "block.aag"
+                        sca.write_aag(sub_k, in_order_k, sub_w, 0, aag_k)
+                        lo_budget = min(per_po * 0.65, max(0.2, deadline - time.monotonic()))
+                        backend_k = "auto" if re_match_nxn(spec_k) else "arisca"
+                        res_k = arith.prove_aig(aag_k, spec_k, is_signed_k, eff_dir, lo_budget, backend_k)
+                        if res_k["status"] == "equiv" and time.monotonic() < deadline:
+                            outputs.append({
+                                "po": w.name,
+                                "width": w.width,
+                                "effective_width": eff_k,
+                                "status": "proved",
+                                "method": f"auto-poly-sca-effwidth({res_k['backend']},k={eff_k}/{w.width})",
+                                "seconds": round(res_k["seconds"], 4),
+                            })
+                            proved_eff = True
+            if proved_eff:
+                continue
+
             spec, in_order, is_signed = _poly_to_arisca_spec(actual_polys[w.name], orig.in_words, w.width)
             if spec is None:
                 outputs.append({"po": w.name, "width": w.width, "status": "unknown", "reason": "non-encodable polynomial spec"})
                 continue
-            po_dir = root / f"po_{idx}"
-            po_dir.mkdir(exist_ok=True)
             aag = po_dir / "block.aag"
             _, cone = orig.fanin_cone(w.bits)
             sub = Netlist(
@@ -642,9 +846,9 @@ def auto_poly_sca_prove(
                 list(in_order), [w], orig.const0, orig.const1,
             )
             sca.write_aag(sub, in_order, w, 0, aag)
-            per_po = left / max(1, len(orig.out_words) - idx)
+            rem_po = min(per_po, max(0.2, deadline - time.monotonic()))
             backend = "auto" if re_match_nxn(spec) else "arisca"
-            res = arith.prove_aig(aag, spec, is_signed, po_dir, per_po, backend)
+            res = arith.prove_aig(aag, spec, is_signed, po_dir, rem_po, backend)
             if res["status"] == "equiv" and time.monotonic() < deadline:
                 outputs.append({
                     "po": w.name,
@@ -831,13 +1035,12 @@ def adaptive_cec_prove(
         and left() > 0.2
     ):
         whole_tried = True
-        # Reserve up to 15% (at most 20s) for &dc2-normalized CEC on single-output designs
-        # (when budget > 35s), avoiding premature timeout of direct whole-AIG CEC;
-        # reserve 55% for Disch'07 per-output proving on multi-output designs.
+        # Split whole-AIG budget across complementary ABC engines (`cec` -> `dcec` -> `&dc2+cec`)
+        # when budget permits; reserve >=50% for Disch'07 per-output proving on multi-output designs.
         if len(orig.out_words) == 1:
-            whole_budget = left() if left() <= 35.0 else max(left() * 0.85, left() - 20.0)
+            whole_budget = left() if left() <= 20.0 else min(left() * 0.45, 40.0)
         else:
-            whole_budget = min(left() * 0.45, 25.0)
+            whole_budget = min(left() * 0.30, 20.0)
         st, det = _abc_run_cec(
             str(orig_aig), str(cand_aig), whole_budget, normalize_dc2=False, cancel_event=cancel_event
         )
@@ -865,6 +1068,43 @@ def adaptive_cec_prove(
                 "detail": _clip_detail(det),
                 "seconds": time.monotonic() - started,
             }
+        # Fallback to ABC `dcec` (deep SAT-sweeping CEC) when direct `cec` timed out
+        dcec_min = 3.0 if len(orig.out_words) == 1 else 15.0
+        if left() >= dcec_min:
+            if len(orig.out_words) == 1:
+                dcec_budget = left() if left() <= 15.0 else max(left() * 0.70, left() - 15.0)
+            else:
+                dcec_budget = min(left() * 0.25, 20.0)
+            st_d, det_d = _abc_dcec(str(orig_aig), str(cand_aig), dcec_budget, cancel_event=cancel_event)
+            if st_d == "equiv" and left() > 0:
+                for w in unproved:
+                    rows[w.name] = {"po": w.name, "width": w.width, "status": "proved", "method": "direct-whole-aig-dcec"}
+                    if store is not None and w.name in cone_keys:
+                        store.put_proved_cert(cone_keys[w.name], "direct-whole-aig-dcec")
+                return {
+                    "status": "proved",
+                    "method": "direct-whole-aig-dcec",
+                    "cache_hits": cache_hits,
+                    "outputs": [rows[w.name] for w in orig.out_words],
+                    "detail": _clip_detail(det_d),
+                    "seconds": time.monotonic() - started,
+                }
+            if st_d == "cex":
+                cex = _parse_cex(det_d, orig.in_words)
+                if cex is None and left() >= 0.5:
+                    # `dcec` reports NOT EQUIVALENT without printing an input pattern; harvest one via quick `cec`.
+                    st_c, det_c = _abc_cec(str(orig_aig), str(cand_aig), min(3.0, left()), cancel_event=cancel_event)
+                    if st_c == "cex":
+                        cex = _parse_cex(det_c, orig.in_words)
+                return {
+                    "status": "refuted",
+                    "method": "direct-whole-aig-dcec",
+                    "counterexample": cex,
+                    "cache_hits": cache_hits,
+                    "outputs": [rows.get(w.name, {"po": w.name, "width": w.width, "status": "unknown"}) for w in orig.out_words],
+                    "detail": _clip_detail(det_d),
+                    "seconds": time.monotonic() - started,
+                }
         # Single-output timeout: try sound &dc2 normalization probe if budget remains (Evans'26)
         if len(orig.out_words) == 1 and left() >= 2.0:
             st2, det2 = _abc_run_cec(

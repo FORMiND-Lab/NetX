@@ -186,15 +186,22 @@ def sim_netlist(
     prefer_native: bool = True,
 ) -> dict[int, np.ndarray]:
     """Evaluate `nl` over packed 64-lane input values, using C++ NativeCircuit when available."""
-    if prefer_native and not extra_pos:
+    target_nl = nl
+    if extra_pos:
+        target_nl = Netlist(
+            nl.name, nl.n_nets, nl.net_names, nl.gates, nl.pis,
+            list(dict.fromkeys(list(nl.pos) + list(extra_pos))),
+            nl.in_words, nl.out_words, nl.const0, nl.const1,
+        )
+    if prefer_native:
         from .kernel import compile_native_circuit
 
-        nat = compile_native_circuit(nl)
+        nat = compile_native_circuit(target_nl)
         if nat is not None:
             nc, live = nat
-            pis_nl = [b for w in nl.in_words for b in w.bits]
+            pis_nl = [b for w in target_nl.in_words for b in w.bits]
             pi_vals: dict[int, np.ndarray] = {}
-            for w in nl.in_words:
+            for w in target_nl.in_words:
                 pi_vals.update(pack_word_values(w, in_vals[w.name], n_lanes))
             if pis_nl:
                 mat = np.ascontiguousarray(np.vstack([pi_vals[b] for b in pis_nl]), dtype=np.uint64)
@@ -204,15 +211,8 @@ def sim_netlist(
             return {nid: res[cid] for nid, cid in live.items()}
 
     pi_vals = {}
-    for w in nl.in_words:
+    for w in target_nl.in_words:
         pi_vals.update(pack_word_values(w, in_vals[w.name], n_lanes))
-    target_nl = nl
-    if extra_pos:
-        target_nl = Netlist(
-            nl.name, nl.n_nets, nl.net_names, nl.gates, nl.pis,
-            list(dict.fromkeys(list(nl.pos) + list(extra_pos))),
-            nl.in_words, nl.out_words, nl.const0, nl.const1,
-        )
     return simulate(target_nl, pi_vals, n_lanes)
 
 

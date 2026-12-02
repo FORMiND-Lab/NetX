@@ -251,25 +251,43 @@ class Session:
                 "vars": sorted(variables(e))}
 
     # ------------------------------------------------------------- inspect
+    def _topology_summary(self) -> tuple[dict[str, int], int]:
+        from collections import Counter
+        hist = Counter(g.kind for g in self.nl.gates)
+        lvl: dict[int, int] = {p: 0 for p in self.nl.pis}
+        if self.nl.const0 is not None:
+            lvl[self.nl.const0] = 0
+        if self.nl.const1 is not None:
+            lvl[self.nl.const1] = 0
+        max_d = 0
+        for g in self.nl.topo_gates():
+            d = 1 + max((lvl.get(i, 0) for i in g.ins), default=0)
+            lvl[g.out] = d
+            if d > max_d:
+                max_d = d
+        return dict(sorted(hist.items())), max_d
+
     def overview(self) -> dict:
         """Netlist summary: input/output words, cone sizes, solve status.
 
         Large views (step views list every state bit as a word) report counts
         and the port words only; use `state`, `define`, `cone` and `focus`.
         """
+        gate_hist, max_depth = self._topology_summary()
         if len(self.nl.out_words) > 64:
             states = {t["q"] for t in self.states}
             ports = [w for w in self.nl.in_words + self.nl.out_words if w.name.removesuffix(".next") not in states]
             total_pi_bits = sum(w.width for w in self.nl.in_words)
             return {"case": self.nl.name, "path": self.path, "gates": len(self.nl.gates),
+                    "gate_histogram": gate_hist, "max_depth": max_depth,
                     "in_words": len(self.nl.in_words), "out_words": len(self.nl.out_words),
                     "state_bits": len(self.states), "defined_words": sorted(self.words),
                     "focus": self.focus_spec or None,
                     "recommended_timeouts": recommended_timeouts_for_gates(len(self.nl.gates), total_pi_bits),
                     "verification_guidance": (
-                        f"Total primary input width is {total_pi_bits} bits (<=24): check_artifact proves exact equivalence automatically via built-in complete-domain SIMD evaluation."
+                        f"Total primary input width is {total_pi_bits} bits (<=24): try bounded recover_rtl(mode='portfolio') first; handwritten candidates verify exhaustively via check_rtl."
                         if (not self.states and total_pi_bits <= 24)
-                        else "Use audit_cost for instant official cost+hotspots, check_artifact(sim_only=True) for fast frontend+simulation screening, and check_artifact with recommended_timeouts for formal proofs."
+                        else "Start with bounded recover_rtl(mode='portfolio', timeout=60); if proved and <=30% cost, export directly via export_artifact (or simplify via check_rtl_rewrite). For handwritten RTL, call check_rtl directly (it already runs CEX replay, simulation, and cost audit first)."
                     ),
                     "ports": [{"name": w.name, "width": w.width, "input": w.is_input} for w in ports]} | self._entry_summary()
         outs = []
@@ -281,12 +299,14 @@ class Session:
                 "solved": w.name in self.solved})
         total_pi_bits = sum(w.width for w in self.nl.in_words)
         verify_hint = (
-            f"Total primary input width is {total_pi_bits} bits (<=24): check_artifact proves exact equivalence automatically via built-in complete-domain SIMD evaluation; use audit_cost and check_artifact early."
+            f"Total primary input width is {total_pi_bits} bits (<=24): try bounded recover_rtl(mode='portfolio') first; handwritten candidates verify exhaustively via check_rtl."
             if (not self.states and total_pi_bits <= 24)
-            else "Use audit_cost for instant official cost+hotspots, check_artifact(sim_only=True) for fast frontend+simulation screening, and check_artifact with recommended_timeouts for formal proofs."
+            else "Start with bounded recover_rtl(mode='portfolio', timeout=60); if proved and <=30% cost, export directly via export_artifact (or simplify via check_rtl_rewrite). For handwritten RTL, call check_rtl directly (it already runs CEX replay, simulation, and cost audit first)."
         )
         return {"case": self.nl.name, "path": self.path,
                 "gates": len(self.nl.gates),
+                "gate_histogram": gate_hist,
+                "max_depth": max_depth,
                 "in_words": [{"name": w.name, "width": w.width}
                              for w in self.nl.in_words],
                 "out_words": outs, "state_bits": len(self.states),

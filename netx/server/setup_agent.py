@@ -35,6 +35,7 @@ def _mcp_launch_spec(workspace: str | None = None, *, allow_export_path: bool = 
     env: dict[str, str] = {
         'NETX_WORKSPACE': ws,
         'NETX_RESPONSE_VIEW': 'compact',
+        'NETX_MCP_TOOLSET': 'core',
     }
     if allow_export_path:
         env['NETX_ALLOW_EXPORT_PATH'] = '1'

@@ -232,14 +232,35 @@ def operations(task):
     return specs
 
 
-def describe_operations(specs, operation=None, summary=False):
+LEGACY_REVERSE_OPS = frozenset({
+    'rewrite',
+    'extract',
+    'interpolate',
+    'fit_linear',
+    'fit_comparator',
+    'search_predicate',
+    'search',
+    'probe_shifted_quadratic',
+    'probe_affine',
+    'propose_shifted_hierarchy',
+    'group',
+    'alias_candidates',
+    'decompile',
+    'try_expr',
+    'pack_weighted_sum',
+    'recover',
+})
+
+
+def describe_operations(specs, operation=None, summary=False, include_legacy=True):
     if operation is not None:
         if operation not in specs:
             raise ValueError(f'operation {operation!r} is unavailable for this target')
         specs = {operation: specs[operation]}
+    elif not include_legacy:
+        specs = {name: spec for name, spec in specs.items() if name not in LEGACY_REVERSE_OPS}
     if summary:
-        return {name: {'description': spec['description'].splitlines()[0].split('. ', 1)[0]}
-                for name, spec in specs.items()}
+        return {name: {'description': spec['description'].splitlines()[0].split('. ', 1)[0]} for name, spec in specs.items()}
     return specs
 
 

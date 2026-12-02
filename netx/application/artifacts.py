@@ -257,10 +257,84 @@ def rewrite_input(ledger,session_id,evidence_id,artifact_sha256):
                      'proof_input_view':result.get('proof_input_view')}
 
 
-def export_artifact(ledger,session_id,evidence_id,artifact_sha256,directory,*,deadline=None,include_decomposition=True):
+def _validate_export_filename(filename: str) -> str:
+    if not isinstance(filename, str) or not filename or len(filename) > 128:
+        raise ValueError('export filename must be a non-empty basename (<=128 chars)')
+    if '/' in filename or '\\' in filename or '..' in filename or filename.startswith('.'):
+        raise ValueError('export filename must be a simple basename without path separators or leading dot')
+    if not filename.endswith(('.v', '.sv')):
+        raise ValueError('export filename must end with .v or .sv')
+    return filename
+
+
+def _existing_proved_slot_cost(ledger, session_id: str, task: str, dest_file: Path) -> tuple[bool, int | None]:
+    """Return (is_proved_in_session, candidate_cost) if `dest_file` matches a proved record in this session."""
+    if not dest_file.is_file() or dest_file.is_symlink():
+        return False, None
+    try:
+        existing_sha = hashlib.sha256(dest_file.read_bytes()).hexdigest()
+    except OSError:
+        return False, None
+    field = 'candidate_verilog' if task == 'reverse' else 'patch_v'
+    offset = 0
+    best_cost: int | None = None
+    found_proved = False
+    while True:
+        page = ledger.page(session_id, offset, 100)
+        items = page.get('items', [])
+        if not items:
+            break
+        for rec in items:
+            if rec.get('status') != 'proved':
+                continue
+            res = rec.get('result') or {}
+            text = res.get(field)
+            if not isinstance(text, str) or not text:
+                continue
+            if hashlib.sha256(text.encode()).hexdigest() != existing_sha:
+                continue
+            found_proved = True
+            c = (res.get('rtl_cost_audit') or {}).get('candidate_cost')
+            if isinstance(c, int) and (best_cost is None or c < best_cost):
+                best_cost = c
+        offset += len(items)
+        if offset >= page.get('total', 0):
+            break
+    return found_proved, best_cost
+
+
+def export_artifact(
+    ledger,
+    session_id,
+    evidence_id,
+    artifact_sha256,
+    directory,
+    *,
+    deadline=None,
+    include_decomposition=True,
+    filename=None,
+    protect_proved=False,
+    force=False,
+):
     _deadline(deadline)
     revision,target,record,text=select_artifact(ledger,session_id,evidence_id,artifact_sha256)
-    task=target['task'];name='candidate.v' if task=='reverse' else 'patch.v';data=text.encode()
+    task=target['task']
+    default_name='candidate.v' if task=='reverse' else 'patch.v'
+    name=_validate_export_filename(filename) if filename is not None else default_name
+    data=text.encode()
+    if protect_proved and not force:
+        dest_file = Path(directory).absolute() / name
+        existing_proved, existing_cost = _existing_proved_slot_cost(ledger, session_id, task, dest_file)
+        if existing_proved:
+            if record.get('status') != 'proved':
+                raise ValueError(
+                    f'refusing to overwrite proved {name} with unproved evidence ({record.get("status")}); pass force=True to override'
+                )
+            new_cost = (record.get('result') or {}).get('rtl_cost_audit', {}).get('candidate_cost')
+            if isinstance(existing_cost, int) and isinstance(new_cost, int) and new_cost > existing_cost:
+                raise ValueError(
+                    f'refusing to overwrite lower-cost proved {name} (existing cost={existing_cost}, new cost={new_cost}); pass force=True to override'
+                )
     files={name:data}
     if task=='eco-weighted':
         # A patch module is only usable with the implementation that instantiates it.

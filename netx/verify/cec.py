@@ -203,6 +203,29 @@ def _abc_cec(a1: str, a2: str, timeout: float, *, cancel_event=None) -> tuple[st
     return "error", out
 
 
+def _abc_dcec(a1: str, a2: str, timeout: float, *, cancel_event=None) -> tuple[str, str]:
+    """Run ABC `dcec` (deep SAT-sweeping combinational equivalence) on two AIGs."""
+    from .elaborate import run_cancellable_cmd
+
+    cmd = [ABC, "-c", f"dcec {a1} {a2}"]
+    try:
+        outcome, rc, stdout, stderr = run_cancellable_cmd(cmd, timeout=timeout, cancel_event=cancel_event)
+    except OSError as exc:
+        return "error", f"ABC dcec launch failed: {exc}"
+    if outcome == "cancelled":
+        return "presumed", "cancelled"
+    if outcome == "timeout":
+        return "presumed", "abc dcec timeout"
+    out = stdout + stderr
+    if rc != 0:
+        return "error", f"ABC dcec exit {rc}: {out}"
+    if "Networks are equivalent" in out:
+        return "equiv", out
+    if "Networks are NOT EQUIVALENT" in out:
+        return "cex", out
+    return "error", out
+
+
 _CEX_BIT = re.compile(r"([A-Za-z_$][\w$.]*(?:\[\d+\])?)\s*=\s*([01])")
 _CEX_RADIX = re.compile(r"([A-Za-z_$][\w$.]*)\s*=\s*(\d+)'([hb])([0-9A-Fa-f]+)")
 
