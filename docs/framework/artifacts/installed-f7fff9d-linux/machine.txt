@@ -1,7 +1,0 @@
-5.15.199-cma x86_64
-Architecture:                            x86_64
-CPU(s):                                  512
-Model name:                              AMD EPYC 9755 128-Core Processor
-Thread(s) per core:                      2
-NUMA node(s):                            2
-Python 3.10.12 (main, Aug 31 2026, 10:18:17) [GCC 11.4.0]

@@ -1,345 +1,268 @@
 # NetX
 
-An agent-driven investigation framework for gate-level reverse engineering and
-functional ECO. CLI, MCP and the built-in agent share one durable application,
-with bounded symbolic workers, immutable evidence and explicit proof scopes.
+**Reverse engineer gate-level netlists and synthesize functional ECO patches with AI coding agents — backed by formal proofs, immutable evidence, and local EDA solvers.**
 
-This branch adapts [REA's architecture](https://github.com/morluto/rea/tree/40b9c03f996270e944ff07cafb63be15ce903708)
-to circuits. It builds on NetX's `ir` branch and integrates its `eco` branch.
-See [architecture and REA correspondence](docs/framework/architecture.md),
-[agent workflow](docs/framework/agent-workflow.md), and
-[evaluation protocol](docs/framework/evaluation.md), and
-[executed validation/results](docs/framework/validation.md).
+[![License](https://img.shields.io/badge/license-Apache--2.0-blue.svg)](LICENSE)
+[![Python](https://img.shields.io/badge/python-3.10%2B-blue.svg)](pyproject.toml)
+[![Protocol](https://img.shields.io/badge/protocol-MCP%20%2B%20Skill%20%2B%20CLI-green.svg)](skills/netx/SKILL.md)
+[![Platforms](https://img.shields.io/badge/platform-Linux%20%7C%20macOS-lightgrey.svg)](scripts/install.sh)
 
-The installed Linux commands at `159ff8d` passed all 44 original contest
-cases under their respective deadlines. On ICCAD2022 A, NetX recovered
-30 of 30 cases with total typed RTL cost **491** versus **498** for RTLREX.
-On ICCAD2021 A, NetX proved 14 of 14 patches with total cost **152** versus
-**431** for FunctionalECO.
-[Installed replay and proof receipts](docs/framework/reverse-live-pair-reuse-results.json)
+> **Design Inspiration & Attribution — [REA](https://github.com/morluto/rea)**
+>
+> NetX's architecture, local-first investigation workflow, and MCP + CLI + Skill packaging are explicitly inspired by and adapted from **[REA (Reverse Engineer Anything)](https://github.com/morluto/rea)** by [@morluto](https://github.com/morluto) (inspected at [`40b9c03f`](https://github.com/morluto/rea/tree/40b9c03f996270e944ff07cafb63be15ce903708) and `6.10.1`). Where REA connects AI agents to binary/application reverse-engineering engines with structured evidence and explicit limitations, NetX brings that same disciplined architecture to **gate-level hardware netlists, formal combinational equivalence verification, RTL simplification, and functional ECO**. NetX is an architectural adaptation for circuits, not a fork of REA.
 
-The published [recovered RTL](docs/framework/artifacts/iccad2022-a) and
-[functional ECO patches](docs/framework/artifacts/iccad2021-a) include
-source-bound proof records. All 30 recovered top modules retain the formal
-port order of the original source.
-The [evaluation](docs/framework/evaluation.md#source-verified-public-contest-results)
-records proof methods, deadlines and the matched Agent baseline. Run
-`python -m benchmarks.public_artifacts` from the checkout to re-score and
-prove the released files.
-In the [same-environment ECO run](docs/framework/evaluation.md#same-environment-eco-runtime),
-both solvers passed 14/14 cases. NetX used 850.403 seconds at total cost 152.
-FunctionalECO used 41.732 seconds at total cost 431.
+---
 
-Against every published per-case result available (RTLREX, the reported
-contest best, WolFEx and Hybrid-DATE for ICCAD 2022; the per-case contest best,
-the Beta rank-one entries and FunctionalECO for ICCAD 2021), NetX is never
-higher on any case. [State-of-the-art scope and caveats](docs/framework/evaluation.md#state-of-the-art-against-every-published-per-case-result)
+## Why NetX?
 
-NetX makes the Agent itself faster and better. In two complete matched
-30-pair ICCAD2022 A cohorts (same model, inputs, deadline and grader), the
-Agent with NetX accepted 30/30 cases at total cost 492 and 491. The Agent
-without NetX accepted 28 and 25. NetX cut workflow time by 49% and 46% and
-uncached tokens by about a third. On ICCAD2021 A, the matched guided-ECO
-cohort passed 14/14 in both arms, and the NetX arm used 38% less time.
-[Matched Agent cohorts](docs/framework/evaluation.md#complete-matched-reverse-agent-cohorts-with-the-portfolio-policy-2026-11-22)
+AI coding agents are great at reasoning over hardware patterns, writing Python graph-analysis scripts, and refactoring RTL — but without formal tooling they hallucinate semantics, break edge cases, or stall on large synthesized netlists.
 
-On ICCAD 2017 Problem A (resource-aware patch generation; all 20 units,
-1,800 s each), NetX produces an independently proved patch for every unit.
-Its cost is below every published top-three entry on 4 units and equals the
-best on 14. It ranks first on 11 units. Applying the contest's rank scoring to
-NetX and the published top three gives NetX 154 points, against 137 for the
-first-place team, 111 for the second and 97 for the third. The other eleven
-teams' results are unpublished.
-[ICCAD 2017 evaluation](docs/framework/iccad2017.md)
+NetX bridges AI agents (**Claude Code**, **OpenAI Codex CLI**, **DeepSeek Harness / DSH**, or any MCP client) and human engineers to deterministic EDA and formal-verification engines (**Yosys**, **ABC**, **Arisca**, **Bitwuzla**, **PySAT**, **pyslang**):
 
-The MCP surface is kept problem-generic rather than contest-specific: generic
-task names, general RTL idiom recovery, more netlist front ends and a
-held-out EPFL benchmark suite. On the 20 EPFL netlists, the fixed portfolio
-went from 1 to 9 proved recoveries. In a matched 20-pair EPFL Agent cohort,
-the Agent with NetX accepted 15 cases and the Agent without NetX accepted 10.
-On jointly solved cases, cost was 653 vs 2,800 and NetX was 11% faster. NetX
-spent more total time, because it pursued and solved harder cases.
-[Generality beyond the contests](docs/framework/generality.md)
+- **Local-first & private**: Everything runs locally on your machine; netlists and proof artifacts never leave your workspace.
+- **Proof-backed, never guess-backed**: `candidate`, `observed`, `sim_only`, and `unknown` are *never* treated as proofs — only independent whole-artifact formal certification (`status = "proved"`) establishes equivalence.
+- **One shared durable engine**: CLI, MCP server, and built-in agent all drive the exact same `Investigation` application, transactional SQLite evidence ledger, and isolated disposable worker processes.
+- **One-sentence usability**: Ships with a portable Agent Skill ([`skills/netx/SKILL.md`](skills/netx/SKILL.md)) and file-path-friendly MCP tools so users can start an end-to-end recovery or ECO workflow with a single sentence.
 
-## Install (Probe-First One-Command Installer)
+> **Practical note on model strength**: NetX's formal verifier guarantees **zero false proofs** regardless of which LLM drives it. On small-to-medium circuits and standard arithmetic/control blocks, built-in idioms and portfolio solvers often converge automatically; on large, deeply synthesized nonlinear netlists (tens to hundreds of thousands of gates), semantic recovery quality scales strongly with the reasoning capability of the host coding agent.
 
-Run the probe-first installer to reuse any locally installed EDA tools (`yosys`, `yosys-abc`, `bitwuzla`, `arisca`) and automatically install only what is missing together with `netx[all]`:
+---
+
+## Quick Start
+
+### 1. Probe-First One-Command Install & Agent Setup
+
+Run the installer from the repository checkout. It probes your local machine first, reuses existing EDA binaries (`yosys`, `yosys-abc`, `arisca`, `bitwuzla`), installs only what is missing together with `netx[all]`, and registers NetX's MCP server and Skill into your coding agents:
 
 ```sh
-bash scripts/install.sh
-# Or install and register NetX MCP + Skill in Claude Code, Codex CLI, and DeepSeek Harness (DSH):
+git clone https://github.com/FORMiND-Lab/NetX.git
+cd NetX
+
+# Install toolchain + Python package, and register MCP + Skill for Claude Code, Codex, and DSH:
 bash scripts/install.sh --agents claude,codex,dsh
-# Probe local environment without installing:
+
+# Or install NetX + missing EDA tools without modifying agent configs:
+bash scripts/install.sh
+
+# Probe local environment only (no modifications):
 bash scripts/install.sh --check-only
 ```
 
-Or install Python dependencies manually with `uv` (Python 3.12+ for all extras, `yosys` + `yosys-abc` on PATH):
+Prefer manual Python setup with [`uv`](https://docs.astral.sh/uv/) (Python 3.12+ for all extras, `yosys` and `yosys-abc` on `PATH`)?
 
 ```sh
 uv sync --all-extras --locked
 .venv/bin/netx doctor
-.venv/bin/netx --help
-.venv/bin/netx-agent --help
 ```
 
-The basic package supports Python 3.10+. Optional extras include `all`, `mcp`, `agent`,
-`sat`, `egraph`, `scoring` and `dev`. `NETX_YOSYS`, `NETX_ABC`, `NETX_ARISCA`, `NETX_BITWUZLA`,
-and `NETX_AMULET` select checker executables (standard `~/.local/bin` and `oss-cad-suite`
-locations are also probed automatically). Missing backends do not count as proofs. The bounded
-worker currently requires POSIX process groups (Linux/macOS).
+### 2. Restart Your Agent & Ask in One Sentence
 
-## Agent Integration: MCP + Skill (Claude Code / Codex / DeepSeek DSH)
+After restarting Claude Code, Codex CLI, or DeepSeek Harness (DSH), invoke NetX naturally (or via `/netx`):
 
-NetX ships with a production stdio MCP server (`netx-mcp` / `python -m netx.server.mcp`) and a
-portable Agent Skill ([`skills/netx/SKILL.md`](skills/netx/SKILL.md) +
-[`skills/netx/references/strategy-guide.md`](skills/netx/references/strategy-guide.md)) designed
-so users can invoke NetX with a single natural-language sentence (e.g., *"帮我恢复这个网表 `design.v`"*,
-*"Reverse-engineer `circuit.v` into compact behavioral Verilog"*, or *"Generate an ECO patch for `G1.v`"*).
+- *"Recover compact high-level behavioral Verilog from `/path/to/top_primitive.v` and formally prove equivalence."*
+- *"Verify combinational equivalence between `orig.v` and `candidate.v`."*
+- *"Audit and reduce the operator cost of `candidate.v` while keeping a formal proof."*
+- *"Synthesize a minimal functional ECO patch for `G1.v` (old spec `R1.v`, golden `R2.v`)."*
 
-Use `netx setup-agent` to preview (default) or install (`--install`) both the MCP server config
-(with detected absolute binary paths and `NETX_ALLOW_EXPORT_PATH=1`) and `SKILL.md`:
+---
+
+## What NetX Can Analyze
+
+| Task | Supported Inputs | Key Capabilities | Certification Boundary |
+| :--- | :--- | :--- | :--- |
+| **Gate-Level Reverse Engineering** | Structural Verilog (`.v` primitives / Yosys gate cells), combinational AIGER (`.aig`/`.aag` via `structural_view=True`) | Mixed bit/word IR, white-box cone/frontier inspection, simulation & fitting, automatic idiom/arithmetic/portfolio recovery, official Appendix A/B cost audit | Independent Yosys lowering + whole-artifact hybrid formal proof (`ABC cec`, exact polynomial / SCA via Arisca) |
+| **Formal Equivalence & Proof Strategies** | Any two closed two-state combinational Verilog modules | Fast `sim_only` screening + fault localization (minimal care-bit CEX cube & suspect lines), `timeout_telemetry`, declarative `strategy: {cuts, split, bridge}`, Assume-Guarantee `invariant` cuts, automatic **Same-Cone Cut-Stitching** | Untrusted hints/cuts/strategies are independently certified; solver `unknown`/timeout always fails closed |
+| **RTL Cost Simplification** | Previously proved RTL artifact in the same session | Exact Appendix A/B `pyslang` operator cost breakdown (`top_cost_lines`), `check_rtl_rewrite`, `pack_weighted_sum` | Transitive equivalence proof anchored to the original proved `evidence_id` and `artifact_sha256` |
+| **Functional & Weighted ECO** | `G1.v` + `R1.v` + `R2.v` (`eco`), or `F.v` + `G.v` + `weight.txt` (`eco-weighted`) | Guided functional ECO, sequential/joint resource-aware rectification, `improve_patch`, exact SAT lower-bound certification (`prove_eco_bound`) | Whole-patch CEC (`cec = equiv`) against golden; support proofs never substitute for whole-patch equivalence |
+
+**Explicit Scope & Limitations**: NetX certifies **closed, acyclic, two-state combinational equivalence** (and explicit step-view transition relations where configured). Clocked sequential equivalence across resets, multiple clock domains, latches, black boxes, preprocessor directives, and four-state `X`/`Z` semantics are explicitly outside proof scope and rejected fail-closed.
+
+---
+
+## Setting Up Your Agent (MCP + Skill)
+
+NetX ships with a production async stdio MCP server (`netx-mcp` / `python -m netx.server.mcp`) and a portable Agent Skill ([`skills/netx/SKILL.md`](skills/netx/SKILL.md) + [`skills/netx/references/strategy-guide.md`](skills/netx/references/strategy-guide.md)).
+
+### Automatic Registration (`netx setup-agent`)
+
+Preview (default) or install (`--install`) both the MCP server entry (with detected absolute binary paths and `NETX_ALLOW_EXPORT_PATH=1`) and `SKILL.md`:
 
 ```sh
 # Claude Code (~/.claude.json + ~/.claude/skills/netx)
-netx setup-agent --agent claude --install
+.venv/bin/netx setup-agent --agent claude --install
 
 # OpenAI Codex CLI (~/.codex/config.toml with tool_timeout_sec=600 + ~/.agents/skills/netx)
-netx setup-agent --agent codex --install
+.venv/bin/netx setup-agent --agent codex --install
 
-# DeepSeek Harness / DSH (auto-merges `- insert:` into ~/.dsh/profiles/desktop/cordis.patch.yml + ~/.dsh/skills/netx)
-netx setup-agent --agent dsh --install
-# Or target a specific DSH profile / directory:
-netx setup-agent --agent dsh --dsh-profile web --install
+# DeepSeek Harness / DSH (idempotently merges into ~/.dsh/profiles/desktop/cordis.patch.yml + ~/.dsh/skills/netx)
+.venv/bin/netx setup-agent --agent dsh --install
+# Or target another DSH profile:
+.venv/bin/netx setup-agent --agent dsh --dsh-profile web --install
 
-# Preview configs without modifying files
-netx setup-agent --agent all
+# Preview configurations without modifying any files:
+.venv/bin/netx setup-agent --agent all
 ```
 
-High-level file-path-friendly MCP tools (avoid copying large Verilog inline):
-`check_environment`, `open_target`, `audit_rtl_cost`, `check_rtl` (supports `verilog_path`,
-`sim_only=True`, auto-applied `recommended_timeouts`, and declarative `strategy: {cuts, split, bridge}`),
-`check_rtl_rewrite`, `recover_rtl`, `export_artifact`, plus the full immutable-ledger tools
-(`operations`, `invoke`, `invoke_batch`, `inspect_evidence`, `list_evidence`, `list_unknowns`,
-`export_evidence_bundle`).
+### Generic MCP Client Configuration
 
-## ICCAD command-line entry points
-
-Install the scoring and solver extras and use a Linux toolchain. The installed
-executables accept the contest argument order and write a single Verilog
-output file.
-
-```sh
-.venv/bin/eco R1.v R2.v G1.v patch.v
-.venv/bin/netx-iccad22 -input netlist.v -output recovered.v
-```
-
-The adapters use the same proved guided ECO and arithmetic portfolio operations
-as the interactive application. Each sets the contest wall-time limit and uses
-one logical CPU on Linux. The reverse adapter reads only the specified netlist
-and can automatically pack a proved weighted accumulator to lower its source
-cost. It checks the original top-level port order, types and 70% gate-count
-reduction rule. Both require a full source-bound proof before publishing output
-and replace the destination atomically. Install Yosys, ABC and the arithmetic
-proof backend as described above.
-
-[Installed command smoke results](docs/framework/contest-entry-smoke.json)
-
-## Shared CLI and MCP
-
-```sh
-.venv/bin/netx --workspace .netx open /absolute/path/design.v
-# Copy session_id from the JSON response:
-.venv/bin/netx --workspace .netx operations SESSION_ID
-.venv/bin/netx --workspace .netx call SESSION_ID overview
-.venv/bin/netx --workspace .netx call SESSION_ID check \
-  --args '{"po":"out1","expr":"in1 + in2"}' --timeout 30
-.venv/bin/netx --workspace .netx evidence EVIDENCE_ID
-.venv/bin/netx --workspace .netx export SESSION_ID new-evidence.json
-```
-
-Use `--revision N` on a call to reject stale concurrent updates. Sessions survive
-process restarts. Target files are snapshotted on open; source-code or configured
-checker changes require a new session. Export creates a new file and refuses to
-overwrite one. Default workspace is `$NETX_WORKSPACE` or `.netx`.
-
-`netx-mcp` serves stdio. A client configuration is:
+For any other stdio MCP client (Cursor, Windsurf, custom harnesses):
 
 ```json
 {
   "mcpServers": {
     "netx": {
-      "command": "/absolute/path/NetX/.venv/bin/netx-mcp",
-      "env": {"NETX_WORKSPACE": "/absolute/path/netx-investigations"}
+      "command": "/absolute/path/to/NetX/.venv/bin/python",
+      "args": ["-m", "netx.server.mcp"],
+      "env": {
+        "NETX_WORKSPACE": "/absolute/path/to/netx-workspace",
+        "NETX_RESPONSE_VIEW": "compact",
+        "NETX_ALLOW_EXPORT_PATH": "1"
+      }
     }
   }
 }
 ```
 
-Tools: `open_target`, `list_sessions`, `operations`, `invoke`,
-`inspect_evidence`, `list_evidence`, `list_unknowns`, `export_evidence_bundle`.
-After opening a target, discover its exact symbolic operation schemas with
-`operations`. CLI and MCP have identical application semantics.
+### MCP Tool Surface
 
-## Mixed bit/word recovery
+| Category | Tools | Purpose |
+| :--- | :--- | :--- |
+| **Ergonomic File-Path Workflow** | `check_environment`, `open_target`, `audit_rtl_cost`, `check_rtl`, `check_rtl_rewrite`, `recover_rtl`, `export_artifact` | Pass `verilog_path` directly on disk (no copying huge RTL through LLM context), auto-apply size-scaled timeouts, fast `sim_only` screening, declarative proof `strategy`, and 120s baseline `recover_rtl` probes |
+| **Symbolic Ops & Immutable Ledger** | `operations`, `invoke`, `invoke_batch`, `list_sessions`, `inspect_evidence`, `list_evidence`, `list_unknowns`, `record_unknown`, `update_unknown`, `list_unknown_registry`, `export_evidence_bundle` | Schema-discovered atomic symbolic operations (`cone`, `frontier`, `simulate`, `fit_linear`, `propose_shifted_hierarchy`, `solve`, `prove_eco_bound`, etc.) and auditable SQLite evidence queries |
 
-Keep the bit graph as canonical semantics. `group` adds an ordered word view;
-`locate`, simulation and fitting propose hypotheses. `replace` admits a word
-expression only after a proof. Other gates remain at bit level. `retract` removes
-an abstraction and its dependent definitions. `inspect_ir` exposes both levels,
-including stable word identities and proof-revision references.
+### Production Server Reliability
 
-`export_ir` emits the composed word definitions and residual gates. `verify_ir`
-checks that emitted design against all original output bits. Outputs are packed
-into `netx_all` (the emitter may encode its identifier); this is an analysis
-artifact, not a drop-in module preserving original output port names.
+- **Non-blocking async runtime**: All tools run asynchronously off the event loop so lightweight metadata/status calls (`check_environment`, `operations`, `list_sessions`, `audit_rtl_cost`, `list_evidence`) remain responsive even while formal proofs are running.
+- **Heavy-proof concurrency limiting**: `NETX_MAX_CONCURRENT_PROOFS` (default `3`) bounds concurrent heavy proof/recovery workers under multi-agent load without throttling lightweight calls.
+- **Progress heartbeats & process-tree cancellation**: Long calls emit periodic MCP progress notifications and immediately kill the isolated worker process group (`yosys`/`abc`/`arisca`) if the client cancels the request.
+- **Built-in rotating server log**: Automatically writes lifecycle, queueing, timing, cancellation, and full error tracebacks to `$NETX_WORKSPACE/mcp-server.log` (override with `NETX_MCP_LOG_PATH`, or `off`) without touching stdio protocol streams. Call `check_environment()` to inspect live server PID, active proof slots, and log path.
 
-`recover_portfolio` runs the fixed arithmetic and hierarchical recovery
-portfolio through the shared CLI and MCP API. It starts from the original
-snapshot and publishes one selected artifact with its proof. If no
-arithmetic or hierarchy strategy proves, its last stage is `recover_idioms`.
-`recover_idioms` is also an operation of its own. It matches general RTL
-idioms per output: shifts and rotations, decoders, priority and leading-zero
-encoders, popcount thresholds, reductions, min/max with index, multiplexers,
-grants, and lookup tables for small supports. It keeps unmatched outputs as
-their original gates and admits the module only through the whole-artifact
-check.
+---
+
+## Using NetX from the Terminal (CLI)
+
+Every MCP capability is backed by the exact same CLI (`netx`) sharing the same durable SQLite workspace (`$NETX_WORKSPACE` or `.netx`):
+
+### Reverse Engineering
 
 ```sh
-.venv/bin/netx --workspace .netx call SESSION_ID recover_portfolio --timeout 28800
+.venv/bin/netx --workspace .netx open /absolute/path/design.v
+# Copy session_id from the JSON output:
+.venv/bin/netx --workspace .netx operations SESSION_ID --summary
+.venv/bin/netx --workspace .netx call SESSION_ID overview
+.venv/bin/netx --workspace .netx call SESSION_ID audit_cost \
+  --args '{"verilog":"module top(...); ... endmodule"}'
+.venv/bin/netx --workspace .netx call SESSION_ID check_artifact \
+  --args '{"verilog":"module top(...); ... endmodule"}' --timeout 180
+.venv/bin/netx --workspace .netx call SESSION_ID recover_portfolio --timeout 120
+.venv/bin/netx --workspace .netx evidence EVIDENCE_ID
+.venv/bin/netx --workspace .netx export SESSION_ID evidence-bundle.json
 ```
 
-`pack_weighted_sum` takes a proved artifact's evidence ID and SHA-256 from
-the same session. Select an initialized accumulator wire in a parameter-free
-module. NetX links the identity for a contiguous run of constant products
-to the original netlist proof. For non-contiguous terms, pass `group_sizes`
-to partition all eligible positive products, including products of sums of
-two unsigned inputs. The group sizes must sum to the number of eligible
-terms and the total must be at most 16. The operation uses the source scoring
-extra. The optional `order_trials` argument compares lowered AIG size across
-lane layouts. Omit both `module` and `signal` to select a target automatically
-using source cost.
+For combinational AIGER targets, pass `--structural-view` on `open` to analyze a primitive-gate Verilog view proved equivalent to the `.aig` by name-matched ABC `cec`. Use `--revision N` to reject stale concurrent updates.
+
+### Functional & Weighted ECO
 
 ```sh
-.venv/bin/netx --workspace .netx call SESSION_ID pack_weighted_sum --timeout 600 \
-  --args '{"evidence_id":"PROOF_ID","artifact_sha256":"BASELINE_SHA256","module":"top","signal":"sum"}'
-```
-
-Use the same arguments with MCP `invoke`. Export a proved result using its
-new evidence ID and artifact SHA-256.
-
-`recover` provides fixed `netx` and `wolfex` comparison policies. It independently
-rechecks output expressions and, before declaring success, the emitted full RTL.
-The WolFEx policy is a local reproduction, not author-provided reference software.
-
-Supported inputs: structural gate-level Verilog (Verilog primitives or Yosys
-internal gate cells) and combinational AIGER. For AIGER,
-`open --structural-view` analyzes a primitive-gate Verilog view, proved
-equivalent to the AIGER by name-matched ABC `cec`, so Verilog-only proof
-backends also apply. Cell-library inputs with the existing explicit step-view contract can be analyzed
-as arbitrary-state transition relations. Two-state combinational/step equivalence
-does not establish reset-based sequential equivalence. Clocked RTL recovery,
-multiple clock domains and four-state X/Z semantics are not certified here.
-
-## ECO
-
-```sh
+# Functional ECO (ICCAD 2021 style: G1 + old R1 + golden R2)
 .venv/bin/netx --workspace .netx open /case/g1.v --task eco \
   --old-spec /case/r1.v --golden /case/r2.v
 .venv/bin/netx --workspace .netx call SESSION_ID solve \
   --args '{"strategy":"guided","budget_s":160}' --timeout 165
-```
 
-Guided ECO reports the lowest-cost independently proved patch it finds.
-Use the returned evidence ID and patch SHA-256 with `netx export-artifact`
-to save the selected patch.
-
-```sh
+# Exact SAT lower-bound proof on scalar patch cost
 .venv/bin/netx --workspace .netx call SESSION_ID prove_eco_bound \
   --args '{"max_cost":5}' --timeout 3600
+
+# Resource-aware rectification (ICCAD 2017 style: F + golden G + weight.txt)
+.venv/bin/netx --workspace .netx open /case/F.v --task eco-weighted \
+  --golden /case/G.v --weights /case/weight.txt
+.venv/bin/netx --workspace .netx call SESSION_ID solve \
+  --args '{"strategy":"sequential","budget_s":1200}' --timeout 1260
 ```
 
-`prove_eco_bound` also works through MCP `invoke`. It checks the original
-G1 and R2 across all named repair sites in the acyclic, two-state scalar
-patch model. It returns `lower_bound` once every import partition is excluded.
-Use `imports` to request one partition and `samples` to replay a bank of
-complete input-word assignments. The proof receipt binds the original source
-hashes and reports each partition's SAT dimensions and DIMACS hash. Each
-partition uses the first `sample_count` assignments from the recorded bank.
-Set `solver` to `Kissat404` or `Cadical300` to solve a fixed bank under
-the call deadline. The default CEGIS solver can extend the bank with
-counterexamples. A satisfiable fixed bank records an unknown partition.
+*(Earlier `eco2021` and `eco2017` task spellings remain accepted as aliases. Use `netx export-artifact` with an explicit proved `evidence_id` and `artifact_sha256` to save the verified artifact.)*
 
-The ECO2021 provider also exposes `rectify`, `rectify_all`, `combine`, `status`
-and `overview`. Resource-aware rectification is available through
-`--task eco-weighted --golden G.v --weights weight.txt` with `F.v` as the input.
-Its `solve` patches targets one at a time with later targets free, using
-golden-cone transplants and weighted SAT supports (`strategy: sequential`, the
-default). `joint` searches one shared support, and `rectify_sequential` runs
-one ordered pass.
-Task names are generic: `eco` is functional ECO (implementation, old spec,
-new spec) and `eco-weighted` is resource-aware rectification. The earlier
-`eco2021` and `eco2017` spellings are still accepted as aliases.
-A support proof is distinct from patch correctness. Only final whole-patch CEC
-certifies a patch; returned evidence retains its Verilog artifact.
-
-## Agent
-
-External agents can use MCP directly. The built-in Anthropic tool-use agent
-requires `ANTHROPIC_API_KEY` and an explicitly selected model:
+### Contest Adapters & Standalone Agent
 
 ```sh
+# Contest-format single-command entry points (Linux toolchain + scoring/solver extras):
+.venv/bin/eco R1.v R2.v G1.v patch.v
+.venv/bin/netx-iccad22 -input netlist.v -output recovered.v
+
+# Built-in standalone Anthropic tool-use agent (requires ANTHROPIC_API_KEY):
 .venv/bin/netx-agent SESSION_ID --workspace .netx --model MODEL_ID \
   --max-turns 40 --seconds 600 --operation-seconds 60 --token-budget 100000
 ```
 
-Agent trajectories persist under `.netx/agent-runs/` and reference application
-evidence. A model's `finish` summary is an analyst statement, never a proof.
-Token budget stops after observed usage; input tokens can cross that limit.
-The model request uses the remaining timeout and disables SDK retries; this is
-not a billing cap. No paid model run is required for CLI/MCP or symbolic baselines.
+---
 
-## Validation and experiments
+## Architecture
 
-```sh
-.venv/bin/python -m pytest -q
-.venv/bin/python -m benchmarks.framework --suite both --flows netx,wolfex \
-  --timeout 60 --jobs 4 --out results/a-new-run
-```
+<p align="center">
+  <img src="docs/figures/netx-architecture.png" alt="NetX Closed-Loop Reverse Engineering and Formal Verification Architecture" width="900" />
+</p>
 
-The runner retains all cases, including errors and timeouts, and writes input,
-implementation, toolchain and dependency identities, budgets, evidence and
-per-case results. Expression cost, independent source-RTL cost audit and patch
-AIG size are labeled separately. The short-budget command above is for local
-diagnostics. The [evaluation](docs/framework/evaluation.md) records the full
-contest-time runs and controlled Agent comparisons. Benchmark input provenance
-is documented under [benchmarks](benchmarks/README.md).
+<p align="center">
+  <sub>Vector sources: <a href="docs/figures/netx-architecture.svg">SVG</a> · <a href="docs/figures/netx-architecture.pdf">PDF</a> · <a href="docs/figures/netx-architecture.pptx">Editable PPTX</a></sub>
+</p>
 
-The installed ICCAD 2022 A command passed all 30 PA-30 cases with a total RTL
-source cost of **491**, compared with **498** for the published RTLREX outputs.
-[Installed-command results](docs/framework/installed-pa30-low-slice-results.json)
+NetX closes the loop between an AI coding agent (**LLM**) and deterministic EDA/formal backends around an immutable original gate-level netlist:
 
-The installed ICCAD 2021 A command passed all 14 cases. NetX's total patch
-cost was **152**, compared with **431** for the published FunctionalECO outputs.
-[Installed ECO results](docs/framework/installed-eco-cone-pruning-results.json)
-and [paired runtime comparison](docs/framework/eco-paired-native-results.json)
+1. **Analyze & Probe (`Netlist SDK`)**: The agent inspects cones, frontiers, simulations, algebraic fits, and structural idioms through MCP or CLI while the original `Gate-Level Netlist` snapshot feeds directly into `Verification` as the untouched ground truth.
+2. **Propose & Strategize**: The agent proposes a `Candidate RTL` and (when monolithic CEC times out) supplies a declarative `Proof Strategy` (`cuts`, `split`, or `bridge`).
+3. **Verify & Close the Loop**: `Verification` (`Yosys · ABC · Arisca · Cut-Stitching`) returns one of three formal outcomes:
+   - `unknown (timeout)` → **`Diagnose (Telemetry)`** (`proved outputs · cut frontier · bit cliff · XOR density · solver budget`) → *adjust proof strategy*.
+   - `refuted (CEX)` → **`Locate`** (`CEX · line-level localization`) → *repair RTL*.
+   - `proved` → **`Evaluate`** (`cost & quality`) → *refine / rewrite*, or **`Pass` (`≥ 70%` cost reduction)** → **`Final` Verified RTL** with an immutable SQLite proof receipt.
 
-The [Agent-without-NetX baseline](docs/framework/agent-only-baseline.md) gives
-the same model anonymous raw inputs and generic sandboxed file/program tools.
-It records actual artifact quality, whole-run time, cached/uncached usage and
-a separate common final check. The
-[full matched cohorts](docs/framework/evaluation.md#complete-matched-agent-cohort-at-b317f01)
-report both tracks.
+### Key Verification & Recovery Engines
 
-## Layout
+- **Mixed Bit/Word Recovery**: The immutable bit graph remains canonical semantics. `group`/`locate`/fitting propose hypotheses; `replace` admits a word expression only after formal proof; `retract` unwinds abstractions cleanly; `finalize(mode="mixed")` lowers proved words plus residual gates and certifies the emitted module against all original outputs.
+- **Declarative Compositional Proof Strategies**: When monolithic CEC times out on wide arithmetic or deep datapaths, `check_rtl` accepts an untrusted `strategy` (`cuts`, `split`, or `bridge`):
+  - **`cuts`**: Auto-locates internal cut buses in the original netlist, proves local arithmetic cuts via Arisca/SCA + PolynomialRTL, supports Assume-Guarantee `invariant` predicates, and automatically applies **Same-Cone Cut-Stitching** when synthesis optimization shares/bypasses internal carries across cut boundaries.
+  - **`split`**: Batched cofactor splitting over control bits with counterexample lifting.
+  - **`bridge`**: Transitive equivalence through an easier intermediate RTL representation.
+- **Cost-Aware Rewriting**: `audit_rtl_cost` reports exact official Appendix A/B `pyslang` cost hotspots in `<0.5s` warm; `pack_weighted_sum` and `check_rtl_rewrite` simplify proved RTL without ever risking an unverified overwrite.
 
-- `netx/contracts/`, `domain/`: boundary request models and pure identities.
-- `netx/application/`: provider dispatch, transactional ledger and process ownership.
-- `netx/providers/`: reverse, mixed-representation and ECO adapters.
-- `netx/server/`, `cli.py`, `agent/investigator.py`: thin entry points and orchestration.
-- `netx/api/`, `circuit/`, `poly/`, `regress/`, `expr/`, `verify/`, `sat/`, `eco/`: symbolic engines.
-- `netx/flow/`: fixed comparison policies; `benchmarks/`: fixtures and evaluation.
+See [`skills/netx/SKILL.md`](skills/netx/SKILL.md) and [`skills/netx/references/strategy-guide.md`](skills/netx/references/strategy-guide.md) for the complete operational workflow and compositional proof-strategy guide.
 
-Legacy interfaces remain as `netx-ops`, `netx-legacy-mcp` and
-`netx-legacy-agent`. They do not provide the new application's persistence and
-proof-admission guarantees. Historical reports under `docs/` describe their
-original revisions and must not be quoted as measurements of this branch.
+---
+
+## Supported Backends & Configuration
+
+| Backend / Extra | Role | Environment Variable / Extra |
+| :--- | :--- | :--- |
+| **Yosys** (required) | RTL elaboration, synthesis legality checks, AIG lowering | `NETX_YOSYS` |
+| **ABC / `yosys-abc`** (required) | Combinational equivalence checking (`cec`, SAT sweeping) | `NETX_ABC` |
+| **Arisca** (recommended) | Exact symbolic computer algebra (SCA) for wide multipliers & arithmetic cuts | `NETX_ARISCA` |
+| **Bitwuzla** (optional) | SMT bit-vector backend | `NETX_BITWUZLA` |
+| **AMulet** (optional) | Arithmetic multiplier verifier | `NETX_AMULET` |
+| **Python extras** | `pyslang` (`scoring`), `python-sat`/`scipy` (`sat`), `mcp` (`mcp`), `egglog` (`egraph`), `anthropic` (`agent`), or `all` | `uv sync --all-extras` |
+| **MCP server tuning** | Workspace dir, proof concurrency cap (default `3`), rotating log path, path export toggle | `NETX_WORKSPACE`, `NETX_MAX_CONCURRENT_PROOFS`, `NETX_MCP_LOG_PATH`, `NETX_ALLOW_EXPORT_PATH` |
+
+*Standard `~/.local/bin`, `~/.local/opt/arisca`, Homebrew, and `oss-cad-suite` locations are probed automatically. Missing optional backends never produce false proofs. Bounded process-group workers currently require POSIX (Linux or macOS).*
+
+---
+
+## Repository Layout
+
+- `netx/contracts/`, `netx/domain/`: boundary request/strategy schemas and pure provenance identities.
+- `netx/application/`: `Investigation` service, SQLite transactional ledger, toolchain probes, and isolated worker management.
+- `netx/providers/`: reverse-engineering, mixed-IR, cost-audit, and ECO providers.
+- `netx/server/`, `netx/cli.py`, `netx/agent/`: async MCP server, cross-agent setup (`setup-agent`), JSON CLI, and standalone agent.
+- `netx/api/`, `circuit/`, `poly/`, `regress/`, `expr/`, `verify/`, `sat/`, `eco/`: symbolic analysis, SAT/CEC, SCA, compositional proof strategies, and ECO engines.
+- `skills/netx/`: portable Agent Skill (`SKILL.md` and `references/strategy-guide.md`).
+- `scripts/install.sh`: probe-first one-command toolchain, package, and agent installer.
+- `docs/figures/`: vector architecture diagrams (`svg`, `pdf`, `pptx`, `png`).
+- `benchmarks/`: benchmark harnesses and contest adapters.
+
+*(Legacy interfaces remain available as `netx-ops`, `netx-legacy-mcp`, and `netx-legacy-agent` for historical reference only; they do not provide the durable ledger and proof-admission guarantees of the main application.)*
+
+---
+
+## Acknowledgments & License
+
+- **Architectural Inspiration**: Grateful to [@morluto](https://github.com/morluto) and **[REA (Reverse Engineer Anything)](https://github.com/morluto/rea)**, whose local-first MCP/CLI investigation framework, immutable evidence model, and bounded worker architecture directly inspired NetX's design.
+- **Open-Source EDA & Formal Ecosystem**: Built atop [Yosys](https://github.com/YosysHQ/yosys), [ABC](https://github.com/berkeley-abc/abc), [Arisca](https://github.com/jku-cps/arisca), [slang / pyslang](https://github.com/MikePopoloski/slang), [PySAT](https://pysathq.github.io/), and [Z3](https://github.com/Z3Prover/z3).
+- **License**: [Apache License 2.0](LICENSE).

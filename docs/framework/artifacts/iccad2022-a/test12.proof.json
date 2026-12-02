@@ -1,6 +1,0 @@
-{
-  "artifact_sha256": "aedffd859c53650b7f8bbdcb5632e7ec3725a39007c5f9f55d23ac82b369a2ff",
-  "outputs": {
-    "out1": "((((smod2k(in1, 11) * smod2k(in2, 11)) + ((smod2k(in3, 11) * smod2k(in4, 11)) + (smod2k(in5, 11) * smod2k(in6, 11)))) + ((smod2k(in7, 11) * smod2k(in8, 11)) + ((smod2k(in10, 11) * smod2k(in9, 11)) + (smod2k(in11, 11) * smod2k(in12, 11))))) + (((smod2k(in13, 11) * smod2k(in14, 11)) + ((smod2k(in15, 11) * smod2k(in16, 11)) + (smod2k(in17, 11) * smod2k(in18, 11)))) + ((smod2k(in19, 11) * smod2k(in20, 11)) + ((smod2k(in21, 11) * smod2k(in22, 11)) + (smod2k(in23, 11) * smod2k(in24, 11))))))"
-  }
-}

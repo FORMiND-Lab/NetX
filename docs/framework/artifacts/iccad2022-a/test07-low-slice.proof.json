@@ -1,6 +1,0 @@
-{
-  "artifact_sha256": "5466d54df13f975d48c7b54fc3c734710ac6fe9d9301a6c53d7452144336a3b7",
-  "outputs": {
-    "out1": "((in4 == 0) ? 0 : ((in4 == 1) ? (in2 * in3) : ((in4 == 2) ? (in1 * in3) : (in1 * in2))))"
-  }
-}
