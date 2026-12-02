@@ -49,3 +49,40 @@ def test_public_input_count_matches_independent_scalar_instance_scan():
         assert gate_reduction(0,audit)['original_gate_count']==count>0
         counts.append(count)
     assert len(counts)==30
+
+
+def test_repeat_loop_unrolls_constant_count_and_rejects_runtime_count():
+    const_repeat = (
+        "module top(input [7:0] a, output reg [7:0] y);\n"
+        "  always @* begin\n"
+        "    y = a;\n"
+        "    repeat (4) begin\n"
+        "      y = y + 8'd1;\n"
+        "    end\n"
+        "  end\n"
+        "endmodule\n"
+    )
+    audit = source_cost(const_repeat, top="top")
+    assert audit["cost"] == 4 and audit["cost_by_operator"] == {"+": 4}
+
+    zero_repeat = (
+        "module top(input [7:0] a, output reg [7:0] y);\n"
+        "  always @* begin\n"
+        "    y = a;\n"
+        "    repeat (0) y = y + 8'd1;\n"
+        "  end\n"
+        "endmodule\n"
+    )
+    assert source_cost(zero_repeat, top="top")["cost"] == 0
+
+    runtime_repeat = (
+        "module top(input [7:0] a, input [2:0] n, output reg [7:0] y);\n"
+        "  always @* begin\n"
+        "    y = a;\n"
+        "    repeat (n) y = y + 8'd1;\n"
+        "  end\n"
+        "endmodule\n"
+    )
+    with pytest.raises(ValueError, match="runtime-dependent loop"):
+        source_cost(runtime_repeat, top="top")
+

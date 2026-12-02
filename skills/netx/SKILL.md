@@ -35,7 +35,7 @@ You have access to the **NetX MCP server** (`netx`). Even on a one-sentence requ
    `recover_rtl(session_id)` *(defaults to `mode="portfolio"`, `timeout=60s`, `background=False`)*.
    - **If `status="proved"` and `quality_accepted=True`** (cost `<= 30%` of original primitive gates): immediately materialize to the requested output path via:
      `export_artifact(session_id, evidence_id, artifact_sha256, path=<target_file>)`
-     You now have a protected proved baseline. If `rtl_cost_audit` shows meaningful room to cut operator cost further and time permits, proceed to Step 2.4; if the candidate is already near-minimal, finish cleanly.
+     You now have a protected proved baseline on disk. If `rtl_cost_audit` shows meaningful room to cut operator cost further and time permits, proceed to Step 2.4 (at most 3 optimization attempts); if the candidate is already near-minimal, finish cleanly.
    - **If `status="proved"` with `quality_warning` (cost > 30%)**: protect that baseline and simplify iteratively via `check_rtl_rewrite`.
    - **If `status="unknown"`**: do **NOT** blindly re-run `recover_rtl` with huge timeouts — move immediately to Step 2.2.
 
@@ -57,13 +57,13 @@ When `recover_rtl` does not prove a complete low-cost baseline, analyze the netl
 3. **Handling `status="refuted"`**: inspect `fault_localization` (minimal care-bit CEX + suspect RTL lines) and fix locally.
 4. **Handling `status="unknown"`**: inspect `timeout_telemetry` and pass an untrusted declarative **`strategy`** (`cuts`, `split`, or `bridge`) rather than blindly retrying monolithic CEC. See [references/strategy-guide.md](references/strategy-guide.md) for exact schemas and worked recipes.
 
-### Step 2.4 — Iterative Cost Minimization & Protected Delivery
-1. As soon as you have a `status="proved"` candidate, immediately materialize it with:
+### Step 2.4 — Bounded Cost Minimization (Max 3 Attempts) & Protected Delivery
+1. As soon as you have a `status="proved"` candidate, immediately materialize it BEFORE any further optimization:
    `export_artifact(session_id, evidence_id, artifact_sha256, path=<target_file>)`
    *(With `protect_proved=True` default, `export_artifact` refuses to overwrite an existing proved file with an unproved or higher-cost candidate.)*
-2. After saving your first proved baseline, inspect the per-operator cost breakdown from `rtl_cost_audit` (or `audit_rtl_cost`) and use remaining time to seek a strictly lower operator cost whenever meaningful reduction is still possible:
+2. After saving your first strictly proved passing baseline (`<= 30%` cost), inspect the per-operator cost breakdown from `rtl_cost_audit` (or `audit_rtl_cost`). If meaningful cost reduction is still possible and time permits, run **at most 3 optimization attempts** via:
    `check_rtl_rewrite(session_id, evidence_id=<proved_id>, artifact_sha256=<proved_sha>, verilog_path=<simpler.v>)`
-   Export each strictly cheaper proved artifact to replace the file; stop once cost is near-minimal or further rewrites no longer improve it.
+   Immediately `export_artifact` each strictly cheaper proved artifact so the best verified RTL is always safely on disk. Stop cleanly after at most 3 refinement attempts (or earlier if cost is already near-minimal).
 
 ---
 

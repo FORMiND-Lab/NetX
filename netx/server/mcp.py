@@ -433,9 +433,9 @@ _CORE_INSTRUCTIONS = (
     '   - Keep background=False by default so fast proofs (<30s) return immediately in the same call. Only call '
     'poll_job(job_id=..., wait_seconds=45) when a call returns status="pending" (never poll with 1s sleeps).\n'
     '   - On unknown/timeout, inspect timeout_telemetry and pass strategy ({cuts:[...]}, {split:{controls:[...]}}, or {bridge:{verilog:...}}).\n'
-    '4. Always deliver proved RTL via export_artifact (protected against overwriting a lower-cost proved file). After securing '
-    'your first proved baseline, inspect rtl_cost_audit and use check_rtl_rewrite to seek strictly lower operator cost while '
-    'meaningful reduction is possible and remaining time permits.\n'
+    '4. Always deliver proved RTL via export_artifact BEFORE optimizing (protected against overwriting a lower-cost proved file). '
+    'After saving your first proved passing baseline (<=30% cost), inspect rtl_cost_audit and run at most 3 check_rtl_rewrite '
+    'optimization attempts (exporting each strictly cheaper proved artifact immediately); stop after <=3 attempts or when near-minimal.\n'
     'For ECO: open_target(path=G1, task="eco", old_spec=R1, golden=R2) or open_target(path=F, task="eco-weighted", golden=G, weights=W), '
     'then call solve_eco(session_id) and export_artifact(...).'
 )

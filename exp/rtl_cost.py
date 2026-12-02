@@ -165,6 +165,16 @@ class _Counter:
                 for step in node.steps:
                     step.eval(self.context)
             raise ValueError('loop exceeds bounded source cost audit')
+        elif isinstance(node, ast.RepeatLoopStatement):
+            value = node.count.eval(self.context)
+            if value.value is None:
+                raise ValueError('runtime-dependent loop in source cost')
+            count = int(value.value)
+            if not 0 <= count <= 65536:
+                raise ValueError('loop exceeds bounded source cost audit')
+            for _ in range(count):
+                node.body.visit(self.visit)
+            return ast.VisitAction.Skip
         elif isinstance(node, ast.Statement):
             if kind not in _FREE_STATEMENTS:
                 raise ValueError(f"unsupported RTL statement: {kind}")
