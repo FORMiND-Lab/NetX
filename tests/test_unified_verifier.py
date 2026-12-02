@@ -2244,12 +2244,14 @@ def test_same_cone_cut_stitching_proves_bypass_shortcuts_and_refutes_bugs(tmp_pa
 def test_mcp_async_nonblocking_cancellation_and_recover_default_120s(tmp_path):
     """MCP long-running calls run non-blocking with progress/cancellation and recover_rtl defaults to 120s."""
     import asyncio
-    import inspect
+    import json
+    import threading
     import time
     import anyio
-    from netx.server.mcp import _run_with_progress, create_server
+    from netx.server.mcp import _build_mcp_logger, _run_with_progress, create_server
 
-    srv = create_server(workspace=str(tmp_path / "ws"), allow_export_to_path=True)
+    ws = tmp_path / "ws"
+    srv = create_server(workspace=str(ws), allow_export_to_path=True, max_concurrent_proofs=2)
 
     async def _check():
         tools = {t.name: t for t in await srv.list_tools()}
@@ -2260,6 +2262,16 @@ def test_mcp_async_nonblocking_cancellation_and_recover_default_120s(tmp_path):
         rec_props = tools["recover_rtl"].inputSchema["properties"]
         assert rec_props["timeout"]["default"] == 120.0, rec_props
 
+        # check_environment exposes live mcp_server metadata & rotating server log path
+        env_res = await srv.call_tool("check_environment", {})
+        env_raw = env_res[0] if isinstance(env_res, tuple) else env_res
+        env_json = json.loads(env_raw[0].text)
+        mcp_meta = env_json.get("mcp_server") or {}
+        assert mcp_meta.get("max_concurrent_proofs") == 2 and mcp_meta.get("active_proofs") == 0
+        assert mcp_meta.get("log_path") == str((ws / "mcp-server.log").resolve())
+        assert (ws / "mcp-server.log").is_file()
+        assert "startup pid=" in (ws / "mcp-server.log").read_text(encoding="utf-8")
+
         # Verify _run_with_progress sends progress heartbeats, never blocks sibling tasks, and sets cancel_event on cancel
         progress_events = []
 
@@ -2269,6 +2281,7 @@ def test_mcp_async_nonblocking_cancellation_and_recover_default_120s(tmp_path):
 
         seen_cancel = []
         sibling_ran = False
+        log, _ = _build_mcp_logger(ws)
 
         def _slow_job(ce):
             seen_cancel.append(ce)
@@ -2286,19 +2299,78 @@ def test_mcp_async_nonblocking_cancellation_and_recover_default_120s(tmp_path):
                         await anyio.sleep(0.05)
                         sibling_ran = True
                     tg.start_soon(_fast_sibling)
-                    await _run_with_progress(_FakeCtx(), "slow", 10.0, _slow_job, heartbeat_s=0.08)
+                    await _run_with_progress(_FakeCtx(), "slow", 10.0, _slow_job, heartbeat_s=0.08, logger=log)
 
         await _cancel_test()
         assert sibling_ran is True
         assert seen_cancel and seen_cancel[0].is_set(), "cancel_event must be set immediately on client cancellation"
         assert len(progress_events) >= 1, f"expected >=1 heartbeat, got {progress_events}"
 
+        # Verify heavy-proof CapacityLimiter bounds concurrency to 2, never blocks light calls,
+        # and cancels queued calls without starting them.
+        limiter = anyio.CapacityLimiter(2)
+        lock = threading.Lock()
+        active = 0
+        peak = 0
+        queued_cancelled_ran = False
+        light_while_full = False
+
+        def _bounded_heavy(ce):
+            nonlocal active, peak
+            with lock:
+                active += 1
+                peak = max(peak, active)
+            try:
+                time.sleep(0.18)
+                return {"status": "proved", "evidence_id": "abcdef1234567890"}
+            finally:
+                with lock:
+                    active -= 1
+
+        def _should_never_run(ce):
+            nonlocal queued_cancelled_ran
+            queued_cancelled_ran = True
+            return {"status": "observed"}
+
+        async def _run_heavy(idx):
+            await _run_with_progress(None, f"heavy-{idx}", 10.0, _bounded_heavy, limiter=limiter, logger=log)
+
+        async def _limiter_test():
+            nonlocal light_while_full
+            async with anyio.create_task_group() as tg:
+                for i in range(4):
+                    tg.start_soon(_run_heavy, i)
+
+                async def _light_probe():
+                    nonlocal light_while_full
+                    await anyio.sleep(0.05)
+                    t0 = time.monotonic()
+                    res = await _run_with_progress(None, "light", 10.0, lambda _ce: {"status": "observed"}, limiter=None, logger=log)
+                    light_while_full = (res["status"] == "observed" and (time.monotonic() - t0) < 0.12)
+
+                async def _queued_cancel():
+                    await anyio.sleep(0.03)
+                    with anyio.move_on_after(0.05):
+                        await _run_with_progress(None, "queued-victim", 10.0, _should_never_run, limiter=limiter, logger=log)
+
+                tg.start_soon(_light_probe)
+                tg.start_soon(_queued_cancel)
+
+        await _limiter_test()
+        assert peak <= 2, f"expected peak concurrent heavy proofs <= 2, got {peak}"
+        assert light_while_full is True, "light call must not block behind saturated heavy-proof slots"
+        assert queued_cancelled_ran is False, "queued call cancelled before slot acquisition must never start"
+
         # Regular ValueError from worker must propagate directly (not wrapped in ExceptionGroup)
         try:
-            await _run_with_progress(None, "err", 5.0, lambda _ce: (_ for _ in ()).throw(ValueError("boom")))
+            await _run_with_progress(None, "err", 5.0, lambda _ce: (_ for _ in ()).throw(ValueError("boom")), logger=log)
             assert False, "expected ValueError"
         except ValueError as exc:
             assert "boom" in str(exc)
+
+        log_text = (ws / "mcp-server.log").read_text(encoding="utf-8")
+        assert "call_start" in log_text and "call_done" in log_text and "call_cancelled" in log_text and "call_error" in log_text
+        assert "queue_acquired" in log_text
 
     asyncio.run(_check())
 
