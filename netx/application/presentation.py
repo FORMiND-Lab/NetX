@@ -53,9 +53,14 @@ def result_field(result, field):
     if field in result:
         return result[field]
     if not field.startswith('/'):
-        raise ValueError('unknown result field')
+        avail = sorted(result.keys())[:20] if isinstance(result, dict) else []
+        hint = (
+            f' (available keys: {avail}; use "/key/subkey" RFC 6901 pointer syntax for nested fields)'
+            if avail else ''
+        )
+        raise ValueError(f'unknown result field: {field!r}{hint}')
     value = result
-    for part in field[1:].split('/'):
+    for idx, part in enumerate(field[1:].split('/')):
         # Reject invalid escape sequences rather than ambiguously selecting data.
         i = 0
         while i < len(part):
@@ -70,7 +75,20 @@ def result_field(result, field):
         elif isinstance(value, list) and key.isascii() and key.isdecimal() and (key == '0' or not key.startswith('0')) and int(key) < len(value):
             value = value[int(key)]
         else:
-            raise ValueError('unknown result pointer')
+            prefix_hint = ''
+            if idx == 0 and key == 'result':
+                prefix_hint = ' (pointers are already rooted at record["result"]; omit the leading "/result" prefix)'
+            if isinstance(value, dict):
+                avail = sorted(value.keys())[:20]
+                loc_hint = f' (available keys at segment {idx}: {avail})'
+            elif isinstance(value, list):
+                loc_hint = (
+                    f' (expected integer index 0..{len(value) - 1} at segment {idx})'
+                    if value else f' (empty list at segment {idx})'
+                )
+            else:
+                loc_hint = f' (cannot descend into {type(value).__name__} at segment {idx})'
+            raise ValueError(f'unknown result pointer: {field!r}{prefix_hint}{loc_hint}')
     return value
 
 

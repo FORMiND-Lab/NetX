@@ -203,10 +203,6 @@ For combinational AIGER targets, pass `--structural-view` on `open` to analyze a
   <img src="docs/figures/netx-architecture.png" alt="NetX Closed-Loop Reverse Engineering and Formal Verification Architecture" width="900" />
 </p>
 
-<p align="center">
-  <sub>Vector sources: <a href="docs/figures/netx-architecture.svg">SVG</a> · <a href="docs/figures/netx-architecture.pdf">PDF</a> · <a href="docs/figures/netx-architecture.pptx">Editable PPTX</a></sub>
-</p>
-
 NetX closes the loop between an AI coding agent (**LLM**) and deterministic EDA/formal backends around an immutable original gate-level netlist:
 
 1. **Analyze & Probe (`Netlist SDK`)**: The agent inspects cones, frontiers, simulations, algebraic fits, and structural idioms through MCP or CLI while the original `Gate-Level Netlist` snapshot feeds directly into `Verification` as the untouched ground truth.

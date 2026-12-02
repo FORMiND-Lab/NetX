@@ -251,3 +251,69 @@ def test_rewrite_polynomials_canonicalize_signed_slices_before_multiplication(tm
     wrapped = candidate.replace('wire signed [6:0] wide', 'wire signed [3:0] wide')
     wrong = verify_hybrid_public(original, wrapped, {}, strict_source=True, reference_rtl=reference)
     assert wrong['status'] == 'refuted' and wrong['outputs'][0]['method'] == 'direct-output-miter'
+
+
+def test_lower_text_allows_clean_verilog_function_and_rejects_x_in_function(tmp_path):
+    orig = tmp_path / 'pop3.v'
+    orig.write_text(
+        'module top(a, y); input [2:0] a; output [1:0] y;\n'
+        '  wire s01, c01, c02, c12, k;\n'
+        '  xor(s01, a[0], a[1]); xor(y[0], s01, a[2]);\n'
+        '  and(c01, a[0], a[1]); and(c02, a[0], a[2]); and(c12, a[1], a[2]);\n'
+        '  or(k, c01, c02); or(y[1], k, c12);\n'
+        'endmodule\n'
+    )
+    clean_func = (
+        'module top(input [2:0] a, output [1:0] y);\n'
+        '  function automatic [1:0] pop3(input [2:0] v);\n'
+        '    integer i;\n'
+        '    reg [1:0] acc;\n'
+        '    begin\n'
+        '      acc = 2\'d0;\n'
+        '      for (i = 0; i < 3; i = i + 1)\n'
+        '        acc = acc + {1\'b0, v[i]};\n'
+        '      pop3 = acc;\n'
+        '    end\n'
+        '  endfunction\n'
+        '  assign y = pop3(a);\n'
+        'endmodule\n'
+    )
+    lowered = lower_text(clean_func, tmp_path / 'clean_func.aig', 10.0)
+    assert lowered.out_words[0].width == 2
+    proved = check_artifact(Session(str(orig)), clean_func)
+    assert proved['status'] == 'proved', proved
+
+    # Incomplete branch / explicit 4-state inside function or unused normal wire must still fail closed.
+    bad_cases = [
+        (
+            'module top(input [3:0] a, output [2:0] y);\n'
+            '  function automatic [2:0] bad_f(input [3:0] v);\n'
+            '    begin\n'
+            '      if (v[0]) bad_f = v[2:0];\n'
+            '    end\n'
+            '  endfunction\n'
+            '  assign y = bad_f(a);\n'
+            'endmodule\n'
+        ),
+        (
+            'module top(input [3:0] a, output [2:0] y);\n'
+            '  function automatic [2:0] bad_z(input [3:0] v);\n'
+            '    reg [2:0] t;\n'
+            '    begin\n'
+            '      t = 3\'bz;\n'
+            '      bad_z = v[2:0];\n'
+            '    end\n'
+            '  endfunction\n'
+            '  assign y = bad_z(a);\n'
+            'endmodule\n'
+        ),
+        (
+            'module top(input [3:0] a, output [2:0] y);\n'
+            '  wire [2:0] unused_x = 3\'bx;\n'
+            '  assign y = a[2:0];\n'
+            'endmodule\n'
+        ),
+    ]
+    for idx, bad_rtl in enumerate(bad_cases):
+        with pytest.raises(ValueError, match='four-state or undefined RTL values are unsupported'):
+            lower_text(bad_rtl, tmp_path / f'bad_func_{idx}.aig', 10.0)

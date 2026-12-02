@@ -1107,7 +1107,14 @@ def check_rewrite(session, baseline, verilog, abc_timeout=30., *, deadline_monot
                                 'outputs': [{'po': w.name, 'width': w.width, 'status': 'refuted' if w.name in fset else 'unknown'} for w in reference.out_words],
                             }
                     rem_now = min(abc_timeout, deadline_monotonic - time.monotonic())
-                    if equivalence is None and not session.legal and rem_now > 2.0 and len(reference.gates) <= 50000:
+                    if (
+                        equivalence is None
+                        and not session.legal
+                        and rem_now > 2.0
+                        and len(reference.gates) <= 50000
+                        and len(baseline['verilog']) <= 128_000
+                        and len(verilog) <= 128_000
+                    ):
                         bw = bitwuzla_rtl_equiv(
                             baseline['verilog'], verilog, reference.in_words, reference.out_words,
                             min(rem_now * 0.35, 10.0),

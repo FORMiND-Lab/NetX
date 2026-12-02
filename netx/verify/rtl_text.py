@@ -198,6 +198,28 @@ def _is_exhaustive_pmux_default(module: dict, cell: dict, bit_drivers: dict[int,
     return len(covered) == n_arms
 
 
+def _is_dead_yosys_func_wire(wname: str, wire: dict) -> bool:
+    """Allow ephemeral Yosys `$func$` nosync local wires left behind after inlining.
+
+    Pure combinational Verilog `function` calls lower cleanly into binary cells
+    and ports, but Yosys can retain the inlined function's unreferenced `nosync`
+    local/return wire symbols in Stage-1 `netnames` with `'x'` bits. Any real
+    `'x'`/`'z'` reaching a port, live cell pin, or ordinary wire is still
+    strictly rejected by `_binary()`.
+    """
+    if '$func$' not in wname:
+        return False
+    nosync = wire.get('attributes', {}).get('nosync')
+    try:
+        is_nosync = bool(int(str(nosync), 2)) if nosync is not None else False
+    except ValueError:
+        is_nosync = False
+    if not is_nosync:
+        return False
+    bits = wire.get('bits', ())
+    return bool(bits) and all(type(bit) is int or bit in ('x', '0', '1') for bit in bits)
+
+
 def _binary(design, allowed, *, stage='elaborated', check_netnames=True, sanitize_dead_pmux_a=False):
     mutated = False
     for module in design['modules'].values():
@@ -217,6 +239,8 @@ def _binary(design, allowed, *, stage='elaborated', check_netnames=True, sanitiz
         if check_netnames:
             for wname, w in module['netnames'].items():
                 if any(type(bit) is not int and bit not in ('0', '1') for bit in w['bits']):
+                    if stage == 'elaborated' and _is_dead_yosys_func_wire(wname, w):
+                        continue
                     bad_signals.append(f'wire:{wname}')
         for cname, c in module['cells'].items():
             for pin, bits in c['connections'].items():

@@ -20,3 +20,4 @@ refer/
 .venv
 benchmarks/epfl/cases/
 benchmarks/iccad17/cases/
+docs/

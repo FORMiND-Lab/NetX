@@ -44,7 +44,7 @@ STRATEGY_SCHEMA = {
         "cuts": {
             "type": "array",
             "minItems": 1,
-            "maxItems": 128,
+            "maxItems": 512,
             "items": {
                 "type": "object",
                 "properties": {
@@ -58,7 +58,7 @@ STRATEGY_SCHEMA = {
                     },
                     "inputs": {
                         "type": "array",
-                        "maxItems": 64,
+                        "maxItems": 256,
                         "items": {"type": "string", "minLength": 1, "maxLength": 256},
                     },
                     "spec": {"type": "string", "minLength": 1, "maxLength": 65536},
@@ -130,8 +130,8 @@ def validate_strategy(strategy: dict) -> dict:
         )
     if "cuts" in strategy:
         cuts = strategy["cuts"]
-        if not isinstance(cuts, list) or not 1 <= len(cuts) <= 128:
-            raise ValueError("strategy.cuts must contain 1..128 cut entries")
+        if not isinstance(cuts, list) or not 1 <= len(cuts) <= 512:
+            raise ValueError("strategy.cuts must contain 1..512 cut entries")
         seen_names = set()
         for idx, c in enumerate(cuts):
             if not isinstance(c, dict) or not isinstance(c.get("candidate_signal"), str) or not c["candidate_signal"]:

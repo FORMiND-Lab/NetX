@@ -2375,6 +2375,392 @@ def test_mcp_async_nonblocking_cancellation_and_recover_default_120s(tmp_path):
     asyncio.run(_check())
 
 
+def test_mcp_background_jobs_poll_cancel_sync_wait_cap_and_dsh_env(tmp_path):
+    """MCP async background jobs support explicit background=True, sync_wait_cap_s auto-detach, poll_job, cancel_job, and DSH 45s env default."""
+    import asyncio
+    import json
+    import os
+    import sys
+    import threading
+    import time
+    from mcp import ClientSession, StdioServerParameters
+    from mcp.client.stdio import stdio_client
+    from netx.server.mcp import _JobManager, _build_mcp_logger
+    from netx.server.setup_agent import apply_agent_setup
+
+    # 1. DSH setup_agent must configure NETX_MCP_SYNC_WAIT_CAP_S="45" inside env:
+    dsh_dir = tmp_path / ".dsh"
+    (dsh_dir / "desktop").mkdir(parents=True)
+    res_dsh = apply_agent_setup("dsh", scope="user", dsh_dir=str(dsh_dir), install=True)
+    dsh_yml = Path(res_dsh["mcp_config_path"]).read_text(encoding="utf-8")
+    assert 'NETX_MCP_SYNC_WAIT_CAP_S: "45"' in dsh_yml
+
+    # 2. Direct _JobManager unit test: auto-detach on wait_s, poll completion, list, cancel
+    ws = tmp_path / "jm_ws"
+    ws.mkdir()
+    log, _ = _build_mcp_logger(ws)
+    jm = _JobManager(2, logger=log)
+
+    async def _check_jm():
+        gate = threading.Event()
+
+        def _slow_job(ce):
+            gate.wait(timeout=5.0)
+            if ce.is_set():
+                return {"status": "unknown"}
+            return {"status": "proved", "evidence_id": "1234567890abcdef" * 4}
+
+        job = jm.submit("check_rtl", "sess1", 60.0, _slow_job, heavy=True)
+        pending = await jm.wait_for(job, None, wait_s=0.12, cancel_on_abort=True)
+        assert pending["status"] == "pending" and pending["job_id"] == job.job_id
+        assert "poll_job" in pending["hint"]
+        assert not job.cancel_event.is_set()
+
+        snaps = jm.list_snapshots()
+        assert any(s["job_id"] == job.job_id and s["status"] == "pending" for s in snaps)
+
+        gate.set()
+        done = await jm.wait_for(job, None, wait_s=5.0, cancel_on_abort=False)
+        assert done["status"] == "proved"
+
+        # Cancel a running job cleanly
+        saw_cancel = threading.Event()
+
+        def _cancellable(ce):
+            if ce.wait(timeout=5.0):
+                saw_cancel.set()
+            return {"status": "unknown"}
+
+        job2 = jm.submit("check_rtl", "sess1", 60.0, _cancellable, heavy=True)
+        await asyncio.sleep(0.05)
+        csnap = jm.cancel(job2.job_id)
+        assert csnap["job_id"] == job2.job_id
+        assert saw_cancel.wait(timeout=2.0), "cancel_event was not delivered to running job"
+        final2 = await jm.wait_for(job2, None, wait_s=2.0, cancel_on_abort=False)
+        assert final2["status"] == "cancelled"
+
+    asyncio.run(_check_jm())
+
+    # 3. End-to-end stdio MCP server with background=True + poll_job + NETX_MCP_SYNC_WAIT_CAP_S
+    orig_p = tmp_path / "orig.v"
+    cand_p = tmp_path / "cand.v"
+    orig_p.write_text("module top(a,b,y); input a,b; output y; xor(y,a,b); endmodule\n")
+    cand_p.write_text("module top(input a,b, output y); assign y = a ^ b; endmodule\n")
+
+    mcp_env = dict(
+        os.environ,
+        NETX_WORKSPACE=str(tmp_path / "stdio_ws"),
+        NETX_MCP_SYNC_WAIT_CAP_S="45",
+    )
+
+    def _val(reply):
+        assert not reply.isError, str(reply.content)
+        return reply.structuredContent or json.loads(reply.content[0].text)
+
+    async def _stdio_jobs():
+        params = StdioServerParameters(command=sys.executable, args=["-m", "netx.server.mcp"], env=mcp_env)
+        async with stdio_client(params) as (reader, writer):
+            async with ClientSession(reader, writer) as client:
+                await client.initialize()
+                tools = {t.name for t in (await client.list_tools()).tools}
+                assert {"poll_job", "cancel_job"} <= tools
+
+                env_info = _val(await client.call_tool("check_environment", {}))
+                assert env_info["mcp_server"]["sync_wait_cap_s"] == 45.0
+
+                opened = _val(await client.call_tool("open_target", {"path": str(orig_p)}))
+                sid = opened["session_id"]
+
+                bg = _val(await client.call_tool("check_rtl", {
+                    "session_id": sid,
+                    "verilog_path": str(cand_p),
+                    "background": True,
+                }))
+                assert bg["status"] in ("pending", "done") and "job_id" in bg
+                jid = bg["job_id"]
+
+                listed = _val(await client.call_tool("poll_job", {}))
+                assert any(j["job_id"] == jid for j in listed["jobs"])
+
+                polled = _val(await client.call_tool("poll_job", {"job_id": jid, "wait_seconds": 30.0}))
+                assert polled["status"] == "proved", polled
+
+    asyncio.run(_stdio_jobs())
+
+
+def test_strategy_proved_const_cut_bits_disconnect_pis_and_export_invariants(tmp_path):
+    """Formally proved constant bits on a cut disconnect upstream PIs and keep Assume-Guarantee invariants active."""
+    from netx.circuit.netlist import Netlist, Word
+    from netx.verify.telemetry import _yosys_mod_to_netlist, elaborate_word_frontier_gates
+
+    # Build an original netlist where 5-bit cut `cnt` holds popcount(A[2:0]) in bits [1:0]
+    # and gate-driven constant-0 nets `(A[0] & ~A[0])`, `(A[1] & ~A[1])`, `(A[2] & ~A[2])` in bits [4:2].
+    # Downstream output `y` depends on ALL 5 bits of `cnt`, so skipping constant bits would leak A[2:0]!
+    nl = Netlist("orig_const_cut")
+    a_bits = [nl.new_net(f"A[{i}]") for i in range(3)]
+    nl.pis = list(a_bits)
+    nl.in_words = [Word("A", list(a_bits), True)]
+
+    def _gate(kind, *ins, name=None):
+        out = nl.new_net(name)
+        nl.add_gate(kind, out, ins)
+        return out
+
+    # popcount(A[2:0]) -> s0, c1
+    x01 = _gate("xor", a_bits[0], a_bits[1])
+    s0 = _gate("xor", x01, a_bits[2], name="cnt[0]")
+    ab = _gate("and", a_bits[0], a_bits[1])
+    ac = _gate("and", a_bits[0], a_bits[2])
+    bc = _gate("and", a_bits[1], a_bits[2])
+    ab_ac = _gate("or", ab, ac)
+    c1 = _gate("or", ab_ac, bc, name="cnt[1]")
+    # Gate-driven constant-0 high bits (depend structurally on A[0..2], never folded to const0!)
+    z_bits = []
+    for i in range(3):
+        na = _gate("not", a_bits[i])
+        z_bits.append(_gate("and", a_bits[i], na, name=f"cnt[{i+2}]"))
+    cnt_bits = [s0, c1] + z_bits
+    # Downstream uses all 5 bits: y = (cnt >= 2) == c1 | cnt[2] | cnt[3] | cnt[4]
+    hi_or1 = _gate("or", z_bits[0], z_bits[1])
+    hi_or2 = _gate("or", hi_or1, z_bits[2])
+    y_out = _gate("or", c1, hi_or2, name="y")
+    nl.pos = [y_out]
+    nl.out_words = [Word("y", [y_out], False)]
+
+    cand_good = (
+        "module top(input [2:0] A, output y);\n"
+        "  wire [4:0] cnt = {3'b0, A[0]} + {3'b0, A[1]} + {3'b0, A[2]};\n"
+        "  assign y = (cnt >= 5'd2);\n"
+        "endmodule\n"
+    )
+    cand_bad = (
+        "module top(input [2:0] A, output y);\n"
+        "  wire [4:0] cnt = {3'b0, A[0]} + {3'b0, A[1]} + {3'b0, A[2]};\n"
+        "  assign y = (cnt >= 5'd3);\n"
+        "endmodule\n"
+    )
+    good_aig = tmp_path / "const_cut_good.aig"
+    bad_aig = tmp_path / "const_cut_bad.aig"
+    cand_good_nl = lower_text(cand_good, good_aig, 15.0)
+    cand_bad_nl = lower_text(cand_bad, bad_aig, 15.0)
+
+    strat = {
+        "schema": "netx.proof_strategy.v1",
+        "cuts": [{
+            "name": "cnt",
+            "candidate_signal": "cnt",
+            "original_nets": ["cnt[0]", "cnt[1]", "cnt[2]", "cnt[3]", "cnt[4]"],
+            "invariant": "cnt <= 5'd3",
+        }],
+    }
+    res_good = execute_strategy(nl, cand_good_nl, cand_good, None, good_aig, strat, 30.0)
+    assert res_good["status"] == "proved", res_good
+    c0 = res_good["cuts"][0]
+    assert c0["status"] == "proved" and c0["invariant_status"] == "proved", c0
+    assert c0.get("proved_const_bits", 0) == 3, c0
+    assert "invariant_downstream_note" not in c0, c0
+    assert "stitched_fallback" not in res_good["residual_check"], "proved const bits should disconnect A without fallback"
+
+    # Soundness: buggy downstream comparator must NEVER prove
+    res_bad = execute_strategy(nl, cand_bad_nl, cand_bad, None, bad_aig, strat, 30.0)
+    assert res_bad["status"] != "proved", res_bad
+
+    # Soundness: gate-driven rare-1 signal (16-input AND, 0 on all 256 random sim patterns) must NEVER be promoted to constant!
+    rare_v = (
+        "module top(input [15:0] X, output y);\n"
+        "  wire [1:0] w = {&X, X[0] ^ X[1]};\n"
+        "  assign y = w[1] | w[0];\n"
+        "endmodule\n"
+    )
+    rare_mod = elaborate_word_frontier_gates(rare_v, 15.0, keep_wires=["w"])
+    assert rare_mod is not None
+    rare_orig_nl, _ = _yosys_mod_to_netlist(rare_mod)
+    rare_cand_wrong = (
+        "module top(input [15:0] X, output y);\n"
+        "  wire [1:0] w = {&X, X[0] ^ X[1]};\n"
+        "  assign y = w[0];\n"
+        "endmodule\n"
+    )
+    rare_aig = tmp_path / "rare_wrong.aig"
+    rare_cand_nl = lower_text(rare_cand_wrong, rare_aig, 15.0)
+    rare_strat = {"schema": "netx.proof_strategy.v1", "cuts": [{"name": "w", "candidate_signal": "w"}]}
+    res_rare = execute_strategy(rare_orig_nl, rare_cand_nl, rare_cand_wrong, None, rare_aig, rare_strat, 20.0)
+    assert res_rare["status"] != "proved", res_rare
+    assert res_rare["cuts"][0].get("proved_const_bits", 0) == 0, res_rare
+
+
+def test_strategy_cuts_cap_512_and_stitching_budget_reserve_below_half_gates(tmp_path, monkeypatch):
+    """Cut limit allows up to 512 cuts / 256 inputs; stitching budget reservation fires even when o_res < len(orig)//2."""
+    from netx.contracts.strategy import validate_strategy
+    from netx.circuit.netlist import Netlist, Word
+    from netx.verify import strategy as strat_mod
+
+    # 1. Schema validation bounds
+    ok_200 = {"schema": "netx.proof_strategy.v1", "cuts": [{"name": f"c{i}", "candidate_signal": f"s{i}"} for i in range(200)]}
+    validate_strategy(ok_200)
+    ok_512 = {"schema": "netx.proof_strategy.v1", "cuts": [{"name": f"c{i}", "candidate_signal": f"s{i}"} for i in range(512)]}
+    validate_strategy(ok_512)
+    with pytest.raises(ValueError, match="512"):
+        validate_strategy({"schema": "netx.proof_strategy.v1", "cuts": [{"name": f"c{i}", "candidate_signal": f"s{i}"} for i in range(513)]})
+
+    # 2. Stitching budget reservation when 200 < len(o_res.gates) < len(orig.gates) // 2
+    # Construct orig with ~600 upstream gates feeding cut `c0`, and ~220 downstream gates reading `c0` + leaked PI `A[0]`.
+    def _g(nl_obj, kind, *ins, name=None):
+        o = nl_obj.new_net(name)
+        nl_obj.add_gate(kind, o, ins)
+        return o
+
+    orig = Netlist("orig_big_upstream")
+    a = [orig.new_net(f"A[{i}]") for i in range(4)]
+    orig.pis = list(a)
+    orig.in_words = [Word("A", list(a), True)]
+    cur = a[0]
+    for _ in range(300):
+        t = _g(orig, "not", cur)
+        cur = _g(orig, "not", t)
+    cut_bit = _g(orig, "xor", cur, a[1], name="c0")
+    # Downstream: ~220 gates depending on cut_bit and leaked PI a[0] (bypassing cut_bit!)
+    d = _g(orig, "xor", cut_bit, a[0])
+    for _ in range(110):
+        t = _g(orig, "not", d)
+        d = _g(orig, "not", t)
+    y = _g(orig, "xor", d, a[0], name="y")
+    orig.pos = [y]
+    orig.out_words = [Word("y", [y], False)]
+    assert len(orig.gates) > 800
+
+    cand_v = (
+        "module top(input [3:0] A, output y);\n"
+        "  wire c0 = A[0] ^ A[1];\n"
+        "  assign y = c0;\n"
+        "endmodule\n"
+    )
+    cand_aig = tmp_path / "stitch_budget_cand.aig"
+    cand_nl = lower_text(cand_v, cand_aig, 10.0)
+
+    seen_timeouts: list[tuple[str, float]] = []
+    real_prove = strat_mod._prove_local_obligation
+
+    def _spy_prove(ov, cv, timeout, **kw):
+        # Identify free-cut residual vs stitched fallback by input words
+        has_cut_in = any(w.name.startswith("__cut_") for w in ov.in_words)
+        if has_cut_in and len(ov.gates) > 200:
+            seen_timeouts.append(("free_residual", float(timeout)))
+            return {"status": "unknown", "method": "spy-timeout", "reason": "forced timeout", "seconds": 0.01}
+        tag = "cut" if (len(ov.out_words) == 1 and ov.out_words[0].name == "c0") else "stitched"
+        seen_timeouts.append((tag, float(timeout)))
+        return real_prove(ov, cv, timeout, **kw)
+
+    monkeypatch.setattr(strat_mod, "_prove_local_obligation", _spy_prove)
+    strat = {
+        "schema": "netx.proof_strategy.v1",
+        "cuts": [{"name": "c0", "candidate_signal": "c0", "original_nets": ["c0"]}],
+    }
+    res = execute_strategy(orig, cand_nl, cand_v, None, cand_aig, strat, 60.0)
+    assert res["status"] == "proved", res
+    free_tos = [to for tag, to in seen_timeouts if tag == "free_residual"]
+    stitch_tos = [to for tag, to in seen_timeouts if tag == "stitched"]
+    assert free_tos and free_tos[0] <= 10.01, f"expected free_residual budget capped <=10s, got {seen_timeouts}"
+    assert stitch_tos and stitch_tos[0] > 30.0, f"expected stitched_fallback to retain >30s budget, got {seen_timeouts}"
+
+
+def test_check_rewrite_skips_bitwuzla_on_large_rtl_sources(tmp_path, monkeypatch):
+    """check_rewrite must skip bitwuzla_rtl_equiv when baseline or candidate RTL exceeds 128 KB."""
+    import time
+    from netx.api.session import Session
+    from netx.providers.rtl_artifact import check_artifact, check_rewrite
+    from netx.verify import bridge as bridge_mod
+
+    orig_p = tmp_path / "orig.v"
+    orig_p.write_text(
+        "module top(a,b,y); input [3:0] a,b; output [3:0] y;\n"
+        "  xor(y[0], a[0], b[0]); xor(y[1], a[1], b[1]);\n"
+        "  xor(y[2], a[2], b[2]); xor(y[3], a[3], b[3]);\n"
+        "endmodule\n"
+    )
+    s = Session(str(orig_p))
+    pad = "// " + ("x" * 95) + "\n"
+    big_base = (pad * 1400) + "module top(input [3:0] a,b, output [3:0] y); assign y = a ^ b; endmodule\n"
+    big_cand = (pad * 1400) + "module top(input [3:0] a,b, output [3:0] y); assign y = b ^ a; endmodule\n"
+    assert len(big_base) > 128_000 and len(big_cand) > 128_000
+
+    base_res = check_artifact(s, big_base)
+    assert base_res["status"] == "proved", base_res
+    baseline = {
+        "evidence_id": "a" * 64,
+        "revision": 1,
+        "artifact_sha256": base_res["artifact_proof"]["artifact_sha256"],
+        "source_sha256": base_res["original_source_sha256"],
+        "legal_domain": {},
+        "verilog": big_base,
+    }
+
+    def _forbid_bitwuzla(*a, **k):
+        raise AssertionError("bitwuzla_rtl_equiv must be skipped for >128 KB RTL sources")
+
+    # Also force eps_prove_pair to return unknown so we actually reach the bitwuzla guard line
+    from netx.verify import kernel as kernel_mod
+    monkeypatch.setattr(bridge_mod, "bitwuzla_rtl_equiv", _forbid_bitwuzla)
+    monkeypatch.setattr(kernel_mod, "eps_prove_pair", lambda *a, **k: {"status": "unknown", "reason": "skipped"})
+
+    rw = check_rewrite(s, baseline, big_cand, abc_timeout=15.0, deadline_monotonic=time.monotonic() + 25.0)
+    assert rw["status"] == "proved", rw
+
+
+def test_presentation_helpful_field_errors_and_cli_args_file_verilog_path(tmp_path, capsys):
+    """presentation.result_field gives actionable key/prefix hints; CLI supports --args-file and verilog_path."""
+    import json
+    from netx.application.presentation import result_field
+    from netx.cli import main as cli_main
+
+    sample = {"status": "proved", "artifact_proof": {"outputs": [{"po": "y"}]}}
+    with pytest.raises(ValueError, match="unknown result field") as e1:
+        result_field(sample, "missing_key")
+    assert "artifact_proof" in str(e1.value) and "available keys" in str(e1.value)
+
+    with pytest.raises(ValueError, match="unknown result pointer") as e2:
+        result_field(sample, "/result/artifact_proof")
+    assert 'omit the leading "/result" prefix' in str(e2.value) and "artifact_proof" in str(e2.value)
+
+    with pytest.raises(ValueError, match="unknown result pointer") as e3:
+        result_field(sample, "/artifact_proof/outputs/9")
+    assert "expected integer index 0..0" in str(e3.value)
+
+    # CLI --args-file + verilog_path expansion
+    ws = tmp_path / "cli_ws"
+    orig_p = tmp_path / "orig.v"
+    cand_p = tmp_path / "cand.v"
+    args_p = tmp_path / "args.json"
+    orig_p.write_text("module top(a,b,y); input a,b; output y; xor(y,a,b); endmodule\n")
+    cand_p.write_text("module top(input a,b, output y); assign y = a ^ b; endmodule\n")
+    args_p.write_text(json.dumps({"verilog_path": str(cand_p)}), encoding="utf-8")
+
+    assert cli_main(["--workspace", str(ws), "open", str(orig_p)]) == 0
+    opened = json.loads(capsys.readouterr().out)
+    sid = opened["session_id"]
+
+    assert cli_main(["--workspace", str(ws), "call", sid, "audit_cost", "--args-file", str(args_p)]) == 0
+    audited = json.loads(capsys.readouterr().out)
+    assert audited["status"] == "observed" and isinstance(audited["result"]["candidate_cost"], int)
+
+    assert cli_main(["--workspace", str(ws), "call", sid, "check_artifact", "--args-file", str(args_p)]) == 0
+    proved = json.loads(capsys.readouterr().out)
+    assert proved["status"] == "proved", proved
+
+    # Conflicting --args + --args-file must fail closed
+    assert cli_main(["--workspace", str(ws), "call", sid, "audit_cost", "--args", "{}", "--args-file", str(args_p)]) == 1
+    err_out = json.loads(capsys.readouterr().out)
+    assert err_out["status"] == "error" and "--args-file" in err_out["reason"]
+
+    # Conflicting verilog + verilog_path must fail closed
+    bad_args = tmp_path / "bad_args.json"
+    bad_args.write_text(json.dumps({"verilog": "module top; endmodule", "verilog_path": str(cand_p)}), encoding="utf-8")
+    assert cli_main(["--workspace", str(ws), "call", sid, "audit_cost", "--args-file", str(bad_args)]) == 1
+    err_out2 = json.loads(capsys.readouterr().out)
+    assert err_out2["status"] == "error" and "verilog_path" in err_out2["reason"]
+
+
+
 
 
 

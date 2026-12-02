@@ -83,6 +83,10 @@ def _render_codex_toml_block(spec: dict) -> str:
 
 def _render_dsh_yaml_block(spec: dict) -> str:
     args_s = ', '.join(json.dumps(a) for a in spec['args'])
+    dsh_env = dict(spec['env'])
+    # DSH's MCP transport cancels synchronous tool calls at ~60s; auto-detach long proofs at 45s
+    # into NetX's background job manager so agents can poll_job() across multi-minute proofs.
+    dsh_env.setdefault('NETX_MCP_SYNC_WAIT_CAP_S', '45')
     lines = [
         '# >>> netx-mcp >>>',
         '- insert:',
@@ -95,7 +99,7 @@ def _render_dsh_yaml_block(spec: dict) -> str:
         f'      args: [{args_s}]',
         '      env:',
     ]
-    for k, v in sorted(spec['env'].items()):
+    for k, v in sorted(dsh_env.items()):
         lines.append(f'        {k}: {json.dumps(v)}')
     lines.append('# <<< netx-mcp <<<')
     return '\n'.join(lines) + '\n'

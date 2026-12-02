@@ -116,6 +116,7 @@ def _build_free_cut_view(
     active_cuts: list[tuple[str, list[int]]],
     *,
     tap_map: dict[int, int] | None = None,
+    exact_consts: dict[int, int] | None = None,
     clone: bool = True,
 ) -> Netlist:
     """Build a sound combinational subgraph where `active_cuts` bits become fresh independent PIs.
@@ -124,6 +125,8 @@ def _build_free_cut_view(
     equivalence holds for ALL 2^k values of the cut buses (universal free-cut abstraction).
     When a cut bit `tap` is an inverted tap of an internal net `raw` (`tap = not(raw)`),
     we cut `raw` from its upstream fanin and drive `raw = not(tap)` where `tap` is the free PI!
+    Any net in `exact_consts` (formally proved constant 0/1 from an earlier proved cut)
+    is similarly disconnected from its upstream cone and driven directly by `const0`/`const1`.
     """
     from netx.circuit.netlist import Gate
     tap_map = tap_map or {}
@@ -139,16 +142,28 @@ def _build_free_cut_view(
                 cut_stop_set.add(raw)
                 raw_to_inv_pi[raw] = b
 
-    # Direct post-order topological DFS from target_words stopping at cut bits (or their raw inverted nets).
-    # O(|local cone|) instead of O(|whole netlist|) and includes non-PO inverted taps!
+    pi_set = set(nl.pis)
+    active_exact_consts: dict[int, int] = {}
+    if exact_consts:
+        for raw_b, cval in exact_consts.items():
+            if raw_b not in cut_stop_set and raw_b not in pi_set:
+                active_exact_consts[raw_b] = int(cval) & 1
+                cut_stop_set.add(raw_b)
+
+    # Direct post-order topological DFS from target_words stopping at cut bits (or their raw inverted nets
+    # or formally proved exact constants). O(|local cone|) instead of O(|whole netlist|)!
     drv = nl.driver_map()
     local_gates: list = []
-    # Emit `raw = not(free_pi)` first so all downstream readers of `raw` see the free cut PI (inverted)!
+    # Emit `raw = not(free_pi)` and `raw = buf(const)` first so all downstream readers see them cleanly!
     inv_needed: set[int] = set()
+    const_needed: set[int] = set()
     state: dict[int, int] = {}  # 0 unvisited, 1 active, 2 done
     for root in (b for w in target_words for b in w.bits):
         if root in raw_to_inv_pi:
             inv_needed.add(root)
+            continue
+        if root in active_exact_consts:
+            const_needed.add(root)
             continue
         if root in cut_stop_set or root in (nl.const0, nl.const1) or root not in drv or state.get(root) == 2:
             continue
@@ -159,6 +174,8 @@ def _build_free_cut_view(
             if st == 2 or b in cut_stop_set or b in (nl.const0, nl.const1) or b not in drv:
                 if b in raw_to_inv_pi:
                     inv_needed.add(b)
+                elif b in active_exact_consts:
+                    const_needed.add(b)
                 stack.pop()
                 if st == 1:
                     state[b] = 2
@@ -169,6 +186,8 @@ def _build_free_cut_view(
                 for inp in drv[b].ins:
                     if inp in raw_to_inv_pi:
                         inv_needed.add(inp)
+                    elif inp in active_exact_consts:
+                        const_needed.add(inp)
                     elif state.get(inp, 0) == 0 and inp not in cut_stop_set and inp in drv:
                         stack.append(inp)
             else:
@@ -176,9 +195,25 @@ def _build_free_cut_view(
                 state[b] = 2
                 local_gates.append(drv[b])
 
+    n_nets = nl.n_nets
+    c0 = nl.const0
+    c1 = nl.const1
+    prefix_gates: list = []
     if inv_needed:
-        inv_gates = [Gate("not", raw, (raw_to_inv_pi[raw],)) for raw in sorted(inv_needed)]
-        local_gates = inv_gates + local_gates
+        prefix_gates.extend(Gate("not", raw, (raw_to_inv_pi[raw],)) for raw in sorted(inv_needed))
+    if const_needed:
+        if any(active_exact_consts[b] == 0 for b in const_needed) and c0 is None:
+            c0 = n_nets
+            n_nets += 1
+        if any(active_exact_consts[b] == 1 for b in const_needed) and c1 is None:
+            c1 = n_nets
+            n_nets += 1
+        prefix_gates.extend(
+            Gate("buf", raw, (c1 if active_exact_consts[raw] else c0,))
+            for raw in sorted(const_needed)
+        )
+    if prefix_gates:
+        local_gates = prefix_gates + local_gates
 
     in_words = [Word(w.name, list(w.bits), True) for w in nl.in_words]
     for nm, bits in active_cuts:
@@ -190,15 +225,15 @@ def _build_free_cut_view(
     pos = [b for w in target_words for b in w.bits]
     return Netlist(
         name="cut_view",
-        n_nets=nl.n_nets,
+        n_nets=n_nets,
         net_names=dict(nl.net_names),
         gates=local_gates,
         pis=pis,
         pos=pos,
         in_words=in_words,
         out_words=[Word(w.name, list(w.bits), False) for w in target_words],
-        const0=nl.const0,
-        const1=nl.const1,
+        const0=c0,
+        const1=c1,
     )
 
 
@@ -269,11 +304,31 @@ def _build_stitched_residual_view(
 
 
 def _nets_with_pi_support(nl: Netlist) -> set[int]:
-    """Compute the exact set of nets reachable from any primary input in one O(|gates|) pass."""
+    """Compute the exact set of nets reachable from any primary input across all gates in `nl`."""
+    drv = nl.driver_map()
     supported: set[int] = set(nl.pis)
-    for g in nl.topo_gates():
-        if any(inp in supported for inp in g.ins):
-            supported.add(g.out)
+    state: dict[int, int] = {}  # 1 active, 2 done
+    for g_root in nl.gates:
+        root = g_root.out
+        if state.get(root) == 2:
+            continue
+        stack = [root]
+        while stack:
+            net = stack[-1]
+            st = state.get(net, 0)
+            if st == 2 or net not in drv:
+                stack.pop()
+                continue
+            if st == 0:
+                state[net] = 1
+                for inp in drv[net].ins:
+                    if state.get(inp, 0) == 0 and inp in drv:
+                        stack.append(inp)
+            else:
+                stack.pop()
+                state[net] = 2
+                if any(inp in supported for inp in drv[net].ins):
+                    supported.add(net)
     return supported
 
 
@@ -902,10 +957,19 @@ def _execute_cuts(
                 lst_n.append((nid, True))
 
     orig_po_dist = _po_distances(orig) if need_auto else {}
+    all_cut_cbits = [b for c in cuts_spec if c["candidate_signal"] in named_wires for b in named_wires[c["candidate_signal"]]["bits"]]
     if need_auto:
         sim_pats = generate_multi_density_patterns(orig.in_words, legal=legal, n_random=1024, seed=27182)
-        all_cut_cbits = [b for c in cuts_spec if c["candidate_signal"] in named_wires for b in named_wires[c["candidate_signal"]]["bits"]]
         _rebuild_sim_signatures()
+    elif all_cut_cbits and len(cand_nl.gates) <= 500_000:
+        # Lightweight candidate-only simulation (128 patterns) so explicit `original_nets` cuts
+        # can still spot gate-driven constant cut bits for formal constant promotion.
+        sim_pats = generate_multi_density_patterns(orig.in_words, legal=legal, n_random=128, seed=27182)
+        n_pat = len(sim_pats)
+        n_lanes = (n_pat + 63) // 64
+        in_vals = {w.name: [p[w.name] for p in sim_pats] for w in orig.in_words}
+        v_cand = sim_netlist(cand_nl, in_vals, n_lanes, extra_pos=all_cut_cbits)
+        tail_mask = np.uint64((1 << (n_pat % 64)) - 1) if (n_pat % 64) else np.uint64(0xFFFFFFFFFFFFFFFF)
 
     orig_work = Netlist(
         orig.name, orig.n_nets, dict(orig.net_names), list(orig.gates),
@@ -958,10 +1022,7 @@ def _execute_cuts(
                         break
                     resolved.append((w.bits[item[2]], False))
                 elif kind == "const":
-                    cn = c1 if item[1] else c0
-                    if cn is None:
-                        ok_d = False
-                        break
+                    cn = view.get_const(1 if item[1] else 0)
                     resolved.append((cn, False))
                 else:
                     ok_d = False
@@ -978,8 +1039,73 @@ def _execute_cuts(
 
     active_orig_cuts: list[tuple[str, list[int]]] = []
     active_cand_cuts: list[tuple[str, list[int]]] = []
+    active_orig_consts: dict[str, dict[int, int]] = {}
+    active_cand_consts: dict[str, dict[int, int]] = {}
+    registered_cuts: list[str] = []
     cut_deps: dict[str, set[str]] = {}
     cut_rows: list[dict] = []
+
+    def _merge_consts(const_map: dict[str, dict[int, int]], names: list[str]) -> dict[int, int]:
+        merged: dict[int, int] = {}
+        for nm in names:
+            for nid, val in const_map.get(nm, {}).items():
+                merged.setdefault(nid, val)
+        return merged
+
+    def _eval_structural_const(nl: Netlist, nid: int, drv_map: dict[int, Gate]) -> int | None:
+        """Deterministically evaluate a PI-free combinational net to 0/1, or None if PI-dependent."""
+        if nid == nl.const0:
+            return 0
+        if nid == nl.const1:
+            return 1
+        vals: dict[int, int] = {}
+        if nl.const0 is not None:
+            vals[nl.const0] = 0
+        if nl.const1 is not None:
+            vals[nl.const1] = 1
+        stack: list[tuple[int, bool]] = [(nid, False)]
+        while stack:
+            u, ready = stack.pop()
+            if u in vals:
+                continue
+            g = drv_map.get(u)
+            if g is None:
+                return None
+            if not ready:
+                stack.append((u, True))
+                for inp in g.ins:
+                    if inp not in vals:
+                        stack.append((inp, False))
+                continue
+            ins = [vals[i] for i in g.ins]
+            k = g.kind
+            if k == "buf":
+                v = ins[0]
+            elif k == "not":
+                v = ins[0] ^ 1
+            elif k == "and":
+                v = int(all(ins))
+            elif k == "or":
+                v = int(any(ins))
+            elif k == "nand":
+                v = int(not all(ins))
+            elif k == "nor":
+                v = int(not any(ins))
+            elif k == "xor":
+                v = 0
+                for x in ins:
+                    v ^= x
+            elif k == "xnor":
+                v = 1
+                for x in ins:
+                    v ^= x
+            elif k == "mux" and len(ins) == 3:
+                v = ins[1] if ins[2] else ins[0]
+            else:
+                return None
+            vals[u] = v & 1
+        return vals.get(nid)
+
     # Give wide (>=64-bit) arithmetic `spec` cuts higher budget weight so many light CEC cuts
     # do not starve cold Arisca/SCA proofs; unused time rolls forward automatically.
     cut_weights = [
@@ -1005,10 +1131,13 @@ def _execute_cuts(
                 req = set(c["inputs"])
                 used_orig = [(nm, bs) for nm, bs in active_orig_cuts if nm in req]
                 used_cand = [(nm, bs) for nm, bs in active_cand_cuts if nm in req]
+                used_names = [nm for nm in registered_cuts if nm in req]
             else:
                 used_orig = list(active_orig_cuts)
                 used_cand = list(active_cand_cuts)
-            used_names = [nm for nm, _ in used_cand]
+                used_names = list(registered_cuts)
+            used_o_consts = _merge_consts(active_orig_consts, used_names)
+            used_c_consts = _merge_consts(active_cand_consts, used_names)
             up_guard = _active_guard_expr(used_names)
 
             o_bits = None
@@ -1048,14 +1177,28 @@ def _execute_cuts(
                         )
                     break
                 try:
-                    o_view = _build_free_cut_view(orig_work, [Word(cname, o_bits, False)], used_orig, tap_map=orig_tap_map)
-                    c_view = _build_free_cut_view(cand_nl, [Word(cname, c_bits, False)], used_cand, tap_map=cand_tap_map)
+                    o_view = _build_free_cut_view(
+                        orig_work, [Word(cname, o_bits, False)], used_orig,
+                        tap_map=orig_tap_map, exact_consts=used_o_consts,
+                    )
+                    c_view = _build_free_cut_view(
+                        cand_nl, [Word(cname, c_bits, False)], used_cand,
+                        tap_map=cand_tap_map, exact_consts=used_c_consts,
+                    )
                     o_sup = o_view.support_pis(o_bits)
                     c_sup = c_view.support_pis(c_bits)
+                    o_gate_outs = {g.out for g in o_view.gates} if used_o_consts else set()
+                    c_gate_outs = {g.out for g in c_view.gates} if used_c_consts else set()
                     cut_deps[cname] = {
                         nm for (nm, ob), (_, cb) in zip(used_orig, used_cand)
                         if (set(ob) & o_sup) or (set(cb) & c_sup)
                     }
+                    if o_gate_outs or c_gate_outs:
+                        for nm in used_names:
+                            if (o_gate_outs & active_orig_consts.get(nm, {}).keys()) or (
+                                c_gate_outs & active_cand_consts.get(nm, {}).keys()
+                            ):
+                                cut_deps[cname].add(nm)
                     # Obligation 1: If upstream cuts carry Assume-Guarantee invariants, gate BOTH views!
                     o_check = o_view
                     c_check = c_view
@@ -1155,7 +1298,10 @@ def _execute_cuts(
                                 extra_targets.append(Word(prev_nm, list(named_wires[prev_sig]["bits"]), False))
                                 sibling_names.append(prev_nm)
                     try:
-                        c_inv_cone = _build_free_cut_view(cand_nl, extra_targets, used_cand, tap_map=cand_tap_map)
+                        c_inv_cone = _build_free_cut_view(
+                            cand_nl, extra_targets, used_cand,
+                            tap_map=cand_tap_map, exact_consts=used_c_consts,
+                        )
                         inv_bind = _resolve_ag_bindings(c_inv_cone, used_name_set)
                         if inv_bind is not None:
                             for tw in c_inv_cone.out_words:
@@ -1196,17 +1342,21 @@ def _execute_cuts(
             if o_bits is None:
                 continue
 
-            # Register non-trivial cut bits + exact full-width bit descriptors for downstream cuts/invariants
+            # Register non-trivial cut bits + formally proved constant bits + exact full-width bit descriptors
             o_drv_map = orig_work.driver_map()
             c_drv_map = cand_nl.driver_map()
+            orig_const_existing = _merge_consts(active_orig_consts, registered_cuts)
+            cand_const_existing = _merge_consts(active_cand_consts, registered_cuts)
             existing_o = set(orig_work.pis) | {b for _, bs in active_orig_cuts for b in bs}
-            existing_o_raw = set(orig_work.pis) | {orig_tap_map.get(b, b) for _, bs in active_orig_cuts for b in bs}
+            existing_o_raw = set(orig_work.pis) | {orig_tap_map.get(b, b) for _, bs in active_orig_cuts for b in bs} | set(orig_const_existing)
             existing_c = set(cand_nl.pis) | {b for _, bs in active_cand_cuts for b in bs}
-            existing_c_raw = set(cand_nl.pis) | {cand_tap_map.get(b, b) for _, bs in active_cand_cuts for b in bs}
+            existing_c_raw = set(cand_nl.pis) | {cand_tap_map.get(b, b) for _, bs in active_cand_cuts for b in bs} | set(cand_const_existing)
             o_consts = {b for b in (orig_work.const0, orig_work.const1) if b is not None}
             c_consts = {b for b in (cand_nl.const0, cand_nl.const1) if b is not None}
             kept_o: list[int] = []
             kept_c: list[int] = []
+            cut_o_consts: dict[int, int] = {}
+            cut_c_consts: dict[int, int] = {}
             seen_o: set[int] = set()
             seen_o_raw: set[int] = set()
             seen_c: set[int] = set()
@@ -1214,20 +1364,128 @@ def _execute_cuts(
             bit_descs: list[tuple] = []
             full_desc_ok = (len(o_bits) == len(c_bits_raw) == len(c_bits))
 
-            def _sim_is_const(arr_map, nid):
+            def _sim_const_val(arr_map, nid) -> int | None:
                 if arr_map is None or tail_mask is None or nid not in arr_map:
-                    return False
+                    return None
                 a = arr_map[nid].copy()
                 a[-1] &= tail_mask
                 if not np.any(a):
-                    return True
+                    return 0
                 neg = arr_map[nid] ^ np.uint64(0xFFFFFFFFFFFFFFFF)
                 neg[-1] &= tail_mask
-                return not np.any(neg)
+                if not np.any(neg):
+                    return 1
+                return None
 
-            for ob, cb in zip(o_bits, c_bits):
+            def _sim_is_const(arr_map, nid):
+                return _sim_const_val(arr_map, nid) is not None
+
+            # Sound constant-bit promotion for formally proved cuts:
+            # 1) Structural constants in `cand_nl` (zero PI support) are ALREADY proved equal to `o_bits[i]`.
+            # 2) Gate-driven simulated-constant bits (e.g. wide-bus high bits on popcount trees) are promoted
+            #    ONLY after a fresh formal proof that `cand_nl` drives them constantly under the same upstream cuts/guard.
+            proved_const_bits: dict[int, int] = {}
+            cut_proved_ok = (
+                final_row is not None
+                and final_row.get("status") == "proved"
+                and cname not in unproved_invariants
+            )
+            if cut_proved_ok:
+                verify_const_cands: list[tuple[int, int, int]] = []  # (bit_idx, cb, expected_val)
+                for bit_i, (ob, cb) in enumerate(zip(o_bits, c_bits)):
+                    ob_raw = orig_tap_map.get(ob, ob)
+                    cb_raw = cand_tap_map.get(cb, cb)
+                    if cb in c_consts or cb_raw in c_consts or cb_raw not in cand_has_pi:
+                        sval = _eval_structural_const(cand_nl, cb, c_drv_map)
+                        if sval is not None:
+                            proved_const_bits[bit_i] = sval
+                            continue
+                    if ob in o_consts or ob_raw in o_consts or ob_raw not in orig_has_pi:
+                        sval = _eval_structural_const(orig_work, ob, o_drv_map)
+                        if sval is not None:
+                            proved_const_bits[bit_i] = sval
+                            continue
+                    if (
+                        (ob_raw in o_drv_map and ob_raw not in existing_o_raw and ob_raw not in o_consts)
+                        or (cb_raw in c_drv_map and cb_raw not in existing_c_raw and cb_raw not in c_consts)
+                    ):
+                        sc = _sim_const_val(v_cand, cb)
+                        if sc is not None:
+                            so_raw = _sim_const_val(v_orig, ob_raw)
+                            if so_raw is None or (so_raw ^ int(ob in orig_tap_map)) == sc:
+                                verify_const_cands.append((bit_i, cb, sc))
+                if verify_const_cands and (deadline - time.monotonic()) > 0.5:
+                    try:
+                        k_out_words = [Word(f"__kbit_{bit_i}", [cb_i], False) for bit_i, cb_i, _ in verify_const_cands]
+                        c_k_view = _build_free_cut_view(
+                            cand_nl, k_out_words, used_cand,
+                            tap_map=cand_tap_map, exact_consts=used_c_consts,
+                        )
+                        kn_nets = c_k_view.n_nets
+                        kc0 = c_k_view.const0
+                        kc1 = c_k_view.const1
+                        if kc0 is None:
+                            kc0 = kn_nets
+                            kn_nets += 1
+                        if kc1 is None:
+                            kc1 = kn_nets
+                            kn_nets += 1
+                        k_ref_words = [
+                            Word(f"__kbit_{bit_i}", [kc1 if val_i else kc0], False)
+                            for bit_i, _, val_i in verify_const_cands
+                        ]
+                        k_ref_bits = [w.bits[0] for w in k_ref_words]
+                        k_ref_view = Netlist(
+                            name="const_ref",
+                            n_nets=kn_nets,
+                            net_names=dict(c_k_view.net_names),
+                            gates=[],
+                            pis=list(c_k_view.pis),
+                            pos=k_ref_bits,
+                            in_words=[Word(w.name, list(w.bits), True) for w in c_k_view.in_words],
+                            out_words=k_ref_words,
+                            const0=kc0,
+                            const1=kc1,
+                        )
+                        k_lhs, k_rhs = c_k_view, k_ref_view
+                        k_ok_gate = True
+                        if up_guard is not None:
+                            ag_set = set(used_names)
+                            kb_l = _resolve_ag_bindings(c_k_view, ag_set)
+                            kb_r = _resolve_ag_bindings(k_ref_view, ag_set)
+                            g_to_k = min(max(0.3, (deadline - time.monotonic()) * 0.15), 4.0)
+                            k_lhs = gate_view_by_predicate(c_k_view, up_guard, kb_l, g_to_k) if kb_l is not None else None
+                            k_rhs = gate_view_by_predicate(k_ref_view, up_guard, kb_r, g_to_k) if kb_r is not None else None
+                            k_ok_gate = k_lhs is not None and k_rhs is not None
+                        if k_ok_gate and k_lhs is not None and k_rhs is not None:
+                            k_budget = min(max(0.5, (deadline - time.monotonic()) * 0.1), 3.0)
+                            k_res = _prove_local_obligation(
+                                k_lhs, k_rhs, k_budget, legal=legal, store=store, workdir=workdir,
+                            )
+                            if k_res.get("status") == "proved":
+                                for bit_i, _cb_i, val_i in verify_const_cands:
+                                    proved_const_bits[bit_i] = val_i
+                            elif isinstance(k_res.get("outputs"), list):
+                                by_po = {f"__kbit_{bit_i}": (bit_i, val_i) for bit_i, _, val_i in verify_const_cands}
+                                for row in k_res["outputs"]:
+                                    if row.get("status") == "proved" and row.get("po") in by_po:
+                                        bi, vi = by_po[row["po"]]
+                                        proved_const_bits[bi] = vi
+                    except ValueError:
+                        pass
+
+            for bit_i, (ob, cb) in enumerate(zip(o_bits, c_bits)):
                 ob_raw = orig_tap_map.get(ob, ob)
                 cb_raw = cand_tap_map.get(cb, cb)
+                if bit_i in proved_const_bits:
+                    pval = proved_const_bits[bit_i]
+                    if ob_raw in o_drv_map and ob_raw not in existing_o_raw and ob_raw not in o_consts and ob_raw not in seen_o_raw:
+                        cut_o_consts[ob_raw] = pval ^ int(ob in orig_tap_map)
+                    if cb_raw in c_drv_map and cb_raw not in existing_c_raw and cb_raw not in c_consts and cb_raw not in seen_c_raw:
+                        cut_c_consts[cb_raw] = pval ^ int(cb in cand_tap_map)
+                    if full_desc_ok:
+                        bit_descs.append(("const", pval))
+                    continue
                 if (
                     ob in existing_o or ob_raw in existing_o_raw or ob in o_consts or ob_raw in o_consts
                     or cb in existing_c or cb_raw in existing_c_raw or cb in c_consts or cb_raw in c_consts
@@ -1265,6 +1523,15 @@ def _execute_cuts(
                 cut_sig_map[cname] = sig_name
                 if final_row is not None:
                     final_row["active_cut_bits"] = len(kept_o)
+            if cut_o_consts:
+                active_orig_consts[cname] = cut_o_consts
+                if final_row is not None:
+                    final_row["proved_const_bits"] = len(cut_o_consts)
+            if cut_c_consts:
+                active_cand_consts[cname] = cut_c_consts
+            if kept_o or cut_o_consts or cut_c_consts:
+                registered_cuts.append(cname)
+                cut_sig_map.setdefault(cname, sig_name)
             if full_desc_ok and len(bit_descs) == len(c_bits_raw):
                 cut_bit_descriptors[cname] = bit_descs
                 if c.get("invariant"):
@@ -1282,12 +1549,20 @@ def _execute_cuts(
         rem = deadline - time.monotonic()
         po_deps: dict[str, set[str]] = {}
         residual_outputs: list[dict] = []
-        if rem > 0.2 and active_orig_cuts:
+        if rem > 0.2 and (active_orig_cuts or active_orig_consts):
             try:
-                o_res = _build_free_cut_view(orig_work, orig_work.out_words, active_orig_cuts, tap_map=orig_tap_map)
-                c_res = _build_free_cut_view(cand_nl, cand_nl.out_words, active_cand_cuts, tap_map=cand_tap_map)
+                all_o_consts = _merge_consts(active_orig_consts, registered_cuts)
+                all_c_consts = _merge_consts(active_cand_consts, registered_cuts)
+                o_res = _build_free_cut_view(
+                    orig_work, orig_work.out_words, active_orig_cuts,
+                    tap_map=orig_tap_map, exact_consts=all_o_consts,
+                )
+                c_res = _build_free_cut_view(
+                    cand_nl, cand_nl.out_words, active_cand_cuts,
+                    tap_map=cand_tap_map, exact_consts=all_c_consts,
+                )
                 c_out_map = {w.name: w for w in c_res.out_words}
-                active_cut_names = [nm for nm, _ in active_cand_cuts]
+                active_cut_names = list(registered_cuts)
                 res_guard = _active_guard_expr(active_cut_names)
                 for w in o_res.out_words:
                     o_sup = o_res.support_pis(w.bits)
@@ -1296,6 +1571,14 @@ def _execute_cuts(
                         nm for (nm, ob), (_, cb) in zip(active_orig_cuts, active_cand_cuts)
                         if (set(ob) & o_sup) or (set(cb) & c_sup)
                     }
+                    if all_o_consts or all_c_consts:
+                        o_cone_n, _ = o_res.fanin_cone(w.bits)
+                        c_cone_n, _ = c_res.fanin_cone(c_out_map[w.name].bits)
+                        for nm in registered_cuts:
+                            if (o_cone_n & active_orig_consts.get(nm, {}).keys()) or (
+                                c_cone_n & active_cand_consts.get(nm, {}).keys()
+                            ):
+                                po_deps[w.name].add(nm)
                     if res_guard is not None:
                         po_deps[w.name] |= {nm for nm in active_cut_names if nm in cut_invariants}
 
@@ -1337,9 +1620,10 @@ def _execute_cuts(
                     and not guard_failed
                     and residual_split is None
                     and extra_orig_pis
-                    and len(o_res.gates) > max(200, len(orig.gates) // 2)
+                    and len(o_res.gates) > 200
                 ):
-                    # Preserve budget for same-cone cut-stitching when synthesis leaked PIs past the cut.
+                    # Preserve budget for same-cone cut-stitching whenever synthesis leaked PIs past proved cuts,
+                    # even if upstream cuts already removed >50% of original gates (e.g. hyp after sq_a/sq_b/sum).
                     free_rem = min(rem * 0.35, 10.0)
 
                 if guard_failed:
