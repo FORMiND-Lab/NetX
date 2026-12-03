@@ -56,60 +56,86 @@ def supports(expr,width,widths,max_shift=64):
             sca.split_polynomial(expr.a,width+expr.k,widths) is not None)
 
 
-def _prove_residual(nl, po, expr, signed, deadline):
-    """Enumerate every assignment of the exact modular difference's support."""
+def prove_residual_poly(nl, po, expected_poly, shift, deadline, *, max_queries=0):
+    """Prove `po == (expected_poly mod 2^(W+shift)) >> shift` via weighted residual zeta transform."""
+    import numpy as np
     from netx.poly.adders import recover_polynomials
-    from .polynomial_rtl import from_native, specification
+    from .polynomial_rtl import from_native
 
-    precision = po.width + expr.k
+    precision = po.width + shift
+    if not 0 < shift <= 64 or precision > 128:
+        return None
     modulus = 1 << precision
-    widths = {w.name: w.width for w in nl.in_words}
-    expected = specification(expr.a, widths, precision, signed, cap=20_000)
     view = replace(nl, net_names=dict(nl.net_names))
-    bits = [view.get_const(0)] * expr.k + po.bits
+    bits = [view.get_const(0)] * shift + po.bits
     view.out_words = [Word(po.name, bits, False)]
     view.pos = bits
     polys, observations = recover_polynomials(
-        view, deadline=deadline, max_queries=0, max_terms=20_000, backend='weighted'
+        view, deadline=deadline, max_queries=max_queries, max_terms=20_000, backend='weighted'
     )
     shifted = polys[po.name]
     if shifted is None:
         return None
     actual = from_native(shifted, view.in_words)
+    max_sup = 22 if precision <= 64 else 16
     residual = {}
     support = set()
-    for term in expected.keys() | actual.keys():
-        coefficient = (expected.get(term, 0) - actual.get(term, 0)) % modulus
+    for term in expected_poly.keys() | actual.keys():
+        coefficient = (expected_poly.get(term, 0) - actual.get(term, 0)) % modulus
         if coefficient:
             residual[term] = coefficient
             if term is not None:
                 support.update(term)
-                if len(support) > 15:
+                if len(support) > max_sup:
                     return None
 
     positions = {bit: i for i, bit in enumerate(sorted(support))}
-    values = [0] * (1 << len(positions))
-    for term, coefficient in residual.items():
-        index = sum(1 << positions[bit] for bit in term) if term is not None else 0
-        values[index] = coefficient
-    # The subset zeta transform evaluates the multilinear polynomial on every
-    # assignment to its support. All other independent inputs have simplified
-    # out of this exact difference.
-    for i in range(len(positions)):
-        if time.monotonic() >= deadline:
+    k_bits = len(positions)
+    if precision <= 64:
+        # Exact vectorized subset zeta transform modulo 2^precision (since 2^precision | 2^64).
+        vals = np.zeros(1 << k_bits, dtype=np.uint64)
+        for term, coefficient in residual.items():
+            index = sum(1 << positions[bit] for bit in term) if term is not None else 0
+            vals[index] = np.uint64(coefficient)
+        with np.errstate(over='ignore'):
+            for i in range(k_bits):
+                if time.monotonic() >= deadline:
+                    return None
+                step = 1 << i
+                v3 = vals.reshape(-1, 2, step)
+                v3[:, 1, :] += v3[:, 0, :]
+        if precision < 64:
+            vals &= np.uint64((1 << precision) - 1)
+        if int(vals.max()) >= (1 << shift) or time.monotonic() >= deadline:
             return None
-        step = 1 << i
-        for block in range(0, len(values), step * 2):
-            for j in range(block + step, block + 2 * step):
-                values[j] = (values[j] + values[j - step]) % modulus
-    # Since the shifted circuit has k zero low bits, a residual in [0, 2**k)
-    # must equal p's low bits and leave the claimed high bits unchanged.
-    if max(values) >= 1 << expr.k or time.monotonic() >= deadline:
-        return None
+    else:
+        values = [0] * (1 << k_bits)
+        for term, coefficient in residual.items():
+            index = sum(1 << positions[bit] for bit in term) if term is not None else 0
+            values[index] = coefficient
+        for i in range(k_bits):
+            if time.monotonic() >= deadline:
+                return None
+            step = 1 << i
+            for block in range(0, len(values), step * 2):
+                for j in range(block + step, block + 2 * step):
+                    values[j] = (values[j] + values[j - step]) % modulus
+        if max(values) >= 1 << shift or time.monotonic() >= deadline:
+            return None
     return {
-        'status': 'proved', 'support_bits': len(support), 'terms': len(residual),
+        'status': 'proved', 'support_bits': k_bits, 'terms': len(residual),
         'view_digest': observations['view_digest'], 'relation_digest': observations['relation_digest'],
     }
+
+
+def _prove_residual(nl, po, expr, signed, deadline):
+    """Enumerate every assignment of the exact modular difference's support."""
+    from .polynomial_rtl import specification
+
+    precision = po.width + expr.k
+    widths = {w.name: w.width for w in nl.in_words}
+    expected = specification(expr.a, widths, precision, signed, cap=20_000)
+    return prove_residual_poly(nl, po, expected, expr.k, deadline)
 
 
 def prove_canonical_shift(canonical, original, word, expr, timeout, root):
@@ -158,8 +184,8 @@ def prove(nl,po,expr,signed,timeout,workdir=None,max_shift=64):
     used={ast.verilog_name(w.name) for w in nl.in_words}
     while name in used:name+='x'
     try:
-        if 1024 < len(nl.gates) <= 16384 and po.width + expr.k <= 128:
-            residue_budget = min(30., remaining() / 4)
+        if 1024 < len(nl.gates) <= 32768 and po.width + expr.k <= 128:
+            residue_budget = min(30., remaining() * 0.75)
             with stage('shifted-polynomial-residual', residue_budget) as observation:
                 try:
                     certificate = _prove_residual(nl, po, expr, signed, time.monotonic() + residue_budget)

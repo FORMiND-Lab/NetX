@@ -69,23 +69,52 @@ def _run_cec_portfolio(
     legal,
     store,
 ):
-    """Run monolithic adaptive CEC optionally paired with automatic word-frontier CEC."""
+    """Run monolithic adaptive CEC optionally paired with word-frontier CEC and OpenMP SIMD EPS."""
     from netx.verify.cache import canonical_cone_digest
     from netx.verify.cut_utils import has_multi_word_candidates
     from netx.verify.kernel import adaptive_cec_prove, effective_verify_workers
+    from netx.verify.omp_eps import OMP_EPS_MAX_BITS, omp_eps_prove_pair
     from netx.verify.word_frontier import auto_word_frontier_cec
 
     workers = effective_verify_workers(2)
+    total_pi_bits = sum(w.width for w in original.in_words)
     use_wfront = (
         not legal
         and len(original.gates) >= 1000
         and cec_left >= 15.0
         and has_multi_word_candidates(verilog, min_wires=1, min_width=4)
     )
-    if not use_wfront:
+    use_omp_eps = (
+        not legal
+        and 25 <= total_pi_bits <= OMP_EPS_MAX_BITS
+        and cec_left >= 8.0
+    )
+
+    def _format_omp_result(omp_res: dict) -> dict:
+        if omp_res.get("status") == "proved":
+            return dict(
+                omp_res,
+                outputs=[
+                    {"po": w.name, "width": w.width, "status": "proved", "method": omp_res["method"]}
+                    for w in original.out_words
+                ],
+            )
+        if omp_res.get("status") == "refuted":
+            fset = set(omp_res.get("failing_outputs") or [])
+            return dict(
+                omp_res,
+                outputs=[
+                    {"po": w.name, "width": w.width, "status": "refuted" if w.name in fset else "unknown"}
+                    for w in original.out_words
+                ],
+            )
+        return omp_res
+
+    if not use_wfront and not use_omp_eps:
         return adaptive_cec_prove(
             original, candidate, orig_aig_path, cand_aig_path, cec_left,
             legal=legal, store=store, deadline_monotonic=work_deadline,
+            cand_verilog=verilog,
         )
     if workers <= 1:
         probe_budget = min(cec_left * 0.12, 6.0)
@@ -93,29 +122,36 @@ def _run_cec_portfolio(
             original, candidate, orig_aig_path, cand_aig_path, probe_budget,
             legal=legal, store=store,
             deadline_monotonic=min(work_deadline, time.monotonic() + probe_budget),
+            cand_verilog=verilog,
         )
         if mono_res.get("status") in ("proved", "refuted"):
             return mono_res
-        rem_wf = work_deadline - time.monotonic()
-        # Cap word-frontier CEC at 35% / 30s on single-core runs so monolithic
-        # adaptive CEC always keeps >=65% of the remaining proof budget.
-        wf_budget = max(0.0, min(rem_wf * 0.35, 30.0, rem_wf - 5.0)) if rem_wf >= 8.0 else 0.0
-        wf_res = (
-            auto_word_frontier_cec(
-                original, verilog, wf_budget,
-                legal=legal, store=store,
-                deadline_monotonic=min(work_deadline, time.monotonic() + wf_budget),
-                max_workers=1,
+        if use_wfront:
+            rem_wf = work_deadline - time.monotonic()
+            wf_budget = max(0.0, min(rem_wf * 0.35, 30.0, rem_wf - 5.0)) if rem_wf >= 8.0 else 0.0
+            wf_res = (
+                auto_word_frontier_cec(
+                    original, verilog, wf_budget,
+                    legal=legal, store=store,
+                    deadline_monotonic=min(work_deadline, time.monotonic() + wf_budget),
+                    max_workers=1,
+                )
+                if wf_budget >= 5.0 else {"status": "unknown"}
             )
-            if wf_budget >= 5.0 else {"status": "unknown"}
-        )
-        if wf_res.get("status") in ("proved", "refuted"):
-            return wf_res
+            if wf_res.get("status") in ("proved", "refuted"):
+                return wf_res
+        if use_omp_eps:
+            rem_omp = work_deadline - time.monotonic()
+            if rem_omp >= 6.0:
+                omp_res = _format_omp_result(omp_eps_prove_pair(original, candidate, rem_omp))
+                if omp_res.get("status") in ("proved", "refuted"):
+                    return omp_res
         rem_tail = work_deadline - time.monotonic()
         if rem_tail >= 1.0:
             return adaptive_cec_prove(
                 original, candidate, orig_aig_path, cand_aig_path, rem_tail,
                 legal=legal, store=store, deadline_monotonic=work_deadline,
+                cand_verilog=verilog,
             )
         return mono_res
 
@@ -129,6 +165,7 @@ def _run_cec_portfolio(
             original, candidate, orig_aig_path, cand_aig_path, cec_left,
             legal=legal, store=store,
             deadline_monotonic=work_deadline, cancel_event=cancel_ev,
+            cand_verilog=verilog,
         )
 
     def _run_wfront():
@@ -143,12 +180,26 @@ def _run_cec_portfolio(
             deadline_monotonic=work_deadline, cancel_event=cancel_ev,
         )
 
-    pool = ThreadPoolExecutor(max_workers=2)
+    def _run_omp_eps():
+        # Give fast ABC CEC a 2s head start before launching multi-threaded OpenMP exhaustive miter.
+        if cancel_ev.wait(2.0):
+            return {"status": "unknown", "method": "omp-simd-exhaustive-aig-miter", "reason": "cancelled"}
+        rem_omp = work_deadline - time.monotonic()
+        if rem_omp < 5.0:
+            return {"status": "unknown", "method": "omp-simd-exhaustive-aig-miter", "reason": "deadline"}
+        return _format_omp_result(
+            omp_eps_prove_pair(original, candidate, rem_omp, cancel_event=cancel_ev)
+        )
+
+    n_arms = 1 + int(use_wfront) + int(use_omp_eps)
+    pool = ThreadPoolExecutor(max_workers=n_arms)
     fut_mono = pool.submit(_run_mono)
-    fut_wf = pool.submit(_run_wfront)
-    pending = {fut_mono, fut_wf}
+    fut_wf = pool.submit(_run_wfront) if use_wfront else None
+    fut_omp = pool.submit(_run_omp_eps) if use_omp_eps else None
+    pending = {f for f in (fut_mono, fut_wf, fut_omp) if f is not None}
     mono_res = None
     wf_res = None
+    omp_res = None
     winner = None
     first_err = None
     try:
@@ -168,8 +219,10 @@ def _run_cec_portfolio(
                     res = {"status": "unknown", "method": "portfolio-worker-error", "reason": str(exc)[:300]}
                 if f is fut_mono:
                     mono_res = res
-                else:
+                elif f is fut_wf:
                     wf_res = res
+                else:
+                    omp_res = res
                 if winner is None and res.get("status") in ("proved", "refuted"):
                     winner = res
                     cancel_ev.set()
@@ -179,21 +232,24 @@ def _run_cec_portfolio(
 
     if winner is not None:
         if (
-            winner is wf_res
+            winner in (wf_res, omp_res)
             and winner.get("status") == "proved"
             and store is not None
             and store._db_path is not None
         ):
             c_outs = {w.name: w for w in candidate.out_words}
+            w_method = str(winner.get("method", "portfolio-cec"))
             for w in original.out_words:
                 o_sha = canonical_cone_digest(original, w.bits)
                 c_sha = canonical_cone_digest(candidate, c_outs[w.name].bits)
-                store.put_proved_cert(store.cert_key(o_sha, c_sha, {}, scope="po"), "auto-word-frontier-cec")
+                store.put_proved_cert(store.cert_key(o_sha, c_sha, {}, scope="po"), w_method)
         return winner
     if mono_res is not None:
         return mono_res
     if wf_res is not None:
         return wf_res
+    if omp_res is not None:
+        return omp_res
     if first_err is not None:
         raise first_err
     return {
@@ -694,7 +750,7 @@ def check_artifact(
             payload["budget_warning"] = bwarn
         return audit_result(session, payload)
 
-    def arithmetic_check():
+    def arithmetic_check(*, backend_override: str | None = None):
         nonlocal arithmetic_attempt
         if arithmetic_timeout == 0 or original_path.suffix != ".v":
             arithmetic_attempt = {
@@ -713,7 +769,7 @@ def check_artifact(
             session,
             verilog=verilog,
             budget_s=remaining(arithmetic_timeout),
-            polynomial_backend=polynomial_backend,
+            polynomial_backend=backend_override or polynomial_backend,
             deadline_monotonic=deadline_monotonic,
         )
         # Keep observations, not a second copy of the full caller artifact/cost.
@@ -830,17 +886,120 @@ def check_artifact(
                         ],
                     }
                 if use_strategy is not None:
+                    from netx.circuit.netlist import Netlist
+                    from netx.verify.cec import _abc_cec
+                    from netx.verify.omp_eps import OMP_EPS_MAX_BITS, omp_eps_prove_pair
+                    from netx.verify.sca import write_named_aig
                     from netx.verify.strategy import execute_strategy
 
                     outer_left = remaining(abc_timeout)
                     strat_budget = max(0.5, outer_left - (2.5 if outer_left > 8.0 else 0.0))
+                    total_pi_bits = sum(w.width for w in original.in_words)
+
+                    def _wrap_omp_strat_result(omp_r: dict) -> dict:
+                        if omp_r.get("status") == "proved":
+                            return {
+                                "status": "proved",
+                                "method": "public-hybrid-output-certificates",
+                                "kernel_method": omp_r["method"],
+                                "artifact_sha256": artifact_sha,
+                                "planned_patterns": omp_r.get("planned_patterns"),
+                                "covered_patterns": omp_r.get("covered_patterns"),
+                                "outputs": [
+                                    {"po": w.name, "width": w.width, "status": "proved", "method": omp_r["method"]}
+                                    for w in original.out_words
+                                ],
+                                "seconds": omp_r.get("seconds"),
+                            }
+                        if omp_r.get("status") == "refuted":
+                            if omp_r.get("counterexample"):
+                                store.add_cex(source_sha, omp_r["counterexample"], session.legal)
+                            fset = set(omp_r.get("failing_outputs") or [])
+                            return {
+                                "status": "refuted",
+                                "method": omp_r["method"],
+                                "artifact_sha256": artifact_sha,
+                                "counterexample": omp_r.get("counterexample"),
+                                "outputs": [
+                                    {"po": w.name, "width": w.width, "status": "refuted" if w.name in fset else "unknown"}
+                                    for w in original.out_words
+                                ],
+                                "seconds": omp_r.get("seconds"),
+                            }
+                        return omp_r
+
+                    # On large unconstrained <=32-PI circuits (e.g. 32-bit math/LUT pipelines),
+                    # partition-pruned OpenMP SIMD exhaustive simulation closes all 2^I inputs in ~10s,
+                    # avoiding multi-minute cut timeouts or 1024-case split blowups.
+                    omp_tried_whole = False
+                    if (
+                        not session.legal
+                        and 25 <= total_pi_bits <= OMP_EPS_MAX_BITS
+                        and len(original.gates) >= 5000
+                        and strat_budget >= 15.0
+                        and "bridge" not in use_strategy
+                    ):
+                        omp_tried_whole = True
+                        omp_fast = omp_eps_prove_pair(
+                            original, candidate, min(strat_budget * 0.40, 30.0), workdir=Path(directory)
+                        )
+                        if omp_fast.get("status") in ("proved", "refuted"):
+                            return _wrap_omp_strat_result(omp_fast)
+                        outer_left = remaining(abc_timeout)
+                        strat_budget = max(0.5, outer_left - (2.5 if outer_left > 8.0 else 0.0))
+
+                    strat_orig = original
+                    # Preserve original `.v` internal wire names (e.g. `w_5157`) for explicit `original_nets`
+                    # cuts after formally bridging `session.base` to the independent Yosys `orig_aig_path`.
+                    def _needs_orig_names(st_obj) -> bool:
+                        if not isinstance(st_obj, dict):
+                            return False
+                        if any(isinstance(c, dict) and c.get("original_nets") for c in (st_obj.get("cuts") or [])):
+                            return True
+                        br = st_obj.get("bridge")
+                        return isinstance(br, dict) and _needs_orig_names(br.get("strategy"))
+
+                    if (
+                        original_path.suffix == ".v"
+                        and orig_aig_path is not None
+                        and _needs_orig_names(use_strategy)
+                        and strat_budget > 2.0
+                    ):
+                        try:
+                            b = session.base
+                            base_aig = Path(directory) / "base_named.aig"
+                            write_named_aig(b, b.in_words, b.out_words, base_aig)
+                            br_st, _ = _abc_cec(str(orig_aig_path), str(base_aig), min(10.0, strat_budget * 0.25))
+                            if br_st == "equiv":
+                                strat_orig = Netlist(
+                                    b.name, b.n_nets, dict(b.net_names), list(b.gates),
+                                    list(b.pis), list(b.pos), list(b.in_words), list(b.out_words),
+                                    b.const0, b.const1,
+                                )
+                        except (OSError, ValueError, RuntimeError):
+                            strat_orig = original
                     res = execute_strategy(
-                        original, candidate, verilog, orig_aig_path, cand_aig_path,
+                        strat_orig, candidate, verilog, orig_aig_path, cand_aig_path,
                         use_strategy, strat_budget, legal=session.legal, store=store,
                     )
                     res["artifact_sha256"] = artifact_sha
                     if res["status"] == "refuted" and res.get("counterexample"):
                         store.add_cex(source_sha, res["counterexample"], session.legal)
+                    if (
+                        res["status"] == "unknown"
+                        and not session.legal
+                        and not omp_tried_whole
+                        and "bridge" not in use_strategy
+                        and len(original.gates) >= 5000
+                        and 25 <= total_pi_bits <= OMP_EPS_MAX_BITS
+                    ):
+                        rem_omp = remaining(abc_timeout) - 1.0
+                        if rem_omp >= 4.0:
+                            omp_fb = omp_eps_prove_pair(
+                                original, candidate, rem_omp, workdir=Path(directory)
+                            )
+                            if omp_fb.get("status") in ("proved", "refuted"):
+                                return _wrap_omp_strat_result(omp_fb)
                     return res
 
                 # Unified L1 (EPS) -> L2 (Auto-Poly + &dc2-SCA) -> L3 (Adaptive CEC + Portfolio)
@@ -871,7 +1030,10 @@ def check_artifact(
                     }
 
                 if not session.legal and (work_deadline - time.monotonic()) > 1.0:
-                    sca_budget = min((work_deadline - time.monotonic()) * 0.80, max(15.0, abc_timeout * 0.80))
+                    # On huge (>25k gate) structural pure-polynomial targets, cap Arisca at 20s so
+                    # certified-adder-boolean-polynomial (`sparse`) gets ample budget if Arisca stalls.
+                    sca_cap = 20.0 if base_n_gates > 25000 else max(15.0, abc_timeout * 0.80)
+                    sca_budget = min((work_deadline - time.monotonic()) * 0.80, sca_cap)
                     auto_sca = auto_poly_sca_prove(original, verilog, sca_budget, cand=candidate)
                     if auto_sca is not None:
                         sca_diag = {k: v for k, v in auto_sca.items() if k != "outputs"}
@@ -882,6 +1044,21 @@ def check_artifact(
                                 kernel_method=auto_sca.get("method", "auto-polynomial-sca"),
                                 artifact_sha256=artifact_sha,
                             )
+                        # On large (>25k gates) pure polynomial RTL targets where Arisca timed out,
+                        # fall back to certified-adder-boolean-polynomial (`sparse` then `weighted`) before raw CEC!
+                        if (
+                            arithmetic_attempt is None
+                            and arithmetic_timeout > 0
+                            and original_path.suffix == ".v"
+                            and (work_deadline - time.monotonic()) > 5.0
+                        ):
+                            from netx.sat.engine import SatSolver
+                            if SatSolver.supports_conflict_budget():
+                                arith_res = arithmetic_check(backend_override="sparse")
+                                if arith_res is not None:
+                                    ap = dict(arith_res["artifact_proof"])
+                                    ap["artifact_sha256"] = artifact_sha
+                                    return ap
 
                 cec_left = max(0.2, work_deadline - time.monotonic())
                 res = _run_cec_portfolio(
@@ -1126,7 +1303,7 @@ def check_rewrite(session, baseline, verilog, abc_timeout=30., *, deadline_monot
                             }
                     if equivalence is None:
                         rem_now = max(0.2, min(abc_timeout, deadline_monotonic - time.monotonic()) - (2.0 if (deadline_monotonic - time.monotonic()) > 6.0 else 0.0))
-                        equivalence = adaptive_cec_prove(reference, candidate, ref_aig, cand_aig, rem_now, legal=session.legal, store=store, deadline_monotonic=deadline_monotonic)
+                        equivalence = adaptive_cec_prove(reference, candidate, ref_aig, cand_aig, rem_now, legal=session.legal, store=store, deadline_monotonic=deadline_monotonic, cand_verilog=verilog)
                         equivalence['artifact_sha256'] = artifact_sha
                         if equivalence['status'] == 'refuted' and equivalence.get('counterexample'):
                             store.add_cex(source_sha, equivalence['counterexample'], session.legal)

@@ -2261,7 +2261,7 @@ def test_mcp_async_nonblocking_cancellation_and_recover_default_120s(tmp_path):
         # recover_rtl default tightened to mode='portfolio', timeout=60s
         rec_props = tools["recover_rtl"].inputSchema["properties"]
         assert rec_props["mode"]["default"] == "portfolio", rec_props
-        assert rec_props["timeout"]["default"] == 60.0, rec_props
+        assert rec_props["timeout"]["default"] == 90.0, rec_props
 
         # check_environment exposes live mcp_server metadata & rotating server log path
         env_res = await srv.call_tool("check_environment", {})
@@ -2790,11 +2790,11 @@ def test_core_mcp_toolset_protected_export_and_overview_topology(tmp_path):
     assert core_names < full_names
     assert {"invoke", "operations", "list_unknowns"} <= full_names
 
-    # Verify recover_rtl defaults to portfolio / 60s
+    # Verify recover_rtl defaults to portfolio / 90s
     rec_tool = srv_core._tool_manager.get_tool("recover_rtl")
     sig = inspect.signature(rec_tool.fn)
     assert sig.parameters["mode"].default == "portfolio"
-    assert sig.parameters["timeout"].default == 60.0
+    assert sig.parameters["timeout"].default == 90.0
 
     # Flat primitive-gate 4-bit ripple-carry adder (parsed directly by Session)
     prim_p = tmp_path / "top_primitive.v"
@@ -2983,6 +2983,286 @@ def test_sca_prove_effwidth_and_adaptive_dcec_fallback(tmp_path, monkeypatch):
     neq_res = kernel_mod.adaptive_cec_prove(a_nl, c_nl, a_aig, c_aig, 30.0)
     assert neq_res["status"] == "refuted" and neq_res["method"] == "direct-whole-aig-dcec", neq_res
     assert isinstance(neq_res.get("counterexample"), dict) and set(neq_res["counterexample"]) == {"a", "b"}, neq_res
+
+
+def test_default_techmap_fallback_readonly_rebase_and_explicit_original_nets(tmp_path, monkeypatch):
+    """Verify default-techmap CEC fallback, read-only ledger rebase safety, and explicit original_nets in .v cuts."""
+    from netx.application.ledger import Conflict, Ledger
+    from netx.application.service import Investigation
+    from netx.verify import kernel as kernel_mod
+    from netx.verify.rtl_text import lower_text
+
+    # 1. Default-techmap fallback when primary fast_alu AIG times out
+    a_v = "module top(input [3:0] a, input [3:0] b, output [4:0] y); assign y = a + b; endmodule\n"
+    b_v = "module top(input [3:0] a, input [3:0] b, output [4:0] y); assign y = b + a; endmodule\n"
+    a_aig, b_aig = tmp_path / "a.aig", tmp_path / "b.aig"
+    a_nl = lower_text(a_v, a_aig, 10.0)
+    b_nl = lower_text(b_v, b_aig, 10.0)
+    real_run_cec = kernel_mod._abc_run_cec
+
+    def _timeout_fast_alu(p1, p2, timeout, **kwargs):
+        if Path(p2).name == "b.aig":
+            return "presumed", "forced fast_alu timeout"
+        return real_run_cec(p1, p2, timeout, **kwargs)
+
+    monkeypatch.setattr(kernel_mod, "_abc_run_cec", _timeout_fast_alu)
+    res_alt = kernel_mod.adaptive_cec_prove(a_nl, b_nl, a_aig, b_aig, 30.0, cand_verilog=b_v)
+    assert res_alt["status"] == "proved" and res_alt["method"] == "direct-whole-aig-cec(default-techmap)", res_alt
+    monkeypatch.setattr(kernel_mod, "_abc_run_cec", real_run_cec)
+
+    # 2. Read-only rebase allows concurrent read-only commits when state_hash is unchanged,
+    #    while still raising Conflict if state mutated or allow_readonly_rebase=False.
+    ledger = Ledger(tmp_path / "ledger_rebase")
+    ledger.create("s", {"task": "reverse", "target_digest": "d"})
+    ev = {"status": "observed", "operation": "audit_cost", "result": {}}
+    r1 = ledger.commit("s", 0, {"k": 1}, ev)
+    assert r1["revision"] == 1
+    r2 = ledger.commit("s", 1, {"k": 1}, ev, allow_readonly_rebase=True)
+    assert r2["revision"] == 2
+    r3 = ledger.commit("s", 1, {"k": 1}, ev, allow_readonly_rebase=True)
+    assert r3["revision"] == 3
+    with pytest.raises(Conflict):
+        ledger.commit("s", 1, {"k": 1}, ev, allow_readonly_rebase=False)
+    r4 = ledger.commit("s", 3, {"k": 2}, ev)
+    assert r4["revision"] == 4
+    with pytest.raises(Conflict):
+        ledger.commit("s", 3, {"k": 1}, ev, allow_readonly_rebase=True)
+
+    # 3. Explicit original_nets (with `~` polarity) resolve cleanly on primitive .v targets
+    prim = tmp_path / "prim.v"
+    prim.write_text(
+        "module top(a, b, y);\n"
+        "  input [1:0] a, b;\n"
+        "  output [2:0] y;\n"
+        "  wire c1, p1, g1a, g1b;\n"
+        "  xor(y[0], a[0], b[0]);\n"
+        "  and(c1, a[0], b[0]);\n"
+        "  xor(p1, a[1], b[1]);\n"
+        "  xor(y[1], p1, c1);\n"
+        "  and(g1a, a[1], b[1]);\n"
+        "  and(g1b, p1, c1);\n"
+        "  or(y[2], g1a, g1b);\n"
+        "endmodule\n"
+    )
+    cand = (
+        "module top(input [1:0] a, input [1:0] b, output [2:0] y);\n"
+        "  wire c_inv = ~(a[0] & b[0]);\n"
+        "  wire c1 = ~c_inv;\n"
+        "  assign y[0] = a[0] ^ b[0];\n"
+        "  assign y[1] = a[1] ^ b[1] ^ c1;\n"
+        "  assign y[2] = (a[1] & b[1]) | ((a[1] ^ b[1]) & c1);\n"
+        "endmodule\n"
+    )
+    app = Investigation(tmp_path / "ws_orig_nets")
+    sid = app.open({"path": str(prim), "task": "reverse"})["session_id"]
+    out = app.call({
+        "session_id": sid,
+        "operation": "check_artifact",
+        "arguments": {
+            "verilog": cand,
+            "abc_timeout": 15.0,
+            "strategy": {
+                "schema": "netx.proof_strategy.v1",
+                "cuts": [{"name": "c_inv", "candidate_signal": "c_inv", "original_nets": ["~c1"]}],
+            },
+        },
+        "timeout": 40.0,
+    })
+    assert out["status"] == "proved", out
+    full_ev = app.ledger.evidence(out["evidence_id"])
+    assert full_ev["result"]["artifact_proof"]["cuts"][0]["status"] == "proved", full_ev
+
+
+def test_p0_p1_shifted_poly_cut_keep_split_sca_parallel_dag_and_omp_eps(tmp_path):
+    """Regression suite for P0/P1 verifier upgrades: aliased keep_wires, general deg-2 Arisca spec,
+    shifted-poly `(P>>k)+Q`, split-leaf SCA, parallel DAG waves, and OpenMP SIMD EPS."""
+    from netx.verify.elaborate import elaborate_word_json
+    from netx.verify.kernel import auto_poly_sca_prove
+    from netx.verify.omp_eps import omp_eps_prove_pair
+    from netx.verify.rtl_text import lower_text
+
+    # 1. elaborate_word_json retains aliased cut wire names when passed via keep_wires
+    alias_v = (
+        "module top(input [7:0] a, input [7:0] b, input [15:0] c, output [16:0] out1);\n"
+        "  wire [16:0] wide_sum = a * b + c;\n"
+        "  assign out1 = wide_sum;\n"
+        "endmodule\n"
+    )
+    wmod = elaborate_word_json(alias_v, 10.0, keep_wires=["wide_sum"])
+    assert wmod is not None and "wide_sum" in wmod["netnames"], list((wmod or {}).get("netnames", {}))
+
+    # 2. General mixed signed/unsigned multi-term degree-2 auto_poly_sca_prove
+    dot_v = (
+        "module top(input signed [5:0] a, input signed [5:0] b, input [5:0] c, input [5:0] d, output [13:0] y);\n"
+        "  wire signed [11:0] p1 = a * b;\n"
+        "  wire [11:0] p2 = c * d;\n"
+        "  assign y = $signed(p1) + $signed({2'b0, p2});\n"
+        "endmodule\n"
+    )
+    dot_nl = lower_text(dot_v, tmp_path / "dot.aig", 15.0)
+    r_dot = auto_poly_sca_prove(dot_nl, dot_v, 15.0, cand=dot_nl)
+    assert r_dot is not None and r_dot["status"] == "proved", r_dot
+
+    # 3. Right-shifted polynomial output `(a * b) >> 3 + c` via shifted_wire + prove_residual_poly
+    sh_v = (
+        "module top(input [5:0] a, input [5:0] b, input [8:0] c, output [8:0] y);\n"
+        "  wire [11:0] prod = a * b;\n"
+        "  assign y = prod[11:3] + c;\n"
+        "endmodule\n"
+    )
+    sh_nl = lower_text(sh_v, tmp_path / "sh.aig", 15.0)
+    r_sh = auto_poly_sca_prove(sh_nl, sh_v, 15.0, cand=sh_nl)
+    assert r_sh is not None and r_sh["status"] == "proved", r_sh
+    assert "auto-shifted-poly-residual" in r_sh["outputs"][0]["method"], r_sh
+
+    # 4. Control cofactor split with polynomial arithmetic leaves (`_prove_split_leaf_sca`)
+    mux_v = (
+        "module top(input sel, input [7:0] a, input [7:0] b, input [15:0] c, output [15:0] y);\n"
+        "  wire [15:0] m = a * b + c;\n"
+        "  assign y = sel ? m : (c + 16'd7);\n"
+        "endmodule\n"
+    )
+    mux_o = lower_text(mux_v, tmp_path / "mux_o.aig", 15.0)
+    mux_c = lower_text(mux_v, tmp_path / "mux_c.aig", 15.0)
+    r_sp = execute_strategy(
+        mux_o, mux_c, mux_v, tmp_path / "mux_o.aig", tmp_path / "mux_c.aig",
+        {"schema": "netx.proof_strategy.v1", "split": {"controls": ["sel"], "max_cases": 4}}, 20.0,
+    )
+    assert r_sp["status"] == "proved" and r_sp["proved_cases"] == 2, r_sp
+
+    # 5. Interleaved multi-wave parallel topological DAG cuts
+    dag_v = (
+        "module top(input [5:0] a, input [5:0] b, input [5:0] c, input [5:0] d, output [12:0] y);\n"
+        "  wire [11:0] p1 = a * b;\n"
+        "  wire [11:0] q1 = p1 + {6'd0, c};\n"
+        "  wire [11:0] p2 = c * d;\n"
+        "  wire [11:0] q2 = p2 + {6'd0, a};\n"
+        "  assign y = {1'b0, q1} + {1'b0, q2};\n"
+        "endmodule\n"
+    )
+    dag_o = lower_text(dag_v, tmp_path / "dag_o.aig", 15.0)
+    dag_c = lower_text(dag_v, tmp_path / "dag_c.aig", 15.0)
+    r_dag = execute_strategy(
+        dag_o, dag_c, dag_v, tmp_path / "dag_o.aig", tmp_path / "dag_c.aig",
+        {
+            "schema": "netx.proof_strategy.v1",
+            "cuts": [
+                {"name": "p1", "candidate_signal": "p1", "inputs": []},
+                {"name": "q1", "candidate_signal": "q1", "inputs": ["p1"]},
+                {"name": "p2", "candidate_signal": "p2", "inputs": []},
+                {"name": "q2", "candidate_signal": "q2", "inputs": ["p2"]},
+            ],
+        },
+        30.0,
+    )
+    assert r_dag["status"] == "proved" and len(r_dag["cuts"]) == 4, r_dag
+
+    # 6. Multi-threaded C++ OpenMP SIMD exhaustive AIG miter (`omp_eps_prove_pair`)
+    eps_ok_v = "module top(input [4:0] a, input [4:0] b, output [9:0] y); assign y = a * b; endmodule\n"
+    eps_bad_v = "module top(input [4:0] a, input [4:0] b, output [9:0] y); assign y = (a == 5'd19 && b == 5'd23) ? 10'd0 : (a * b); endmodule\n"
+    eo = lower_text(eps_ok_v, tmp_path / "eo.aig", 10.0)
+    ec = lower_text(eps_ok_v, tmp_path / "ec.aig", 10.0)
+    eb = lower_text(eps_bad_v, tmp_path / "eb.aig", 10.0)
+    r_eo = omp_eps_prove_pair(eo, ec, 15.0, threads=2)
+    assert r_eo["status"] == "proved" and r_eo["covered_patterns"] == 1024, r_eo
+    r_eb = omp_eps_prove_pair(eo, eb, 15.0, threads=2)
+    assert r_eb["status"] == "refuted" and r_eb["counterexample"] == {"a": 19, "b": 23} and r_eb["failing_outputs"] == ["y"], r_eb
+
+
+def test_additive_bias_separation_cut_isomorphism_and_partitioned_omp_eps(tmp_path):
+    """Verify partition-pruned omp_eps (multi-partition), additive bias separation, cut isomorphism, and cut-level split."""
+    from netx.verify.cut_tactics import prove_additive_bias_separation, prove_cut_isomorphism
+    from netx.verify.omp_eps import omp_eps_prove_pair
+    from netx.verify.rtl_text import lower_text
+    from netx.verify.strategy import execute_strategy
+
+    # 1. Multi-partition (>16 PI) partition-pruned omp_eps: both proved and exact high-partition CEX
+    p20_ok = "module top(input [9:0] a, input [9:0] b, output [15:0] y); assign y = (a * b) >> 4; endmodule\n"
+    p20_bad = (
+        "module top(input [9:0] a, input [9:0] b, output [15:0] y);\n"
+        "  wire [15:0] base = (a * b) >> 4;\n"
+        "  assign y = (a == 10'd701 && b == 10'd913) ? (base ^ 16'h0001) : base;\n"
+        "endmodule\n"
+    )
+    o20 = lower_text(p20_ok, tmp_path / "o20.aig", 15.0)
+    c20 = lower_text(p20_ok, tmp_path / "c20.aig", 15.0)
+    b20 = lower_text(p20_bad, tmp_path / "b20.aig", 15.0)
+    r_p20 = omp_eps_prove_pair(o20, c20, 20.0, threads=4)
+    assert r_p20["status"] == "proved" and r_p20["covered_patterns"] == (1 << 20), r_p20
+    r_b20 = omp_eps_prove_pair(o20, b20, 20.0, threads=4)
+    assert r_b20["status"] == "refuted" and r_b20["counterexample"] == {"a": 701, "b": 913}, r_b20
+
+    # 2. Additive modular bias separation (`f(x, b) == f(x, 0) + sext(b) mod 2^16`)
+    bias_v1 = (
+        "module top(input [7:0] a, input [7:0] b, input [10:0] bias, output [15:0] y);\n"
+        "  wire [15:0] prod = a * b;\n"
+        "  wire signed [15:0] sbias = $signed(bias);\n"
+        "  assign y = sbias + prod[15:3];\n"
+        "endmodule\n"
+    )
+    bias_v2 = (
+        "module top(input [7:0] a, input [7:0] b, input [10:0] bias, output [15:0] y);\n"
+        "  wire [15:0] p = (b * a) >> 3;\n"
+        "  assign y = p + {{5{bias[10]}}, bias};\n"
+        "endmodule\n"
+    )
+    bo = lower_text(bias_v1, tmp_path / "bo.aig", 15.0)
+    bc = lower_text(bias_v2, tmp_path / "bc.aig", 15.0)
+    r_bias = prove_additive_bias_separation(bo, bc, list(bo.in_words), 25.0, workdir=tmp_path, omp_threads=4)
+    assert r_bias is not None and r_bias["status"] == "proved", r_bias
+    assert "bias" in (r_bias.get("peeled_biases") or []) and r_bias.get("core_bits") == 16, r_bias
+
+    # 3. Functional cut isomorphism transfer (positive & negative soundness)
+    iso_a = (
+        "module top(input [5:0] a1, input [5:0] b1, input [7:0] s, input [7:0] off1, output [11:0] y);\n"
+        "  wire signed [6:0] d = $signed(a1) - $signed(b1);\n"
+        "  assign y = $signed(off1) + ((d * $signed(s)) >>> 3);\n"
+        "endmodule\n"
+    )
+    iso_b = (
+        "module top(input [5:0] a2, input [5:0] b2, input [7:0] s, input [7:0] off2, output [11:0] y);\n"
+        "  wire signed [6:0] d = $signed(a2) - $signed(b2);\n"
+        "  assign y = ((d * $signed(s)) >>> 3) + $signed(off2);\n"
+        "endmodule\n"
+    )
+    iso_diff = (
+        "module top(input [5:0] a2, input [5:0] b2, input [7:0] s, input [7:0] off2, output [11:0] y);\n"
+        "  wire signed [6:0] d = $signed(a2) + $signed(b2);\n"
+        "  assign y = ((d * $signed(s)) >>> 3) + $signed(off2);\n"
+        "endmodule\n"
+    )
+    ia = lower_text(iso_a, tmp_path / "ia.aig", 15.0)
+    ib = lower_text(iso_b, tmp_path / "ib.aig", 15.0)
+    idiff = lower_text(iso_diff, tmp_path / "idiff.aig", 15.0)
+    assert prove_cut_isomorphism(ia, ia, ib, ib, 15.0, tmp_path) is True
+    assert prove_cut_isomorphism(ia, ia, idiff, idiff, 15.0, tmp_path) is False
+
+    # 4. Cut-level `split` and `linear_inputs` via execute_strategy
+    multi_v = (
+        "module top(input [3:0] a1, input [3:0] b1, input [3:0] a2, input [3:0] b2, input [7:0] off1, input [7:0] off2, output [8:0] y);\n"
+        "  wire [7:0] lane1 = (a1 * b1) + off1;\n"
+        "  wire [7:0] lane2 = (a2 * b2) + off2;\n"
+        "  assign y = {1'b0, lane1} + {1'b0, lane2};\n"
+        "endmodule\n"
+    )
+    mo = lower_text(multi_v, tmp_path / "mo.aig", 15.0)
+    mc = lower_text(multi_v, tmp_path / "mc.aig", 15.0)
+    r_multi = execute_strategy(
+        mo, mc, multi_v, tmp_path / "mo.aig", tmp_path / "mc.aig",
+        {
+            "schema": "netx.proof_strategy.v1",
+            "cuts": [
+                {"name": "lane1", "candidate_signal": "lane1", "inputs": [], "linear_inputs": ["off1"]},
+                {"name": "lane2", "candidate_signal": "lane2", "inputs": [], "split": {"controls": ["a2[1:0]"], "max_cases": 4}},
+            ],
+        },
+        30.0,
+    )
+    assert r_multi["status"] == "proved", r_multi
+    assert any("isomorphic-transfer" in c.get("method", "") for c in r_multi["cuts"]), r_multi
+
+
+
 
 
 

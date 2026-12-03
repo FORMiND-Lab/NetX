@@ -81,24 +81,30 @@ class Ledger:
             c.execute('INSERT INTO sessions VALUES (?,?,?,?,?)',
                       (session_id, 0, canonical(data), '{}', digest({})))
 
-    def commit(self, session_id, revision, state, evidence):
-        document = dict(evidence, session_id=session_id, revision=revision + 1, snapshot_digest=digest(state))
-        key = digest(document)
+    def commit(self, session_id, revision, state, evidence, *, allow_readonly_rebase=False):
+        state_hash = digest(state)
         with self.connect() as c:
             c.execute('BEGIN IMMEDIATE')
-            row = c.execute('SELECT revision FROM sessions WHERE id=?', (session_id,)).fetchone()
-            if row is None or row[0] != revision:
+            row = c.execute('SELECT revision, state_hash FROM sessions WHERE id=?', (session_id,)).fetchone()
+            if row is None:
                 raise Conflict('session changed during this call; inspect latest revision and retry')
-            c.execute('INSERT INTO evidence VALUES (?,?,?,?)', (key, session_id, revision + 1, canonical(document)))
+            cur_rev, cur_hash = row
+            if cur_rev != revision:
+                if not (allow_readonly_rebase and cur_hash == state_hash):
+                    raise Conflict('session changed during this call; inspect latest revision and retry')
+            commit_rev = cur_rev + 1
+            document = dict(evidence, session_id=session_id, revision=commit_rev, snapshot_digest=state_hash)
+            key = digest(document)
+            c.execute('INSERT INTO evidence VALUES (?,?,?,?)', (key, session_id, commit_rev, canonical(document)))
             c.execute('UPDATE sessions SET revision=?,state=?,state_hash=? WHERE id=?',
-                      (revision + 1, canonical(state), digest(state), session_id))
+                      (commit_rev, canonical(state), state_hash, session_id))
             result=document.get('result',{})
             semantic_key=result.get('proof_key')
             if (document['operation']=='check' and document['status']=='proved' and
                     result.get('status')=='equiv' and isinstance(semantic_key,str) and
                     len(semantic_key)==64 and all(c in '0123456789abcdef' for c in semantic_key)):
                 c.execute('INSERT OR REPLACE INTO proved_checks VALUES (?,?,?,?)',
-                          (session_id,semantic_key,key,revision+1))
+                          (session_id,semantic_key,key,commit_rev))
             if document['status'] in ('unknown', 'error', 'unsupported', 'candidate'):
                 c.execute('INSERT INTO unknowns VALUES (?,?,?)',
                           (key, session_id, document.get('reason') or f"Unresolved: {document['operation']}"))

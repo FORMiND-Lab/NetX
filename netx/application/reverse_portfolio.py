@@ -63,7 +63,10 @@ def run_portfolio(app, sid, *, deadline, remaining, proof_timeout, source_size):
     initial_budget = max(0.5, remaining - reserved - idiom_reserved)
     div = 2.5 if bounded else 4.0
     effective = min(proof_timeout, initial_budget / div)
-    shifted = min(max(proof_timeout, SHIFTED_PROOF_SECONDS), initial_budget / div)
+    shifted = min(
+        max(proof_timeout, SHIFTED_PROOF_SECONDS),
+        (initial_budget * 0.55) if bounded else (initial_budget / div),
+    )
     budget = {
         'requested_backend_seconds': proof_timeout,
         'effective_backend_seconds': effective,

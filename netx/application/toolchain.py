@@ -105,7 +105,7 @@ def diagnose_environment(workspace=None) -> dict:
     pkg_specs = (
         ('mcp', 'mcp', False, 'Stdio MCP server for Claude Code / Codex / DeepSeek DSH'),
         ('pyslang', 'pyslang', False, 'Official ICCAD Appendix A/B source-RTL cost auditing (audit_cost)'),
-        ('python-sat', 'pysat', False, 'Fault localization (UNSAT-core MCS) and ECO SAT synthesis'),
+        ('python-sat', 'pysat', False, 'Certified adder-polynomial arithmetic recovery (bounded SAT), cube lookahead, fault localization (UNSAT-core MCS), and ECO SAT synthesis'),
         ('z3-solver', 'z3', True, 'Symbolic range/SMT reasoning'),
         ('numpy', 'numpy', True, 'Bit-parallel multi-density simulation'),
         ('scipy', 'scipy', False, 'Optional numeric solver backend'),

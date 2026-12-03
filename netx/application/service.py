@@ -242,7 +242,8 @@ class Investigation:
             if call.operation=='replace' and status=='proved':
                 links[result['word']]={'session_id':call.session_id,'revision':rev+1}
             new_state['proof_links']=links
-        record=self.ledger.commit(call.session_id,rev,new_state,evidence)
+        readonly_rebase = call.expected_revision is None and new_state == state
+        record=self.ledger.commit(call.session_id,rev,new_state,evidence,allow_readonly_rebase=readonly_rebase)
         return self.compact(record)
 
     def batch(self, request, *, cancel_event=None):

@@ -490,9 +490,13 @@ def _proposals(nl, matches, base, budget, seed):
     seen = set()
     proposals = []
 
+    po_set = set(nl.pos)
+    base_sums = {p["sum"] for p in base}
+
     def ordered():
         proposals.sort(
             key=lambda p: (
+                0 if p["sum"] in po_set else (1 if p["sum"] not in base_sums else 2),
                 -rank[p["sum"]],
                 abs(rank[p["sum"]] - rank[p["carry"]]),
                 int(driver[p["carry"]].kind in ("not", "buf")),
@@ -603,12 +607,32 @@ def recover_polynomials(
     counts = {"proved": 0, "refuted": 0, "unknown": 0}
     if proposals:
         budget.check()
+        po_set = set(nl.pos)
+        base_sums = {p["sum"] for p in base}
+        now_sat = time.monotonic()
+        rem_sat = max(0.0, deadline - now_sat)
+        # Reserve >=45% of remaining budget for polynomial rewriting so large circuits
+        # with thousands of internal CSA proposals never starve `_rewrite`.
+        po_sat_deadline = now_sat + rem_sat * 0.55
+        internal_sat_deadline = now_sat + min(rem_sat * 0.35, 6.0)
         enc = Tseitin()
         lits = enc.encode(nl, {n: enc.cnf.new_var() for n in nl.pis})
         solver = SatSolver(enc.cnf)
         try:
             for p in proposals:
                 budget.check()
+                is_po = p["sum"] in po_set
+                t_now = time.monotonic()
+                if is_po:
+                    if t_now >= po_sat_deadline:
+                        break
+                else:
+                    if t_now >= internal_sat_deadline:
+                        break
+                    # Skip redundant SAT queries on internal nodes already locally certified
+                    # once we've spent >2s certifying non-local proposals.
+                    if p["sum"] in base_sums and (t_now - now_sat) > 2.0:
+                        break
                 if sum(counts.values()) >= max_queries:
                     break
                 if p["sum"] in used or p["carry"] in used:

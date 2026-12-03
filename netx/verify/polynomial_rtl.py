@@ -151,11 +151,86 @@ class PolynomialRTL(affine._RTL):
         if driver is None or driver[1] != shift:
             return None
         name, _ = driver
-        if self.cells[name]["connections"]["Y"][shift:precision] != list(bits):
+        cell = self.cells[name]
+        out_bits = cell["connections"]["Y"]
+        if out_bits[shift:precision] == list(bits):
+            return self.cell(name, precision)
+        # Support sign- or zero-extended high slices of a wider polynomial cell
+        # (e.g. `$signed(product[21:7])` widened to 16 bits) when interval fits cleanly.
+        avail = len(out_bits) - shift
+        if 0 < avail < len(bits) and out_bits[shift:] == list(bits[:avail]):
+            tail = bits[avail:]
+            sign_ext = all(b == out_bits[-1] for b in tail)
+            zero_ext = all(b == "0" for b in tail)
+            if (sign_ext or zero_ext) and cell["type"] in ("$add", "$sub", "$mul"):
+                try:
+                    if self._fits(self._binary_interval(name), len(out_bits), sign_ext):
+                        return self._widened_arithmetic(name, precision)
+                except Exception:
+                    return None
+        return None
+
+    def shifted_wire(self, bits):
+        """Extract exact `(pre_poly, shift)` for `P >> k` or `(P >> k) ± Q` modulo `2^len(bits)`.
+
+        Uses the exact modular identity `((P mod 2^(W+k)) >> k ± Q) mod 2^W == ((P ± (Q << k)) mod 2^(W+k)) >> k`,
+        which holds unconditionally for every integer `P`, `Q`, and shift `k > 0`.
+        """
+        if not bits:
             return None
-        # Taking this slice after equality modulo 2**precision also covers
-        # negative polynomials and any truncation above the observed window.
-        return self.cell(name, precision)
+        driver = self.drivers.get(bits[0])
+        if driver is None:
+            return None
+        if 0 < driver[1] <= 64:
+            shift = driver[1]
+            pre = self.word_before_shift(bits, shift)
+            if pre is not None:
+                return pre, shift
+            return None
+        if driver[1] != 0:
+            return None
+        name = driver[0]
+        cell = self.cells[name]
+        kind = cell["type"]
+        if kind not in ("$add", "$sub"):
+            return None
+        out_bits = cell["connections"]["Y"]
+        w = len(bits)
+        if len(out_bits) < w or out_bits[:w] != list(bits):
+            return None
+        con = cell["connections"]
+        signed = bool(self.parameter(cell, "A_SIGNED") and self.parameter(cell, "B_SIGNED"))
+        # Lift `(A >> k) ± B` (and `B + (A >> k)` for `$add`; never `B - (A >> k)` due to borrow)
+        pairs = [(con["A"], con["B"], 1 if kind == "$add" else -1)]
+        if kind == "$add":
+            pairs.append((con["B"], con["A"], 1))
+        for sh_bits, add_bits, sign_b in pairs:
+            if not sh_bits:
+                continue
+            d_sh = self.drivers.get(sh_bits[0])
+            if d_sh is None or not 0 < d_sh[1] <= 64:
+                continue
+            shift = d_sh[1]
+            precision = w + shift
+            if precision > 128:
+                continue
+            # Match the width actually seen by the `$add`/`$sub` port (sign/zero extended to w)
+            sh_ext = list(sh_bits[:w])
+            if len(sh_ext) < w:
+                sh_ext.extend([sh_bits[-1] if signed else "0"] * (w - len(sh_ext)))
+            pre_a = self.word_before_shift(sh_ext, shift)
+            if pre_a is None:
+                continue
+            try:
+                poly_b = self.wire(add_bits, w, signed)
+            except Exception:
+                continue
+            mod = 1 << precision
+            shifted_b = affine._scale(poly_b, sign_b * (1 << shift), mod)
+            combined = affine._add(pre_a, shifted_b, mod)
+            if len(combined) <= self.cap:
+                return combined, shift
+        return None
 
     def _widened_arithmetic(self, name, precision):
         """Compute a widened result after the caller has established a range bound."""

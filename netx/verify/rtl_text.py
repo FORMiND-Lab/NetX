@@ -378,7 +378,7 @@ def closed_word_module(text, timeout, *, top='top'):
     return design['modules'][top]
 
 
-def lower_text(text,aig_path,timeout,top='top',*,max_source_bytes=MAX_SOURCE_BYTES):
+def lower_text(text,aig_path,timeout,top='top',*,max_source_bytes=MAX_SOURCE_BYTES,use_fast_alu=True):
     """Reject state/undef/undriven/multi-driver/black-box logic before accepting an AIG.
 
     Caller owns the hard process-group deadline. Individual frontend steps
@@ -393,6 +393,7 @@ def lower_text(text,aig_path,timeout,top='top',*,max_source_bytes=MAX_SOURCE_BYT
         'ver': _RTL_AIG_CACHE_VER,
         'top': top,
         'rtl_sha256': hashlib.sha256(text.encode()).hexdigest(),
+        **({} if use_fast_alu else {'fast_alu': False}),
     }
     if load_cached_aig('rtl_aig', cache_payload, Path(aig_path)):
         try:
@@ -454,10 +455,14 @@ def lower_text(text,aig_path,timeout,top='top',*,max_source_bytes=MAX_SOURCE_BYT
         # Map the validated design in memory, then reuse its scratch file for
         # the mapped-design check so only one JSON netlist occupies disk space.
         opt_step = 'opt_expr; opt_clean -purge' if (len(text) > 500_000 or design.stat().st_size > 200_000) else 'opt; opt_clean -purge'
+        alu_step = (
+            'alumacc t:$add t:$sub t:$neg t:$lt t:$le t:$gt t:$ge; techmap -map fast_alu.v; '
+            if use_fast_alu else ''
+        )
         execute(
             'read_json design.json; wreduce; peepopt; opt_expr; opt_clean -purge; '
             'techmap -autoproc -map power.v; techmap -map shr_bmux.v; '
-            'opt_expr; opt_clean -purge; alumacc t:$add t:$sub t:$neg t:$lt t:$le t:$gt t:$ge; techmap -map fast_alu.v; '
+            f'opt_expr; opt_clean -purge; {alu_step}'
             f'opt_expr; opt_clean -purge; techmap; check -assert; {opt_step}; check -assert; setattr -unset src; '
             'write_json -compat-int design.json; aigmap; check -assert; write_aiger -symbols candidate.aig',
             root,

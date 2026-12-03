@@ -643,6 +643,7 @@ def elaborate_word_json(
     timeout: float,
     *,
     top: str = "top",
+    keep_wires: list[str] | None = None,
     cancel_event=None,
 ) -> dict | None:
     """Fast word-level Yosys JSON elaboration (no techmap/aigmap) for PolynomialRTL cut checks."""
@@ -651,9 +652,16 @@ def elaborate_word_json(
     with tempfile.TemporaryDirectory(prefix="netx-word-cut-") as td:
         root = Path(td)
         (root / "candidate.v").write_text(cand_verilog)
+        keep_cmds = ""
+        if keep_wires:
+            safe_wires = [w for w in dict.fromkeys(keep_wires) if re.fullmatch(r"[A-Za-z_][A-Za-z0-9_$]*", str(w))]
+            if safe_wires:
+                keep_cmds = "".join(f"setattr -set keep 1 w:{w}; " for w in safe_wires)
+        # Do NOT pass `-purge` to `opt_clean`: `-purge` drops aliased public wire names
+        # (e.g. `assign out1 = wide_sum;`), breaking PolynomialRTL lookup on cut signals.
         tail = (
             f"hierarchy -check -top {top}; {COMB_PROC}; flatten -noscopeinfo; "
-            "opt_expr; opt_clean -purge; setattr -unset src; write_json word.json"
+            f"{keep_cmds}opt_expr; opt_clean; setattr -unset src; write_json word.json"
         )
         flag_hit, _rc, _out, _err = run_yosys_verilog_with_fallback(
             lambda fl: f"read_verilog {fl} candidate.v; {tail}",

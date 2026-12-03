@@ -68,6 +68,25 @@ STRATEGY_SCHEMA = {
                         "maxItems": 64,
                         "items": {"type": "string", "minLength": 1, "maxLength": 256},
                     },
+                    "linear_inputs": {
+                        "type": "array",
+                        "maxItems": 64,
+                        "items": {"type": "string", "minLength": 1, "maxLength": 256},
+                    },
+                    "split": {
+                        "type": "object",
+                        "properties": {
+                            "controls": {
+                                "type": "array",
+                                "minItems": 1,
+                                "maxItems": 10,
+                                "items": {"type": "string", "minLength": 1, "maxLength": 256},
+                            },
+                            "max_cases": {"type": "integer", "minimum": 2, "maximum": 1024},
+                        },
+                        "required": ["controls"],
+                        "additionalProperties": False,
+                    },
                 },
                 "required": ["candidate_signal"],
                 "additionalProperties": False,
@@ -138,6 +157,14 @@ def validate_strategy(strategy: dict) -> dict:
                 raise ValueError(f"cut[{idx}] requires non-empty string candidate_signal")
             if "invariant" in c and c["invariant"] is not None:
                 validate_predicate_expr(c["invariant"])
+            if "linear_inputs" in c and c["linear_inputs"] is not None:
+                li = c["linear_inputs"]
+                if not isinstance(li, list) or not all(isinstance(x, str) and x for x in li):
+                    raise ValueError(f"cut[{idx}].linear_inputs must be a list of non-empty strings")
+            if "split" in c and c["split"] is not None:
+                csp = c["split"]
+                if not isinstance(csp, dict) or not isinstance(csp.get("controls"), list) or not csp["controls"]:
+                    raise ValueError(f"cut[{idx}].split requires non-empty controls list")
             nm = c.get("name") or c["candidate_signal"]
             if nm in seen_names:
                 raise ValueError(f"duplicate cut name: {nm}")

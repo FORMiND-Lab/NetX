@@ -606,6 +606,212 @@ def _poly_to_arisca_spec(
                 if len(spec) <= 65536:
                     return spec, list(in_words), False
 
+    # 3c. General word-level degree-<=2 polynomial:
+    #     c0 + sum(c_i * s(w_i)) + sum(c_ij * s(w_i) * s(w_j))
+    # Supports arbitrary mixes of unsigned and two's-complement signed words (MACs, dot products, FIRs).
+    # Verified by exact modular bit-polynomial subtraction (`rem == {}`) + `check_word_expr`.
+    if used_words and all(mon is None or len(mon) <= 2 for mon in norm):
+        half = mod >> 1
+
+        def _signed_coeff(v: int) -> int:
+            v %= mod
+            return v - mod if v >= half else v
+
+        def _w_tok(nm: str, is_s: bool) -> str:
+            wn, on = widths[nm], offsets[nm][0]
+            if is_s and wn > 1:
+                return f"([{wn}:{on}]-{1 << wn}*[1:{on + wn - 1}])"
+            return f"[{wn}:{on}]"
+
+        def _w_ast(nm: str, is_s: bool):
+            wn = widths[nm]
+            if is_s and wn > 1:
+                return ast.Mod2k(ast.Var(nm), wn, True)
+            return ast.Var(nm)
+
+        def _w_bit_weights(wn: int, is_s: bool) -> list[int]:
+            return [-(1 << (wn - 1)) if (is_s and wn > 1 and i == wn - 1) else (1 << i) for i in range(wn)]
+
+        rem = dict(norm)
+        quad_specs: list[str] = []
+        quad_asts = []
+        # Group degree-2 monomials by word pair (u, v) with u <= v
+        pair_mons: dict[tuple[str, str], dict[tuple[int, int], int]] = {}
+        for mon, coeff in norm.items():
+            if mon is not None and len(mon) == 2:
+                (n1, b1), (n2, b2) = sorted(mon)
+                pair_mons.setdefault((n1, n2), {})[(b1, b2)] = coeff
+
+        quad_ok = True
+        for (u, v), bmap in sorted(pair_mons.items()):
+            wu, wv = widths[u], widths[v]
+            if u != v:
+                c00 = bmap.get((0, 0), 0)
+                if c00 == 0:
+                    quad_ok = False
+                    break
+                matched_s = None
+                s_opts_u = (False, True) if wu > 1 else (False,)
+                s_opts_v = (False, True) if wv > 1 else (False,)
+                for su in s_opts_u:
+                    bw_u = _w_bit_weights(wu, su)
+                    for sv in s_opts_v:
+                        bw_v = _w_bit_weights(wv, sv)
+                        ok_pair = True
+                        for a in range(wu):
+                            ca = (c00 * bw_u[a]) % mod
+                            for b in range(wv):
+                                exp_c = (ca * bw_v[b]) % mod
+                                if bmap.get((a, b), 0) != exp_c:
+                                    ok_pair = False
+                                    break
+                            if not ok_pair:
+                                break
+                        if ok_pair:
+                            matched_s = (su, sv)
+                            break
+                    if matched_s is not None:
+                        break
+                if matched_s is None:
+                    quad_ok = False
+                    break
+                su, sv = matched_s
+                bw_u = _w_bit_weights(wu, su)
+                bw_v = _w_bit_weights(wv, sv)
+                for a in range(wu):
+                    for b in range(wv):
+                        k = frozenset({(u, a), (v, b)})
+                        nv = (rem.get(k, 0) - c00 * bw_u[a] * bw_v[b]) % mod
+                        if nv:
+                            rem[k] = nv
+                        else:
+                            rem.pop(k, None)
+                cs = _signed_coeff(c00)
+                ptok = f"({_w_tok(u, su)}*{_w_tok(v, sv)})"
+                if cs == 1:
+                    quad_specs.append(ptok)
+                    quad_asts.append(ast.Mul(_w_ast(u, su), _w_ast(v, sv)))
+                elif cs == -1:
+                    quad_specs.append(f"(-{ptok})")
+                    quad_asts.append(ast.Neg(ast.Mul(_w_ast(u, su), _w_ast(v, sv))))
+                else:
+                    quad_specs.append(f"({cs}*{ptok})")
+                    quad_asts.append(ast.Mul(ast.Const(c00), ast.Mul(_w_ast(u, su), _w_ast(v, sv))))
+            else:
+                # Square term c * u * u: cross term (0, 1) has coeff (4 * c) mod 2^width
+                c01 = bmap.get((0, 1), 0)
+                if wu < 2 or (c01 & 3) != 0:
+                    quad_ok = False
+                    break
+                base_c = c01 >> 2
+                step_c = 1 << max(0, width - 2)
+                cands_c = [(base_c + k * step_c) % mod for k in range(4)]
+                matched_sq = None
+                for su in ((False, True) if wu > 1 else (False,)):
+                    bw_u = _w_bit_weights(wu, su)
+                    for cc in cands_c:
+                        if cc == 0:
+                            continue
+                        ok_sq = True
+                        for a in range(wu):
+                            for b in range(a + 1, wu):
+                                exp_c = (2 * cc * bw_u[a] * bw_u[b]) % mod
+                                if bmap.get((a, b), 0) != exp_c:
+                                    ok_sq = False
+                                    break
+                            if not ok_sq:
+                                break
+                        if ok_sq:
+                            # Prefer cc whose diagonal matches linear bit 0 (leaves smallest residual)
+                            if (rem.get(frozenset({(u, 0)}), 0) - cc) % mod == 0 or matched_sq is None:
+                                matched_sq = (cc, su)
+                                if (rem.get(frozenset({(u, 0)}), 0) - cc) % mod == 0:
+                                    break
+                    if matched_sq is not None and (rem.get(frozenset({(u, 0)}), 0) - matched_sq[0]) % mod == 0:
+                        break
+                if matched_sq is None:
+                    quad_ok = False
+                    break
+                cc, su = matched_sq
+                bw_u = _w_bit_weights(wu, su)
+                for a in range(wu):
+                    k1 = frozenset({(u, a)})
+                    nv1 = (rem.get(k1, 0) - cc * bw_u[a] * bw_u[a]) % mod
+                    if nv1:
+                        rem[k1] = nv1
+                    else:
+                        rem.pop(k1, None)
+                    for b in range(a + 1, wu):
+                        k2 = frozenset({(u, a), (u, b)})
+                        nv2 = (rem.get(k2, 0) - 2 * cc * bw_u[a] * bw_u[b]) % mod
+                        if nv2:
+                            rem[k2] = nv2
+                        else:
+                            rem.pop(k2, None)
+                cs = _signed_coeff(cc)
+                utok = _w_tok(u, su)
+                ptok = f"({utok}*{utok})"
+                if cs == 1:
+                    quad_specs.append(ptok)
+                    quad_asts.append(ast.Mul(_w_ast(u, su), _w_ast(u, su)))
+                elif cs == -1:
+                    quad_specs.append(f"(-{ptok})")
+                    quad_asts.append(ast.Neg(ast.Mul(_w_ast(u, su), _w_ast(u, su))))
+                else:
+                    quad_specs.append(f"({cs}*{ptok})")
+                    quad_asts.append(ast.Mul(ast.Const(cc), ast.Mul(_w_ast(u, su), _w_ast(u, su))))
+
+        if quad_ok and quad_specs:
+            # Remaining terms must be purely constant + degree-1 linear words
+            lin_specs: list[str] = []
+            lin_asts = []
+            c0_rem = rem.pop(None, 0) % mod
+            if c0_rem:
+                c0s = _signed_coeff(c0_rem)
+                lin_specs.append(f"({c0s})" if c0s < 0 else str(c0s))
+                lin_asts.append(ast.Const(c0_rem))
+            rem_words = sorted({nm for k in rem if k is not None for (nm, _b) in k})
+            lin_ok = all(k is not None and len(k) == 1 for k in rem)
+            if lin_ok:
+                for nm in rem_words:
+                    wn = widths[nm]
+                    c_lsb = rem.get(frozenset({(nm, 0)}), 0)
+                    if c_lsb == 0:
+                        lin_ok = False
+                        break
+                    matched_ls = None
+                    for sw in ((False, True) if wn > 1 else (False,)):
+                        bw = _w_bit_weights(wn, sw)
+                        if all(rem.get(frozenset({(nm, b)}), 0) == (c_lsb * bw[b]) % mod for b in range(wn)):
+                            matched_ls = sw
+                            break
+                    if matched_ls is None:
+                        lin_ok = False
+                        break
+                    for b in range(wn):
+                        rem.pop(frozenset({(nm, b)}), None)
+                    cs = _signed_coeff(c_lsb)
+                    wtok = _w_tok(nm, matched_ls)
+                    if cs == 1:
+                        lin_specs.append(wtok)
+                        lin_asts.append(_w_ast(nm, matched_ls))
+                    elif cs == -1:
+                        lin_specs.append(f"(-{wtok})")
+                        lin_asts.append(ast.Neg(_w_ast(nm, matched_ls)))
+                    else:
+                        lin_specs.append(f"({cs}*{wtok})")
+                        lin_asts.append(ast.Mul(ast.Const(c_lsb), _w_ast(nm, matched_ls)))
+            if lin_ok and not rem:
+                all_specs = quad_specs + lin_specs
+                all_asts = quad_asts + lin_asts
+                full_ast = all_asts[0]
+                for nxt in all_asts[1:]:
+                    full_ast = ast.Add(full_ast, nxt)
+                if check_word_expr(full_ast):
+                    spec = "+".join(all_specs)
+                    if len(spec) <= 65536:
+                        return spec, list(in_words), False
+
     # 4. General low-term / linear / degree-2 bit polynomial (e.g. popcount sum(A[i]), weighted sums)
     if 1 <= len(norm) <= 4096:
         terms = []
@@ -757,10 +963,19 @@ def auto_poly_sca_prove(
         )
         widths = {w.name: w.width for w in orig.in_words}
         normal = polynomial_rtl.PolynomialRTL(module, widths, cap=200_000)
-        actual_polys = {
-            w.name: normal.wire(module["ports"][w.name]["bits"], w.width)
-            for w in orig.out_words
-        }
+        actual_polys: dict[str, dict] = {}
+        shifted_polys: dict[str, tuple[dict, int]] = {}
+        for w in orig.out_words:
+            out_bits = module["ports"][w.name]["bits"]
+            try:
+                actual_polys[w.name] = normal.wire(out_bits, w.width)
+            except Exception:
+                # General right-shifted / high-sliced polynomial output (`P >> k` or `(P >> k) ± Q`)
+                sh_res = normal.shifted_wire(out_bits)
+                if sh_res is not None:
+                    shifted_polys[w.name] = sh_res
+                    continue
+                return None
     except Exception:
         return None
 
@@ -793,6 +1008,45 @@ def auto_poly_sca_prove(
             po_dir = root / f"po_{idx}"
             po_dir.mkdir(exist_ok=True)
 
+            # Right-shifted / high-sliced polynomial output: certify via exact weighted residual zeta transform
+            if w.name in shifted_polys:
+                from . import shifted as shifted_mod
+
+                pre_poly, shift = shifted_polys[w.name]
+                sh_budget = min(30.0, per_po * 0.85, max(0.2, deadline - time.monotonic()))
+                t_sh = time.monotonic()
+                cert = None
+                try:
+                    cert = shifted_mod.prove_residual_poly(
+                        orig, w, pre_poly, shift, time.monotonic() + sh_budget
+                    )
+                except Exception:
+                    cert = None
+                if cert is not None and time.monotonic() < deadline:
+                    outputs.append({
+                        "po": w.name,
+                        "width": w.width,
+                        "status": "proved",
+                        "method": f"auto-shifted-poly-residual(shift={shift},support={cert['support_bits']})",
+                        "seconds": round(time.monotonic() - t_sh, 4),
+                    })
+                else:
+                    outputs.append({
+                        "po": w.name,
+                        "width": w.width,
+                        "status": "unknown",
+                        "method": "auto-shifted-poly-residual",
+                        "reason": f"shifted residual proof undecided (shift={shift})",
+                    })
+                continue
+
+            # Restrict PI words to this output's fanin cone + polynomial support so Arisca gets a tight AIG
+            cone_pis, cone = orig.fanin_cone(w.bits)
+            poly_words = {nm for mon in actual_polys[w.name] if mon is not None for (nm, _b) in mon}
+            po_in_words = [iw for iw in orig.in_words if (set(iw.bits) & cone_pis) or iw.name in poly_words]
+            if not po_in_words:
+                po_in_words = list(orig.in_words)
+
             # Fast effective bit-width auto-cut: prove padded high bits via ABC CEC + active low k bits via SCA
             cw = cand_outs.get(w.name)
             eff_k = _detect_effective_low_width(actual_polys[w.name], w.width, cw, cand_vals, tail_mask)
@@ -803,9 +1057,9 @@ def auto_poly_sca_prove(
                 if hi_st == "equiv" and (deadline - time.monotonic()) > 0.3:
                     try:
                         p_k = normal.wire(module["ports"][w.name]["bits"][:eff_k], eff_k)
-                        spec_k, in_order_k, is_signed_k = _poly_to_arisca_spec(p_k, orig.in_words, eff_k)
+                        spec_k, in_order_k, is_signed_k = _poly_to_arisca_spec(p_k, po_in_words, eff_k)
                     except Exception:
-                        spec_k, in_order_k, is_signed_k = None, list(orig.in_words), False
+                        spec_k, in_order_k, is_signed_k = None, list(po_in_words), False
                     if spec_k is not None:
                         eff_dir = po_dir / "eff_lo"
                         eff_dir.mkdir(exist_ok=True)
@@ -834,12 +1088,11 @@ def auto_poly_sca_prove(
             if proved_eff:
                 continue
 
-            spec, in_order, is_signed = _poly_to_arisca_spec(actual_polys[w.name], orig.in_words, w.width)
+            spec, in_order, is_signed = _poly_to_arisca_spec(actual_polys[w.name], po_in_words, w.width)
             if spec is None:
                 outputs.append({"po": w.name, "width": w.width, "status": "unknown", "reason": "non-encodable polynomial spec"})
                 continue
             aag = po_dir / "block.aag"
-            _, cone = orig.fanin_cone(w.bits)
             sub = Netlist(
                 orig.name, orig.n_nets, dict(orig.net_names), cone,
                 [b for iw in in_order for b in iw.bits], list(w.bits),
@@ -970,6 +1223,7 @@ def adaptive_cec_prove(
     store: VerifyStore | None = None,
     deadline_monotonic: float | None = None,
     cancel_event=None,
+    cand_verilog: str | None = None,
 ) -> dict:
     r"""L3 Adaptive Multi-Engine CEC + Disch'07 Greedy Ordered Per-Output Sweeping + Cache.
 
@@ -1035,12 +1289,13 @@ def adaptive_cec_prove(
         and left() > 0.2
     ):
         whole_tried = True
-        # Split whole-AIG budget across complementary ABC engines (`cec` -> `dcec` -> `&dc2+cec`)
-        # when budget permits; reserve >=50% for Disch'07 per-output proving on multi-output designs.
+        # Split whole-AIG budget across complementary ABC engines:
+        # `cec` (fast_alu) -> `cec` (default Yosys techmap for prefix/LCU adders) -> `dcec` -> `&dc2+cec`.
+        # Reserve >=50% for Disch'07 per-output proving on multi-output designs.
         if len(orig.out_words) == 1:
-            whole_budget = left() if left() <= 20.0 else min(left() * 0.45, 40.0)
+            whole_budget = left() if left() <= 20.0 else min(left() * 0.35, 25.0)
         else:
-            whole_budget = min(left() * 0.30, 20.0)
+            whole_budget = min(left() * 0.25, 18.0)
         st, det = _abc_run_cec(
             str(orig_aig), str(cand_aig), whole_budget, normalize_dc2=False, cancel_event=cancel_event
         )
@@ -1068,6 +1323,62 @@ def adaptive_cec_prove(
                 "detail": _clip_detail(det),
                 "seconds": time.monotonic() - started,
             }
+        # Alternative lowering probe: when primary `fast_alu` (ripple-carry) timed out on a
+        # candidate containing arithmetic, retry with Yosys's default techmap (prefix/LCU adders)
+        # which structurally aligns with prefix-adder gate netlists.
+        if (
+            cand_verilog is not None
+            and left() >= 4.0
+            and any(op in cand_verilog for op in ("+", "-", "<", ">"))
+        ):
+            from .rtl_text import lower_text as _lower_alt_text
+
+            lower_alt_budget = max(2.0, min(20.0, left() * 0.25))
+            try:
+                with tempfile.TemporaryDirectory(prefix="netx-alt-techmap-") as alt_td:
+                    alt_aig = Path(alt_td) / "cand_default_techmap.aig"
+                    _lower_alt_text(
+                        cand_verilog,
+                        alt_aig,
+                        lower_alt_budget,
+                        use_fast_alu=False,
+                    )
+                    cec_alt_rem = (
+                        min(left() * 0.35, 25.0)
+                        if len(orig.out_words) == 1
+                        else min(left() * 0.20, 15.0)
+                    )
+                    if cec_alt_rem >= 1.0:
+                        st_alt, det_alt = _abc_run_cec(
+                            str(orig_aig), str(alt_aig), cec_alt_rem, normalize_dc2=False, cancel_event=cancel_event
+                        )
+                        if st_alt == "equiv" and left() > 0:
+                            meth_alt = "direct-whole-aig-cec(default-techmap)"
+                            for w in unproved:
+                                rows[w.name] = {"po": w.name, "width": w.width, "status": "proved", "method": meth_alt}
+                                if store is not None and w.name in cone_keys:
+                                    store.put_proved_cert(cone_keys[w.name], meth_alt)
+                            return {
+                                "status": "proved",
+                                "method": meth_alt,
+                                "cache_hits": cache_hits,
+                                "outputs": [rows[w.name] for w in orig.out_words],
+                                "detail": _clip_detail(det_alt),
+                                "seconds": time.monotonic() - started,
+                            }
+                        if st_alt == "cex":
+                            cex = _parse_cex(det_alt, orig.in_words)
+                            return {
+                                "status": "refuted",
+                                "method": "direct-whole-aig-cec(default-techmap)",
+                                "counterexample": cex,
+                                "cache_hits": cache_hits,
+                                "outputs": [rows.get(w.name, {"po": w.name, "width": w.width, "status": "unknown"}) for w in orig.out_words],
+                                "detail": _clip_detail(det_alt),
+                                "seconds": time.monotonic() - started,
+                            }
+            except (OSError, ValueError, TimeoutError, subprocess.SubprocessError):
+                pass
         # Fallback to ABC `dcec` (deep SAT-sweeping CEC) when direct `cec` timed out
         dcec_min = 3.0 if len(orig.out_words) == 1 else 15.0
         if left() >= dcec_min:

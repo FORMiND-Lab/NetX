@@ -32,10 +32,10 @@ You have access to the **NetX MCP server** (`netx`). Even on a one-sentence requ
 1. Call `open_target(path=<absolute_netlist_path>, task="reverse")` (set `structural_view=True` for `.aig`).
    - Read `session_id`, ports/widths, `gates`, `gate_histogram`, `max_depth`, and `recommended_timeouts`.
 2. Immediately run the bounded automatic baseline probe:
-   `recover_rtl(session_id)` *(defaults to `mode="portfolio"`, `timeout=60s`, `background=False`)*.
+   `recover_rtl(session_id)` *(defaults to `mode="portfolio"`, `timeout=90s`, `background=False`)*.
    - **If `status="proved"` and `quality_accepted=True`** (cost `<= 30%` of original primitive gates): immediately materialize to the requested output path via:
      `export_artifact(session_id, evidence_id, artifact_sha256, path=<target_file>)`
-     You now have a protected proved baseline on disk. If `rtl_cost_audit` shows meaningful room to cut operator cost further and time permits, proceed to Step 2.4 (at most 3 optimization attempts); if the candidate is already near-minimal, finish cleanly.
+     You now have a protected proved baseline on disk. If `rtl_cost_audit` shows meaningful room to cut operator cost further and time permits, proceed to Step 2.4 (at most 3 optimization attempts); if the candidate already achieves `>= 99%` reduction or is a clean low-cost expression with no obvious redundant operators, finish cleanly rather than spending minutes in shell exploration chasing minor 1–2 operator tweaks.
    - **If `status="proved"` with `quality_warning` (cost > 30%)**: protect that baseline and simplify iteratively via `check_rtl_rewrite`.
    - **If `status="unknown"`**: do **NOT** blindly re-run `recover_rtl` with huge timeouts — move immediately to Step 2.2.
 
@@ -49,13 +49,24 @@ When `recover_rtl` does not prove a complete low-cost baseline, analyze the netl
   - Compute per-node input-support bitmasks and fanouts to find **support-restricted boundaries** (narrow control/index signals crossing into wide datapaths — revealing decoders, mux trees, or coefficient/LUT tables) and repeated datapath stages (carry chains, CSA/adder trees, partial-product arrays, barrel shifters).
   - Keep temporary analysis scripts in a scratch directory (e.g. `/tmp/netx-scratch/` or `.recovery/`) and write candidate RTL to disk so you pass `verilog_path` instead of copying large Verilog inline.
 
-### Step 2.3 — Direct Formal Verification (No Redundant 3-Call Dance)
-1. Call **`check_rtl(session_id, verilog_path=<cand.v>)`** directly (omit timeouts to auto-use `recommended_timeouts`; keep **`background=False`** so fast proofs return immediately in the same tool call).
-   - `check_rtl` already runs synthesis-legality checks, CEX-bank replay, fast multi-density simulation, fault localization, and official Appendix A/B cost audit **before** launching formal proof engines.
-   - Only call `audit_rtl_cost` alone when trimming cost on an already-understood design, or `check_rtl(..., sim_only=True)` during rapid multi-iteration debugging where you expect simulation mismatches.
-2. **Handling `status="pending"`**: if a long proof detaches and returns `status="pending"` with a `job_id`, call `poll_job(job_id=..., wait_seconds=45)` until it finishes (it returns immediately upon completion — never poll in 1-second loops). Use `cancel_job(job_id=...)` to abort a dead-end proof.
-3. **Handling `status="refuted"`**: inspect `fault_localization` (minimal care-bit CEX + suspect RTL lines) and fix locally.
-4. **Handling `status="unknown"`**: inspect `timeout_telemetry` and pass an untrusted declarative **`strategy`** (`cuts`, `split`, or `bridge`) rather than blindly retrying monolithic CEC. See [references/strategy-guide.md](references/strategy-guide.md) for exact schemas and worked recipes.
+### Step 2.3 — Structure-Aware Formal Verification
+You authored the candidate RTL and know its high-level structure best. Before calling `check_rtl`, choose the verification route that matches how your RTL relates to the original netlist rather than blindly running monolithic CEC on a hard multi-stage circuit:
+
+1. **Choose the proof route from your RTL's high-level structure**:
+   - **Direct `check_rtl(session_id, verilog_path=<cand.v>)`**: best when your RTL is single-stage arithmetic/polynomial, combinational control logic, small/medium, or structurally close to the gate netlist. NetX runs synthesis checks, CEX replay, multi-density simulation, official Appendix A/B cost audit, auto-SCA (with effective bit-width cutting), `cec`/`dcec`, and auto-frontier in one call.
+   - **Proactive compositional `cuts` (with optional `spec` / `invariant`)**: when your RTL is a **multi-stage nonlinear or deep arithmetic pipeline** whose intermediate word boundaries split the global obligation into tractable sub-proofs, pass `strategy={"schema": "netx.proof_strategy.v1", "cuts": [...]}` upfront instead of waiting for a monolithic timeout. Always declare explicit `inputs` on independent cuts so NetX can prove each DAG wave in parallel; when cutting a nonlinear sub-block whose outputs carry algebraic bit correlations (e.g. parity/carry invariants) exploited by downstream logic, either place the cut at the sealed downstream bus (zero leaked primary inputs) or supply an Assume-Guarantee `invariant` predicate on the cut.
+   - **Proactive control cofactor `split`**: when your RTL dispatches on a **narrow control/mode/opcode field** (`<= 8..10` bits) into distinct datapaths whose individual cases simplify cleanly, pass `strategy={"schema": "netx.proof_strategy.v1", "split": {"controls": [...]}}` upfront.
+   - **Structural-alignment bridge (`check_rtl` → `check_rtl_rewrite`, or `strategy.bridge`)**: when your most compact behavioral RTL is **structurally or algorithmically far** from the original netlist, prove a structurally aligned intermediate RTL against the netlist first, then prove the compact refactored RTL against that proved baseline via `check_rtl_rewrite` (transitivity).
+   See [references/strategy-guide.md](references/strategy-guide.md) for declarative `strategy` schemas and proof-decomposition principles.
+
+2. **Execution discipline**:
+   - Omit timeout arguments by default so `check_rtl` auto-applies `recommended_timeouts`, and keep **`background=False`** so fast proofs return immediately in the same call.
+   - Only call `audit_rtl_cost` alone when comparing draft costs, or `check_rtl(..., sim_only=True)` during rapid multi-iteration debugging where you expect functional mismatches.
+   - If a long proof detaches and returns `status="pending"` with a `job_id`, call `poll_job(job_id=..., wait_seconds=45)` until completion (returns immediately when done — never poll in 1-second loops), or `cancel_job(job_id=...)` to abort a dead-end proof.
+
+3. **Diagnose failures with both semantic knowledge and tool feedback**:
+   - **`status="refuted"`**: inspect `fault_localization` (minimal care-bit CEX + suspect RTL lines) and fix locally.
+   - **`status="unknown"`**: combine your understanding of the RTL's internal stages/controls with `timeout_telemetry` (proved outputs, cut frontier, bit cliff, splitter hints) to refine your `cuts`/`split`/`bridge` strategy rather than blindly retrying monolithic CEC with larger timeouts.
 
 ### Step 2.4 — Bounded Cost Minimization (Max 3 Attempts) & Protected Delivery
 1. As soon as you have a `status="proved"` candidate, immediately materialize it BEFORE any further optimization:
@@ -79,7 +90,7 @@ When `recover_rtl` does not prove a complete low-cost baseline, analyze the netl
 
 ## 4. Non-Negotiable Soundness, Isolation & Reporting Rules
 
-- **Only `status="proved"` establishes equivalence.** Never report `candidate`, `observed`, `sim_only`, `pending`, `unknown`, or custom simulation as proved.
+- **Only `status="proved"` establishes equivalence.** Never report `candidate`, `observed`, `sim_only`, `pending`, `unknown`, or custom simulation as proved, and never rely on ad-hoc shell scripts as your final verification verdict — always certify the final delivered RTL through NetX (`check_rtl` or `check_rtl_rewrite`, `status="proved"`) and materialize via `export_artifact`.
 - **Self-contained analysis only.** Never look up external reference implementations or public benchmarks; analyze only the provided netlist with local and NetX tools.
 - **Final response must include**:
   1. Output file path & exact `artifact_sha256`

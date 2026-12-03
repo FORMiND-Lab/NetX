@@ -427,12 +427,13 @@ _CORE_INSTRUCTIONS = (
     'export_artifact(session_id, evidence_id, artifact_sha256, path=<target_file>).\n'
     '   - If status="proved" with cost >30% (quality_warning): save as baseline and simplify via check_rtl_rewrite.\n'
     '   - If status="unknown": move directly to white-box analysis and write high-level behavioral RTL.\n'
-    '3. Verify handwritten RTL directly via check_rtl(session_id, verilog_path=...) — do NOT run a mandatory audit_rtl_cost -> '
-    'sim_only -> full 3-call sequence, because check_rtl already runs CEX replay, multi-density simulation, and Appendix A/B cost '
-    'audit before formal proof. Call audit_rtl_cost alone only when trimming cost, or sim_only=True during rapid draft debugging.\n'
-    '   - Keep background=False by default so fast proofs (<30s) return immediately in the same call. Only call '
-    'poll_job(job_id=..., wait_seconds=45) when a call returns status="pending" (never poll with 1s sleeps).\n'
-    '   - On unknown/timeout, inspect timeout_telemetry and pass strategy ({cuts:[...]}, {split:{controls:[...]}}, or {bridge:{verilog:...}}).\n'
+    '3. Verify handwritten RTL via check_rtl(session_id, verilog_path=...) — pick the verification route from the high-level '
+    'structure you authored: use direct check_rtl for single-stage/control/structurally-close RTL, or pass strategy '
+    '({cuts:[...]}, {split:{controls:[...]}}, or {bridge:{verilog:...}}) upfront when you already know the RTL is a deep '
+    'multi-stage arithmetic pipeline, narrow-control dispatched datapath, or structurally far from the netlist (proving a '
+    'structurally aligned baseline first and refactoring via check_rtl_rewrite is often much faster). Do NOT run a mandatory '
+    'audit_rtl_cost -> sim_only -> full 3-call sequence; keep background=False by default, only poll_job(wait_seconds=45) on '
+    'status="pending", and combine your semantic understanding with timeout_telemetry if unknown.\n'
     '4. Always deliver proved RTL via export_artifact BEFORE optimizing (protected against overwriting a lower-cost proved file). '
     'After saving your first proved passing baseline (<=30% cost), inspect rtl_cost_audit and run at most 3 check_rtl_rewrite '
     'optimization attempts (exporting each strictly cheaper proved artifact immediately); stop after <=3 attempts or when near-minimal.\n'
@@ -565,8 +566,8 @@ def create_server(workspace=None,response_view='compact',artifact_directory=None
         )
 
     @server.tool()
-    async def recover_rtl(session_id:str,mode:str='portfolio',abc_timeout:float=20.0,timeout:float=60.0,expected_revision:int|None=None,background:bool=False,ctx:Context|None=None)->dict:
-        """Run automatic bounded RTL recovery on an opened reverse target (fast first-step probe; defaults to mode='portfolio', timeout=60s). mode='portfolio' (recommended: arithmetic + weighted + idioms), 'idioms' (decoders/mux/shifts/popcount/LUTs), or 'arithmetic' (exact polynomial arithmetic). Returns proved candidate, cost audit, evidence_id, and artifact_sha256 ready for export_artifact or check_rtl_rewrite."""
+    async def recover_rtl(session_id:str,mode:str='portfolio',abc_timeout:float=20.0,timeout:float=90.0,expected_revision:int|None=None,background:bool=False,ctx:Context|None=None)->dict:
+        """Run automatic bounded RTL recovery on an opened reverse target (fast first-step probe; defaults to mode='portfolio', timeout=90s). mode='portfolio' (recommended: arithmetic + weighted + idioms), 'idioms' (decoders/mux/shifts/popcount/LUTs), or 'arithmetic' (exact polynomial arithmetic). Returns proved candidate, cost audit, evidence_id, and artifact_sha256 ready for export_artifact or check_rtl_rewrite."""
         op_map={'idioms':'recover_idioms','arithmetic':'recover_arithmetic','portfolio':'recover_portfolio'}
         if mode not in op_map:
             raise ValueError("mode must be one of 'portfolio', 'idioms', or 'arithmetic'")

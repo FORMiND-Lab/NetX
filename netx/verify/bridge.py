@@ -433,7 +433,7 @@ def execute_single_bridge(
             if leg1.get("status") not in ("proved", "refuted") and len(bridge_rtl) <= 32_000:
                 leg1 = auto_poly_sca_prove(orig, bridge_rtl, min(left1 * 0.25, 10.0)) or {}
             if leg1.get("status") not in ("proved", "refuted"):
-                leg1 = adaptive_cec_prove(orig, br_nl, orig_aig, br_aig, max(0.5, left1), legal=legal, store=store)
+                leg1 = adaptive_cec_prove(orig, br_nl, orig_aig, br_aig, max(0.5, left1), legal=legal, store=store, cand_verilog=bridge_rtl)
 
         left2 = deadline - time.monotonic()
         if leg1.get("status") != "proved":
@@ -457,7 +457,7 @@ def execute_single_bridge(
                     if bw["status"] in ("proved", "refuted"):
                         leg2 = bw
                 if leg2.get("status") not in ("proved", "refuted") and (leg2_deadline - time.monotonic()) > 0.2:
-                    leg2 = adaptive_cec_prove(br_nl, cand, br_aig, cand_aig, leg2_deadline - time.monotonic(), legal=legal, store=store)
+                    leg2 = adaptive_cec_prove(br_nl, cand, br_aig, cand_aig, leg2_deadline - time.monotonic(), legal=legal, store=store, cand_verilog=cand_verilog)
 
         if leg1.get("status") == "proved" and leg2.get("status") == "proved" and time.monotonic() < deadline:
             return {
