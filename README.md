@@ -141,22 +141,6 @@ See [`docs/benchmarks/README.md`](docs/benchmarks/README.md) for the complete 30
 
 ---
 
-## Supported backends
-
-| Backend | Role | Configuration |
-| :--- | :--- | :--- |
-| **Yosys** (required) | RTL elaboration, synthesis legality checks, AIG lowering | `NETX_YOSYS` |
-| **ABC / `yosys-abc`** (required) | Combinational equivalence checking (`cec`, SAT sweeping) | `NETX_ABC` |
-| **Arisca** (recommended) | Exact symbolic computer algebra (SCA) for wide multipliers and arithmetic cuts | `NETX_ARISCA` |
-| **Bitwuzla** (optional) | SMT bit-vector backend | `NETX_BITWUZLA` |
-| **AMulet** (optional) | Arithmetic multiplier verifier | `NETX_AMULET` |
-| **Python dependencies** | Installed automatically (`numpy`, `pydantic`, `jsonschema`, `psutil`, `mcp`, `pyslang`, `python-sat`) | `pip install` / `uv sync` |
-| **MCP server tuning** | Workspace path, heavy-proof concurrency cap (default `3`), rotating log, path export | `NETX_WORKSPACE`, `NETX_MAX_CONCURRENT_PROOFS`, `NETX_MCP_LOG_PATH`, `NETX_ALLOW_EXPORT_PATH` |
-
-*Standard `~/.local/bin`, `~/.local/opt/arisca`, Homebrew, and `oss-cad-suite` locations are probed automatically. Bounded process-group workers currently require POSIX (Linux or macOS).*
-
----
-
 ## Roadmap
 
 The current release focuses on **combinational gate-level netlist reverse engineering and formal equivalence verification**. The following capabilities are under active development:
