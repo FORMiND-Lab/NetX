@@ -763,6 +763,91 @@ def test_81da624_followup_unit_regressions() -> None:
     print("[PASS] 81da624_followup_unit_regressions")
 
 
+def test_hyp_cut_frontend_budget_and_shortcircuit() -> None:
+    from netx.circuit.verilog import parse_verilog_netlist
+    from netx.verify import elaborate as elab_mod, strategy as strat_mod
+
+    # 1. Shared Stage-1/Stage-2 deadline: Stage-1 gets full remaining budget (not 50% cap)
+    #    and Stage-2 receives the exact remaining budget within `started + timeout`.
+    now_box = {"t": 1000.0}
+
+    def fake_mono() -> float:
+        return now_box["t"]
+
+    seen_s1: list[float] = []
+    seen_s2: list[float] = []
+
+    def fake_stage1(root, top, timeout, **_kw):
+        seen_s1.append(timeout)
+        now_box["t"] += 55.0  # simulate hyp Stage-1 taking 55s (> old 45s cap)
+        s1 = root / "stage1.json"
+        s1.write_text("{}")
+        return "-sv -icells", {"ports": {}, "netnames": {}}, s1
+
+    def fake_stage2(_script, _cwd, timeout, **_kw):
+        seen_s2.append(timeout)
+        return False
+
+    dummy_rtl = "module top(input a, output y); wire [3:0] w; assign w = {4{a}}; assign y = w[0]; endmodule\n"
+    with mock.patch.object(elab_mod.time, "monotonic", side_effect=fake_mono), \
+         mock.patch.object(elab_mod, "load_cached_aig", return_value=False), \
+         mock.patch.object(elab_mod, "_elaborate_sanitized_stage1", side_effect=fake_stage1), \
+         mock.patch.object(elab_mod, "_run_yosys_stage2", side_effect=fake_stage2):
+        elab_mod.elaborate_cut_aiger(dummy_rtl, 90.0, orig_out_names={"y"}, keep_wires=["w"])
+        elab_mod.elaborate_word_frontier_gates(dummy_rtl, 90.0, keep_wires=["w"])
+        elab_mod.elaborate_named_gates(dummy_rtl, 90.0, keep_src=False)
+        elab_mod.elaborate_word_json(dummy_rtl, 90.0, keep_wires=["w"])
+
+    assert len(seen_s1) == 4 and all(89.5 <= t <= 90.0 for t in seen_s1), f"Stage-1 was clipped: {seen_s1}"
+    assert len(seen_s2) == 4 and all(34.5 <= t <= 35.0 for t in seen_s2), f"Stage-2 deadline wrong: {seen_s2}"
+
+    # 2. `_execute_cuts` short-circuits on `stage1-yosys: timeout` (0 duplicate fallback calls)
+    #    and scales `elab_budget` up to `min(timeout * 0.50, 150.0)` while preserving >=50% solver budget.
+    nl_small = parse_verilog_netlist("module top(a, y); input a; output y; buf g0(y, a); endmodule")
+    cut_budgets: list[float] = []
+
+    def fake_cut_aiger(_rtl, timeout, **_kw):
+        cut_budgets.append(timeout)
+        diag = _kw.get("diag")
+        if diag is not None:
+            diag["stage"] = "stage1-yosys"
+            diag["error"] = "timeout"
+        return None
+
+    wf_calls = {"n": 0}
+    nm_calls = {"n": 0}
+
+    def fail_if_called_wf(*_a, **_kw):
+        wf_calls["n"] += 1
+        return None
+
+    def fail_if_called_nm(*_a, **_kw):
+        nm_calls["n"] += 1
+        return None
+
+    cuts = [
+        {"name": "c0", "candidate_signal": "square_a"},
+        {"name": "c1", "candidate_signal": "square_b"},
+    ]
+    with mock.patch.object(strat_mod, "elaborate_cut_aiger", side_effect=fake_cut_aiger), \
+         mock.patch.object(strat_mod, "elaborate_word_frontier_gates", side_effect=fail_if_called_wf), \
+         mock.patch.object(strat_mod, "elaborate_named_gates", side_effect=fail_if_called_nm):
+        rep_267 = strat_mod._execute_cuts(nl_small, dummy_rtl, cuts, 267.5)
+        rep_400 = strat_mod._execute_cuts(nl_small, dummy_rtl, cuts, 400.0)
+
+    assert wf_calls["n"] == 0 and nm_calls["n"] == 0, (
+        f"stage1-yosys timeout must short-circuit fallbacks, got wf={wf_calls['n']} nm={nm_calls['n']}"
+    )
+    assert rep_267["status"] == "unknown", rep_267
+    assert rep_267.get("elaboration_diagnostics") == {
+        "stage": "stage1-yosys", "cuts": ["square_a", "square_b"], "error": "timeout",
+    }, rep_267
+    assert 132.0 <= cut_budgets[0] <= 134.0, f"expected ~133.75s elab_budget for 267.5s, got {cut_budgets[0]}"
+    assert 148.0 <= cut_budgets[1] <= 150.0, f"expected <=150.0s elab_budget cap for 400s, got {cut_budgets[1]}"
+
+    print("[PASS] hyp_cut_frontend_budget_and_shortcircuit")
+
+
 def run_e2e_smoke(netx_bin: str) -> None:
     """Run clean-room CLI + MCP smoke: doctor -> open -> refute -> prove -> export (SHA-256)."""
     with tempfile.TemporaryDirectory(prefix="netx-ci-e2e-") as tmp:
@@ -1099,6 +1184,47 @@ def run_e2e_smoke(netx_bin: str) -> None:
         assert cut_bad.get("elaboration_diagnostics", {}).get("stage") == "stage1-validate", cut_bad
         print("[PASS] e2e named-wire cut Stage-1 sanitization & soundness")
 
+        # 8. Scale regression (hyp nested-genvar pattern): nested `for (genvar)` restoring sqrt
+        #    with named squarer cuts elaborates cleanly through Stage-1 validation + Stage-2 expose.
+        genvar_hyp_mini = (
+            "module top(input [15:0] a, input [15:0] b, output [15:0] hyp);\n"
+            "  wire [31:0] sq_a = a * a;\n"
+            "  wire [31:0] sq_b = b * b;\n"
+            "  wire [31:0] radicand = sq_a + sq_b;\n"
+            "  wire [16:0] rem [0:16];\n"
+            "  wire [15:0] rt [0:16];\n"
+            "  assign rt[0] = 16'd0;\n"
+            "  assign rem[0] = 17'd0;\n"
+            "  for (genvar i = 0; i < 16; i = i + 1) begin : digit\n"
+            "    wire [i+2:0] dividend = {rem[i][i:0], radicand[31-2*i -: 2]};\n"
+            "    wire [i+2:0] trial = (rt[i] << 2) + 1'b1;\n"
+            "    wire [i+3:0] borrow;\n"
+            "    wire take = !borrow[i+3];\n"
+            "    assign borrow[0] = 1'b0;\n"
+            "    wire [i+2:0] corrected;\n"
+            "    for (genvar k = 0; k <= i+2; k = k + 1) begin : sub\n"
+            "      wire x = dividend[k], y = trial[k], c = borrow[k];\n"
+            "      assign borrow[k+1] = (c & y) | (!x & (c | y));\n"
+            "      assign corrected[k] = x ^ (take & (c ^ y));\n"
+            "    end\n"
+            "    assign rem[i+1] = corrected[i+1:0];\n"
+            "    assign rt[i+1] = (rt[i] << 1) + take;\n"
+            "  end\n"
+            "  assign hyp = rt[16];\n"
+            "endmodule\n"
+        )
+        d_hyp = {}
+        res_hyp = elaborate_cut_aiger(
+            genvar_hyp_mini, 30.0,
+            orig_out_names={"hyp"},
+            keep_wires=["sq_a", "sq_b", "radicand"],
+            preserve_boundary=True,
+            diag=d_hyp,
+        )
+        assert res_hyp is not None, d_hyp
+        assert all(w in res_hyp[1] for w in ("sq_a", "sq_b", "radicand")), list(res_hyp[1])
+        print(f"[PASS] e2e nested-genvar named-cut scale check ({len(res_hyp[0].gates)} gates)")
+
 
 def main() -> int:
     ap = argparse.ArgumentParser(description=__doc__)
@@ -1112,6 +1238,7 @@ def main() -> int:
         test_updater_check_only_and_auth_diagnostics()
         test_macos_review_unit_regressions()
         test_81da624_followup_unit_regressions()
+        test_hyp_cut_frontend_budget_and_shortcircuit()
         test_setup_auto_detects_installed_agents()
         test_setup_conflict_preserves_custom_skill()
         test_setup_fails_nonzero_when_required_eda_install_fails()

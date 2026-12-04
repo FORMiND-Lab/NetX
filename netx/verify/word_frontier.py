@@ -44,7 +44,13 @@ from .kernel import (
     generate_multi_density_patterns,
     multi_density_sim_refute,
 )
-from .elaborate import elaborate_cut_aiger, elaborate_word_frontier_gates, sim_netlist, yosys_mod_to_netlist
+from .elaborate import (
+    STAGE1_TERMINAL_STAGES,
+    elaborate_cut_aiger,
+    elaborate_word_frontier_gates,
+    sim_netlist,
+    yosys_mod_to_netlist,
+)
 
 
 def _const_val_vec(arr: np.ndarray, mv: np.ndarray) -> int | None:
@@ -398,15 +404,19 @@ def auto_word_frontier_cec(
         return _unknown("insufficient budget")
 
     orig_out_names = {w.name for w in orig.out_words}
+    wf_diag: dict[str, str] = {}
     cut_aig = elaborate_cut_aiger(
         cand_verilog, min(left() * 0.45, 45.0),
         orig_out_names=orig_out_names,
         preserve_boundary=True,
         cancel_event=cancel_event,
+        diag=wf_diag,
     )
     if cut_aig is not None:
         cand, nw, _ = cut_aig
     else:
+        if wf_diag.get("stage") in STAGE1_TERMINAL_STAGES:
+            return _unknown(f"word-frontier elaboration failed at {wf_diag['stage']}: {wf_diag.get('error', '')}")
         mod = elaborate_word_frontier_gates(
             cand_verilog, min(left() * 0.40, 35.0), cancel_event=cancel_event
         )

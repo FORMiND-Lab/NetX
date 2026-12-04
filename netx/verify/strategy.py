@@ -57,6 +57,7 @@ from .cut_utils import (
     merge_cut_groups as _merge_cut_groups,
 )
 from .elaborate import (
+    STAGE1_TERMINAL_STAGES,
     _yosys_mod_to_netlist,
     elaborate_cut_aiger,
     elaborate_named_gates,
@@ -1224,14 +1225,15 @@ def _execute_cuts(
     req_sigs = list(dict.fromkeys(c["candidate_signal"] for c in cuts_spec))
     prefer_boundary = any(c.get("invariant") for c in cuts_spec) or len(cuts_spec) >= 2
     orig_out_names = {w.name for w in orig.out_words}
-    elab_budget = min(max(timeout * 0.50, min(max(0.5, timeout - 0.5), 15.0)), 90.0)
+    elab_budget = min(max(timeout * 0.50, min(max(0.5, timeout - 0.5), 15.0)), 150.0)
+    elab_deadline = min(deadline - 0.3, started + elab_budget)
     cand_nl = None
     named_wires: dict[str, dict] = {}
     cand_tap_map: dict[int, int] = {}
 
     elab_diag: dict[str, str] = {}
     cut_aig = elaborate_cut_aiger(
-        cand_verilog, elab_budget,
+        cand_verilog, max(0.3, elab_deadline - time.monotonic()),
         orig_out_names=orig_out_names,
         keep_wires=req_sigs,
         preserve_boundary=prefer_boundary,
@@ -1240,18 +1242,22 @@ def _execute_cuts(
     if cut_aig is not None:
         cand_nl, named_wires, cand_tap_map = cut_aig
     if cand_nl is None:
-        if elab_diag.get("stage") == "stage1-validate":
-            report["reason"] = f"named-wire cut elaboration rejected candidate RTL: {elab_diag.get('error', 'validation failed')}"
+        if elab_diag.get("stage") in STAGE1_TERMINAL_STAGES:
+            detail = elab_diag.get("error", "elaboration failed")
+            if elab_diag["stage"] == "stage1-validate":
+                report["reason"] = f"named-wire cut elaboration rejected candidate RTL: {detail}"
+            else:
+                report["reason"] = f"could not elaborate named internal wires from candidate RTL: {detail}"
             report["elaboration_diagnostics"] = {
                 "stage": elab_diag["stage"],
                 "cuts": req_sigs,
-                "error": elab_diag.get("error", ""),
+                "error": detail,
             }
             return report
-        fb_rem = max(0.3, min(deadline - time.monotonic() - 0.3, elab_budget))
         mod = None
         parsed_err: str | None = None
-        if prefer_boundary:
+        fb_rem = elab_deadline - time.monotonic()
+        if prefer_boundary and fb_rem > 0.5:
             wf_diag: dict[str, str] = {}
             mod = elaborate_word_frontier_gates(cand_verilog, fb_rem, keep_wires=req_sigs, diag=wf_diag)
             if wf_diag:
@@ -1264,8 +1270,8 @@ def _execute_cuts(
                     parsed_err = str(exc)
                 if parsed_chk is None or not all(s in parsed_chk[1] for s in req_sigs):
                     mod = None
-        if mod is None and elab_diag.get("stage") != "stage1-validate":
-            fb_rem2 = max(0.3, min(deadline - time.monotonic() - 0.3, elab_budget))
+        fb_rem2 = elab_deadline - time.monotonic()
+        if mod is None and elab_diag.get("stage") not in STAGE1_TERMINAL_STAGES and fb_rem2 > 0.5:
             named_diag: dict[str, str] = {}
             mod = elaborate_named_gates(cand_verilog, fb_rem2, keep_src=False, diag=named_diag)
             if named_diag:

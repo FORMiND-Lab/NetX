@@ -41,6 +41,7 @@ COMB_PROC = (
 
 _SAFE_WIRE_SEL_RE = re.compile(r"^[A-Za-z_][A-Za-z0-9_$.]*(?:\[\d+\][A-Za-z0-9_$.]*)*$")
 _CUT_AIG_CACHE_VER = "cut-aig-v5"
+STAGE1_TERMINAL_STAGES = frozenset({"stage1-validate", "stage1-yosys", "stage1-top", "stage1-json"})
 
 
 def _terminate_process_group(proc: subprocess.Popen) -> None:
@@ -547,9 +548,8 @@ def elaborate_cut_aiger(
         write_yosys_maps(root)
 
         rem = deadline - time.monotonic()
-        stage1_budget = min(rem, max(15.0, timeout * 0.50))
         stage1 = _elaborate_sanitized_stage1(
-            root, top, stage1_budget, keep_src=False, cancel_event=cancel_event, diag=diag,
+            root, top, rem, keep_src=False, cancel_event=cancel_event, diag=diag,
         )
         if stage1 is None:
             return None
@@ -590,6 +590,9 @@ def elaborate_cut_aiger(
 
         rem = deadline - time.monotonic()
         if rem <= 0.3:
+            if diag is not None:
+                diag["stage"] = "stage2-yosys"
+                diag["error"] = "timeout"
             return None
         ok2 = _run_yosys_stage2(
             f"read_json stage1.json; setattr -set keep 1 {keep_cmds}; expose {keep_cmds}; {lower_passes}",
@@ -636,9 +639,8 @@ def elaborate_word_frontier_gates(
         (root / "candidate.v").write_text(cand_verilog)
         write_yosys_maps(root)
         rem = deadline - time.monotonic()
-        stage1_budget = min(rem, max(15.0, timeout * 0.50))
         stage1 = _elaborate_sanitized_stage1(
-            root, top, stage1_budget, keep_src=False, cancel_event=cancel_event, diag=diag,
+            root, top, rem, keep_src=False, cancel_event=cancel_event, diag=diag,
         )
         if stage1 is None:
             return None
@@ -661,6 +663,9 @@ def elaborate_word_frontier_gates(
 
         rem = deadline - time.monotonic()
         if rem <= 0.5:
+            if diag is not None:
+                diag["stage"] = "stage2-yosys"
+                diag["error"] = "timeout"
             return None
         safe_names = [nm for nm in multi_names if _SAFE_WIRE_SEL_RE.fullmatch(nm)]
         if not safe_names or (not keep_wires and len(safe_names) < 2):
@@ -706,14 +711,16 @@ def elaborate_named_gates(
         (root / "candidate.v").write_text(cand_verilog)
         write_yosys_maps(root)
         rem = deadline - time.monotonic()
-        stage1_budget = min(rem, max(15.0, timeout * 0.50))
         stage1 = _elaborate_sanitized_stage1(
-            root, top, stage1_budget, keep_src=keep_src, cancel_event=cancel_event, diag=diag,
+            root, top, rem, keep_src=keep_src, cancel_event=cancel_event, diag=diag,
         )
         if stage1 is None:
             return None
         rem = deadline - time.monotonic()
         if rem <= 0.2:
+            if diag is not None:
+                diag["stage"] = "stage2-yosys"
+                diag["error"] = "timeout"
             return None
         unset_src = "" if keep_src else "setattr -unset src; "
         ok2 = _run_yosys_stage2(
@@ -756,14 +763,16 @@ def elaborate_word_json(
         root = Path(td)
         (root / "candidate.v").write_text(cand_verilog)
         rem = deadline - time.monotonic()
-        stage1_budget = min(rem, max(15.0, timeout * 0.50))
         stage1 = _elaborate_sanitized_stage1(
-            root, top, stage1_budget, keep_src=False, cancel_event=cancel_event, diag=diag,
+            root, top, rem, keep_src=False, cancel_event=cancel_event, diag=diag,
         )
         if stage1 is None:
             return None
         rem = deadline - time.monotonic()
         if rem <= 0.15:
+            if diag is not None:
+                diag["stage"] = "stage2-yosys"
+                diag["error"] = "timeout"
             return None
         keep_cmds = ""
         if keep_wires:
