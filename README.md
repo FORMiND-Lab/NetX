@@ -33,12 +33,12 @@ NetX bridges AI agents (**Claude Code**, **OpenAI Codex CLI**, **DeepSeek Harnes
 > *"Recover compact high-level behavioral Verilog from `test02/top_primitive.v` (58 primitive gates) and formally prove equivalence."*
 
 <p align="center">
-  <a href="docs/demo/index.html">
+  <a href="https://formind-lab.github.io/NetX/demo/">
     <img src="docs/figures/demo/test02-before-after.png" alt="NetX Before and After Walkthrough on ICCAD'22 test02: 58 primitive gates to 2 verified RTL operators" width="900" />
   </a>
 </p>
 
-- **Interactive walkthrough**: Open [`docs/demo/index.html`](docs/demo/index.html) in any browser (zero external dependencies; ready for GitHub Pages) to step through all 5 stages with live signal-flow simulation across the 58 Yosys/Graphviz IEEE gates, per-bit cone isolation, UNSAT-core CEX line localization, and a draggable Before / After curtain.
+- **Interactive walkthrough**: Launch the [**live interactive demo**](https://formind-lab.github.io/NetX/demo/) (or open [`docs/demo/index.html`](docs/demo/index.html) locally) to step through all 5 stages with live signal-flow simulation across the 58 Yosys/Graphviz IEEE gates, per-bit cone isolation, UNSAT-core CEX line localization, and a draggable Before / After curtain.
 - **Closed loop on `ICCAD'22 test02`**: `open_target` (locks immutable `source_sha256`) → `cone` → `check_artifact` (refutes sign bug with minimal CEX + Line 8 localization in `0.03s`) → `check_artifact` (`proved`, `0.08s`, cost `15`) → cost rewrite (`58 → 15 → 2`, `−96.6%`, proved equivalent across all `4,096` input vectors).
 
 ---
