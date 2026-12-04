@@ -10,6 +10,7 @@ import math
 import os
 from pathlib import Path
 import stat
+import sys
 import time
 import uuid
 from netx.domain.identity import digest,implementation_id
@@ -21,11 +22,25 @@ def _deadline(deadline):
         raise ValueError('artifact export deadline reached')
 
 
+def _normalize_system_root_prefix(path: Path) -> Path:
+    """On macOS, map OS root symlinks (/var, /tmp -> /private/...) before O_NOFOLLOW walk."""
+    if sys.platform == 'darwin' and len(path.parts) >= 2 and path.parts[0] == '/' and path.parts[1] in ('var', 'tmp'):
+        root_link = Path('/', path.parts[1])
+        try:
+            target = os.readlink(root_link)
+            if target in (f'private/{path.parts[1]}', f'/private/{path.parts[1]}'):
+                return Path('/private', path.parts[1], *path.parts[2:])
+        except OSError:
+            pass
+    return path
+
+
 def _directory(path):
     # Walk the already-existing absolute directory without following links at
     # any level. A renamed directory stays pinned by its FD for all installs.
     path=Path(path).absolute()
     if '..' in path.parts:raise ValueError('destination directory may not contain ..')
+    path=_normalize_system_root_prefix(path)
     fd=os.open(path.anchor,os.O_RDONLY|os.O_DIRECTORY|os.O_NOFOLLOW)
     try:
         for part in path.parts[1:]:

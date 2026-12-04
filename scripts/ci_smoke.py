@@ -305,6 +305,24 @@ def test_no_removed_deps_at_import() -> None:
     print("[PASS] no_removed_deps_at_import")
 
 
+def test_darwin_export_root_prefix_normalization() -> None:
+    from netx.application import artifacts
+
+    with mock.patch.object(artifacts.sys, "platform", "darwin"), mock.patch.object(
+        artifacts.os, "readlink", side_effect=lambda p: f"private/{Path(p).name}"
+    ):
+        assert artifacts._normalize_system_root_prefix(Path("/var/folders/ab/T/out")) == Path(
+            "/private/var/folders/ab/T/out"
+        )
+        assert artifacts._normalize_system_root_prefix(Path("/tmp/netx-out")) == Path(
+            "/private/tmp/netx-out"
+        )
+        assert artifacts._normalize_system_root_prefix(Path("/Users/runner/out")) == Path(
+            "/Users/runner/out"
+        )
+    print("[PASS] darwin_export_root_prefix_normalization")
+
+
 def run_e2e_smoke(netx_bin: str) -> None:
     """Run clean-room CLI + MCP smoke: doctor -> open -> refute -> prove -> export (SHA-256)."""
     with tempfile.TemporaryDirectory(prefix="netx-ci-e2e-") as tmp:
@@ -454,6 +472,7 @@ def main() -> int:
     if ns.mode == "unit":
         test_skill_sync()
         test_no_removed_deps_at_import()
+        test_darwin_export_root_prefix_normalization()
         test_setup_auto_detects_installed_agents()
         test_setup_conflict_preserves_custom_skill()
         test_setup_fails_nonzero_when_required_eda_install_fails()
