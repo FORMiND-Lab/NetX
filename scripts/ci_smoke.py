@@ -1,0 +1,431 @@
+#!/usr/bin/env python3
+"""Public regression & clean-room E2E smoke tests for NetX packaging, setup, and verification.
+
+Usage:
+    python scripts/ci_smoke.py --mode unit
+    python scripts/ci_smoke.py --mode e2e
+"""
+from __future__ import annotations
+
+import argparse
+import hashlib
+import io
+import json
+import os
+from pathlib import Path
+import subprocess
+import sys
+import tempfile
+from unittest import mock
+
+
+def _write_gate_level_adder4(path: Path) -> None:
+    """Write a self-contained 4-bit 3-operand combinational primitive-gate netlist (40 gates).
+
+    Computes `y = a + b + c` (5-bit sum of three 4-bit inputs a, b, c — wait: 6-bit sum `y[5:0]`):
+      Stage 1: 4 full adders (CSA) -> sum s[3:0], carry k[3:0] (20 gates)
+      Stage 2: 5-bit ripple adder of {0, s[3:0]} + {k[3:0], 0} -> y[5:0] (20 gates)
+    Total = 40 primitive gates -> compact RTL `assign y = a + b + c;` has operator cost 2 (95% reduction).
+    """
+    lines = [
+        "module top(a, b, c, y);",
+        "  input [3:0] a, b, c;",
+        "  output [5:0] y;",
+        "  wire [3:0] s, k;",
+        "  wire [4:0] r;",
+    ]
+    gid = 0
+
+    def gate(kind: str, out: str, *ins: str) -> None:
+        nonlocal gid
+        lines.append(f"  {kind} g{gid}({out}, {', '.join(ins)});")
+        gid += 1
+
+    # Stage 1: 4 full adders for a[i] + b[i] + c[i] -> (k[i], s[i])
+    for i in range(4):
+        lines.append(f"  wire t1_{i}, t2_{i}, t3_{i};")
+        gate("xor", f"t1_{i}", f"a[{i}]", f"b[{i}]")
+        gate("xor", f"s[{i}]", f"t1_{i}", f"c[{i}]")
+        gate("and", f"t2_{i}", f"a[{i}]", f"b[{i}]")
+        gate("and", f"t3_{i}", f"t1_{i}", f"c[{i}]")
+        gate("or", f"k[{i}]", f"t2_{i}", f"t3_{i}")
+
+    # Stage 2: y = {2'b0, s[3:0]} + {1'b0, k[3:0], 1'b0}
+    lines.append("  buf g_y0(y[0], s[0]);")
+    # bit 1: half adder s[1] + k[0]
+    gate("xor", "y[1]", "s[1]", "k[0]")
+    gate("and", "r[1]", "s[1]", "k[0]")
+    # bits 2..3: full adder s[i] + k[i-1] + r[i-1]
+    for i in (2, 3):
+        lines.append(f"  wire u1_{i}, u2_{i}, u3_{i};")
+        gate("xor", f"u1_{i}", f"s[{i}]", f"k[{i-1}]")
+        gate("xor", f"y[{i}]", f"u1_{i}", f"r[{i-1}]")
+        gate("and", f"u2_{i}", f"s[{i}]", f"k[{i-1}]")
+        gate("and", f"u3_{i}", f"u1_{i}", f"r[{i-1}]")
+        gate("or", f"r[{i}]", f"u2_{i}", f"u3_{i}")
+    # bit 4: half adder k[3] + r[3] -> (y[5], y[4])
+    gate("xor", "y[4]", "k[3]", "r[3]")
+    gate("and", "y[5]", "k[3]", "r[3]")
+    lines.append("endmodule")
+    path.write_text("\n".join(lines) + "\n", encoding="utf-8")
+
+
+def test_skill_sync() -> None:
+    repo = Path(__file__).resolve().parents[1]
+    pairs = [
+        (repo / "skills" / "netx" / "SKILL.md", repo / "netx" / "skills" / "netx" / "SKILL.md"),
+        (
+            repo / "skills" / "netx" / "references" / "strategy-guide.md",
+            repo / "netx" / "skills" / "netx" / "references" / "strategy-guide.md",
+        ),
+    ]
+    for a, b in pairs:
+        assert a.is_file() and b.is_file(), f"missing skill pair: {a}, {b}"
+        assert a.read_bytes() == b.read_bytes(), f"skill files drifted: {a} != {b}"
+    print("[PASS] skill_sync")
+
+
+def test_setup_conflict_preserves_custom_skill() -> None:
+    from netx import cli
+    from netx.server import setup_agent
+
+    with tempfile.TemporaryDirectory(prefix="netx-ci-setup-") as tmp:
+        fake_home = Path(tmp) / "home"
+        codex_dir = fake_home / ".codex"
+        codex_dir.mkdir(parents=True)
+        cfg_path = codex_dir / "config.toml"
+        original_cfg = '[mcp_servers.netx]\ncommand = "/custom/netx"\n'
+        cfg_path.write_text(original_cfg, encoding="utf-8")
+
+        custom_skill = fake_home / ".agents" / "skills" / "netx"
+        custom_skill.mkdir(parents=True)
+        (custom_skill / "SKILL.md").write_text("# My custom skill\n", encoding="utf-8")
+        (custom_skill / "notes.md").write_text("do not delete me\n", encoding="utf-8")
+
+        with mock.patch.dict(os.environ, {"HOME": str(fake_home)}), mock.patch.object(
+            setup_agent, "_is_editable_checkout", return_value=False
+        ):
+            buf = io.StringIO()
+            with mock.patch.object(sys, "stdout", buf):
+                rc = cli.main(["setup", "--agent", "codex", "--install"])
+            assert rc == 1, f"expected conflict exit code 1, got {rc}: {buf.getvalue()}"
+            assert cfg_path.read_text(encoding="utf-8") == original_cfg
+            assert (custom_skill / "SKILL.md").read_text(encoding="utf-8") == "# My custom skill\n"
+            assert (custom_skill / "notes.md").read_text(encoding="utf-8") == "do not delete me\n"
+            assert not (codex_dir / "config.toml.bak").exists()
+
+            # Multi-agent --agent all must NOT partially write claude when codex conflicts
+            buf2 = io.StringIO()
+            with mock.patch.object(sys, "stdout", buf2):
+                rc2 = cli.main(["setup", "--agent", "all", "--install"])
+            assert rc2 == 1, f"expected conflict exit code 1 for --agent all, got {rc2}"
+            assert not (fake_home / ".claude.json").exists()
+            assert not (fake_home / ".claude" / "skills" / "netx").exists()
+
+        # Remove unmanaged MCP config conflict, keep custom skill -> still refuses without --force
+        cfg_path.unlink()
+        with mock.patch.dict(os.environ, {"HOME": str(fake_home)}), mock.patch.object(
+            setup_agent, "_is_editable_checkout", return_value=False
+        ):
+            buf3 = io.StringIO()
+            with mock.patch.object(sys, "stdout", buf3):
+                rc3 = cli.main(["setup", "--agent", "codex", "--install"])
+            assert rc3 == 1, f"expected custom skill conflict without --force, got {rc3}"
+            assert not cfg_path.exists(), "MCP config must not be written when custom skill conflicts"
+            assert (custom_skill / "notes.md").read_text(encoding="utf-8") == "do not delete me\n"
+
+            # With --force: backs up custom skill and installs NetX managed skill + config
+            buf4 = io.StringIO()
+            with mock.patch.object(sys, "stdout", buf4):
+                rc4 = cli.main(["setup", "--agent", "codex", "--install", "--force"])
+            assert rc4 == 0, f"expected --force to succeed, got {rc4}: {buf4.getvalue()}"
+            out4 = json.loads(buf4.getvalue())
+            assert out4["installed"] is True
+            backups = list((fake_home / ".agents" / "skills").glob("netx.bak.*"))
+            assert len(backups) == 1, f"expected 1 skill backup dir, found {backups}"
+            assert (backups[0] / "notes.md").read_text(encoding="utf-8") == "do not delete me\n"
+            assert (custom_skill / setup_agent.SKILL_MARKER_NAME).is_file()
+
+            # Idempotent re-run on NetX-managed copy succeeds without --force
+            buf5 = io.StringIO()
+            with mock.patch.object(sys, "stdout", buf5):
+                rc5 = cli.main(["setup", "--agent", "codex", "--install"])
+            assert rc5 == 0, f"expected idempotent re-run to succeed, got {rc5}: {buf5.getvalue()}"
+
+            # Editing installed skill protects it from silent overwrite during `netx update` refresh
+            (custom_skill / "SKILL.md").write_text("# User modified\n", encoding="utf-8")
+            refreshed = setup_agent.refresh_installed_skills()
+            assert any(r["action"] == "skipped-custom" for r in refreshed), refreshed
+            assert (custom_skill / "SKILL.md").read_text(encoding="utf-8") == "# User modified\n"
+
+        # DSH unmanaged cordis.patch.yml conflict preserves existing DSH skill untouched
+        dsh_home = fake_home / ".dsh"
+        dsh_prof = dsh_home / "profiles" / "desktop"
+        dsh_prof.mkdir(parents=True)
+        dsh_cfg = dsh_prof / "cordis.patch.yml"
+        dsh_orig = "- insert:\n  - id: mcp-netx\n"
+        dsh_cfg.write_text(dsh_orig, encoding="utf-8")
+        dsh_skill = dsh_home / "skills" / "netx"
+        dsh_skill.mkdir(parents=True)
+        (dsh_skill / "SKILL.md").write_text("# Custom DSH skill\n", encoding="utf-8")
+        with mock.patch.dict(os.environ, {"HOME": str(fake_home)}), mock.patch.object(
+            setup_agent, "_is_editable_checkout", return_value=False
+        ):
+            buf6 = io.StringIO()
+            with mock.patch.object(sys, "stdout", buf6):
+                rc6 = cli.main(["setup", "--agent", "dsh", "--install"])
+            assert rc6 == 1, f"expected DSH conflict exit 1, got {rc6}"
+            assert dsh_cfg.read_text(encoding="utf-8") == dsh_orig
+            assert (dsh_skill / "SKILL.md").read_text(encoding="utf-8") == "# Custom DSH skill\n"
+
+    print("[PASS] setup_conflict_preserves_custom_skill")
+
+
+def test_setup_fails_nonzero_when_required_eda_install_fails() -> None:
+    from netx import cli
+    from netx.application import tool_installer
+    from netx.server import setup_agent
+
+    with tempfile.TemporaryDirectory(prefix="netx-ci-eda-fail-") as tmp:
+        fake_home = Path(tmp) / "home"
+        fake_home.mkdir(parents=True)
+        fake_tool_res = {
+            "status": "incomplete",
+            "ready": False,
+            "prefix": str(fake_home / ".local"),
+            "actions": {"oss_cad_suite": {"status": "failed", "reason": "simulated network failure"}},
+            "missing_required": ["yosys", "yosys-abc"],
+            "missing_optional": ["arisca", "bitwuzla"],
+            "binaries": {},
+        }
+        with mock.patch.dict(os.environ, {"HOME": str(fake_home)}), mock.patch.object(
+            cli, "install_eda_tools", return_value=fake_tool_res
+        ):
+            buf = io.StringIO()
+            with mock.patch.object(sys, "stdout", buf):
+                rc = cli.main(["setup", "--agent", "codex", "--install", "--install-tools"])
+            assert rc == 1, f"expected non-zero exit when required EDA install fails, got {rc}"
+            payload = json.loads(buf.getvalue())
+            assert payload["ready"] is False
+            assert payload["installed"] is False
+            assert "yosys" in payload["missing_required"]
+            assert not (fake_home / ".codex" / "config.toml").exists(), "config must not be written on EDA install failure"
+            assert not (fake_home / ".agents" / "skills" / "netx").exists(), "skill must not be written on EDA install failure"
+
+        # Interactive wizard must also exit 1 and skip agent writes when required EDA install fails
+        fake_diag = {
+            "ready": False,
+            "workspace": str(fake_home / ".cache" / "netx" / "workspace"),
+            "missing_required": ["yosys", "yosys-abc"],
+            "binaries": {
+                "yosys": {"available": False, "required": True, "path": None},
+                "yosys-abc": {"available": False, "required": True, "path": None},
+                "bitwuzla": {"available": False, "required": False, "path": None},
+                "arisca": {"available": False, "required": False, "path": None},
+            },
+        }
+        with mock.patch.dict(os.environ, {"HOME": str(fake_home)}), mock.patch.object(
+            setup_agent, "diagnose_environment", return_value=fake_diag
+        ), mock.patch.object(
+            tool_installer, "install_eda_tools", return_value=fake_tool_res
+        ), mock.patch("builtins.input", return_value="y"):
+            rc_int = setup_agent.run_interactive_setup()
+            assert rc_int == 1, f"expected interactive setup exit 1 on EDA failure, got {rc_int}"
+            assert not (fake_home / ".codex" / "config.toml").exists()
+            assert not (fake_home / ".claude.json").exists()
+
+    print("[PASS] setup_fails_nonzero_when_required_eda_install_fails")
+
+
+def test_setup_auto_detects_installed_agents() -> None:
+    from netx import cli
+    from netx.server import setup_agent
+
+    with tempfile.TemporaryDirectory(prefix="netx-ci-autodetect-") as tmp:
+        fake_home = Path(tmp) / "home"
+        (fake_home / ".codex").mkdir(parents=True)
+
+        # Only Codex is present in fake_home (and PATH cleared so host binaries aren't detected)
+        with mock.patch.dict(os.environ, {"HOME": str(fake_home), "PATH": ""}), mock.patch.object(
+            setup_agent, "_is_editable_checkout", return_value=False
+        ):
+            buf = io.StringIO()
+            with mock.patch.object(sys, "stdout", buf):
+                rc = cli.main(["setup", "--install"])
+            assert rc == 0, f"expected auto-detect setup exit 0, got {rc}: {buf.getvalue()}"
+            payload = json.loads(buf.getvalue())
+            assert payload["agent"] == "codex", payload
+            assert payload["detected_agents"] == ["codex"], payload
+            assert (fake_home / ".codex" / "config.toml").is_file()
+            assert (fake_home / ".agents" / "skills" / "netx" / "SKILL.md").is_file()
+            assert not (fake_home / ".claude.json").exists(), "uninstalled claude must not be touched"
+            assert not (fake_home / ".dsh").exists(), "uninstalled dsh must not be touched"
+
+        # If no known agent is installed, auto-detect returns generic MCP JSON without writing stray files
+        empty_home = Path(tmp) / "empty-home"
+        empty_home.mkdir()
+        with mock.patch.dict(os.environ, {"HOME": str(empty_home), "PATH": ""}), mock.patch.object(
+            setup_agent, "_is_editable_checkout", return_value=False
+        ):
+            buf2 = io.StringIO()
+            with mock.patch.object(sys, "stdout", buf2):
+                rc2 = cli.main(["setup", "--install"])
+            assert rc2 == 0, f"expected generic fallback exit 0, got {rc2}"
+            p2 = json.loads(buf2.getvalue())
+            assert p2["agent"] == "generic" and p2["detected_agents"] == [], p2
+            assert not (empty_home / ".claude.json").exists()
+            assert not (empty_home / ".codex").exists()
+
+    print("[PASS] setup_auto_detects_installed_agents")
+
+
+def run_e2e_smoke(netx_bin: str) -> None:
+    """Run clean-room CLI + MCP smoke: doctor -> open -> refute -> prove -> export (SHA-256)."""
+    with tempfile.TemporaryDirectory(prefix="netx-ci-e2e-") as tmp:
+        work = Path(tmp)
+        ws = work / "ws"
+        orig_v = work / "adder3_4bit_gates.v"
+        bad_v = work / "bad.v"
+        good_v = work / "good.v"
+        export_dir = work / "exported"
+        export_dir.mkdir()
+
+        _write_gate_level_adder4(orig_v)
+        bad_v.write_text(
+            "module top(input [3:0] a, input [3:0] b, input [3:0] c, output [5:0] y);\n"
+            "  assign y = a + b - c;\n"
+            "endmodule\n",
+            encoding="utf-8",
+        )
+        good_v.write_text(
+            "module top(input [3:0] a, input [3:0] b, input [3:0] c, output [5:0] y);\n"
+            "  assign y = a + b + c;\n"
+            "endmodule\n",
+            encoding="utf-8",
+        )
+
+        cmd_prefix = [sys.executable, "-m", "netx.cli"] if netx_bin == "python-module" else [netx_bin]
+
+        def run_cli(*args: str) -> dict:
+            cmd = [*cmd_prefix, "--workspace", str(ws), *args]
+            proc = subprocess.run(cmd, cwd=str(work), capture_output=True, text=True, check=False)
+            if proc.returncode != 0:
+                raise RuntimeError(f"command failed ({proc.returncode}): {' '.join(cmd)}\nSTDOUT:\n{proc.stdout}\nSTDERR:\n{proc.stderr}")
+            return json.loads(proc.stdout)
+
+        doc = run_cli("doctor")
+        assert doc["ready"] is True, doc
+        print(f"[PASS] e2e doctor (yosys={doc['binaries']['yosys']['path']}, abc={doc['binaries']['yosys-abc']['path']})")
+
+        opened = run_cli("open", str(orig_v))
+        sid = opened["session_id"]
+        assert sid, opened
+        print(f"[PASS] e2e open (session={sid})")
+
+        # 1. Refute intentionally wrong sign candidate
+        refuted = run_cli(
+            "call", sid, "check_artifact",
+            "--args", json.dumps({"verilog_path": str(bad_v)}),
+            "--timeout", "60",
+        )
+        assert refuted["status"] == "refuted", refuted
+        ref_res = refuted["result"]
+        assert ref_res.get("fault_localization", {}).get("available") is True, ref_res
+        assert ref_res.get("artifact_proof", {}).get("counterexample"), ref_res
+        print("[PASS] e2e refute bad candidate (counterexample + fault localization verified)")
+
+        # 2. Prove compact behavioral RTL
+        proved = run_cli(
+            "call", sid, "check_artifact",
+            "--args", json.dumps({"verilog_path": str(good_v)}),
+            "--timeout", "60",
+        )
+        assert proved["status"] == "proved", proved
+        prv_res = proved["result"]
+        assert prv_res.get("quality_accepted") is True, prv_res
+        audit = prv_res.get("rtl_cost_audit") or {}
+        assert audit.get("candidate_cost") == 2, audit
+        assert audit.get("reduction_pct", 0) >= 90.0, audit
+        ev_id = proved["evidence_id"]
+        art_sha = (prv_res.get("artifact_proof") or {}).get("artifact_sha256") or audit.get("candidate_sha256")
+        assert art_sha, prv_res
+        print(
+            f"[PASS] e2e prove (cost {audit.get('original_gate_count')} -> {audit.get('candidate_cost')}, "
+            f"-{audit.get('reduction_pct')}%, evidence={ev_id[:12]})"
+        )
+
+        # 3. Export verified artifact and check exact SHA-256
+        exported = run_cli("export-artifact", sid, ev_id, art_sha, str(export_dir))
+        assert exported.get("artifact_sha256") == art_sha, exported
+        files_meta = exported.get("files") or {}
+        assert "candidate.v" in files_meta, exported
+        out_file = export_dir / "candidate.v"
+        assert out_file.is_file(), exported
+        actual_sha = hashlib.sha256(out_file.read_bytes()).hexdigest()
+        assert actual_sha == art_sha, f"SHA-256 mismatch: {actual_sha} != {art_sha}"
+        print(f"[PASS] e2e export-artifact (sha256={actual_sha[:16]}...)")
+
+        # 4. Verify MCP server registers core toolset cleanly and runs open -> check_rtl -> export_artifact
+        import asyncio
+        from netx.server.mcp import create_server
+
+        mcp_ws = work / "mcp_ws"
+        mcp_export = work / "mcp_out.v"
+        srv = create_server(workspace=str(mcp_ws), toolset="core", allow_export_to_path=True)
+        tool_names = sorted(t.name for t in srv._tool_manager.list_tools())
+        expected_core = [
+            "audit_rtl_cost", "cancel_job", "check_rtl", "check_rtl_rewrite",
+            "export_artifact", "inspect_evidence", "open_target", "poll_job", "recover_rtl",
+        ]
+        assert tool_names == expected_core, f"unexpected core MCP tools: {tool_names}"
+
+        async def _run_mcp_flow() -> None:
+            def _decode(raw):
+                # FastMCP call_tool returns (content_blocks, structured_dict) or list[TextContent]
+                if isinstance(raw, tuple) and len(raw) == 2 and isinstance(raw[1], dict):
+                    return raw[1]
+                blocks = raw[0] if isinstance(raw, tuple) else raw
+                return json.loads(blocks[0].text)
+
+            op = _decode(await srv.call_tool("open_target", {"path": str(orig_v)}))
+            msid = op["session_id"]
+            ref = _decode(await srv.call_tool("check_rtl", {"session_id": msid, "verilog_path": str(bad_v)}))
+            assert ref["status"] == "refuted", ref
+            prv = _decode(await srv.call_tool("check_rtl", {"session_id": msid, "verilog_path": str(good_v)}))
+            assert prv["status"] == "proved", prv
+            m_sha = (
+                prv.get("artifact_sha256")
+                or ((prv.get("result") or {}).get("artifact_proof") or {}).get("artifact_sha256")
+                or ((prv.get("result") or {}).get("rtl_cost_audit") or {}).get("candidate_sha256")
+            )
+            assert m_sha, prv
+            exp = _decode(await srv.call_tool("export_artifact", {
+                "session_id": msid,
+                "evidence_id": prv["evidence_id"],
+                "artifact_sha256": m_sha,
+                "path": str(mcp_export),
+            }))
+            assert exp.get("exported") is True or mcp_export.is_file(), exp
+            assert hashlib.sha256(mcp_export.read_bytes()).hexdigest() == m_sha
+
+        asyncio.run(_run_mcp_flow())
+        print(f"[PASS] e2e mcp core server ({len(tool_names)} tools; open -> refute -> prove -> export verified)")
+
+
+def main() -> int:
+    ap = argparse.ArgumentParser(description=__doc__)
+    ap.add_argument("--mode", choices=["unit", "e2e"], required=True)
+    ap.add_argument("--netx-bin", default="netx", help="Path to netx executable for --mode e2e")
+    ns = ap.parse_args()
+    if ns.mode == "unit":
+        test_skill_sync()
+        test_setup_auto_detects_installed_agents()
+        test_setup_conflict_preserves_custom_skill()
+        test_setup_fails_nonzero_when_required_eda_install_fails()
+    else:
+        run_e2e_smoke(ns.netx_bin)
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

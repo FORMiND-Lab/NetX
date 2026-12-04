@@ -38,7 +38,11 @@ def _detect_oss_cad_platform() -> str | None:
 
 
 def _fetch_json(url: str, timeout: float = 30.0) -> dict:
-    req = urllib.request.Request(url, headers={'User-Agent': 'netx-cli'})
+    headers = {'User-Agent': 'netx-cli'}
+    token = os.environ.get('GITHUB_TOKEN') or os.environ.get('GH_TOKEN')
+    if token and 'api.github.com' in url:
+        headers['Authorization'] = f'Bearer {token}'
+    req = urllib.request.Request(url, headers=headers)
     with urllib.request.urlopen(req, timeout=timeout) as resp:
         return json.loads(resp.read().decode('utf-8'))
 

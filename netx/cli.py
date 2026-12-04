@@ -9,7 +9,7 @@ from netx.application.tool_installer import install_eda_tools
 from netx.application.toolchain import diagnose_environment, ensure_tool_path
 from netx.application.updater import update_netx
 from netx.contracts.strategy import MAX_RTL_SOURCE_BYTES
-from netx.server.setup_agent import SUPPORTED_AGENTS, apply_agent_setup, run_interactive_setup
+from netx.server.setup_agent import SUPPORTED_AGENTS, apply_agents_setup, detect_installed_agents, run_interactive_setup
 
 _VERILOG_PATH_OPS = frozenset({'audit_cost', 'check_artifact', 'check_rewrite'})
 
@@ -65,14 +65,16 @@ def main(argv=None):
     up_cmd.add_argument('--check-only',action='store_true',help='Check for updates without modifying files')
     up_cmd.add_argument('--skip-sync',action='store_true',help='Skip Python dependency re-sync (git checkout mode only)')
     up_cmd.add_argument('--bin-dir',default=None,help='Optional bin directory for refreshing CLI wrappers (git checkout mode only)')
-    sa=commands.add_parser('setup',aliases=['setup-agent'],help='Interactive or flag-driven setup for EDA tools, MCP server, and NetX Skill (Claude Code, Codex, DSH)')
-    sa.add_argument('--agent',choices=[*SUPPORTED_AGENTS,'all'],default=None,help='Agent to configure non-interactively (omit for interactive wizard)')
+    sa=commands.add_parser('setup',aliases=['setup-agent'],help='Interactive or flag-driven setup for EDA tools, MCP server, and NetX Skill (auto-detects installed agents)')
+    sa.add_argument('--agent',choices=['auto',*SUPPORTED_AGENTS,'all'],default=None,help='Target agent (default: auto-detect installed agents; omit flags for interactive wizard)')
     sa.add_argument('--scope',choices=['user','project'],default='user')
     sa.add_argument('--project-dir',default=None)
     sa.add_argument('--dsh-dir',default=None,help='DeepSeek Harness (DSH) home (~/.dsh) or profile directory')
     sa.add_argument('--dsh-profile',default=None,help='DSH profile name (default: auto-detect desktop/web)')
     sa.add_argument('--install',action='store_true',help='Write MCP config and install NetX Skill (default prints dry-run plan when --agent is given)')
     sa.add_argument('--install-tools',action='store_true',help='Also install missing EDA binaries (yosys, yosys-abc, bitwuzla, arisca) before configuring agents')
+    sa.add_argument('--skip-arisca',action='store_true',help='When used with --install-tools, skip optional Arisca Rust build')
+    sa.add_argument('--force',action='store_true',help='Back up and replace existing custom Skill directories when installing')
     op=commands.add_parser('open');op.add_argument('path');op.add_argument('--task',choices=['reverse'],default='reverse')
     op.add_argument('--seed',type=int,default=0)
     op.add_argument('--structural-view',action='store_true',help='AIGER targets: analyze a primitive-gate Verilog view proved equivalent to the source')
@@ -120,14 +122,47 @@ def main(argv=None):
                     project_dir=a.project_dir,
                     dsh_dir=a.dsh_dir,
                     dsh_profile=a.dsh_profile,
+                    force=a.force,
                 )
             tool_res=None
             if a.install_tools:
-                tool_res=install_eda_tools()
-            eff_agent=a.agent or 'all'
-            targets=('claude','codex','dsh') if eff_agent=='all' else (eff_agent,)
-            items=[apply_agent_setup(t,scope=a.scope,workspace=a.workspace,project_dir=a.project_dir,dsh_dir=a.dsh_dir,dsh_profile=a.dsh_profile,install=a.install) for t in targets]
+                tool_res=install_eda_tools(skip_arisca=a.skip_arisca)
+                if not tool_res.get('ready', False):
+                    missing=tool_res.get('missing_required') or []
+                    print(json.dumps({
+                        'status':'error',
+                        'ready':False,
+                        'installed':False,
+                        'missing_required':missing,
+                        'tools':tool_res,
+                        'reason':(
+                            f"required EDA tools are still missing after installation attempt: {', '.join(missing)}; "
+                            "aborting agent setup before writing config or skill files"
+                        ),
+                    },indent=2))
+                    return 1
+            eff_agent=a.agent or 'auto'
+            detected=None
+            if eff_agent=='auto':
+                detected=detect_installed_agents()
+                targets=tuple(detected) if detected else ('generic',)
+            elif eff_agent=='all':
+                targets=('claude','codex','dsh')
+            else:
+                targets=(eff_agent,)
+            items=apply_agents_setup(
+                targets,
+                scope=a.scope,
+                workspace=a.workspace,
+                project_dir=a.project_dir,
+                dsh_dir=a.dsh_dir,
+                dsh_profile=a.dsh_profile,
+                install=a.install,
+                force=a.force,
+            )
             result=items[0] if len(items)==1 else {'agents':items,'installed':a.install}
+            if detected is not None and isinstance(result,dict):
+                result['detected_agents']=detected
             if tool_res is not None:
                 result={'tools':tool_res,'setup':result}
             print(json.dumps(result,indent=2))

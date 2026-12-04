@@ -49,6 +49,9 @@ def _semver_key(tag: str) -> tuple[int, ...]:
 
 def _fetch_latest_github_tag(timeout: float = 20.0) -> str | None:
     headers = {'User-Agent': 'netx-cli'}
+    token = os.environ.get('GITHUB_TOKEN') or os.environ.get('GH_TOKEN')
+    if token:
+        headers['Authorization'] = f'Bearer {token}'
     try:
         req = urllib.request.Request(NETX_RELEASES_API, headers=headers)
         with urllib.request.urlopen(req, timeout=timeout) as resp:
@@ -81,7 +84,7 @@ def _read_version_from_file(repo: Path) -> str:
 
 
 def install_cli_wrappers(repo: Path, python_exe: str | None = None, bin_dir: Path | None = None) -> list[str]:
-    """Install/refresh lightweight executable wrappers (`netx`, `netx-mcp`, `netx-agent`) into `bin_dir`."""
+    """Install/refresh lightweight executable wrappers (`netx`, `netx-mcp`) into `bin_dir`."""
     py = os.path.abspath(python_exe or sys.executable)
     target_dir = Path(bin_dir or (Path.home() / '.local' / 'bin')).expanduser()
     target_dir.mkdir(parents=True, exist_ok=True)
@@ -89,7 +92,6 @@ def install_cli_wrappers(repo: Path, python_exe: str | None = None, bin_dir: Pat
     for name, mod in (
         ('netx', 'netx.cli'),
         ('netx-mcp', 'netx.server.mcp'),
-        ('netx-agent', 'netx.agent.investigator'),
     ):
         wrapper = target_dir / name
         content = (
@@ -154,7 +156,7 @@ def _update_package_install(
         summary['updated'] = False
         return summary
 
-    spec = f'netx[all] @ git+{NETX_GITHUB_REPO}@{target_ref}'
+    spec = f'git+{NETX_GITHUB_REPO}@{target_ref}'
     py_ver = f'{sys.version_info.major}.{sys.version_info.minor}'
 
     if mode == 'uv_tool':
@@ -275,17 +277,15 @@ def update_netx(
         uv_bin = shutil.which('uv')
         venv_py = repo / '.venv' / 'bin' / 'python'
         if uv_bin and (venv_py.exists() or os.path.abspath(sys.executable).startswith(str(repo / '.venv'))):
-            sr = _run([uv_bin, 'sync', '--all-extras', '--locked'], cwd=repo, timeout=300.0)
+            sr = _run([uv_bin, 'sync', '--locked'], cwd=repo, timeout=300.0)
             if sr.returncode != 0:
-                sr = _run([uv_bin, 'sync', '--all-extras'], cwd=repo, timeout=300.0)
-            if sr.returncode != 0:
-                raise RuntimeError(f'uv sync failed: {(sr.stderr or sr.stdout).strip()[:400]}')
-            sync_method = 'uv sync --all-extras'
+                raise RuntimeError(f'uv sync --locked failed: {(sr.stderr or sr.stdout).strip()[:400]}')
+            sync_method = 'uv sync --locked'
         else:
-            pr = _run([sys.executable, '-m', 'pip', 'install', '-e', f'{repo}[all]'], cwd=repo, timeout=300.0)
+            pr = _run([sys.executable, '-m', 'pip', 'install', '-e', str(repo)], cwd=repo, timeout=300.0)
             if pr.returncode != 0:
                 raise RuntimeError(f'pip install failed: {(pr.stderr or pr.stdout).strip()[:400]}')
-            sync_method = 'pip install -e .[all]'
+            sync_method = 'pip install -e .'
 
     eff_py = str(repo / '.venv' / 'bin' / 'python') if (repo / '.venv' / 'bin' / 'python').exists() else sys.executable
     wrappers: list[str] = []

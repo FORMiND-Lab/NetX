@@ -519,13 +519,13 @@ def create_server(workspace=None,response_view='compact',artifact_directory=None
 
     @server.tool()
     async def audit_rtl_cost(session_id:str,verilog:str|None=None,verilog_path:str|None=None,ctx:Context|None=None)->dict:
-        """Fast (<0.5s warm) official Appendix A/B source-RTL cost audit against the opened target (denominator = original primitive gate count). Pass verilog_path (preferred) or inline verilog. Use when actively trimming cost; check_rtl already includes cost audit."""
+        """Fast (<0.5s warm) source-RTL operator cost audit against the opened target (denominator = original primitive gate count). Pass verilog_path (preferred) or inline verilog. Use when actively trimming cost; check_rtl already includes cost audit."""
         text=_read_verilog_arg(verilog,verilog_path)
         return await _dispatch(ctx,'audit_cost',session_id,60.0,lambda ce: app.call(dict(session_id=session_id,operation='audit_cost',arguments={'verilog':text},timeout=60.0),cancel_event=ce),heavy=False)
 
     @server.tool()
     async def check_rtl(session_id:str,verilog:str|None=None,verilog_path:str|None=None,sim_only:bool=False,strategy:dict|None=None,witnesses:dict[str,str]|None=None,abc_timeout:float|None=None,arithmetic_timeout:float|None=None,timeout:float|None=None,expected_revision:int|None=None,background:bool=False,ctx:Context|None=None)->dict:
-        """Verify closed combinational candidate RTL against every original output. Pass verilog_path (preferred) or inline verilog. Full mode (sim_only=False) already runs CEX replay, multi-density simulation, Appendix A/B cost audit, and formal proof in one call (auto-applies recommended_timeouts when omitted). Keep background=False so fast proofs return immediately; only poll_job when status='pending' is returned. Optional untrusted strategy supports {cuts:[...]}, {split:{controls:[...]}}, or {bridge:{verilog:...}}."""
+        """Verify closed combinational candidate RTL against every original output. Pass verilog_path (preferred) or inline verilog. Full mode (sim_only=False) already runs CEX replay, multi-density simulation, source-RTL operator cost audit, and formal proof in one call (auto-applies recommended_timeouts when omitted). Keep background=False so fast proofs return immediately; only poll_job when status='pending' is returned. Optional untrusted strategy supports {cuts:[...]}, {split:{controls:[...]}}, or {bridge:{verilog:...}}."""
         text=_read_verilog_arg(verilog,verilog_path)
         rec_to=await anyio.to_thread.run_sync(lambda: _recommended_timeouts(app,session_id))
         if sim_only:

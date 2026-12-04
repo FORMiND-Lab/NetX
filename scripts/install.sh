@@ -1,8 +1,7 @@
 #!/usr/bin/env bash
 # Probe-first one-command installer & updater for NetX + EDA toolchain
-# (Yosys / ABC / Bitwuzla / Arisca), global CLI wrappers (`netx`, `netx-mcp`,
-# `netx-agent`), and cross-agent MCP + Skill registration (Claude Code, Codex
-# CLI, DeepSeek DSH).
+# (Yosys / ABC / Bitwuzla / Arisca), global CLI wrappers (`netx`, `netx-mcp`),
+# and cross-agent MCP + Skill registration (Claude Code, Codex CLI, DeepSeek DSH).
 #
 # Standalone one-line install (no manual git clone required):
 #   curl -fsSL https://raw.githubusercontent.com/FORMiND-Lab/NetX/main/scripts/install.sh | bash
@@ -60,7 +59,7 @@ Options:
   --skip-python        Skip Python/NetX package installation
   --skip-eda           Skip OSS CAD Suite (yosys, yosys-abc, bitwuzla) installation
   --skip-arisca        Skip Arisca arithmetic verifier installation
-  --skip-wrappers      Do not install netx/netx-mcp/netx-agent wrappers into <prefix>/bin
+  --skip-wrappers      Do not install netx/netx-mcp wrappers into <prefix>/bin
   -h, --help           Show this help
 EOF
 }
@@ -113,7 +112,12 @@ resolve_latest_release_tag() {
   if ! command -v curl >/dev/null 2>&1 || ! command -v python3 >/dev/null 2>&1; then
     return 1
   fi
-  curl -fsSL -H "User-Agent: netx-install" "https://api.github.com/repos/FORMiND-Lab/NetX/releases/latest" 2>/dev/null \
+  local auth_hdr=()
+  local tok="${GITHUB_TOKEN:-${GH_TOKEN:-}}"
+  if [[ -n "$tok" ]]; then
+    auth_hdr=(-H "Authorization: Bearer $tok")
+  fi
+  curl -fsSL -H "User-Agent: netx-install" "${auth_hdr[@]}" "https://api.github.com/repos/FORMiND-Lab/NetX/releases/latest" 2>/dev/null \
     | python3 -c "import json, sys; d = json.load(sys.stdin); print(d.get('tag_name') or '')" 2>/dev/null || true
 }
 
@@ -196,9 +200,14 @@ install_oss_cad_suite() {
   local plat api_url asset_url tmpdir tarball
   plat="$(detect_oss_cad_platform)" || { warn "Unsupported OS/arch for OSS CAD Suite auto-install; please install yosys + yosys-abc manually."; return 1; }
   log "Querying latest YosysHQ/oss-cad-suite-build release for $plat..."
+  local auth_hdr=()
+  local tok="${GITHUB_TOKEN:-${GH_TOKEN:-}}"
+  if [[ -n "$tok" ]]; then
+    auth_hdr=(-H "Authorization: Bearer $tok")
+  fi
   api_url="https://api.github.com/repos/YosysHQ/oss-cad-suite-build/releases/latest"
   asset_url="$(
-    curl -fsSL "$api_url" | python3 -c "
+    curl -fsSL -H "User-Agent: netx-install" "${auth_hdr[@]}" "$api_url" | python3 -c "
 import json, sys
 plat = sys.argv[1]
 rel = json.load(sys.stdin)
@@ -269,7 +278,7 @@ install_arisca() {
 install_wrappers() {
   local py_exe="$1"
   mkdir -p "$BIN_DIR"
-  for entry in "netx:netx.cli" "netx-mcp:netx.server.mcp" "netx-agent:netx.agent.investigator"; do
+  for entry in "netx:netx.cli" "netx-mcp:netx.server.mcp"; do
     local name="${entry%%:*}" mod="${entry##*:}"
     cat > "$BIN_DIR/$name" <<WRAP
 #!/bin/sh
@@ -278,7 +287,7 @@ exec "$py_exe" -m $mod "\$@"
 WRAP
     chmod +x "$BIN_DIR/$name"
   done
-  log "Installed CLI wrappers into $BIN_DIR: netx, netx-mcp, netx-agent"
+  log "Installed CLI wrappers into $BIN_DIR: netx, netx-mcp"
 }
 
 # --- 1. Probe local EDA tools ---
@@ -313,7 +322,13 @@ if [[ "$SKIP_EDA" -eq 0 ]]; then
   if [[ -n "$YOSYS_PATH" && -n "$ABC_PATH" && -n "$BITWUZLA_PATH" ]]; then
     log "[OK] Reusing local yosys, yosys-abc, and bitwuzla."
   else
-    install_oss_cad_suite || warn "Continuing without OSS CAD Suite auto-install."
+    install_oss_cad_suite || warn "OSS CAD Suite auto-install failed."
+    YOSYS_PATH="$(find_tool yosys NETX_YOSYS || true)"
+    ABC_PATH="$(find_tool yosys-abc NETX_ABC || true)"
+    if [[ -z "$YOSYS_PATH" || -z "$ABC_PATH" ]]; then
+      echo "[netx-install] ERROR: required EDA binaries (yosys, yosys-abc) are still missing; aborting install." >&2
+      exit 1
+    fi
   fi
 fi
 
@@ -326,25 +341,25 @@ if [[ "$SKIP_ARISCA" -eq 0 ]]; then
   fi
 fi
 
-# --- 5. Install Python environment + NetX[all] ---
+# --- 5. Install Python environment + NetX ---
 NETX_PY=""
 if [[ "$SKIP_PYTHON" -eq 0 ]]; then
   if [[ -n "$PYTHON_BIN" ]]; then
     NETX_PY="$PYTHON_BIN"
-    log "Installing NetX[all] into explicit Python ($NETX_PY)..."
-    "$NETX_PY" -m pip install -e "$REPO_ROOT[all]"
+    log "Installing NetX into explicit Python ($NETX_PY)..."
+    "$NETX_PY" -m pip install -e "$REPO_ROOT"
   elif [[ -n "${CONDA_PREFIX:-}" && -x "$CONDA_PREFIX/bin/python" ]]; then
     NETX_PY="$CONDA_PREFIX/bin/python"
-    log "Active conda env detected ($CONDA_PREFIX); installing NetX[all]..."
-    "$NETX_PY" -m pip install -e "$REPO_ROOT[all]"
+    log "Active conda env detected ($CONDA_PREFIX); installing NetX..."
+    "$NETX_PY" -m pip install -e "$REPO_ROOT"
   elif [[ "$USE_UV" -eq 1 ]]; then
     if ! command -v uv >/dev/null 2>&1; then
       log "uv not found; installing uv..."
       curl -LsSf https://astral.sh/uv/install.sh | sh
       export PATH="$HOME/.local/bin:$HOME/.cargo/bin:$PATH"
     fi
-    log "Syncing NetX environment with uv (--all-extras)..."
-    (cd "$REPO_ROOT" && (uv sync --all-extras --locked || uv sync --all-extras))
+    log "Syncing NetX environment with uv..."
+    (cd "$REPO_ROOT" && uv sync --locked)
     NETX_PY="$REPO_ROOT/.venv/bin/python"
   fi
 else
@@ -364,7 +379,11 @@ fi
 
 # --- 7. Run netx doctor ---
 log "Running netx doctor..."
-PYTHONPATH="$REPO_ROOT" "$NETX_PY" -m netx.cli doctor || true
+if [[ "$SKIP_EDA" -eq 0 && "$SKIP_PYTHON" -eq 0 ]]; then
+  PYTHONPATH="$REPO_ROOT" "$NETX_PY" -m netx.cli doctor
+else
+  PYTHONPATH="$REPO_ROOT" "$NETX_PY" -m netx.cli doctor || true
+fi
 
 # --- 8. Optional cross-agent MCP + Skill registration ---
 if [[ -n "$AGENTS" ]]; then
@@ -383,10 +402,8 @@ if [[ -n "$AGENTS" ]]; then
     PYTHONPATH="$REPO_ROOT" "$NETX_PY" -m netx.cli setup-agent "${extra_args[@]}"
   done
 else
-  log "Done! Connect NetX MCP + Skill to your coding agent:"
-  log "  netx setup --agent claude --install"
-  log "  netx setup --agent codex  --install"
-  log "  netx setup --agent dsh    --install"
+  log "Done! Connect NetX MCP + Skill to your installed coding agents:"
+  log "  netx setup"
   log "To update NetX later: netx update"
 fi
 

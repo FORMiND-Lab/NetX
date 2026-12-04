@@ -611,7 +611,7 @@ def check_artifact(
     """Check exactly this independent candidate at every original output.
 
     Set `sim_only=True` for fast candidate synthesis-legality, interface,
-    CEX-bank, multi-density simulation, fault localization, and Appendix A/B
+    CEX-bank, multi-density simulation, fault localization, and source-RTL operator
     cost screening without running heavy formal proof engines (returns
     `candidate` on 0 CEX — never `proved` — or `refuted`).
 

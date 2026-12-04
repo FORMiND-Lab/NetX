@@ -397,7 +397,7 @@ def _measure_source_cost(original_path, verilog, *, top="top", top_n_hotspots=8)
 
 
 def audit_source_cost(original_path, verilog, *, top="top"):
-    """Fast standalone Appendix A/B source-RTL cost audit (no Yosys/ABC/Session parse)."""
+    """Fast standalone source-RTL operator cost audit (no Yosys/ABC/Session parse)."""
     from netx.contracts.strategy import validate_rtl_text
 
     validate_rtl_text(verilog)
@@ -413,7 +413,7 @@ def audit_source_cost(original_path, verilog, *, top="top"):
     out = {
         "status": "observed",
         "proof_admission": False,
-        "scope": "source-cost-only (official Appendix A/B pyslang formula); does not check functional equivalence or synthesis legality",
+        "scope": "source-cost-only (pyslang operator-cost audit); does not check functional equivalence or synthesis legality",
         "rtl_cost_audit": audit,
         "candidate_cost": audit.get("candidate_cost"),
         "original_gate_count": audit.get("original_gate_count"),

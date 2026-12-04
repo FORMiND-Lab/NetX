@@ -1,6 +1,5 @@
 """Atomic-operation registry: the single source of truth consumed by the CLI
-(netx.api.cli), the MCP server (netx.mcp_server) and the built-in Anthropic
-tool-use loop (netx.agent.loop).
+(netx.api.cli) and MCP servers (netx.server.mcp / netx.mcp_server).
 
 Two layers (the hourglass):
   * kernel ops — the ~10 semantic primitives that touch the engine
@@ -123,7 +122,7 @@ def _doc_fn(fn) -> str:
 
 
 def op_schemas() -> list[dict]:
-    """Anthropic/MCP-style tool descriptors for every op, kernel + derived."""
+    """JSON-schema/MCP tool descriptors for every op, kernel + derived."""
     out = []
     for name, (method, args, req) in _DEFS.items():
         props = {a: dict(_S[k]) for a, k in args.items()}

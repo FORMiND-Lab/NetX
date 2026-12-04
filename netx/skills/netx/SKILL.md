@@ -38,7 +38,7 @@ You have access to the **NetX MCP server** (`netx`). Even on a one-sentence requ
 
 ### Step 2.2 — White-Box Analysis & Semantic-First RTL Authoring
 When `recover_rtl` does not prove a complete low-cost baseline, analyze the netlist locally (Python / Yosys / shell) to recover the **true high-level word-level or microarchitectural semantics** (never emit a flat gate copy):
-- **Appendix A/B cost rules** (70% reduction denominator = original primitive gate count):
+- **RTL operator cost model** (70% reduction denominator = original primitive gate count):
   - Bitwise `&`, `|`, `^`, `~`, `~&`, `~|`, `~^` cost **their bit width** (a 128-bit `&` costs 128).
   - Word operators `+`, `-`, `*`, `/`, `%`, `==`, `!=`, `<`, `<=`, `>`, `>=`, `<<`, `>>`, `?:` cost **1 regardless of width**.
   - Concatenation `{a, b, ...}` costs operand count; bit/slice select `x[hi:lo]` costs 1; wires/constants cost 0.
@@ -50,7 +50,7 @@ When `recover_rtl` does not prove a complete low-cost baseline, analyze the netl
 You authored the candidate RTL and know its high-level structure best. Before calling `check_rtl`, choose the verification route that matches how your RTL relates to the original netlist rather than blindly running monolithic CEC on a hard multi-stage circuit:
 
 1. **Choose the proof route from your RTL's high-level structure**:
-   - **Direct `check_rtl(session_id, verilog_path=<cand.v>)`**: best when your RTL is single-stage arithmetic/polynomial, combinational control logic, small/medium, or structurally close to the gate netlist. NetX runs synthesis checks, CEX replay, multi-density simulation, official Appendix A/B cost audit, auto-SCA (with effective bit-width cutting), `cec`/`dcec`, and auto-frontier in one call.
+   - **Direct `check_rtl(session_id, verilog_path=<cand.v>)`**: best when your RTL is single-stage arithmetic/polynomial, combinational control logic, small/medium, or structurally close to the gate netlist. NetX runs synthesis checks, CEX replay, multi-density simulation, source-RTL operator cost audit, auto-SCA (with effective bit-width cutting), `cec`/`dcec`, and auto-frontier in one call.
    - **Proactive compositional `cuts` (with optional `spec` / `invariant`)**: when your RTL is a **multi-stage nonlinear or deep arithmetic pipeline** whose intermediate word boundaries split the global obligation into tractable sub-proofs, pass `strategy={"schema": "netx.proof_strategy.v1", "cuts": [...]}` upfront instead of waiting for a monolithic timeout. Always declare explicit `inputs` on independent cuts so NetX can prove each DAG wave in parallel; when cutting a nonlinear sub-block whose outputs carry algebraic bit correlations (e.g. parity/carry invariants) exploited by downstream logic, either place the cut at the sealed downstream bus (zero leaked primary inputs) or supply an Assume-Guarantee `invariant` predicate on the cut.
    - **Proactive control cofactor `split`**: when your RTL dispatches on a **narrow control/mode/opcode field** (`<= 8..10` bits) into distinct datapaths whose individual cases simplify cleanly, pass `strategy={"schema": "netx.proof_strategy.v1", "split": {"controls": [...]}}` upfront.
    - **Structural-alignment bridge (`check_rtl` → `check_rtl_rewrite`, or `strategy.bridge`)**: when your most compact behavioral RTL is **structurally or algorithmically far** from the original netlist, prove a structurally aligned intermediate RTL against the netlist first, then prove the compact refactored RTL against that proved baseline via `check_rtl_rewrite` (transitivity).
@@ -82,5 +82,5 @@ You authored the candidate RTL and know its high-level structure best. Before ca
 - **Final response must include**:
   1. Output file path & exact `artifact_sha256`
   2. Verification verdict (`proved` / `unknown` / `refuted`), proof method, and NetX `evidence_id`
-  3. Appendix A/B `candidate_cost`, original primitive gate count, and `reduction_pct` (noting whether `<= 30%` / `>= 70%` passed)
+  3. RTL operator `candidate_cost`, original primitive gate count, and `reduction_pct` (noting whether `<= 30%` / `>= 70%` passed)
   4. Any unresolved outputs or caveats if not `proved`.

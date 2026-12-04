@@ -1,0 +1,87 @@
+name: CI & Clean-Room Release Smoke
+
+on:
+  push:
+    branches: [main]
+    tags: ["v*"]
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+
+jobs:
+  lock-and-unit:
+    name: Lockfile, Skill Sync & Setup Safety
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install uv
+        uses: astral-sh/setup-uv@v5
+        with:
+          enable-cache: true
+
+      - name: Verify uv.lock matches pyproject.toml
+        run: uv lock --check
+
+      - name: Locked sync and clean worktree check
+        run: |
+          uv sync --locked --extra dev
+          test -z "$(git status --porcelain)"
+
+      - name: Run packaging & setup regression checks
+        run: uv run --no-sync python scripts/ci_smoke.py --mode unit
+
+  clean-room-e2e:
+    name: Clean-Room Install -> Prove -> Refute -> Export (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest]
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install uv
+        uses: astral-sh/setup-uv@v5
+        with:
+          enable-cache: true
+
+      - name: Verify no pre-installed Yosys or ABC on runner
+        run: |
+          if command -v yosys >/dev/null 2>&1 || command -v yosys-abc >/dev/null 2>&1; then
+            echo "Expected clean-room runner without pre-installed yosys/yosys-abc" >&2
+            exit 1
+          fi
+
+      - name: Install NetX standalone via uv tool (outside repo)
+        env:
+          UV_TOOL_BIN_DIR: ${{ runner.temp }}/netx-bin
+          UV_TOOL_DIR: ${{ runner.temp }}/netx-tools
+        run: |
+          uv tool install .
+          "$UV_TOOL_BIN_DIR/netx" --version
+
+      - name: Run netx setup --install-tools in clean HOME (no pre-installed EDA)
+        env:
+          HOME: ${{ runner.temp }}/clean-home
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          UV_TOOL_BIN_DIR: ${{ runner.temp }}/netx-bin
+        run: |
+          mkdir -p "$HOME"
+          cd "${{ runner.temp }}"
+          "$UV_TOOL_BIN_DIR/netx" setup --agent codex --install --install-tools --skip-arisca
+          test -f "$HOME/.codex/config.toml"
+          test -f "$HOME/.agents/skills/netx/SKILL.md"
+          test -f "$HOME/.agents/skills/netx/.netx-managed.json"
+
+      - name: Run standalone E2E smoke (doctor -> open -> refute -> prove -> export)
+        env:
+          HOME: ${{ runner.temp }}/clean-home
+          UV_TOOL_BIN_DIR: ${{ runner.temp }}/netx-bin
+          UV_TOOL_DIR: ${{ runner.temp }}/netx-tools
+        run: |
+          cd "${{ runner.temp }}"
+          NETX_PY="$UV_TOOL_DIR/netx/bin/python"
+          "$NETX_PY" "${{ github.workspace }}/scripts/ci_smoke.py" \
+            --mode e2e \
+            --netx-bin "$UV_TOOL_BIN_DIR/netx"

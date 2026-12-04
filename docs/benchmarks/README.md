@@ -12,10 +12,10 @@ Controlled 300-run evaluation comparing **NetX**, [**RTLREX**](https://github.co
 - **Arms (3 per circuit per model)**:
   - **NetX**: NetX MCP server + [`skills/netx/SKILL.md`](../../skills/netx/SKILL.md) with native whole-artifact formal certification and SQLite evidence ledger.
   - **RTLREX**: External LLM-guided RTL reverse-engineering skill + MCP baseline from [wuqian-tang/RTLREX](https://github.com/wuqian-tang/RTLREX) (Wuqian Tang, Fangzhou Liu, Ruijie Wang, TingTing Hwang, Bei Yu, and Chun-Yao Wang, *"RTLREX: LLM-Guided Framework for Exact High-Level RTL Recovery"*, [arXiv:2611.10798](https://arxiv.org/abs/2611.10798)).
-  - **Bare**: Direct shell access to the same local EDA binaries (`yosys`, `yosys-abc`, `arisca`, `bitwuzla`, `python3`) with identical official ICCAD 2022 Appendix A/B scoring rules in the prompt.
+  - **Bare**: Direct shell access to the same local EDA binaries (`yosys`, `yosys-abc`, `arisca`, `bitwuzla`, `python3`) with identical ICCAD 2022 Problem A operator-cost scoring rules (Appendix A/B) in the prompt.
 - **Models & Harness**: `GPT-6.2-Astra` and `DeepSeek-V4.1-Flash` via identical Codex CLI harness (`reasoning_effort=high`, `3,600s` per-circuit wall-clock cap, isolated workspace, 0 infrastructure errors across all 300 runs).
 - **Acceptance & Proof Tiers**:
-  - Passing requires both formally proved whole-module combinational equivalence and official `pyslang`-scored Appendix A/B operator cost reduction `≥ 70%`.
+  - Passing requires both formally proved whole-module combinational equivalence and `pyslang`-scored ICCAD'22 Appendix A/B operator cost reduction `≥ 70%`.
   - **`certify_proof`**: Native trusted certification binding `original_sha256` to `artifact_sha256` in the SQLite ledger.
   - **`bash_proof`**: Externally audited whole-module CLI equivalence proof (after rejecting vacuous/partial proofs; see [Soundness Audit](#soundness-audit)).
   - **`unproved` / `timeout` / `<70%`**: Receives `0%` reduction credit and retains its original netlist `orig_cost` in `Total Cost` totals.

@@ -7,24 +7,24 @@ name = "netx"
 version = "1.0.0"
 description = "From netlists to semantics: formal combinational gate-level netlist reverse engineering for LLMs and EDA workflows"
 requires-python = ">=3.10"
-dependencies = ["numpy", "sympy", "z3-solver", "networkx", "pydantic>=2.12,<3", "jsonschema>=4.20", "psutil>=7"]
+dependencies = [
+    "numpy",
+    "pydantic>=2.12,<3",
+    "jsonschema>=4.20",
+    "psutil>=7",
+    "mcp==1.30.0",
+    "pyslang==11.0.0",
+    "python-sat",
+]
 
 [project.optional-dependencies]
 dev = ["pytest"]
-sat = ["python-sat", "scipy>=1.14"]
-scoring = ["pyslang==11.0.0"]
-mcp = ["mcp==1.30.0"]
-egraph = ["egglog==14.0.0; python_version >= '3.12'", "scipy==1.18.1; python_version >= '3.12'"]
-agent = ["anthropic"]
-all = ["python-sat", "scipy>=1.14", "pyslang==11.0.0", "mcp==1.30.0", "egglog==14.0.0; python_version >= '3.12'"]
 
 [project.scripts]
 netx = "netx.cli:main"
 netx-mcp = "netx.server.mcp:main"
 netx-legacy-mcp = "netx.mcp_server:mcp.run"
 netx-ops = "netx.api.cli:main"
-netx-agent = "netx.agent.investigator:main"
-netx-legacy-agent = "netx.agent.loop:main"
 
 [tool.setuptools.packages.find]
 include = ["netx*"]
