@@ -27,9 +27,7 @@ def evidence_view(record, read_tool='inspect_evidence'):
 # Delivery-only projections. Do not elide arbitrary provider fields: in particular,
 # top-level proof scopes, counterexamples, legal domains and quality stay inline.
 PAGED_PATHS = (
-    ('candidate_verilog',), ('patch_v',), ('patched_verilog',), ('implementation_with_patch',),
-    ('patch_before_optimization',), ('input_optimization', 'attempts'),
-    ('improvement', 'attempts'),
+    ('candidate_verilog',),
 )
 OPERATION_TRACE_PATHS = {
     'check_artifact': (('artifact_proof', 'outputs'),),
@@ -37,9 +35,6 @@ OPERATION_TRACE_PATHS = {
     'prove_component_chunk': (('leaves',),),
     'recover_portfolio': (('outputs',), ('artifact_proof','outputs'), ('artifact_proof','components'),
                           ('portfolio','strategy_trials')),
-    'constant_repair': (('history',),),
-    'prove_eco_bound': (('samples',),),
-    'propose_shared_material': (('history',), ('witnesses',)),
 }
 
 
@@ -90,33 +85,6 @@ def result_field(result, field):
                 loc_hint = f' (cannot descend into {type(value).__name__} at segment {idx})'
             raise ValueError(f'unknown result pointer: {field!r}{prefix_hint}{loc_hint}')
     return value
-
-
-def candidate_index(record):
-    """Bounded decision metadata for large, explicitly unadmitted proposals.
-
-    This is a delivery index into immutable evidence, never a proof or staging
-    action. Other operation/proof result shapes keep the existing omission view.
-    """
-    allowed={'propose_shared_material','propose_pi_sharing','propose_pi_functions','propose_word_rewire','propose_control_phase','propose_care_joint','propose_cut_joint','propose_npn_joint','propose_npn'}
-    result=record.get('result',{});eid=record.get('evidence_id')
-    if not isinstance(eid,str) or len(eid)!=64 or any(c not in '0123456789abcdef' for c in eid):return None
-    if not isinstance(result,dict):return None
-    if record.get('operation') not in allowed or result.get('proof_admission') is not False:return None
-    candidates=result.get('candidates')
-    if not isinstance(candidates,list) or len(candidates)>16:return None
-    if any(not isinstance(result.get(k),str) or len(result[k])>8192 for k in ('method','scope')):return None
-    index=[]
-    for i,candidate in enumerate(candidates):
-        if not isinstance(candidate,dict) or candidate.get('status')!='candidate' or candidate.get('whole_artifact_proved') is not False:return None
-        field='patch_v' if 'patch_v' in candidate else 'candidate_verilog'
-        artifact=candidate.get(field);h=candidate.get('artifact_sha256')
-        if not isinstance(artifact,str) or hashlib.sha256(artifact.encode()).hexdigest()!=h:return None
-        row={'index':i,'status':'candidate','whole_artifact_proved':False,'cost':candidate.get('cost'),'artifact_sha256':h,'artifact_characters':len(artifact),'read_with':{'tool':'inspect_evidence','arguments':{'evidence_id':record['evidence_id'],'field':f'/candidates/{i}/{field}','offset':0,'limit':4096}}}
-        if 'rewires' in candidate:row['rewires']=candidate['rewires']
-        index.append(row)
-    view={'kind':'netx.candidate-index.v1','candidate_count':len(index),'candidate_index':index,'method':result['method'],'scope':result['scope'],'proof_admission':False,'reason':result.get('reason'),'hint':'Select an exact candidate index and read its artifact by pointer; explicit stage and complete graph/raw-source proof remain required.'}
-    return view if len(json.dumps(view))<=32000 else None
 
 
 def focused_view(record, read_tool='inspect_evidence'):

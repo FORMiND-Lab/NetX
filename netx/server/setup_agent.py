@@ -17,12 +17,21 @@ def _repo_root() -> Path:
     return Path(__file__).resolve().parents[2]
 
 
+def _is_editable_checkout() -> bool:
+    repo = _repo_root()
+    return (repo / 'pyproject.toml').is_file() and (repo / 'netx' / '__init__.py').is_file()
+
+
 def skill_source_dir() -> Path:
-    """Locate the packaged `skills/netx` directory containing SKILL.md."""
-    cand = _repo_root() / 'skills' / 'netx'
-    if (cand / 'SKILL.md').is_file():
-        return cand
-    raise FileNotFoundError(f'skills/netx/SKILL.md not found under {_repo_root()}')
+    """Locate `SKILL.md` from either an editable repo checkout or installed package data."""
+    if _is_editable_checkout():
+        cand = _repo_root() / 'skills' / 'netx'
+        if (cand / 'SKILL.md').is_file():
+            return cand
+    bundled = Path(__file__).resolve().parents[1] / 'skills' / 'netx'
+    if (bundled / 'SKILL.md').is_file():
+        return bundled
+    raise FileNotFoundError(f'NetX SKILL.md not found in {_repo_root() / "skills" / "netx"} or {bundled}')
 
 
 def _mcp_launch_spec(workspace: str | None = None, *, allow_export_path: bool = True) -> dict:
@@ -39,9 +48,8 @@ def _mcp_launch_spec(workspace: str | None = None, *, allow_export_path: bool = 
     }
     if allow_export_path:
         env['NETX_ALLOW_EXPORT_PATH'] = '1'
-    repo = _repo_root()
-    if (repo / 'netx' / '__init__.py').is_file():
-        env['PYTHONPATH'] = str(repo)
+    if _is_editable_checkout():
+        env['PYTHONPATH'] = str(_repo_root())
     for bin_name, env_key in (
         ('yosys', 'NETX_YOSYS'),
         ('yosys-abc', 'NETX_ABC'),
@@ -164,18 +172,54 @@ def _resolve_dsh_profile_dir(dsh_dir: str | None, dsh_profile: str | None, *, sc
 
 def _link_or_copy_skill(src: Path, dst: Path) -> str:
     dst.parent.mkdir(parents=True, exist_ok=True)
+    prefer_copy = not _is_editable_checkout()
     if dst.is_symlink():
-        if dst.resolve() == src.resolve():
+        if not prefer_copy and dst.resolve() == src.resolve():
             return 'unchanged-symlink'
         dst.unlink()
     elif dst.exists():
         shutil.rmtree(dst)
+    if prefer_copy:
+        shutil.copytree(src, dst)
+        return 'copied'
     try:
         os.symlink(src, dst, target_is_directory=True)
         return 'symlinked'
     except OSError:
         shutil.copytree(src, dst)
         return 'copied'
+
+
+def detect_installed_agents() -> list[str]:
+    """Return coding agents detected on this machine (`claude`, `codex`, `dsh`)."""
+    home = Path.home()
+    found: list[str] = []
+    if shutil.which('claude') or (home / '.claude.json').is_file() or (home / '.claude').is_dir():
+        found.append('claude')
+    if shutil.which('codex') or (home / '.codex').is_dir():
+        found.append('codex')
+    dsh_home = Path(os.environ.get('DSH_HOME') or (home / '.dsh')).expanduser()
+    if shutil.which('dsh') or dsh_home.is_dir():
+        found.append('dsh')
+    return found
+
+
+def refresh_installed_skills() -> list[dict]:
+    """Re-sync any existing user-level NetX skill directories after a package update."""
+    src = skill_source_dir()
+    home = Path.home()
+    dsh_home = Path(os.environ.get('DSH_HOME') or (home / '.dsh')).expanduser()
+    candidates = [
+        home / '.claude' / 'skills' / 'netx',
+        home / '.agents' / 'skills' / 'netx',
+        dsh_home / 'skills' / 'netx',
+    ]
+    refreshed: list[dict] = []
+    for dst in candidates:
+        if dst.exists() or dst.is_symlink():
+            action = _link_or_copy_skill(src, dst)
+            refreshed.append({'target': str(dst), 'action': action})
+    return refreshed
 
 
 def _upsert_json_mcp(config_path: Path, spec: dict) -> str:
@@ -355,3 +399,94 @@ def apply_agent_setup(
     result['ready'] = spec['diagnostics']['ready']
     result['missing_required'] = spec['diagnostics']['missing_required']
     return result
+
+
+def run_interactive_setup(
+    *,
+    scope: str = 'user',
+    workspace: str | None = None,
+    project_dir: str | None = None,
+    dsh_dir: str | None = None,
+    dsh_profile: str | None = None,
+) -> int:
+    """REA-style interactive setup wizard: check/install EDA tools, pick agents, install MCP + Skill."""
+    from netx import __version__
+    from netx.application.tool_installer import install_eda_tools
+
+    print(f'\nNetX v{__version__} — Interactive Setup\n')
+    ensure_tool_path()
+    diag = diagnose_environment(workspace or str(Path.home() / '.cache' / 'netx' / 'workspace'))
+    bins = diag['binaries']
+
+    print('1. Local EDA toolchain check:')
+    for name in ('yosys', 'yosys-abc', 'bitwuzla', 'arisca'):
+        info = bins.get(name, {})
+        tag = 'OK' if info.get('available') else ('MISSING (required)' if info.get('required') else 'missing (optional)')
+        loc = f" ({info['path']})" if info.get('path') else ''
+        print(f'   - {name:10s}: {tag}{loc}')
+
+    missing_any = [t for t in ('yosys', 'yosys-abc', 'bitwuzla', 'arisca') if not bins.get(t, {}).get('available')]
+    if missing_any:
+        default_yn = 'Y/n' if not diag['ready'] else 'y/N'
+        ans = input(f'\nInstall missing EDA tools ({", ".join(missing_any)}) into ~/.local? [{default_yn}]: ').strip().lower()
+        want_install = (ans in ('y', 'yes')) if diag['ready'] else (ans in ('', 'y', 'yes'))
+        if want_install:
+            res = install_eda_tools(quiet=False)
+            for k, v in res.get('actions', {}).items():
+                print(f'   -> {k}: {v.get("status")}' + (f" ({v.get('reason')})" if v.get('reason') else ''))
+
+    detected = detect_installed_agents()
+    print('\n2. Select coding agents to connect (MCP server + NetX Skill):')
+    choices = [('1', 'claude', 'Claude Code (~/.claude.json + ~/.claude/skills/netx)'),
+               ('2', 'codex', 'OpenAI Codex CLI (~/.codex/config.toml + ~/.agents/skills/netx)'),
+               ('3', 'dsh', 'DeepSeek Harness / DSH (~/.dsh/profiles/.../cordis.patch.yml)'),
+               ('4', 'generic', 'Print generic stdio MCP JSON (Cursor / Windsurf / custom)')]
+    for num, key, label in choices:
+        mark = ' [detected]' if key in detected else ''
+        print(f'   [{num}] {label}{mark}')
+
+    default_pick = ','.join(detected) if detected else 'claude'
+    raw = input(f'\nEnter numbers or names (comma-separated, or "all") [default: {default_pick}]: ').strip()
+    if not raw:
+        selected = detected or ['claude']
+    elif raw.lower() == 'all':
+        selected = ['claude', 'codex', 'dsh']
+    else:
+        num_map = {'1': 'claude', '2': 'codex', '3': 'dsh', '4': 'generic'}
+        selected = []
+        for tok in raw.replace(' ', ',').split(','):
+            t = tok.strip().lower()
+            if not t:
+                continue
+            mapped = num_map.get(t, t)
+            if mapped in SUPPORTED_AGENTS and mapped not in selected:
+                selected.append(mapped)
+        if not selected:
+            print('No valid agents selected; aborting setup.')
+            return 1
+
+    print('')
+    for ag in selected:
+        install_flag = ag != 'generic'
+        res = apply_agent_setup(
+            ag,
+            scope=scope,
+            workspace=workspace,
+            project_dir=project_dir,
+            dsh_dir=dsh_dir,
+            dsh_profile=dsh_profile,
+            install=install_flag,
+        )
+        if ag == 'generic':
+            print('Generic stdio MCP configuration:\n')
+            print(json.dumps(res['mcp_config'], indent=2))
+            print(f"\nSkill path: {res['skill_source']}\n")
+        else:
+            print(f'[OK] Connected {ag}:')
+            for act in res['actions']:
+                print(f"     - {act['kind']}: {act['target']} ({act['action']})")
+
+    print('\nSetup complete! Restart your agent and try asking:')
+    print('  "Recover compact high-level behavioral Verilog from /path/to/top_primitive.v and formally prove equivalence."')
+    print('\nRun `netx update` anytime to upgrade to the latest release.\n')
+    return 0

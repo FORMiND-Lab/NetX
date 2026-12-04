@@ -86,7 +86,7 @@ def _direct_recovery(session, engine, timeout, deadline_monotonic, shifted_proof
     )
     from netx.providers.rtl_artifact import check_artifact
     from netx.verify.artifact import verify_closed_source_pair
-    from netx.verify.source_patch import _primitive_keywords
+    from netx.verify.rtl_text import _primitive_keywords
 
     view = session.nl
     widths = {word.name: word.width for word in view.out_words}

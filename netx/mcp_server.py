@@ -3,7 +3,7 @@
 Prefer the full production NetX MCP server (`netx-mcp` / `python -m netx.server.mcp`),
 which provides durable sessions, `audit_rtl_cost`, `check_rtl` (with `sim_only`,
 declarative `cuts`/`split`/`bridge` strategies, fault localization, and timeout
-telemetry), `check_rtl_rewrite`, `recover_rtl`, `export_artifact`, and ECO tools:
+telemetry), `check_rtl_rewrite`, `recover_rtl`, and `export_artifact`:
 
     netx setup-agent --agent claude --install   # or codex / dsh / generic
 """

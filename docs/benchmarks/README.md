@@ -1,6 +1,6 @@
 # NetX Benchmarks
 
-Controlled 300-run evaluation comparing **NetX**, **RTLREX**, and a **Bare** raw-EDA baseline across 50 combinational gate-level reverse-engineering circuits and two coding-agent models.
+Controlled 300-run evaluation comparing **NetX**, [**RTLREX**](https://github.com/wuqian-tang/RTLREX) ([Tang et al., arXiv:2611.10798](https://arxiv.org/abs/2611.10798)), and a **Bare** raw-EDA baseline across 50 combinational gate-level reverse-engineering circuits and two coding-agent models.
 
 ---
 
@@ -11,7 +11,7 @@ Controlled 300-run evaluation comparing **NetX**, **RTLREX**, and a **Bare** raw
   - **EPFL Anonymized (`epfl_01`–`epfl_20`, 20 circuits)**: 347 to 420,641 primitive gates from the EPFL Combinational Benchmark Suite with original circuit names anonymized in agent inputs.
 - **Arms (3 per circuit per model)**:
   - **NetX**: NetX MCP server + [`skills/netx/SKILL.md`](../../skills/netx/SKILL.md) with native whole-artifact formal certification and SQLite evidence ledger.
-  - **RTLREX**: External script-based RTL reverse-engineering skill + MCP baseline.
+  - **RTLREX**: External LLM-guided RTL reverse-engineering skill + MCP baseline from [wuqian-tang/RTLREX](https://github.com/wuqian-tang/RTLREX) (Wuqian Tang, Fangzhou Liu, Ruijie Wang, TingTing Hwang, Bei Yu, and Chun-Yao Wang, *"RTLREX: LLM-Guided Framework for Exact High-Level RTL Recovery"*, [arXiv:2611.10798](https://arxiv.org/abs/2611.10798)).
   - **Bare**: Direct shell access to the same local EDA binaries (`yosys`, `yosys-abc`, `arisca`, `bitwuzla`, `python3`) with identical official ICCAD 2022 Appendix A/B scoring rules in the prompt.
 - **Models & Harness**: `GPT-6.2-Astra` and `DeepSeek-V4.1-Flash` via identical Codex CLI harness (`reasoning_effort=high`, `3,600s` per-circuit wall-clock cap, isolated workspace, 0 infrastructure errors across all 300 runs).
 - **Acceptance & Proof Tiers**:
@@ -104,3 +104,11 @@ Independent trajectory and random-vector simulation auditing across all 300 runs
 | **Partial Output-Bit Proofs** | 4 | Proved only a subset of output cones before stopping, while stdout logs still printed `Networks are equivalent` | `test09` (5/41 bits), `test22`, `epfl_10` (29/128 bits), `epfl_01` (18/64 bits) |
 
 NetX prevents all three failure modes architecturally: the untrusted LLM never constructs the verification miter or writes its own acceptance command; `check_rtl` and `check_rtl_rewrite` always lower the full module in an isolated worker, certify every primary output against the immutable original netlist snapshot, and fail closed on solver `unknown` or timeout.
+
+---
+
+## References
+
+- Wuqian Tang, Fangzhou Liu, Ruijie Wang, TingTing Hwang, Bei Yu, and Chun-Yao Wang, *"RTLREX: LLM-Guided Framework for Exact High-Level RTL Recovery"*, [arXiv:2611.10798](https://arxiv.org/abs/2611.10798), code: [github.com/wuqian-tang/RTLREX](https://github.com/wuqian-tang/RTLREX).
+- EPFL Integrated Systems Laboratory, [*The EPFL Combinational Benchmark Suite*](https://github.com/lsils/benchmarks).
+- IEEE/ACM ICCAD 2022 CAD Contest Problem A: *Gate-Level Netlist Reverse Engineering*.

@@ -3,48 +3,68 @@
 **From netlists to semantics — enabling LLMs to truly understand hardware circuits.**
 
 [![License](https://img.shields.io/badge/license-Apache--2.0-blue.svg)](LICENSE)
+[![Release](https://img.shields.io/badge/release-v1.0.0-brightgreen.svg)](https://github.com/FORMiND-Lab/NetX/releases/latest)
 [![Python](https://img.shields.io/badge/python-3.10%2B-blue.svg)](pyproject.toml)
 [![Protocol](https://img.shields.io/badge/protocol-MCP%20%2B%20Skill%20%2B%20CLI-green.svg)](skills/netx/SKILL.md)
 [![Platforms](https://img.shields.io/badge/platform-Linux%20%7C%20macOS-lightgrey.svg)](scripts/install.sh)
 
-> Inspired by the architecture of [REA (Reverse Engineer Anything)](https://github.com/morluto/rea), NetX brings a local-first MCP + CLI + Skill investigation workflow with durable formal evidence to hardware circuits. At its core is **gate-level netlist reverse engineering**: lifting flattened, unreadable gate-level netlists back into formally verified behavioral RTL, thereby enabling downstream workflows such as **formal verification, hardware security auditing, and functional ECO**.
+> Inspired by the architecture of [REA (Reverse Engineer Anything)](https://github.com/morluto/rea), NetX brings a local-first MCP + CLI + Skill investigation workflow with durable formal evidence to **combinational gate-level netlist reverse engineering**: lifting flattened, unreadable combinational gate-level netlists (`.v` / `.aig`) back into compact, formally verified behavioral RTL, enabling downstream workflows such as **formal verification, hardware security auditing, and functional ECO**.
 
 ---
 
 ## Quick start
 
-### 1. Install NetX and connect your agent
+### 1. Install NetX (`uv tool` or `pip`)
 
-Run the installer from the repository checkout. It probes your machine first, reuses existing EDA binaries (`yosys`, `yosys-abc`, `arisca`, `bitwuzla`), installs what is missing alongside `netx[all]`, and registers the MCP server and Skill into your coding agents:
+Install the `netx` CLI and MCP server globally via [`uv`](https://docs.astral.sh/uv/) (recommended, Python 3.12+ for all extras — no manual `git clone` or shell piping required):
+
+```sh
+# Install latest NetX globally via uv:
+uv tool install --python 3.12 "netx[all] @ git+https://github.com/FORMiND-Lab/NetX.git"
+
+# Or install directly via pip:
+pip install "netx[all] @ git+https://github.com/FORMiND-Lab/NetX.git"
+```
+
+### 2. Run interactive setup (`netx setup`)
+
+Run `netx setup` to probe local EDA binaries (`yosys`, `yosys-abc`, `bitwuzla`, `arisca`), optionally install only what is missing into `~/.local`, and register the NetX MCP server + Skill into your coding agents:
+
+```sh
+# Interactive setup wizard (checks/installs EDA tools + selects Claude Code / Codex / DSH):
+netx setup
+
+# Or non-interactive one-shot setup:
+netx setup --agent claude --install --install-tools   # Claude Code
+netx setup --agent codex  --install --install-tools   # OpenAI Codex CLI
+netx setup --agent dsh    --install --install-tools   # DeepSeek Harness / DSH
+```
+
+Restart your agent, then ask directly or via `/netx`:
+
+- *"Recover compact high-level behavioral Verilog from `/path/to/top_primitive.v` and formally prove equivalence."*
+- *"Verify combinational equivalence between `orig.v` and `candidate.v`."*
+- *"Simplify the verified RTL to further reduce Appendix A/B operator cost while preserving formal equivalence."*
+
+### 3. Update NetX (`netx update`)
+
+```sh
+netx update                 # upgrade NetX (auto-detects uv tool / pip / git checkout) & refresh skills
+netx update --release       # upgrade to the latest tagged GitHub release (v*)
+netx update --check-only    # check whether a newer release is available
+```
+
+<details>
+<summary>Alternative: local source checkout / all-in-one bootstrap script</summary>
 
 ```sh
 git clone https://github.com/FORMiND-Lab/NetX.git
 cd NetX
-
-# Install toolchain + Python package and register MCP + Skill for Claude Code, Codex, and DSH:
-bash scripts/install.sh --agents claude,codex,dsh
-
-# Or install NetX + missing EDA tools without modifying agent configs:
-bash scripts/install.sh
-
-# Probe local environment only:
-bash scripts/install.sh --check-only
-```
-
-Manual setup with [`uv`](https://docs.astral.sh/uv/) (Python 3.12+ for all extras; `yosys` and `yosys-abc` on `PATH`):
-
-```sh
 uv sync --all-extras --locked
-.venv/bin/netx doctor
+bash scripts/install.sh --agents claude,codex,dsh   # optional: also installs EDA binaries & wrappers
 ```
 
-### 2. Restart your agent and ask
-
-Once connected (Claude Code, Codex CLI, DeepSeek Harness / DSH, or any stdio MCP client), invoke NetX directly or via `/netx`:
-
-- *"Recover compact high-level behavioral Verilog from `/path/to/top_primitive.v` and formally prove equivalence."*
-- *"Verify combinational equivalence between `orig.v` and `candidate.v`."*
-- *"Synthesize a minimal functional ECO patch for `G1.v` (old spec `R1.v`, golden `R2.v`)."*
+</details>
 
 ---
 
@@ -68,21 +88,21 @@ Logic synthesis flattens human-readable RTL into opaque graphs of primitive gate
 
 ## Agent setup & CLI
 
-### Register MCP + Skill (`netx setup-agent`)
+### Register MCP + Skill (`netx setup` / `netx setup-agent`)
 
 ```sh
 # Claude Code (~/.claude.json + ~/.claude/skills/netx)
-.venv/bin/netx setup-agent --agent claude --install
+netx setup --agent claude --install
 
 # OpenAI Codex CLI (~/.codex/config.toml + ~/.agents/skills/netx)
-.venv/bin/netx setup-agent --agent codex --install
+netx setup --agent codex --install
 
 # DeepSeek Harness / DSH (~/.dsh/profiles/desktop/cordis.patch.yml + ~/.dsh/skills/netx)
-.venv/bin/netx setup-agent --agent dsh --install
-.venv/bin/netx setup-agent --agent dsh --dsh-profile web --install
+netx setup --agent dsh --install
+netx setup --agent dsh --dsh-profile web --install
 
 # Preview configurations without writing files:
-.venv/bin/netx setup-agent --agent all
+netx setup --agent all
 ```
 
 For any generic stdio MCP client (Cursor, Windsurf, custom harnesses):
@@ -91,7 +111,7 @@ For any generic stdio MCP client (Cursor, Windsurf, custom harnesses):
 {
   "mcpServers": {
     "netx": {
-      "command": "/absolute/path/to/NetX/.venv/bin/python",
+      "command": "/absolute/path/to/netx/.venv/bin/python",
       "args": ["-m", "netx.server.mcp"],
       "env": {
         "NETX_WORKSPACE": "/absolute/path/to/netx-workspace",
@@ -105,40 +125,32 @@ For any generic stdio MCP client (Cursor, Windsurf, custom harnesses):
 
 | MCP Category | Tools |
 | :--- | :--- |
-| **File-Path Workflow** | `check_environment`, `open_target`, `audit_rtl_cost`, `check_rtl`, `check_rtl_rewrite`, `recover_rtl`, `export_artifact` |
-| **Symbolic Ops & Evidence** | `operations`, `invoke`, `invoke_batch`, `list_sessions`, `inspect_evidence`, `list_evidence`, `list_unknowns`, `record_unknown`, `update_unknown`, `list_unknown_registry`, `export_evidence_bundle` |
+| **Core Workflow (`NETX_MCP_TOOLSET=core`)** | `open_target`, `audit_rtl_cost`, `check_rtl`, `check_rtl_rewrite`, `recover_rtl`, `poll_job`, `cancel_job`, `inspect_evidence`, `export_artifact` |
+| **Full Toolset Extras (`NETX_MCP_TOOLSET=full`)** | `check_environment`, `operations`, `invoke`, `invoke_batch`, `list_sessions`, `list_evidence`, `list_unknowns`, `record_unknown`, `update_unknown`, `list_unknown_registry`, `export_evidence_bundle` |
 
 ### Terminal usage (`netx`)
 
 ```sh
-# Gate-level reverse engineering
-.venv/bin/netx --workspace .netx open /absolute/path/design.v
-.venv/bin/netx --workspace .netx operations SESSION_ID --summary
-.venv/bin/netx --workspace .netx call SESSION_ID overview
-.venv/bin/netx --workspace .netx call SESSION_ID audit_cost \
+# Environment check, EDA tools, version & self-update
+netx --version
+netx doctor
+netx install-tools --check-only
+netx update --check-only
+
+# Combinational gate-level reverse engineering
+netx --workspace .netx open /absolute/path/design.v
+netx --workspace .netx operations SESSION_ID --summary
+netx --workspace .netx call SESSION_ID overview
+netx --workspace .netx call SESSION_ID audit_cost \
   --args '{"verilog":"module top(...); ... endmodule"}'
-.venv/bin/netx --workspace .netx call SESSION_ID check_artifact \
+netx --workspace .netx call SESSION_ID check_artifact \
   --args '{"verilog":"module top(...); ... endmodule"}' --timeout 180
-.venv/bin/netx --workspace .netx call SESSION_ID recover_portfolio --timeout 120
-.venv/bin/netx --workspace .netx evidence EVIDENCE_ID
-.venv/bin/netx --workspace .netx export SESSION_ID evidence-bundle.json
-
-# Functional ECO (G1 + old spec R1 + golden R2)
-.venv/bin/netx --workspace .netx open /case/g1.v --task eco \
-  --old-spec /case/r1.v --golden /case/r2.v
-.venv/bin/netx --workspace .netx call SESSION_ID solve \
-  --args '{"strategy":"guided","budget_s":160}' --timeout 165
-.venv/bin/netx --workspace .netx call SESSION_ID prove_eco_bound \
-  --args '{"max_cost":5}' --timeout 3600
-
-# Resource-aware weighted ECO (F + golden G + weight.txt)
-.venv/bin/netx --workspace .netx open /case/F.v --task eco-weighted \
-  --golden /case/G.v --weights /case/weight.txt
-.venv/bin/netx --workspace .netx call SESSION_ID solve \
-  --args '{"strategy":"sequential","budget_s":1200}' --timeout 1260
+netx --workspace .netx call SESSION_ID recover_portfolio --timeout 120
+netx --workspace .netx evidence EVIDENCE_ID
+netx --workspace .netx export SESSION_ID evidence-bundle.json
 
 # Standalone Anthropic tool-use agent (requires ANTHROPIC_API_KEY)
-.venv/bin/netx-agent SESSION_ID --workspace .netx --model MODEL_ID \
+netx-agent SESSION_ID --workspace .netx --model MODEL_ID \
   --max-turns 40 --seconds 600 --operation-seconds 60 --token-budget 100000
 ```
 
@@ -162,7 +174,7 @@ Open the [**live interactive showcase**](https://formind-lab.github.io/NetX/demo
 
 ### 300-run controlled evaluation (`ICCAD'22` + `EPFL`)
 
-Across 50 combinational circuits (30 ICCAD'22 + 20 anonymized EPFL × 2 models × 3 arms under identical 3,600s budgets and official Appendix A/B `≥ 70%` reduction criteria), NetX achieves **0/100 false proofs**, **100% native certification on GPT-6.2-Astra** (`50/50`, `−26.2%` total RTL cost and `−18.3%` output tokens vs. Bare raw EDA), and **3.2× token efficiency with 9.3× faster median latency on DeepSeek-V4.1-Flash** (`43/50` certified vs. `31/50` Bare).
+Across 50 combinational circuits (30 ICCAD'22 + 20 anonymized EPFL × 2 models × 3 arms — **NetX**, [**RTLREX**](https://github.com/wuqian-tang/RTLREX) [[arXiv:2611.10798](https://arxiv.org/abs/2611.10798)], and **Bare** raw EDA — under identical 3,600s budgets and official Appendix A/B `≥ 70%` reduction criteria), NetX achieves **0/100 false proofs**, **100% native certification on GPT-6.2-Astra** (`50/50`, `−26.2%` total RTL cost vs. Bare and `−42.3%` vs. RTLREX, with `−18.3%` / `−26.0%` fewer output tokens), and **3.2× token efficiency with 9.3× faster median latency on DeepSeek-V4.1-Flash** (`43/50` certified vs. `38/50` RTLREX and `31/50` Bare).
 
 <p align="center">
   <img src="docs/figures/benchmarks/cost-vs-tokens.png" alt="Total RTL Cost vs Cumulative Output Tokens across 50 circuits" width="900" />
@@ -188,8 +200,19 @@ See [`docs/benchmarks/README.md`](docs/benchmarks/README.md) for the complete 30
 
 ---
 
-## Acknowledgments & license
+## Roadmap
 
-- Inspired by [REA (Reverse Engineer Anything)](https://github.com/morluto/rea).
+The current release focuses on **combinational gate-level netlist reverse engineering and formal equivalence verification**. The following capabilities are under active development:
+
+- **Sequential circuit reverse engineering**: register-boundary analysis, FSM/control-path recovery, and sequential equivalence verification.
+- **Functional ECO**: neuro-symbolic netlist repair and resource-aware patch synthesis built on top of NetX's formal verification primitives.
+
+---
+
+## Acknowledgments, references & license
+
+- Architecture inspired by [REA (Reverse Engineer Anything)](https://github.com/morluto/rea).
+- Prior art & benchmark baseline: [**RTLREX**](https://github.com/wuqian-tang/RTLREX) — Wuqian Tang, Fangzhou Liu, Ruijie Wang, TingTing Hwang, Bei Yu, and Chun-Yao Wang, *"RTLREX: LLM-Guided Framework for Exact High-Level RTL Recovery"* ([arXiv:2611.10798](https://arxiv.org/abs/2611.10798)).
+- Evaluation circuits drawn from ICCAD 2022 Problem A (Gate-Level Netlist Reverse Engineering) and the [EPFL Combinational Benchmark Suite](https://github.com/lsils/benchmarks).
 - Built atop [Yosys](https://github.com/YosysHQ/yosys), [ABC](https://github.com/berkeley-abc/abc), [Arisca](https://github.com/LittleBlackCQ/arisca), [slang / pyslang](https://github.com/MikePopoloski/slang), [PySAT](https://pysathq.github.io/), and [Z3](https://github.com/Z3Prover/z3).
 - Licensed under [Apache License 2.0](LICENSE).

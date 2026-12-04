@@ -3,10 +3,13 @@ import argparse
 import json
 from pathlib import Path
 import sys
+from netx import __version__
 from netx.application.service import Investigation
+from netx.application.tool_installer import install_eda_tools
 from netx.application.toolchain import diagnose_environment, ensure_tool_path
+from netx.application.updater import update_netx
 from netx.contracts.strategy import MAX_RTL_SOURCE_BYTES
-from netx.server.setup_agent import SUPPORTED_AGENTS, apply_agent_setup
+from netx.server.setup_agent import SUPPORTED_AGENTS, apply_agent_setup, run_interactive_setup
 
 _VERILOG_PATH_OPS = frozenset({'audit_cost', 'check_artifact', 'check_rewrite'})
 
@@ -47,18 +50,31 @@ def _expand_cli_verilog_path(operation, arguments):
 def main(argv=None):
     ensure_tool_path()
     p=argparse.ArgumentParser(prog='netx')
+    p.add_argument('-V','--version',action='version',version=f'%(prog)s {__version__}')
     p.add_argument('--workspace',default=None)
     commands=p.add_subparsers(dest='command',required=True)
     commands.add_parser('doctor',help='Check local EDA binaries and Python dependencies')
-    sa=commands.add_parser('setup-agent',help='Print or install NetX MCP + Skill integration for Claude Code, Codex, or DeepSeek DSH')
-    sa.add_argument('--agent',choices=[*SUPPORTED_AGENTS,'all'],default='all')
+    it_cmd=commands.add_parser('install-tools',help='Probe local EDA tools and install only missing binaries (yosys, yosys-abc, bitwuzla, arisca)')
+    it_cmd.add_argument('--prefix',default=None,help='Install prefix for EDA binaries (default: ~/.local)')
+    it_cmd.add_argument('--skip-eda',action='store_true',help='Skip OSS CAD Suite (yosys, yosys-abc, bitwuzla) installation')
+    it_cmd.add_argument('--skip-arisca',action='store_true',help='Skip Arisca arithmetic verifier installation')
+    it_cmd.add_argument('--check-only',action='store_true',help='Probe local tools without installing anything')
+    up_cmd=commands.add_parser('update',help='Check for and install the latest NetX update')
+    up_cmd.add_argument('--version',dest='target_version',default=None,help='Pin/switch to a specific tag, branch, or commit (e.g. v1.0.0)')
+    up_cmd.add_argument('--release',action='store_true',help='Update to the latest tagged GitHub release (v*)')
+    up_cmd.add_argument('--check-only',action='store_true',help='Check for updates without modifying files')
+    up_cmd.add_argument('--skip-sync',action='store_true',help='Skip Python dependency re-sync (git checkout mode only)')
+    up_cmd.add_argument('--bin-dir',default=None,help='Optional bin directory for refreshing CLI wrappers (git checkout mode only)')
+    sa=commands.add_parser('setup',aliases=['setup-agent'],help='Interactive or flag-driven setup for EDA tools, MCP server, and NetX Skill (Claude Code, Codex, DSH)')
+    sa.add_argument('--agent',choices=[*SUPPORTED_AGENTS,'all'],default=None,help='Agent to configure non-interactively (omit for interactive wizard)')
     sa.add_argument('--scope',choices=['user','project'],default='user')
     sa.add_argument('--project-dir',default=None)
     sa.add_argument('--dsh-dir',default=None,help='DeepSeek Harness (DSH) home (~/.dsh) or profile directory')
     sa.add_argument('--dsh-profile',default=None,help='DSH profile name (default: auto-detect desktop/web)')
-    sa.add_argument('--install',action='store_true',help='Write MCP config and link skills/netx/SKILL.md (default prints dry-run plan)')
-    op=commands.add_parser('open');op.add_argument('path');op.add_argument('--task',choices=['reverse','eco','eco-weighted','eco2017','eco2021'],default='reverse')
-    op.add_argument('--golden');op.add_argument('--old-spec');op.add_argument('--weights');op.add_argument('--seed',type=int,default=0)
+    sa.add_argument('--install',action='store_true',help='Write MCP config and install NetX Skill (default prints dry-run plan when --agent is given)')
+    sa.add_argument('--install-tools',action='store_true',help='Also install missing EDA binaries (yosys, yosys-abc, bitwuzla, arisca) before configuring agents')
+    op=commands.add_parser('open');op.add_argument('path');op.add_argument('--task',choices=['reverse'],default='reverse')
+    op.add_argument('--seed',type=int,default=0)
     op.add_argument('--structural-view',action='store_true',help='AIGER targets: analyze a primitive-gate Verilog view proved equivalent to the source')
     cp=commands.add_parser('call');cp.add_argument('session_id');cp.add_argument('operation');cp.add_argument('--args',default=None);cp.add_argument('--args-file',default=None,help='Path to JSON file (or "-" for stdin) containing operation arguments');cp.add_argument('--timeout',type=float,default=60);cp.add_argument('--revision',type=int)
     bp=commands.add_parser('batch');bp.add_argument('session_id');bp.add_argument('--calls',default=None);bp.add_argument('--calls-file',default=None,help='Path to JSON file (or "-" for stdin) containing batch calls');bp.add_argument('--timeout',type=float,default=60);bp.add_argument('--revision',type=int)
@@ -77,14 +93,47 @@ def main(argv=None):
             result=diagnose_environment(a.workspace)
             print(json.dumps(result,indent=2))
             return 0 if result['ready'] else 1
-        if a.command=='setup-agent':
-            targets=('claude','codex','dsh') if a.agent=='all' else (a.agent,)
+        if a.command=='install-tools':
+            result=install_eda_tools(
+                prefix=a.prefix,
+                skip_eda=a.skip_eda,
+                skip_arisca=a.skip_arisca,
+                check_only=a.check_only,
+            )
+            print(json.dumps(result,indent=2))
+            return 0 if result.get('ready', result.get('status')=='ready') else 1
+        if a.command=='update':
+            result=update_netx(
+                version=a.target_version,
+                release=a.release,
+                check_only=a.check_only,
+                skip_sync=a.skip_sync,
+                bin_dir=a.bin_dir,
+            )
+            print(json.dumps(result,indent=2))
+            return 0
+        if a.command in ('setup-agent','setup'):
+            if a.agent is None and not a.install and not a.install_tools and sys.stdin.isatty():
+                return run_interactive_setup(
+                    scope=a.scope,
+                    workspace=a.workspace,
+                    project_dir=a.project_dir,
+                    dsh_dir=a.dsh_dir,
+                    dsh_profile=a.dsh_profile,
+                )
+            tool_res=None
+            if a.install_tools:
+                tool_res=install_eda_tools()
+            eff_agent=a.agent or 'all'
+            targets=('claude','codex','dsh') if eff_agent=='all' else (eff_agent,)
             items=[apply_agent_setup(t,scope=a.scope,workspace=a.workspace,project_dir=a.project_dir,dsh_dir=a.dsh_dir,dsh_profile=a.dsh_profile,install=a.install) for t in targets]
             result=items[0] if len(items)==1 else {'agents':items,'installed':a.install}
+            if tool_res is not None:
+                result={'tools':tool_res,'setup':result}
             print(json.dumps(result,indent=2))
             return 0
         app=Investigation(a.workspace)
-        if a.command=='open':result=app.open({k:getattr(a,k) for k in ('path','task','golden','old_spec','weights','seed','structural_view')})
+        if a.command=='open':result=app.open({k:getattr(a,k) for k in ('path','task','seed','structural_view')})
         elif a.command=='call':
             call_args=_expand_cli_verilog_path(a.operation,_load_json_arg(a.args,a.args_file,default={},label='args'))
             result=app.call({'session_id':a.session_id,'operation':a.operation,'arguments':call_args,'timeout':a.timeout,'expected_revision':a.revision})

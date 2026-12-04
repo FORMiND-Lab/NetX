@@ -25,11 +25,7 @@ def status_of(operation,result):
     if status in ('presumed','undecided','unknown','unsolved'):return 'unknown'
     if status=='candidate':return 'candidate'
     if result.get('cec')=='equiv':return 'proved'
-    if operation == 'prove_eco_bound' and status == 'proved':
-        return 'proved'
     if operation in ('check','commit','replace','recover','verify_ir','finalize','check_artifact','check_rewrite','pack_weighted_sum','recover_arithmetic','recover_idioms','recover_portfolio') and status in ('equiv','verified','proved'):return 'proved'
-    if operation in ('validate','joint_validate'):
-        return 'proved' if result.get('valid') is True else 'refuted' if result.get('valid') is False else 'unknown'
     if result.get('error'):return 'error'
     if result.get('ok') is False:return 'unknown'
     if operation in ('extract','interpolate','fit_linear','fit_comparator','search','search_predicate','decompile','probe_affine','locate','egraph','simplify_expr','try_expr'):
@@ -103,30 +99,22 @@ class Investigation:
             data=Path(p).read_bytes()
             if len(data)>128*1024*1024:raise ValueError('input exceeds 128 MiB')
             files[name]=base64.b64encode(data).decode('ascii')
-        if spec.task=='reverse':
-            if path.suffix not in ('.v','.aig','.aag'):raise ValueError('expected structural .v or combinational AIGER')
-            primary='netlist'+path.suffix
-            add(primary,path)
-            if spec.structural_view:
-                if path.suffix not in ('.aig','.aag'):raise ValueError('structural_view applies to AIGER targets')
-                from netx.circuit.structural_view import aiger_structural_view
-                words=path.with_suffix('.words')
-                text,receipt=aiger_structural_view(path,words.read_text() if words.is_file() else None,timeout=max(1.,timeout))
-                files['source'+path.suffix]=files.pop(primary)
-                primary='netlist.v'
-                files[primary]=base64.b64encode(text.encode()).decode('ascii')
-                files['structural_view.json']=base64.b64encode(json.dumps(receipt,sort_keys=True).encode()).decode('ascii')
-            for name in ('cells.v','contract.json'):
-                if path.with_name(name).is_file():add(name,path.with_name(name))
-            if path.with_suffix('.words').is_file() and not spec.structural_view:add('netlist.words',path.with_suffix('.words'))
-        elif spec.task=='eco-weighted':
-            if not spec.golden:raise ValueError('ECO requires golden')
-            primary='F.v';add(primary,path);add('G.v',spec.golden)
-            weights=Path(spec.weights) if spec.weights else path.with_name('weight.txt')
-            if weights.is_file():add('weight.txt',weights)
-        else:
-            if not spec.golden or not spec.old_spec:raise ValueError('functional ECO requires golden (new spec) and old_spec')
-            primary='g1.v';add(primary,path);add('r2.v',spec.golden);add('r1.v',spec.old_spec)
+        if spec.task!='reverse':raise ValueError(f'unsupported task: {spec.task!r}')
+        if path.suffix not in ('.v','.aig','.aag'):raise ValueError('expected structural .v or combinational AIGER')
+        primary='netlist'+path.suffix
+        add(primary,path)
+        if spec.structural_view:
+            if path.suffix not in ('.aig','.aag'):raise ValueError('structural_view applies to AIGER targets')
+            from netx.circuit.structural_view import aiger_structural_view
+            words=path.with_suffix('.words')
+            text,receipt=aiger_structural_view(path,words.read_text() if words.is_file() else None,timeout=max(1.,timeout))
+            files['source'+path.suffix]=files.pop(primary)
+            primary='netlist.v'
+            files[primary]=base64.b64encode(text.encode()).decode('ascii')
+            files['structural_view.json']=base64.b64encode(json.dumps(receipt,sort_keys=True).encode()).decode('ascii')
+        for name in ('cells.v','contract.json'):
+            if path.with_name(name).is_file():add(name,path.with_name(name))
+        if path.with_suffix('.words').is_file() and not spec.structural_view:add('netlist.words',path.with_suffix('.words'))
         target={'task':spec.task,'seed':spec.seed,'primary':primary,'files':files,
                 'target_digest':digest(files),'implementation':implementation_id(),'tools':tool_versions(),
                 'tool_fingerprints':fingerprints()}
@@ -156,10 +144,9 @@ class Investigation:
             if call.arguments.get('decomposition_backend','expressions') not in ('actual','actual_partition','actual_refined') or 'decomposition' not in call.arguments:
                 raise ValueError('component proofs require explicit actual decomposition')
             component_proofs=select_components(self.ledger,call.session_id,target,call.arguments,rev)
-        if call.operation in ('improve_patch','check_rewrite','pack_weighted_sum'):
-            from .artifacts import improvement_input, rewrite_input
-            select_input = improvement_input if call.operation=='improve_patch' else rewrite_input
-            selected_revision,selected_artifact=select_input(self.ledger,call.session_id,
+        if call.operation in ('check_rewrite','pack_weighted_sum'):
+            from .artifacts import rewrite_input
+            selected_revision,selected_artifact=rewrite_input(self.ledger,call.session_id,
                 call.arguments['evidence_id'],call.arguments['artifact_sha256'])
             if selected_revision!=rev:raise Conflict('session changed while selecting the baseline artifact')
         started=time.monotonic()
@@ -214,16 +201,6 @@ class Investigation:
                 reason='late complete rewrite proof response'
                 late.update(artifact_status='unknown',artifact_proof=dict(late.get('artifact_proof',{}),status='unknown'))
             answer={'timeout':True,'reason':reason,'result':late}
-        if call.operation == 'prove_eco_bound':
-            result = answer.get('result', {})
-            if time.monotonic() - started >= call.timeout:
-                answer = {'timeout': True, 'reason': 'late material-cost proof response',
-                          'result': {'status': 'unknown'}}
-            elif 'source_sha256' in result or result.get('status') == 'proved':
-                expected = {name: hashlib.sha256(base64.b64decode(target['files'][name])).hexdigest()
-                            for name in ('g1.v', 'r2.v')}
-                if result.get('source_sha256') != expected:
-                    answer = {'error': True, 'reason': 'material-cost proof used different original sources'}
         result=answer.get('result',{})
         if answer.get('timeout'):status='unknown'
         elif answer.get('error'):status='error'
@@ -235,15 +212,18 @@ class Investigation:
                            'semantic_model':'two-state; proof scope is the requested operation'},
                   'result':result,'reason':answer.get('reason') or result.get('reason'),
                   'seconds':round(time.monotonic()-started,4),'budget_seconds':call.timeout,
-                  'limitations':['candidate/observed/unknown are not equivalence proofs; support validity is not whole-patch equivalence']}
+                  'limitations':['candidate/observed/unknown are not equivalence proofs']}
         new_state=answer.get('state',state) if status!='error' else state
         if target['task']=='reverse' and new_state and call.operation!='recover_portfolio':
             links={k:v for k,v in new_state.get('proof_links',{}).items() if k in new_state.get('entries',{})}
             if call.operation=='replace' and status=='proved':
                 links[result['word']]={'session_id':call.session_id,'revision':rev+1}
             new_state['proof_links']=links
-        readonly_rebase = call.expected_revision is None and new_state == state
-        record=self.ledger.commit(call.session_id,rev,new_state,evidence,allow_readonly_rebase=readonly_rebase)
+        readonly_rebase = call.expected_revision is None
+        record=self.ledger.commit(
+            call.session_id, rev, new_state, evidence,
+            allow_readonly_rebase=readonly_rebase, base_state_hash=digest(state),
+        )
         return self.compact(record)
 
     def batch(self, request, *, cancel_event=None):
@@ -297,17 +277,9 @@ class Investigation:
     @staticmethod
     def compact(record):
         text=json.dumps(record['result'])
-        if len(text)>(32_000 if record.get('operation') in ('propose_pi_functions','propose_pi_sharing','propose_shared_material') else 128_000):
-            from .presentation import candidate_index
-            index=candidate_index(record)
+        if len(text)>128_000:
             omitted={'omitted':True,'bytes':len(text),'keys':list(record['result']),
                      'hint':'read evidence/result fields with evidence API'}
-            if index is not None:omitted.update(index)
-            # Keep the decision fields of a weighted ECO result inline.
-            if record.get('scope',{}).get('task')=='eco-weighted':
-                source=record['result']
-                omitted.update({k:source[k] for k in ('cec','ok','resource_cost','patch_v_sha256','support','strategy')
-                                if k in source and len(json.dumps(source[k]))<=8192})
             if record.get('operation') in ('check_artifact', 'check_rewrite'):
                 source = record['result']
                 for key in ('artifact_status', 'sim_only', 'proof_admission', 'sim_patterns_tested',
@@ -350,8 +322,6 @@ class Investigation:
                         omitted[key] = source[key]
                 if 'idiom_skeleton_verilog' in source:
                     omitted['idiom_skeleton_bytes'] = len(source['idiom_skeleton_verilog'].encode('utf-8'))
-            if record.get('operation') == 'prove_eco_bound':
-                omitted.update({k: v for k, v in record['result'].items() if k != 'samples'})
             record=dict(record,result=omitted)
         return record
 

@@ -1,28 +1,25 @@
 ---
 name: netx
 description: >-
-  Neuro-symbolic gate-level RTL reverse engineering, combinational equivalence verification,
-  RTL cost simplification, and functional ECO patch synthesis using the NetX MCP server.
-  Use whenever the user asks to recover/decompile/reverse-engineer a gate-level netlist (.v or .aig)
+  Neuro-symbolic combinational gate-level RTL reverse engineering, formal equivalence verification,
+  and RTL cost simplification using the NetX MCP server.
+  Use whenever the user asks to recover/decompile/reverse-engineer a combinational gate-level netlist (.v or .aig)
   into compact behavioral Verilog ("帮我恢复这个网表", "反编译网表", "recover RTL", "reverse engineer netlist"),
   formally verify equivalence between two combinational Verilog modules ("验证等价性", "CEC", "check equivalence"),
-  simplify or cut operator cost of RTL while preserving proof ("化简 RTL", "降低算子成本"),
-  or synthesize/improve a functional ECO patch ("生成 ECO 补丁", "netlist repair", "ICCAD ECO").
+  or simplify / cut operator cost of RTL while preserving formal equivalence ("化简 RTL", "降低算子成本").
 ---
 
-# NetX — Gate-Level Reverse Engineering, Verification & ECO Skill
+# NetX — Combinational Gate-Level Reverse Engineering & Verification Skill
 
-You have access to the **NetX MCP server** (`netx`). Even on a one-sentence request (e.g. *"帮我恢复这个网表 `design.v`"*, *"Verify `a.v` vs `b.v`"*, *"Fix `G1.v` to match `R2.v`"*), run the proof-backed workflow below autonomously.
+You have access to the **NetX MCP server** (`netx`). Even on a one-sentence request (e.g. *"帮我恢复这个网表 `design.v`"*, *"Verify `a.v` vs `b.v`"*), run the proof-backed workflow below autonomously.
 
 ## 1. Quick Intent Router
 
 | User Request | Start With |
 | :--- | :--- |
-| Recover / decompile a gate-level `.v` or `.aig` netlist | `open_target(path=..., task="reverse")` → `recover_rtl(session_id)` |
+| Recover / decompile a combinational gate-level `.v` or `.aig` netlist | `open_target(path=..., task="reverse")` → `recover_rtl(session_id)` |
 | Verify two combinational Verilog files are equivalent | `open_target(path=<ref.v>, task="reverse")` → `check_rtl(session_id, verilog_path=<cand.v>)` |
 | Simplify an already-verified RTL to lower operator cost | `check_rtl_rewrite(session_id, evidence_id, artifact_sha256, verilog_path=...)` |
-| Repair `G1.v` (old `R1.v`) to match golden `R2.v` | `open_target(path=G1, task="eco", old_spec=R1, golden=R2)` → `solve_eco(session_id)` |
-| Weighted patch `F.v` to match `G.v` with `weight.txt` | `open_target(path=F, task="eco-weighted", golden=G, weights=W)` → `solve_eco(session_id)` |
 
 ---
 
@@ -78,17 +75,7 @@ You authored the candidate RTL and know its high-level structure best. Before ca
 
 ---
 
-## 3. Functional & Weighted ECO Workflow
-
-1. Open the ECO session:
-   - **ICCAD 2021 functional ECO**: `open_target(path=<G1.v>, task="eco", old_spec=<R1.v>, golden=<R2.v>)`
-   - **ICCAD 2017 weighted ECO**: `open_target(path=<F.v>, task="eco-weighted", golden=<G.v>, weights=<weight.txt>)`
-2. Run `solve_eco(session_id, budget_s=160)` (defaults to `strategy="guided"` for `eco`, `"sequential"` for `eco-weighted`).
-3. Verify `status="proved"` / `cec="equiv"`, then export via `export_artifact(session_id, evidence_id, artifact_sha256, path=<patch_file>)`.
-
----
-
-## 4. Non-Negotiable Soundness, Isolation & Reporting Rules
+## 3. Non-Negotiable Soundness, Isolation & Reporting Rules
 
 - **Only `status="proved"` establishes equivalence.** Never report `candidate`, `observed`, `sim_only`, `pending`, `unknown`, or custom simulation as proved, and never rely on ad-hoc shell scripts as your final verification verdict — always certify the final delivered RTL through NetX (`check_rtl` or `check_rtl_rewrite`, `status="proved"`) and materialize via `export_artifact`.
 - **Self-contained analysis only.** Never look up external reference implementations or public benchmarks; analyze only the provided netlist with local and NetX tools.

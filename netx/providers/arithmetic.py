@@ -21,8 +21,7 @@ from netx.poly.poly import Poly
 from netx.providers.rtl_cost import audit_result
 from netx.verify import affine_rtl, polynomial_rtl
 from netx.verify.decomposition import original_bridge
-from netx.verify.rtl_text import lower_text, validate_text
-from netx.verify.source_patch import _primitive_keywords
+from netx.verify.rtl_text import _primitive_keywords, lower_text, validate_text
 
 
 def _public(name):

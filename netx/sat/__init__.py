@@ -19,9 +19,8 @@ What it provides, all task-neutral:
              support (JointResynthesizer) — "are T1..Tk jointly a function
              of S, and which functions?"
 
-Task layers (functional ECO in netx.eco, word-level extraction in netx.flow)
-*compose* these primitives by supplying a CareModel (or JointCareModel); the
-agent layer drives either the primitives or the task interfaces.
+Higher-level verification and word-level extraction layers (`netx.verify`,
+`netx.flow`) compose these primitives directly.
 """
 
 from .engine import Cnf, Tseitin, SatSolver

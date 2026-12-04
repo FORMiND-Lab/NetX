@@ -81,7 +81,7 @@ class Ledger:
             c.execute('INSERT INTO sessions VALUES (?,?,?,?,?)',
                       (session_id, 0, canonical(data), '{}', digest({})))
 
-    def commit(self, session_id, revision, state, evidence, *, allow_readonly_rebase=False):
+    def commit(self, session_id, revision, state, evidence, *, allow_readonly_rebase=False, base_state_hash=None):
         state_hash = digest(state)
         with self.connect() as c:
             c.execute('BEGIN IMMEDIATE')
@@ -90,7 +90,8 @@ class Ledger:
                 raise Conflict('session changed during this call; inspect latest revision and retry')
             cur_rev, cur_hash = row
             if cur_rev != revision:
-                if not (allow_readonly_rebase and cur_hash == state_hash):
+                expected_hash = base_state_hash if base_state_hash is not None else state_hash
+                if not (allow_readonly_rebase and cur_hash == expected_hash):
                     raise Conflict('session changed during this call; inspect latest revision and retry')
             commit_rev = cur_rev + 1
             document = dict(evidence, session_id=session_id, revision=commit_rev, snapshot_digest=state_hash)

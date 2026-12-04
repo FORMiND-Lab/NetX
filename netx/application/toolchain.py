@@ -105,7 +105,7 @@ def diagnose_environment(workspace=None) -> dict:
     pkg_specs = (
         ('mcp', 'mcp', False, 'Stdio MCP server for Claude Code / Codex / DeepSeek DSH'),
         ('pyslang', 'pyslang', False, 'Official ICCAD Appendix A/B source-RTL cost auditing (audit_cost)'),
-        ('python-sat', 'pysat', False, 'Certified adder-polynomial arithmetic recovery (bounded SAT), cube lookahead, fault localization (UNSAT-core MCS), and ECO SAT synthesis'),
+        ('python-sat', 'pysat', False, 'Certified adder-polynomial arithmetic recovery (bounded SAT), cube lookahead, and fault localization (UNSAT-core MCS)'),
         ('z3-solver', 'z3', True, 'Symbolic range/SMT reasoning'),
         ('numpy', 'numpy', True, 'Bit-parallel multi-density simulation'),
         ('scipy', 'scipy', False, 'Optional numeric solver backend'),
@@ -145,5 +145,5 @@ def diagnose_environment(workspace=None) -> dict:
         'python_packages': packages,
         'missing_required': missing_req,
         'missing_optional': missing_opt,
-        'install_hint': 'bash scripts/install.sh',
+        'install_hint': 'netx install-tools',
     }

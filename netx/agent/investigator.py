@@ -22,9 +22,7 @@ Track width, signedness, bit order, legal inputs and proof scope explicitly.
 A group is only a view. A proposed expression, model explanation, simulation match,
 unknown or timeout is not a proof. Never label presumed as equivalent. A local
 proof does not certify an entire design. Use recover for a bounded fixed baseline.
-For ECO inspect changes, search support, synthesize patches and require whole
-patched-design CEC; per-target support validity is insufficient. Read counterexamples
-and refine candidates. Use evidence references in your summary. Stop within the
+Read counterexamples and refine candidates. Use evidence references in your summary. Stop within the
 provided budgets and report remaining unknowns. finish is an analyst statement,
 not a verification operation. Tool results contain session revisions for CAS. Responses may omit repeated audit metadata; inspect_evidence with no field restores omitted metadata; large result fields may still require pagination.'''
 

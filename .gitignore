@@ -1,6 +1,10 @@
 __pycache__/
 *.pyc
+*.so
 *.egg-info/
+build/
+dist/
+.claude/
 benchmarks/gen/
 benchmarks/real/
 results/
@@ -19,7 +23,6 @@ refer/
 # Also ignore a shared virtualenv symlink.
 .venv
 benchmarks/epfl/cases/
-benchmarks/iccad17/cases/
 docs/
 exp/
 benchmarks/

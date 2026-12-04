@@ -19,6 +19,17 @@ from netx.contracts.strategy import (
 )
 
 
+def _primitive_keywords(text):
+    # Some published netlists spell builtin primitives in uppercase, with
+    # variable arity. Give those explicit case-insensitive primitive semantics.
+    pattern = r'(^|;)(\s*)(AND|OR|XOR|XNOR|NAND|NOR|NOT|BUF)(?=\s*(?:[\\\w$]+\s*)?\()'
+    kinds = []
+    def lower(match):
+        kinds.append(match[3])
+        return match[1] + match[2] + match[3].lower()
+    return re.sub(pattern, lower, text, flags=re.M), sorted(set(kinds))
+
+
 # Sound, width-exact techmap for 1-bit-output unsigned constant right shifts (`CONST >> sel`),
 # collapsing wide LUT/ROM bit-planes directly into `$bmux` instead of N-bit barrel shifters.
 # IEEE 1364 `$shr` is zero-extended for all `B >= A_WIDTH`, matching zero-padded `PAD`.

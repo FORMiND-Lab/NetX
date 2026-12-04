@@ -1,38 +1,56 @@
 #!/usr/bin/env bash
-# Probe-first one-command installer for NetX + EDA toolchain (Yosys/ABC/Bitwuzla + Arisca)
-# and optional cross-agent MCP + Skill registration (Claude Code, Codex CLI, DeepSeek DSH).
+# Probe-first one-command installer & updater for NetX + EDA toolchain
+# (Yosys / ABC / Bitwuzla / Arisca), global CLI wrappers (`netx`, `netx-mcp`,
+# `netx-agent`), and cross-agent MCP + Skill registration (Claude Code, Codex
+# CLI, DeepSeek DSH).
 #
-# Usage:
-#   bash scripts/install.sh                          # probe & install missing tools + NetX[all]
+# Standalone one-line install (no manual git clone required):
+#   curl -fsSL https://raw.githubusercontent.com/FORMiND-Lab/NetX/main/scripts/install.sh | bash
+#   curl -fsSL https://raw.githubusercontent.com/FORMiND-Lab/NetX/main/scripts/install.sh | bash -s -- --agents claude,codex,dsh
+#
+# Local checkout usage:
+#   bash scripts/install.sh
 #   bash scripts/install.sh --agents claude,codex,dsh
-#   bash scripts/install.sh --agents dsh --dsh-dir /path/to/dsh
-#   bash scripts/install.sh --check-only             # probe only, install nothing
+#   bash scripts/install.sh --update
+#   bash scripts/install.sh --check-only
 set -euo pipefail
 
-REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+NETX_REPO="${NETX_REPO:-https://github.com/FORMiND-Lab/NetX.git}"
+NETX_VERSION="${NETX_VERSION:-}"
+NETX_HOME="${NETX_HOME:-$HOME/.local/share/netx}"
 PREFIX="${NETX_INSTALL_PREFIX:-$HOME/.local}"
 BIN_DIR="$PREFIX/bin"
 OPT_DIR="$PREFIX/opt"
 ARISCA_REPO="https://github.com/LittleBlackCQ/arisca.git"
 ARISCA_REV="ba259cd574a38e1770acd5edca18f4658183bb03"
 
+INSTALL_DIR=""
 AGENTS=""
 AGENT_SCOPE="user"
 DSH_DIR=""
 DSH_PROFILE=""
 PYTHON_BIN=""
 CHECK_ONLY=0
+DO_UPDATE=0
 SKIP_PYTHON=0
 SKIP_EDA=0
 SKIP_ARISCA=0
+SKIP_WRAPPERS=0
 USE_UV=1
 
 usage() {
   cat <<'EOF'
-NetX probe-first installer (reuses existing local tools; installs only what is missing)
+NetX one-command installer & updater (reuses existing local EDA tools; installs only what is missing)
+
+Quick install:
+  curl -fsSL https://raw.githubusercontent.com/FORMiND-Lab/NetX/main/scripts/install.sh | bash
+  curl -fsSL https://raw.githubusercontent.com/FORMiND-Lab/NetX/main/scripts/install.sh | bash -s -- --agents claude,codex,dsh
 
 Options:
-  --prefix DIR         Install prefix for EDA binaries (default: ~/.local)
+  --dir DIR            NetX checkout directory for remote installs (default: ~/.local/share/netx)
+  --version REF        Pin to a git tag, branch, or commit (e.g. v1.0.0; default: main)
+  --update             Fetch and fast-forward/checkout latest NetX before syncing
+  --prefix DIR         Install prefix for CLI wrappers & EDA binaries (default: ~/.local)
   --python PATH        Use an explicit Python interpreter (e.g. conda env python) instead of uv
   --agents LIST        Register MCP + Skill after install: comma-separated claude,codex,dsh,all
   --scope user|project Agent registration scope (default: user)
@@ -42,12 +60,16 @@ Options:
   --skip-python        Skip Python/NetX package installation
   --skip-eda           Skip OSS CAD Suite (yosys, yosys-abc, bitwuzla) installation
   --skip-arisca        Skip Arisca arithmetic verifier installation
+  --skip-wrappers      Do not install netx/netx-mcp/netx-agent wrappers into <prefix>/bin
   -h, --help           Show this help
 EOF
 }
 
 while [[ $# -gt 0 ]]; do
   case "$1" in
+    --dir) INSTALL_DIR="$2"; shift 2 ;;
+    --version) NETX_VERSION="$2"; shift 2 ;;
+    --update) DO_UPDATE=1; shift ;;
     --prefix) PREFIX="$2"; BIN_DIR="$PREFIX/bin"; OPT_DIR="$PREFIX/opt"; shift 2 ;;
     --python) PYTHON_BIN="$2"; USE_UV=0; shift 2 ;;
     --agents) AGENTS="$2"; shift 2 ;;
@@ -58,6 +80,7 @@ while [[ $# -gt 0 ]]; do
     --skip-python) SKIP_PYTHON=1; shift ;;
     --skip-eda) SKIP_EDA=1; shift ;;
     --skip-arisca) SKIP_ARISCA=1; shift ;;
+    --skip-wrappers) SKIP_WRAPPERS=1; shift ;;
     -h|--help) usage; exit 0 ;;
     *) echo "Unknown option: $1" >&2; usage; exit 2 ;;
   esac
@@ -67,6 +90,75 @@ export PATH="$BIN_DIR:$OPT_DIR/oss-cad-suite/bin:/opt/oss-cad-suite/bin:/usr/loc
 
 log()  { printf '[netx-install] %s\n' "$*"; }
 warn() { printf '[netx-install] WARN: %s\n' "$*" >&2; }
+
+# Determine whether running from a local git checkout or standalone via `curl | bash`
+SCRIPT_SRC="${BASH_SOURCE[0]:-}"
+REMOTE_MODE=0
+REPO_ROOT=""
+if [[ -n "$INSTALL_DIR" ]]; then
+  REPO_ROOT="$INSTALL_DIR"
+  REMOTE_MODE=1
+elif [[ -n "$SCRIPT_SRC" && -f "$SCRIPT_SRC" ]]; then
+  CAND_ROOT="$(cd "$(dirname "$SCRIPT_SRC")/.." && pwd)"
+  if [[ -f "$CAND_ROOT/pyproject.toml" && -f "$CAND_ROOT/netx/__init__.py" ]]; then
+    REPO_ROOT="$CAND_ROOT"
+  fi
+fi
+if [[ -z "$REPO_ROOT" ]]; then
+  REPO_ROOT="$NETX_HOME"
+  REMOTE_MODE=1
+fi
+
+resolve_latest_release_tag() {
+  if ! command -v curl >/dev/null 2>&1 || ! command -v python3 >/dev/null 2>&1; then
+    return 1
+  fi
+  curl -fsSL -H "User-Agent: netx-install" "https://api.github.com/repos/FORMiND-Lab/NetX/releases/latest" 2>/dev/null \
+    | python3 -c "import json, sys; d = json.load(sys.stdin); print(d.get('tag_name') or '')" 2>/dev/null || true
+}
+
+ensure_repo_checkout() {
+  if ! command -v git >/dev/null 2>&1; then
+    echo "[netx-install] ERROR: git is required to install or update NetX." >&2
+    exit 1
+  fi
+  local desired_ref="$NETX_VERSION"
+  if [[ -z "$desired_ref" && "$REMOTE_MODE" -eq 1 ]]; then
+    desired_ref="$(resolve_latest_release_tag || true)"
+  fi
+  if [[ ! -d "$REPO_ROOT/.git" ]]; then
+    mkdir -p "$(dirname "$REPO_ROOT")"
+    log "Cloning NetX ($NETX_REPO) into $REPO_ROOT ..."
+    git clone "$NETX_REPO" "$REPO_ROOT"
+    if [[ -n "$desired_ref" ]]; then
+      log "Checking out release $desired_ref ..."
+      git -C "$REPO_ROOT" checkout "$desired_ref"
+    fi
+    return 0
+  fi
+  if [[ "$REMOTE_MODE" -eq 1 || "$DO_UPDATE" -eq 1 || -n "$desired_ref" ]]; then
+    if [[ -n "$(git -C "$REPO_ROOT" status --porcelain)" ]]; then
+      warn "Working tree at $REPO_ROOT has local modifications; skipping git update."
+      return 0
+    fi
+    log "Fetching latest NetX revisions in $REPO_ROOT ..."
+    git -C "$REPO_ROOT" fetch --tags --prune origin
+    if [[ -n "$desired_ref" ]]; then
+      log "Checking out $desired_ref ..."
+      git -C "$REPO_ROOT" checkout "$desired_ref"
+    else
+      local branch
+      branch="$(git -C "$REPO_ROOT" symbolic-ref --short HEAD 2>/dev/null || true)"
+      if [[ -n "$branch" ]]; then
+        log "Fast-forwarding branch $branch from origin/$branch ..."
+        git -C "$REPO_ROOT" merge --ff-only "origin/$branch" || warn "Could not fast-forward $branch; keeping current HEAD."
+      else
+        log "Checking out origin/main ..."
+        git -C "$REPO_ROOT" checkout -B main origin/main
+      fi
+    fi
+  fi
+}
 
 find_tool() {
   local name="$1" env_var="${2:-}"
@@ -174,12 +266,28 @@ install_arisca() {
   fi
 }
 
+install_wrappers() {
+  local py_exe="$1"
+  mkdir -p "$BIN_DIR"
+  for entry in "netx:netx.cli" "netx-mcp:netx.server.mcp" "netx-agent:netx.agent.investigator"; do
+    local name="${entry%%:*}" mod="${entry##*:}"
+    cat > "$BIN_DIR/$name" <<WRAP
+#!/bin/sh
+export PYTHONPATH="$REPO_ROOT\${PYTHONPATH:+:\$PYTHONPATH}"
+exec "$py_exe" -m $mod "\$@"
+WRAP
+    chmod +x "$BIN_DIR/$name"
+  done
+  log "Installed CLI wrappers into $BIN_DIR: netx, netx-mcp, netx-agent"
+}
+
 # --- 1. Probe local EDA tools ---
 YOSYS_PATH="$(find_tool yosys NETX_YOSYS || true)"
 ABC_PATH="$(find_tool yosys-abc NETX_ABC || true)"
 BITWUZLA_PATH="$(find_tool bitwuzla NETX_BITWUZLA || true)"
 ARISCA_PATH="$(find_tool arisca NETX_ARISCA || true)"
 
+log "Install directory: $REPO_ROOT"
 log "Local tool probe:"
 log "  yosys     : ${YOSYS_PATH:-MISSING}"
 log "  yosys-abc : ${ABC_PATH:-MISSING}"
@@ -187,17 +295,20 @@ log "  bitwuzla  : ${BITWUZLA_PATH:-MISSING}"
 log "  arisca    : ${ARISCA_PATH:-MISSING}"
 
 if [[ "$CHECK_ONLY" -eq 1 ]]; then
-  if [[ -n "$PYTHON_BIN" ]]; then
-    "$PYTHON_BIN" -m netx.cli doctor || true
+  if [[ -n "$PYTHON_BIN" && -f "$REPO_ROOT/netx/__init__.py" ]]; then
+    PYTHONPATH="$REPO_ROOT" "$PYTHON_BIN" -m netx.cli doctor || true
   elif [[ -x "$REPO_ROOT/.venv/bin/python" ]]; then
-    "$REPO_ROOT/.venv/bin/python" -m netx.cli doctor || true
-  elif command -v python3 >/dev/null 2>&1; then
+    PYTHONPATH="$REPO_ROOT" "$REPO_ROOT/.venv/bin/python" -m netx.cli doctor || true
+  elif command -v python3 >/dev/null 2>&1 && [[ -f "$REPO_ROOT/netx/__init__.py" ]]; then
     PYTHONPATH="$REPO_ROOT" python3 -m netx.cli doctor || true
   fi
   exit 0
 fi
 
-# --- 2. Install missing OSS CAD Suite (yosys / yosys-abc / bitwuzla) ---
+# --- 2. Ensure NetX checkout is present (and updated if requested / remote mode) ---
+ensure_repo_checkout
+
+# --- 3. Install missing OSS CAD Suite (yosys / yosys-abc / bitwuzla) ---
 if [[ "$SKIP_EDA" -eq 0 ]]; then
   if [[ -n "$YOSYS_PATH" && -n "$ABC_PATH" && -n "$BITWUZLA_PATH" ]]; then
     log "[OK] Reusing local yosys, yosys-abc, and bitwuzla."
@@ -206,7 +317,7 @@ if [[ "$SKIP_EDA" -eq 0 ]]; then
   fi
 fi
 
-# --- 3. Install missing Arisca ---
+# --- 4. Install missing Arisca ---
 if [[ "$SKIP_ARISCA" -eq 0 ]]; then
   if [[ -n "$ARISCA_PATH" ]]; then
     log "[OK] Reusing local arisca ($ARISCA_PATH)."
@@ -215,7 +326,7 @@ if [[ "$SKIP_ARISCA" -eq 0 ]]; then
   fi
 fi
 
-# --- 4. Install Python environment + NetX[all] ---
+# --- 5. Install Python environment + NetX[all] ---
 NETX_PY=""
 if [[ "$SKIP_PYTHON" -eq 0 ]]; then
   if [[ -n "$PYTHON_BIN" ]]; then
@@ -233,7 +344,7 @@ if [[ "$SKIP_PYTHON" -eq 0 ]]; then
       export PATH="$HOME/.local/bin:$HOME/.cargo/bin:$PATH"
     fi
     log "Syncing NetX environment with uv (--all-extras)..."
-    (cd "$REPO_ROOT" && uv sync --all-extras)
+    (cd "$REPO_ROOT" && (uv sync --all-extras --locked || uv sync --all-extras))
     NETX_PY="$REPO_ROOT/.venv/bin/python"
   fi
 else
@@ -246,11 +357,16 @@ else
   fi
 fi
 
-# --- 5. Run netx doctor ---
+# --- 6. Install global CLI wrappers into <prefix>/bin ---
+if [[ "$SKIP_WRAPPERS" -eq 0 && -n "$NETX_PY" ]]; then
+  install_wrappers "$NETX_PY"
+fi
+
+# --- 7. Run netx doctor ---
 log "Running netx doctor..."
 PYTHONPATH="$REPO_ROOT" "$NETX_PY" -m netx.cli doctor || true
 
-# --- 6. Optional cross-agent MCP + Skill registration ---
+# --- 8. Optional cross-agent MCP + Skill registration ---
 if [[ -n "$AGENTS" ]]; then
   IFS=',' read -r -a AGENT_ARR <<< "$AGENTS"
   for ag in "${AGENT_ARR[@]}"; do
@@ -267,8 +383,14 @@ if [[ -n "$AGENTS" ]]; then
     PYTHONPATH="$REPO_ROOT" "$NETX_PY" -m netx.cli setup-agent "${extra_args[@]}"
   done
 else
-  log "Done! To register NetX MCP + Skill in Claude Code, Codex CLI, or DeepSeek DSH, run:"
-  log "  $NETX_PY -m netx.cli setup-agent --agent claude --install"
-  log "  $NETX_PY -m netx.cli setup-agent --agent codex  --install"
-  log "  $NETX_PY -m netx.cli setup-agent --agent dsh    --install   # merges into ~/.dsh/profiles/desktop/cordis.patch.yml"
+  log "Done! Connect NetX MCP + Skill to your coding agent:"
+  log "  netx setup --agent claude --install"
+  log "  netx setup --agent codex  --install"
+  log "  netx setup --agent dsh    --install"
+  log "To update NetX later: netx update"
 fi
+
+case ":${PATH}:" in
+  *":$BIN_DIR:"*) ;;
+  *) warn "Add $BIN_DIR to your PATH (e.g. export PATH=\"$BIN_DIR:\$PATH\") to use \`netx\` from any terminal." ;;
+esac

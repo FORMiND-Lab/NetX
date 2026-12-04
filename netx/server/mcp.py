@@ -17,9 +17,8 @@ from netx.domain.unknowns import RecordUnknown, UpdateUnknown, Status
 
 _HEAVY_OPERATIONS = frozenset({
     'check_artifact', 'check_rewrite', 'recover_portfolio', 'recover_arithmetic',
-    'recover_idioms', 'recover', 'solve', 'prove_component_chunk',
-    'propose_shifted_hierarchy', 'pack_weighted_sum', 'improve_patch',
-    'combine', 'rectify_all',
+    'recover_idioms', 'recover', 'prove_component_chunk',
+    'propose_shifted_hierarchy', 'pack_weighted_sum', 'verify_ir', 'finalize',
 })
 
 
@@ -417,12 +416,12 @@ async def _run_with_progress(
 
 
 _CORE_INSTRUCTIONS = (
-    'NetX neuro-symbolic RTL reverse-engineering, formal equivalence verification, and functional ECO server.\n'
+    'NetX neuro-symbolic combinational RTL reverse-engineering and formal equivalence verification server.\n'
     'Core soundness rules: candidate, observed, sim_only, pending, and unknown results are NEVER proofs; only status="proved" '
     'certifies equivalence. Every call records immutable evidence; use expected_revision to guard concurrent edits.\n'
     'Default Reverse-RTL workflow (4 steps, even on a one-sentence request):\n'
     '1. Call open_target(path=...) first to inspect ports, gate_histogram, max_depth, and recommended_timeouts.\n'
-    '2. Run a bounded automatic baseline probe: recover_rtl(session_id) (defaults to mode="portfolio", timeout=60s).\n'
+    '2. Run a bounded automatic baseline probe: recover_rtl(session_id) (defaults to mode="portfolio", timeout=90s).\n'
     '   - If status="proved" and quality_accepted=True (cost <=30% of original primitive gates): immediately materialize via '
     'export_artifact(session_id, evidence_id, artifact_sha256, path=<target_file>).\n'
     '   - If status="proved" with cost >30% (quality_warning): save as baseline and simplify via check_rtl_rewrite.\n'
@@ -436,9 +435,7 @@ _CORE_INSTRUCTIONS = (
     'status="pending", and combine your semantic understanding with timeout_telemetry if unknown.\n'
     '4. Always deliver proved RTL via export_artifact BEFORE optimizing (protected against overwriting a lower-cost proved file). '
     'After saving your first proved passing baseline (<=30% cost), inspect rtl_cost_audit and run at most 3 check_rtl_rewrite '
-    'optimization attempts (exporting each strictly cheaper proved artifact immediately); stop after <=3 attempts or when near-minimal.\n'
-    'For ECO: open_target(path=G1, task="eco", old_spec=R1, golden=R2) or open_target(path=F, task="eco-weighted", golden=G, weights=W), '
-    'then call solve_eco(session_id) and export_artifact(...).'
+    'optimization attempts (exporting each strictly cheaper proved artifact immediately); stop after <=3 attempts or when near-minimal.'
 )
 
 _SERVER_INSTRUCTIONS = (
@@ -515,9 +512,9 @@ def create_server(workspace=None,response_view='compact',artifact_directory=None
             return diag
 
     @server.tool()
-    async def open_target(path:str,task:str='reverse',golden:str|None=None,old_spec:str|None=None,weights:str|None=None,seed:int=0,structural_view:bool=False,ctx:Context|None=None)->dict:
-        """Snapshot a reverse/ECO target and bind an explicit provider. Returns session_id, overview (ports, gate_histogram, max_depth, recommended_timeouts), and next-step guidance. Functional ECO (task='eco') needs old_spec and golden; 'eco-weighted' needs golden and optional weights. structural_view=true analyzes an AIGER target through a primitive-gate Verilog view proved equivalent to it."""
-        req=dict(path=path,task=task,golden=golden,old_spec=old_spec,weights=weights,seed=seed,structural_view=structural_view)
+    async def open_target(path:str,task:str='reverse',seed:int=0,structural_view:bool=False,ctx:Context|None=None)->dict:
+        """Snapshot a combinational gate-level netlist target (.v or .aig) and bind a reverse-engineering session. Returns session_id, overview (ports, gate_histogram, max_depth, recommended_timeouts), and next-step guidance. structural_view=true analyzes an AIGER target through a primitive-gate Verilog view proved equivalent to it."""
+        req=dict(path=path,task=task,seed=seed,structural_view=structural_view)
         return await _dispatch(ctx,'open_target',None,60.0,lambda _ce: app.open(req),heavy=False,view_fn=lambda r: r)
 
     @server.tool()
@@ -577,33 +574,6 @@ def create_server(workspace=None,response_view='compact',artifact_directory=None
             args={'budget_s':max(1.0,rem-10.0)} if mode=='arithmetic' else {'abc_timeout':min(float(abc_timeout),rem)}
             return app.call(dict(session_id=session_id,operation=op_map[mode],arguments=args,timeout=rem,expected_revision=expected_revision),cancel_event=ce)
         return await _dispatch(ctx,f'recover_rtl({mode})',session_id,float(timeout),_run,heavy=True,background=background)
-
-    @server.tool()
-    async def solve_eco(session_id:str,strategy:str|None=None,budget_s:float=160.0,timeout:float|None=None,expected_revision:int|None=None,background:bool=False,ctx:Context|None=None)->dict:
-        """Run bounded ECO patch synthesis for an opened task='eco' (default strategy='guided', or 'bitwise'/'frontier') or task='eco-weighted' (default strategy='sequential', or 'joint'/'best') session. Returns proved patch, cost, evidence_id, and artifact_sha256 ready for export_artifact."""
-        def _resolve_strategy():
-            _,target,_=app.ledger.get(session_id)
-            task=target.get('task')
-            if task=='eco':
-                chosen=strategy or 'guided'
-                if chosen not in ('guided','bitwise','frontier'):
-                    raise ValueError("task='eco' strategy must be 'guided', 'bitwise', or 'frontier'")
-                return chosen
-            if task=='eco-weighted':
-                chosen=strategy or 'sequential'
-                if chosen not in ('sequential','joint','best'):
-                    raise ValueError("task='eco-weighted' strategy must be 'sequential', 'joint', or 'best'")
-                return chosen
-            raise ValueError("solve_eco requires a session opened with task='eco' or 'eco-weighted'")
-        eff_strategy=await anyio.to_thread.run_sync(_resolve_strategy)
-        eff_budget=max(1.0,min(float(budget_s),1800.0))
-        eff_timeout=min(1800.0,float(timeout if timeout is not None else eff_budget+30.0))
-        enqueued=time.monotonic()
-        return await _dispatch(
-            ctx,f'solve_eco({eff_strategy})',session_id,eff_timeout,
-            lambda ce: app.call(dict(session_id=session_id,operation='solve',arguments={'strategy':eff_strategy,'budget_s':eff_budget},timeout=max(1.0,eff_timeout-(time.monotonic()-enqueued)),expected_revision=expected_revision),cancel_event=ce),
-            heavy=True,background=background,
-        )
 
     @server.tool()
     async def poll_job(job_id:str|None=None,wait_seconds:float=45.0,ctx:Context|None=None)->dict:

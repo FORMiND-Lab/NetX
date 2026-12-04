@@ -210,28 +210,14 @@ def select_artifact(ledger,session_id,evidence_id,artifact_sha256):
         record['scope']['task']!=target['task'] or record['provider']!={
             'id':'netx-'+target['task'],'implementation':target['implementation'],'tools':target['tools']}):
         raise ValueError('selected evidence does not belong to the bound target/provider')
-    task=target['task'];field='candidate_verilog' if task=='reverse' else 'patch_v'
-    name='candidate.v' if task=='reverse' else 'patch.v'
-    text=record['result'].get(field)
+    if target['task'] != 'reverse':
+        raise ValueError(f"unsupported task: {target['task']!r}")
+    text=record['result'].get('candidate_verilog')
     if not isinstance(text,str) or not text:raise ValueError('selected evidence has no task RTL artifact')
     data=text.encode()
     if len(data)>2_000_000:raise ValueError('artifact exceeds2MB')
     if hashlib.sha256(data).hexdigest()!=artifact_sha256:raise ValueError('selected artifact SHA mismatch')
     return revision,target,record,text
-
-
-def improvement_input(ledger,session_id,evidence_id,artifact_sha256):
-    import base64
-    revision,target,record,text=select_artifact(ledger,session_id,evidence_id,artifact_sha256)
-    proof=record['result'].get('artifact_application',{});raw=proof.get('raw_source',{})
-    sources={n:hashlib.sha256(base64.b64decode(target['files'][n])).hexdigest() for n in ('g1.v','r2.v')} if target['task']=='eco' else {}
-    if (target['task']!='eco' or record['status']!='proved' or record['result'].get('cec')!='equiv'
-        or proof.get('status')!='proved' or proof.get('artifact_sha256')!=artifact_sha256
-        or raw.get('status')!='proved' or raw.get('artifact_sha256')!=artifact_sha256
-        or raw.get('source_sha256')!=sources):
-        raise ValueError('improvement requires an authenticated complete original-G1/R2 patch proof')
-    return revision,{'patch_v':text,'artifact_application':proof,'source_evidence_id':evidence_id,
-                     'artifact_sha256':artifact_sha256,'source_revision':record['revision']}
 
 
 def rewrite_input(ledger,session_id,evidence_id,artifact_sha256):
@@ -267,17 +253,25 @@ def _validate_export_filename(filename: str) -> str:
     return filename
 
 
-def _existing_proved_slot_cost(ledger, session_id: str, task: str, dest_file: Path) -> tuple[bool, int | None]:
-    """Return (is_proved_in_session, candidate_cost) if `dest_file` matches a proved record in this session."""
+def _record_cost_key(task: str, res: dict) -> tuple[int, ...] | None:
+    """Return comparable cost tuple (lower is better) for a proved record."""
+    if not isinstance(res, dict) or task != 'reverse':
+        return None
+    c = (res.get('rtl_cost_audit') or {}).get('candidate_cost')
+    return (c,) if isinstance(c, int) else None
+
+
+def _existing_proved_slot_cost(ledger, session_id: str, task: str, dest_file: Path) -> tuple[bool, tuple[int, ...] | None]:
+    """Return (is_proved_in_session, cost_key) if `dest_file` matches a proved record in this session."""
     if not dest_file.is_file() or dest_file.is_symlink():
         return False, None
     try:
         existing_sha = hashlib.sha256(dest_file.read_bytes()).hexdigest()
     except OSError:
         return False, None
-    field = 'candidate_verilog' if task == 'reverse' else 'patch_v'
+    field = 'candidate_verilog'
     offset = 0
-    best_cost: int | None = None
+    best_cost: tuple[int, ...] | None = None
     found_proved = False
     while True:
         page = ledger.page(session_id, offset, 100)
@@ -294,8 +288,8 @@ def _existing_proved_slot_cost(ledger, session_id: str, task: str, dest_file: Pa
             if hashlib.sha256(text.encode()).hexdigest() != existing_sha:
                 continue
             found_proved = True
-            c = (res.get('rtl_cost_audit') or {}).get('candidate_cost')
-            if isinstance(c, int) and (best_cost is None or c < best_cost):
+            c = _record_cost_key(task, res)
+            if c is not None and (best_cost is None or c < best_cost):
                 best_cost = c
         offset += len(items)
         if offset >= page.get('total', 0):
@@ -319,8 +313,7 @@ def export_artifact(
     _deadline(deadline)
     revision,target,record,text=select_artifact(ledger,session_id,evidence_id,artifact_sha256)
     task=target['task']
-    default_name='candidate.v' if task=='reverse' else 'patch.v'
-    name=_validate_export_filename(filename) if filename is not None else default_name
+    name=_validate_export_filename(filename) if filename is not None else 'candidate.v'
     data=text.encode()
     if protect_proved and not force:
         dest_file = Path(directory).absolute() / name
@@ -330,17 +323,12 @@ def export_artifact(
                 raise ValueError(
                     f'refusing to overwrite proved {name} with unproved evidence ({record.get("status")}); pass force=True to override'
                 )
-            new_cost = (record.get('result') or {}).get('rtl_cost_audit', {}).get('candidate_cost')
-            if isinstance(existing_cost, int) and isinstance(new_cost, int) and new_cost > existing_cost:
+            new_cost = _record_cost_key(task, record.get('result') or {})
+            if existing_cost is not None and new_cost is not None and new_cost > existing_cost:
                 raise ValueError(
                     f'refusing to overwrite lower-cost proved {name} (existing cost={existing_cost}, new cost={new_cost}); pass force=True to override'
                 )
     files={name:data}
-    if task=='eco-weighted':
-        # A patch module is only usable with the implementation that instantiates it.
-        companion=record['result'].get('implementation_with_patch')
-        if not isinstance(companion,str) or not companion:raise ValueError('selected evidence has no patched implementation')
-        files['out.v']=companion.encode()
     if task=='reverse':
         hints=_hints(record,artifact_sha256,include_decomposition,ledger=ledger)
         if hints is not None:files['witnesses.json']=hints

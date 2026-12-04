@@ -44,7 +44,7 @@ def run(request,directory,timeout,*,own_group=True,cancel_event=None):
         else:kill_tree(p,own_group=False)
     with log.open('wb') as stream:
         p=subprocess.Popen([sys.executable,'-m','netx.application.worker',str(inp),str(out)],
-                           cwd=directory,env=env,stdout=stream,stderr=stream,start_new_session=own_group)
+                           cwd=directory,env=env,stdin=subprocess.DEVNULL,stdout=stream,stderr=stream,start_new_session=own_group)
         while p.poll() is None:
             if cancel_event is not None and cancel_event.is_set():
                 stop(p)

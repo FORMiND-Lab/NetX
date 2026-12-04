@@ -15,8 +15,7 @@ from netx.domain.identity import digest
 from netx.expr.ast import variables
 from netx.providers.rtl_cost import audit_result, audit_result_for_path
 from netx.verify.artifact import verify_hybrid_public
-from netx.verify.rtl_text import lower_text, validate_text
-from netx.verify.source_patch import _primitive_keywords
+from netx.verify.rtl_text import _primitive_keywords, lower_text, validate_text
 
 
 def _budget(value, *, allow_zero=False):

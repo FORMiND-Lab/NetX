@@ -1,15 +1,12 @@
 """Agent-callable interface to the SAT symbolic infrastructure.
 
 These are task-neutral symbolic queries over gate-level netlists — the same
-primitives the ECO and extraction layers compose, exposed directly so an agent
-(or a human) can drive them:
+primitives used by NetX's verification and extraction layers, exposed directly
+so an agent (or a human) can drive them:
 
     python -m netx.sat.cli equivalent   <a.v> <b.v>
     python -m netx.sat.cli diff-outputs <a.v> <b.v>
     python -m netx.sat.cli diff-bits    <a.v> <b.v>
-
-JSON out.  Higher-level, task-specific flows (functional ECO, resynthesis over
-a chosen support) live in netx.eco.cli.
 """
 
 from __future__ import annotations

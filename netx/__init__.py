@@ -1,7 +1,3 @@
-"""NetX: programming neuro-symbolic interaction with gate-level netlists.
+"""NetX: neuro-symbolic combinational gate-level netlist reverse engineering and formal verification."""
 
-Phase 1 focus: word-level function extraction from gate-level arithmetic
-circuits (WolFEx reproduction + improved NetX flow).
-"""
-
-__version__ = "0.1.0"
+__version__ = "1.0.0"
