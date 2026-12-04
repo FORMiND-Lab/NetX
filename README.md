@@ -157,7 +157,6 @@ The current release focuses on **combinational gate-level netlist reverse engine
 ## Acknowledgments, references & license
 
 - Architecture inspired by [REA (Reverse Engineer Anything)](https://github.com/morluto/rea).
-- Prior art & benchmark baseline: [**RTLREX**](https://github.com/wuqian-tang/RTLREX) — Wuqian Tang, Fangzhou Liu, Ruijie Wang, TingTing Hwang, Bei Yu, and Chun-Yao Wang, *"RTLREX: LLM-Guided Framework for Exact High-Level RTL Recovery"* ([arXiv:2611.10798](https://arxiv.org/abs/2611.10798)).
 - Evaluation circuits drawn from ICCAD 2022 Problem A (Gate-Level Netlist Reverse Engineering) and the [EPFL Combinational Benchmark Suite](https://github.com/lsils/benchmarks).
 - Built atop [Yosys](https://github.com/YosysHQ/yosys), [ABC](https://github.com/berkeley-abc/abc), [Arisca](https://github.com/LittleBlackCQ/arisca), [slang / pyslang](https://github.com/MikePopoloski/slang), and [PySAT](https://pysathq.github.io/).
 - Licensed under [Apache License 2.0](LICENSE).
