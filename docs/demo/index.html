@@ -1,0 +1,966 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>NetX — Interactive Walkthrough (ICCAD'22 test02)</title>
+<style>
+  :root {
+    --paper: #FFFFFF;
+    --subtle: #FAFAFA;
+    --panel: #F4F4F5;
+    --ink: #18181B;
+    --ink2: #3F3F46;
+    --muted: #71717A;
+    --rule: #E4E4E7;
+    --rule-strong: #18181B;
+
+    /* Physical signal semantics only */
+    --sig-hi: #15803D;
+    --sig-pulse: #22C55E;
+    --sig-lo: #D4D4D8;
+    --sig-err: #DC2626;
+    --sig-err-pulse: #EF4444;
+    --sig-warn: #B45309;
+
+    --mono: ui-monospace, "SFMono-Regular", "DejaVu Sans Mono", Menlo, Consolas, monospace;
+    --sans: "Inter", -apple-system, BlinkMacSystemFont, "Segoe UI", Helvetica, Arial, sans-serif;
+  }
+
+  * { box-sizing: border-box; }
+  html, body { margin: 0; padding: 0; background: var(--paper); color: var(--ink); }
+  body { font-family: var(--sans); font-size: 13.5px; line-height: 1.5; -webkit-font-smoothing: antialiased; }
+  .mono { font-family: var(--mono); }
+
+  /* Full-bleed flat editorial frame */
+  .page { max-width: 1400px; margin: 0 auto; padding: 18px 24px 36px; }
+
+  /* Header: single crisp typographic rule */
+  header {
+    display: flex; flex-wrap: wrap; justify-content: space-between; align-items: baseline;
+    gap: 12px; padding-bottom: 12px; border-bottom: 1.5px solid var(--rule-strong);
+  }
+  .title-row { display: flex; align-items: baseline; gap: 10px; flex-wrap: wrap; }
+  h1 { margin: 0; font-size: 17px; font-weight: 700; letter-spacing: -0.02em; }
+  .case-tag { font-family: var(--mono); font-size: 12px; color: var(--muted); }
+  .spec-line { display: flex; gap: 18px; flex-wrap: wrap; font-size: 12px; color: var(--muted); }
+  .spec-line b { color: var(--ink); font-family: var(--mono); font-weight: 600; }
+
+  /* Flat editorial underline tab stepper (no bubbly cards) */
+  .tabs {
+    display: flex; flex-wrap: wrap; gap: 0; border-bottom: 1px solid var(--rule);
+    margin-bottom: 0;
+  }
+  .tab-btn {
+    background: transparent; border: none; border-bottom: 2px solid transparent;
+    margin-bottom: -1px; padding: 10px 16px 9px 0; margin-right: 16px;
+    cursor: pointer; font-family: var(--sans); font-size: 12.5px; font-weight: 500;
+    color: var(--muted); display: inline-flex; align-items: center; gap: 7px;
+    transition: color .12s, border-color .12s;
+  }
+  .tab-btn:hover { color: var(--ink); }
+  .tab-btn.active { color: var(--ink); font-weight: 600; border-bottom-color: var(--rule-strong); }
+  .tab-btn.active.err { border-bottom-color: var(--sig-err); }
+  .tab-num { font-family: var(--mono); font-size: 11px; color: #A1A1AA; }
+  .tab-btn.active .tab-num { color: var(--ink); }
+  .dot-ind { width: 6px; height: 6px; border-radius: 50%; display: inline-block; }
+
+  /* Main split workspace divided by a single 1px vertical hairline */
+  .workspace {
+    display: grid; grid-template-columns: minmax(0, 1.62fr) minmax(350px, 1fr);
+    border-bottom: 1px solid var(--rule);
+  }
+  @media (max-width: 1040px) { .workspace { grid-template-columns: 1fr; } }
+
+  .left-col { border-right: 1px solid var(--rule); display: flex; flex-direction: column; }
+  @media (max-width: 1040px) { .left-col { border-right: none; border-bottom: 1px solid var(--rule); } }
+  .right-col { display: flex; flex-direction: column; background: var(--paper); }
+
+  /* Flat schematic toolbar */
+  .toolbar {
+    display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 10px;
+    padding: 8px 14px 8px 0; border-bottom: 1px solid var(--rule);
+  }
+  .seg { display: inline-flex; align-items: center; gap: 2px; }
+  .tbtn {
+    background: transparent; color: var(--ink2); border: 1px solid transparent;
+    border-radius: 3px; padding: 4px 9px; font-size: 12px; font-weight: 500; cursor: pointer;
+    font-family: var(--sans);
+  }
+  .tbtn:hover { background: var(--panel); color: var(--ink); }
+  .tbtn.active { background: var(--ink); color: #FFFFFF; }
+  .tbtn.outline { border-color: var(--rule); }
+  .tbtn.outline:hover { border-color: var(--ink); background: transparent; }
+  .tbtn.cex-btn { border-color: var(--rule); color: var(--sig-err); }
+  .tbtn.cex-btn:hover { border-color: var(--sig-err); background: #FEF2F2; }
+  .sep { width: 1px; height: 14px; background: var(--rule); margin: 0 6px; }
+
+  /* Compact single-row signal stimulation strip (never wraps or shifts schematic) */
+  .sim-strip {
+    display: flex; flex-wrap: nowrap; gap: 16px; align-items: center; justify-content: flex-start;
+    padding: 8px 14px 8px 0; border-bottom: 1px solid var(--rule); background: var(--paper);
+    overflow-x: auto;
+  }
+  .buses { display: flex; flex-wrap: nowrap; gap: 18px; align-items: center; }
+  .bus { display: inline-flex; align-items: center; gap: 6px; white-space: nowrap; }
+  .bus-lbl { font-family: var(--mono); font-size: 11.5px; font-weight: 600; color: var(--ink); }
+  .bus-dec { font-family: var(--mono); font-size: 11.5px; color: var(--muted); min-width: 18px; text-align: right; }
+  input[type="range"] {
+    width: 64px; height: 3px; accent-color: var(--ink); cursor: pointer;
+  }
+  .bits { display: inline-flex; gap: 1px; }
+  .bit {
+    width: 18px; height: 18px; border: 1px solid var(--rule); border-radius: 2px;
+    background: var(--paper); color: var(--muted); font-family: var(--mono);
+    font-size: 10.5px; font-weight: 600; cursor: pointer; padding: 0; line-height: 16px;
+  }
+  .bit:hover { border-color: var(--ink); }
+  .bit.hi { background: var(--sig-hi); color: #FFFFFF; border-color: var(--sig-hi); }
+
+  /* Floating output / CEX status overlay pinned inside schematic corner (zero layout jump) */
+  .out-overlay {
+    position: absolute; bottom: 10px; right: 12px; z-index: 6;
+    font-family: var(--mono); font-size: 11.5px; padding: 4px 10px;
+    background: rgba(255,255,255,0.95); border: 1px solid var(--rule); border-radius: 2px;
+    display: inline-flex; align-items: center; gap: 8px; pointer-events: none;
+  }
+  .out-overlay.err { border-color: #FECACA; background: rgba(254,242,242,0.96); }
+  .out-ok { color: var(--sig-hi); font-weight: 600; }
+  .out-bad { color: var(--sig-err); font-weight: 700; }
+
+  /* Drafting-paper schematic viewport (micro dot grid, pure white) */
+  .viewport {
+    position: relative; height: 550px; background-color: #FFFFFF;
+    background-image: radial-gradient(#E4E4E7 1px, transparent 1px);
+    background-size: 18px 18px;
+    overflow: hidden; user-select: none;
+  }
+  .viewport svg { width: 100%; height: 100%; display: block; cursor: grab; }
+  .viewport svg:active { cursor: grabbing; }
+
+  /* Split Curtain (Before / After) */
+  .curtain-wrap { position: relative; width: 100%; height: 100%; overflow: hidden; }
+  .curtain-layer { position: absolute; inset: 0; }
+  .curtain-after {
+    background-color: #FFFFFF;
+    background-image: radial-gradient(#E4E4E7 1px, transparent 1px);
+    background-size: 18px 18px;
+    clip-path: inset(0 0 0 var(--split, 52%));
+  }
+  .curtain-handle {
+    position: absolute; top: 0; bottom: 0; left: var(--split, 52%); width: 1.5px;
+    background: var(--ink); cursor: ew-resize; z-index: 10;
+  }
+  .curtain-knob {
+    position: absolute; top: 50%; left: 50%; transform: translate(-50%, -50%);
+    width: 24px; height: 24px; border-radius: 3px; background: var(--ink); color: #FFFFFF;
+    display: grid; place-items: center; font-size: 11px; font-weight: 600;
+  }
+  .curtain-lbl {
+    position: absolute; top: 10px; padding: 2px 7px; font-family: var(--mono);
+    font-size: 10.5px; font-weight: 600; pointer-events: none; z-index: 5;
+    background: rgba(255,255,255,0.92); border: 1px solid var(--rule); color: var(--ink2);
+  }
+  .curtain-lbl.left { left: 10px; }
+  .curtain-lbl.right { right: 10px; color: var(--sig-hi); border-color: #BBF7D0; }
+
+  /* Bottom cone filter & legend */
+  .foot-strip {
+    display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 10px;
+    padding: 8px 14px 8px 0; border-top: 1px solid var(--rule); font-size: 11.5px; color: var(--muted);
+  }
+  .legend { display: inline-flex; gap: 14px; align-items: center; }
+  .sw { display: inline-block; width: 14px; height: 2px; vertical-align: middle; margin-right: 5px; }
+
+  /* Right Inspector: flat technical datasheet layout */
+  .inspector { padding: 16px 0 16px 20px; display: flex; flex-direction: column; gap: 14px; flex: 1; }
+  @media (max-width: 1040px) { .inspector { padding: 16px 0; } }
+  .ins-head {
+    display: flex; justify-content: space-between; align-items: baseline; gap: 8px;
+  }
+  .ins-head h2 { margin: 0; font-size: 14px; font-weight: 700; color: var(--ink); }
+  .status-tag {
+    font-family: var(--mono); font-size: 10.5px; font-weight: 700; letter-spacing: 0.03em;
+    padding: 1px 6px; border-radius: 2px; border: 1px solid var(--rule); color: var(--ink2);
+  }
+  .status-tag.ok { color: var(--sig-hi); border-color: #86EFAC; background: #F0FDF4; }
+  .status-tag.err { color: var(--sig-err); border-color: #FECACA; background: #FEF2F2; }
+
+  .ins-desc { margin: 0; font-size: 12.5px; color: var(--ink2); line-height: 1.55; }
+  .ins-desc code { font-family: var(--mono); font-size: 11.5px; background: var(--panel); padding: 1px 4px; border-radius: 2px; }
+
+  /* Flat GitHub-diff-style code block */
+  .code-wrap { border-top: 1px solid var(--rule); border-bottom: 1px solid var(--rule); background: var(--subtle); }
+  .code-hdr {
+    display: flex; justify-content: space-between; padding: 5px 10px;
+    border-bottom: 1px solid var(--rule); font-family: var(--mono); font-size: 11px; color: var(--muted);
+  }
+  pre.code {
+    margin: 0; padding: 8px 0; overflow-x: auto; font-family: var(--mono);
+    font-size: 11.5px; line-height: 1.55; max-height: 230px; color: var(--ink);
+  }
+  .cl { display: block; padding: 0 10px; border-left: 2.5px solid transparent; }
+  .cl-no { color: #A1A1AA; margin-right: 12px; user-select: none; }
+  .cl.err { border-left-color: var(--sig-err); background: #FEF2F2; color: #991B1B; font-weight: 600; }
+  .cl.ok  { border-left-color: var(--sig-hi); background: #F0FDF4; color: #14532D; font-weight: 600; }
+
+  /* Datasheet key-value table */
+  .kv { width: 100%; border-collapse: collapse; font-size: 12px; }
+  .kv tr { border-bottom: 1px solid #F4F4F5; }
+  .kv tr:last-child { border-bottom: none; }
+  .kv td { padding: 4px 0; vertical-align: top; }
+  .kv td:first-child { color: var(--muted); padding-right: 12px; white-space: nowrap; }
+  .kv td:last-child { text-align: right; font-family: var(--mono); font-size: 11.5px; color: var(--ink); word-break: break-all; }
+
+  /* Minimal hairline progress bars */
+  .bars { display: flex; flex-direction: column; gap: 6px; }
+  .bar-r { display: grid; grid-template-columns: 74px 1fr 56px; align-items: center; gap: 8px; font-size: 11.5px; }
+  .bar-tr { height: 6px; background: var(--panel); border-radius: 1px; overflow: hidden; }
+  .bar-fl { height: 100%; }
+
+  .nav-bar {
+    margin-top: auto; padding-top: 12px; border-top: 1px solid var(--rule);
+    display: flex; justify-content: space-between; align-items: center;
+  }
+
+  /* Tooltip */
+  .tooltip {
+    position: fixed; pointer-events: none; z-index: 60; display: none;
+    background: #18181B; color: #FAFAFA; padding: 6px 9px; border-radius: 3px;
+    font-family: var(--mono); font-size: 11px; line-height: 1.45;
+  }
+
+  /* Schematic SVG wire flow animations */
+  .wire-path { transition: stroke .15s ease, stroke-width .15s ease, opacity .15s ease; }
+  .wire-flow {
+    fill: none; pointer-events: none; stroke-linecap: round;
+    stroke-dasharray: 6 20; opacity: 0; transition: opacity .18s ease;
+  }
+  .wire-flow.active-hi {
+    opacity: 0.95; stroke: var(--sig-pulse); stroke-width: 2.2;
+    animation: flowPulse 1.0s linear infinite;
+  }
+  .wire-flow.active-lo {
+    opacity: 0.42; stroke: #A1A1AA; stroke-width: 1.25;
+    stroke-dasharray: 3 23;
+    animation: flowPulse 2.0s linear infinite;
+  }
+  .wire-flow.active-cex {
+    opacity: 1; stroke: var(--sig-err-pulse); stroke-width: 2.5;
+    stroke-dasharray: 7 15;
+    animation: flowAlert 0.62s linear infinite;
+  }
+  .rtl-flow {
+    fill: none; pointer-events: none; stroke-linecap: round;
+    stroke-dasharray: 9 21;
+    animation: flowRtl 0.95s linear infinite;
+  }
+  .flow-paused .wire-flow, .flow-paused .rtl-flow {
+    animation-play-state: paused !important;
+    opacity: 0 !important;
+  }
+  @keyframes flowPulse { from { stroke-dashoffset: 26; } to { stroke-dashoffset: 0; } }
+  @keyframes flowAlert { from { stroke-dashoffset: 22; } to { stroke-dashoffset: 0; } }
+  @keyframes flowRtl   { from { stroke-dashoffset: 30; } to { stroke-dashoffset: 0; } }
+
+  .gate-node { cursor: pointer; transition: opacity .16s ease; }
+  .gate-node:hover .gate-body { stroke: var(--sig-hi); stroke-width: 2.1; }
+  .gate-node.firing .gate-body { stroke: var(--sig-hi) !important; stroke-width: 2.4 !important; fill: #DCFCE7 !important; }
+  .dimmed { opacity: 0.12 !important; }
+  .cex-wire { stroke: #FCA5A5 !important; stroke-width: 2.0 !important; }
+</style>
+</head>
+<body>
+<div class="page">
+  <header>
+    <div class="title-row">
+      <h1>NetX</h1>
+      <span class="case-tag">ICCAD'22 / test02 · 4-bit Carry-Save MAC</span>
+    </div>
+    <div class="spec-line">
+      <span>Cost <b>58 → 2 (−96.6%)</b></span>
+      <span>Formal proof <b>0.08s</b></span>
+      <span>Equivalence <b>4,096 / 4,096</b></span>
+    </div>
+  </header>
+
+  <nav class="tabs" id="tabs">
+    <button class="tab-btn active" data-step="0" onclick="setStep(0)"><span class="tab-num">01</span>Ingest Netlist</button>
+    <button class="tab-btn" data-step="1" onclick="setStep(1)"><span class="tab-num">02</span>Cone Probe</button>
+    <button class="tab-btn" data-step="2" onclick="setStep(2)"><span class="tab-num">03</span><i class="dot-ind" style="background:var(--sig-err)"></i>Refute (CEX)</button>
+    <button class="tab-btn" data-step="3" onclick="setStep(3)"><span class="tab-num">04</span><i class="dot-ind" style="background:var(--sig-hi)"></i>Certify (v1)</button>
+    <button class="tab-btn" data-step="4" onclick="setStep(4)"><span class="tab-num">05</span><i class="dot-ind" style="background:var(--sig-hi)"></i>Rewrite &amp; Diff</button>
+  </nav>
+
+  <div class="workspace">
+    <!-- LEFT: Drafting Schematic Viewport -->
+    <div class="left-col">
+      <div class="toolbar">
+        <div class="seg">
+          <button class="tbtn active" id="viewGateBtn" onclick="setView('gate')">Gate Netlist (58)</button>
+          <button class="tbtn" id="viewCurtainBtn" onclick="setView('curtain')">Before / After</button>
+          <span class="sep"></span>
+          <button class="tbtn active" id="flowBtn" onclick="toggleFlow()">Flow</button>
+          <button class="tbtn outline" onclick="runWave()">▶ Wave</button>
+          <button class="tbtn outline" onclick="resetZoom()">Fit</button>
+        </div>
+        <button class="tbtn cex-btn" onclick="loadCex()">Inject CEX (1, 1, 1)</button>
+      </div>
+
+      <div class="sim-strip">
+        <div class="buses">
+          <div class="bus">
+            <span class="bus-lbl">in1</span>
+            <input type="range" id="s_in1" min="0" max="15" value="3" oninput="setInput('in1',+this.value)"/>
+            <span class="bus-dec" id="v_in1">3</span>
+            <div class="bits" id="b_in1"></div>
+          </div>
+          <div class="bus">
+            <span class="bus-lbl">in2</span>
+            <input type="range" id="s_in2" min="0" max="15" value="5" oninput="setInput('in2',+this.value)"/>
+            <span class="bus-dec" id="v_in2">5</span>
+            <div class="bits" id="b_in2"></div>
+          </div>
+          <div class="bus">
+            <span class="bus-lbl">in3</span>
+            <input type="range" id="s_in3" min="0" max="15" value="2" oninput="setInput('in3',+this.value)"/>
+            <span class="bus-dec" id="v_in3">2</span>
+            <div class="bits" id="b_in3"></div>
+          </div>
+        </div>
+      </div>
+
+      <div class="viewport" id="canvasShell">
+        <div class="curtain-wrap" id="curtainWrap" style="--split:52%">
+          <div class="curtain-layer" id="gateLayer">
+            <svg id="gateSvg"></svg>
+          </div>
+          <div class="curtain-layer curtain-after" id="afterLayer" style="display:none">
+            <svg id="rtlSvg" viewBox="0 0 960 540" preserveAspectRatio="xMidYMid meet"></svg>
+          </div>
+          <div class="curtain-lbl left" id="tagLeft" style="display:none">BEFORE · 58 primitive gates</div>
+          <div class="curtain-lbl right" id="tagRight" style="display:none">AFTER · 2 RTL ops (proved)</div>
+          <div class="out-overlay" id="outReadout"></div>
+          <div class="curtain-handle" id="curtainHandle" style="display:none">
+            <div class="curtain-knob">⇄</div>
+          </div>
+        </div>
+      </div>
+
+      <div class="foot-strip">
+        <div class="seg">
+          <span style="margin-right:6px">Cone:</span>
+          <button class="tbtn active" data-cone="ALL" onclick="setCone('ALL')">All</button>
+          <button class="tbtn" data-cone="out1[0]" onclick="setCone('out1[0]')">out1[0]</button>
+          <button class="tbtn" data-cone="out1[1]" onclick="setCone('out1[1]')">out1[1]</button>
+          <button class="tbtn" data-cone="out1[2]" onclick="setCone('out1[2]')">out1[2]</button>
+          <button class="tbtn" data-cone="out1[3]" onclick="setCone('out1[3]')">out1[3]</button>
+        </div>
+        <div class="legend">
+          <span><i class="sw" style="background:var(--sig-hi)"></i>1 (HIGH)</span>
+          <span><i class="sw" style="background:var(--sig-lo)"></i>0 (LOW)</span>
+          <span><i class="sw" style="background:var(--sig-err)"></i>CEX path</span>
+        </div>
+      </div>
+    </div>
+
+    <!-- RIGHT: Datasheet Evidence Inspector -->
+    <div class="right-col">
+      <div class="inspector" id="panelBody"></div>
+    </div>
+  </div>
+</div>
+
+<div class="tooltip" id="tooltip"></div>
+
+<script>
+const DATA = {"net":{"pis":[{"id":"PI_in1_0","kind":"PI","port":"in1","bit":0,"label":"in1[0]","level":0},{"id":"PI_in1_1","kind":"PI","port":"in1","bit":1,"label":"in1[1]","level":0},{"id":"PI_in1_2","kind":"PI","port":"in1","bit":2,"label":"in1[2]","level":0},{"id":"PI_in1_3","kind":"PI","port":"in1","bit":3,"label":"in1[3]","level":0},{"id":"PI_in2_0","kind":"PI","port":"in2","bit":0,"label":"in2[0]","level":0},{"id":"PI_in2_1","kind":"PI","port":"in2","bit":1,"label":"in2[1]","level":0},{"id":"PI_in2_2","kind":"PI","port":"in2","bit":2,"label":"in2[2]","level":0},{"id":"PI_in2_3","kind":"PI","port":"in2","bit":3,"label":"in2[3]","level":0},{"id":"PI_in3_0","kind":"PI","port":"in3","bit":0,"label":"in3[0]","level":0},{"id":"PI_in3_1","kind":"PI","port":"in3","bit":1,"label":"in3[1]","level":0},{"id":"PI_in3_2","kind":"PI","port":"in3","bit":2,"label":"in3[2]","level":0},{"id":"PI_in3_3","kind":"PI","port":"in3","bit":3,"label":"in3[3]","level":0}],"gates":[{"id":"G_g168","kind":"GATE","gate_type":"XNOR","full_name":"csa_tree_ADD_TC_OP_groupi_g168__2398","short_name":"g168","in_wires":["csa_tree_ADD_TC_OP_groupi_n_54","csa_tree_ADD_TC_OP_groupi_n_55"],"out_wire":"out1[3]","level":10},{"id":"G_g169","kind":"GATE","gate_type":"XNOR","full_name":"csa_tree_ADD_TC_OP_groupi_g169__5107","short_name":"g169","in_wires":["csa_tree_ADD_TC_OP_groupi_n_48","csa_tree_ADD_TC_OP_groupi_n_0"],"out_wire":"out1[2]","level":8},{"id":"G_g170","kind":"GATE","gate_type":"XNOR","full_name":"csa_tree_ADD_TC_OP_groupi_g170__6260","short_name":"g170","in_wires":["csa_tree_ADD_TC_OP_groupi_n_46","csa_tree_ADD_TC_OP_groupi_n_51"],"out_wire":"csa_tree_ADD_TC_OP_groupi_n_55","level":8},{"id":"G_g171","kind":"GATE","gate_type":"NOR","full_name":"csa_tree_ADD_TC_OP_groupi_g171__4319","short_name":"g171","in_wires":["csa_tree_ADD_TC_OP_groupi_n_50","csa_tree_ADD_TC_OP_groupi_n_53"],"out_wire":"csa_tree_ADD_TC_OP_groupi_n_54","level":9},{"id":"G_g172","kind":"GATE","gate_type":"NOR","full_name":"csa_tree_ADD_TC_OP_groupi_g172__8428","short_name":"g172","in_wires":["csa_tree_ADD_TC_OP_groupi_n_48","csa_tree_ADD_TC_OP_groupi_n_49"],"out_wire":"csa_tree_ADD_TC_OP_groupi_n_53","level":8},{"id":"G_g174","kind":"GATE","gate_type":"XNOR","full_name":"csa_tree_ADD_TC_OP_groupi_g174__5526","short_name":"g174","in_wires":["csa_tree_ADD_TC_OP_groupi_n_31","csa_tree_ADD_TC_OP_groupi_n_45"],"out_wire":"out1[1]","level":6},{"id":"G_g175","kind":"GATE","gate_type":"XNOR","full_name":"csa_tree_ADD_TC_OP_groupi_g175__6783","short_name":"g175","in_wires":["csa_tree_ADD_TC_OP_groupi_n_42","csa_tree_ADD_TC_OP_groupi_n_43"],"out_wire":"csa_tree_ADD_TC_OP_groupi_n_51","level":7},{"id":"G_g176","kind":"GATE","gate_type":"AND","full_name":"csa_tree_ADD_TC_OP_groupi_g176__3680","short_name":"g176","in_wires":["csa_tree_ADD_TC_OP_groupi_n_30","csa_tree_ADD_TC_OP_groupi_n_44"],"out_wire":"csa_tree_ADD_TC_OP_groupi_n_50","level":5},{"id":"G_g177","kind":"GATE","gate_type":"NOR","full_name":"csa_tree_ADD_TC_OP_groupi_g177__1617","short_name":"g177","in_wires":["csa_tree_ADD_TC_OP_groupi_n_30","csa_tree_ADD_TC_OP_groupi_n_44"],"out_wire":"csa_tree_ADD_TC_OP_groupi_n_49","level":5},{"id":"G_g178","kind":"GATE","gate_type":"AND","full_name":"csa_tree_ADD_TC_OP_groupi_g178__2802","short_name":"g178","in_wires":["csa_tree_ADD_TC_OP_groupi_n_39","csa_tree_ADD_TC_OP_groupi_n_47"],"out_wire":"csa_tree_ADD_TC_OP_groupi_n_48","level":7},{"id":"G_g179","kind":"GATE","gate_type":"OR","full_name":"csa_tree_ADD_TC_OP_groupi_g179__1705","short_name":"g179","in_wires":["csa_tree_ADD_TC_OP_groupi_n_31","csa_tree_ADD_TC_OP_groupi_n_41"],"out_wire":"csa_tree_ADD_TC_OP_groupi_n_47","level":6},{"id":"G_g180","kind":"GATE","gate_type":"NOR","full_name":"csa_tree_ADD_TC_OP_groupi_g180__5122","short_name":"g180","in_wires":["csa_tree_ADD_TC_OP_groupi_n_28","csa_tree_ADD_TC_OP_groupi_n_40"],"out_wire":"csa_tree_ADD_TC_OP_groupi_n_46","level":5},{"id":"G_g181","kind":"GATE","gate_type":"XNOR","full_name":"csa_tree_ADD_TC_OP_groupi_g181__8246","short_name":"g181","in_wires":["csa_tree_ADD_TC_OP_groupi_n_21","csa_tree_ADD_TC_OP_groupi_n_36"],"out_wire":"csa_tree_ADD_TC_OP_groupi_n_45","level":4},{"id":"G_g182","kind":"GATE","gate_type":"XNOR","full_name":"csa_tree_ADD_TC_OP_groupi_g182__7098","short_name":"g182","in_wires":["csa_tree_ADD_TC_OP_groupi_n_37","csa_tree_ADD_TC_OP_groupi_n_33"],"out_wire":"csa_tree_ADD_TC_OP_groupi_n_44","level":4},{"id":"G_g183","kind":"GATE","gate_type":"XNOR","full_name":"csa_tree_ADD_TC_OP_groupi_g183__6131","short_name":"g183","in_wires":["csa_tree_ADD_TC_OP_groupi_n_22","csa_tree_ADD_TC_OP_groupi_n_34"],"out_wire":"csa_tree_ADD_TC_OP_groupi_n_43","level":4},{"id":"G_g184","kind":"GATE","gate_type":"XNOR","full_name":"csa_tree_ADD_TC_OP_groupi_g184__1881","short_name":"g184","in_wires":["csa_tree_ADD_TC_OP_groupi_n_29","csa_tree_ADD_TC_OP_groupi_n_32"],"out_wire":"csa_tree_ADD_TC_OP_groupi_n_42","level":6},{"id":"G_g185","kind":"GATE","gate_type":"NOR","full_name":"csa_tree_ADD_TC_OP_groupi_g185__5115","short_name":"g185","in_wires":["csa_tree_ADD_TC_OP_groupi_n_20","csa_tree_ADD_TC_OP_groupi_n_36"],"out_wire":"csa_tree_ADD_TC_OP_groupi_n_41","level":4},{"id":"G_g186","kind":"GATE","gate_type":"AND","full_name":"csa_tree_ADD_TC_OP_groupi_g186__7482","short_name":"g186","in_wires":["csa_tree_ADD_TC_OP_groupi_n_27","csa_tree_ADD_TC_OP_groupi_n_37"],"out_wire":"csa_tree_ADD_TC_OP_groupi_n_40","level":4},{"id":"G_g187","kind":"GATE","gate_type":"OR","full_name":"csa_tree_ADD_TC_OP_groupi_g187__4733","short_name":"g187","in_wires":["csa_tree_ADD_TC_OP_groupi_n_21","csa_tree_ADD_TC_OP_groupi_n_35"],"out_wire":"csa_tree_ADD_TC_OP_groupi_n_39","level":5},{"id":"G_g188","kind":"GATE","gate_type":"XNOR","full_name":"csa_tree_ADD_TC_OP_groupi_g188__6161","short_name":"g188","in_wires":["csa_tree_ADD_TC_OP_groupi_n_16","in3[0]"],"out_wire":"out1[0]","level":5},{"id":"G_g189","kind":"GATE","gate_type":"XNOR","full_name":"csa_tree_ADD_TC_OP_groupi_g189__9315","short_name":"g189","in_wires":["csa_tree_ADD_TC_OP_groupi_n_23","in3[2]"],"out_wire":"csa_tree_ADD_TC_OP_groupi_n_37","level":3},{"id":"G_g190","kind":"GATE","gate_type":"NOT","full_name":"csa_tree_ADD_TC_OP_groupi_g190","short_name":"g190","in_wires":["csa_tree_ADD_TC_OP_groupi_n_36"],"out_wire":"csa_tree_ADD_TC_OP_groupi_n_35","level":4},{"id":"G_g191","kind":"GATE","gate_type":"XNOR","full_name":"csa_tree_ADD_TC_OP_groupi_g191__9945","short_name":"g191","in_wires":["csa_tree_ADD_TC_OP_groupi_n_25","in3[1]"],"out_wire":"csa_tree_ADD_TC_OP_groupi_n_36","level":3},{"id":"G_g192","kind":"GATE","gate_type":"XNOR","full_name":"csa_tree_ADD_TC_OP_groupi_g192__2883","short_name":"g192","in_wires":["csa_tree_ADD_TC_OP_groupi_n_17","csa_tree_ADD_TC_OP_groupi_n_24"],"out_wire":"csa_tree_ADD_TC_OP_groupi_n_34","level":3},{"id":"G_g193","kind":"GATE","gate_type":"XNOR","full_name":"csa_tree_ADD_TC_OP_groupi_g193__2346","short_name":"g193","in_wires":["csa_tree_ADD_TC_OP_groupi_n_15","csa_tree_ADD_TC_OP_groupi_n_19"],"out_wire":"csa_tree_ADD_TC_OP_groupi_n_33","level":3},{"id":"G_g194","kind":"GATE","gate_type":"XNOR","full_name":"csa_tree_ADD_TC_OP_groupi_g194__1666","short_name":"g194","in_wires":["csa_tree_ADD_TC_OP_groupi_n_13","in3[3]"],"out_wire":"csa_tree_ADD_TC_OP_groupi_n_32","level":5},{"id":"G_g195","kind":"GATE","gate_type":"OR","full_name":"csa_tree_ADD_TC_OP_groupi_g195__7410","short_name":"g195","in_wires":["csa_tree_ADD_TC_OP_groupi_n_10","csa_tree_ADD_TC_OP_groupi_n_16"],"out_wire":"csa_tree_ADD_TC_OP_groupi_n_31","level":5},{"id":"G_g197","kind":"GATE","gate_type":"AND","full_name":"csa_tree_ADD_TC_OP_groupi_g197__6417","short_name":"g197","in_wires":["in3[1]","csa_tree_ADD_TC_OP_groupi_n_26"],"out_wire":"csa_tree_ADD_TC_OP_groupi_n_30","level":4},{"id":"G_g198","kind":"GATE","gate_type":"OR","full_name":"csa_tree_ADD_TC_OP_groupi_g198__5477","short_name":"g198","in_wires":["csa_tree_ADD_TC_OP_groupi_n_6","csa_tree_ADD_TC_OP_groupi_n_23"],"out_wire":"csa_tree_ADD_TC_OP_groupi_n_29","level":3},{"id":"G_g199","kind":"GATE","gate_type":"NOR","full_name":"csa_tree_ADD_TC_OP_groupi_g199__2398","short_name":"g199","in_wires":["csa_tree_ADD_TC_OP_groupi_n_15","csa_tree_ADD_TC_OP_groupi_n_19"],"out_wire":"csa_tree_ADD_TC_OP_groupi_n_28","level":3},{"id":"G_g200","kind":"GATE","gate_type":"OR","full_name":"csa_tree_ADD_TC_OP_groupi_g200__5107","short_name":"g200","in_wires":["csa_tree_ADD_TC_OP_groupi_n_14","csa_tree_ADD_TC_OP_groupi_n_18"],"out_wire":"csa_tree_ADD_TC_OP_groupi_n_27","level":2},{"id":"G_g201","kind":"GATE","gate_type":"NOT","full_name":"csa_tree_ADD_TC_OP_groupi_g201","short_name":"g201","in_wires":["csa_tree_ADD_TC_OP_groupi_n_25"],"out_wire":"csa_tree_ADD_TC_OP_groupi_n_26","level":3},{"id":"G_g202","kind":"GATE","gate_type":"OR","full_name":"csa_tree_ADD_TC_OP_groupi_g202__6260","short_name":"g202","in_wires":["csa_tree_ADD_TC_OP_groupi_n_9","csa_tree_ADD_TC_OP_groupi_n_3"],"out_wire":"csa_tree_ADD_TC_OP_groupi_n_25","level":2},{"id":"G_g203","kind":"GATE","gate_type":"OR","full_name":"csa_tree_ADD_TC_OP_groupi_g203__4319","short_name":"g203","in_wires":["csa_tree_ADD_TC_OP_groupi_n_8","csa_tree_ADD_TC_OP_groupi_n_5"],"out_wire":"csa_tree_ADD_TC_OP_groupi_n_24","level":2},{"id":"G_g204","kind":"GATE","gate_type":"OR","full_name":"csa_tree_ADD_TC_OP_groupi_g204__8428","short_name":"g204","in_wires":["csa_tree_ADD_TC_OP_groupi_n_8","csa_tree_ADD_TC_OP_groupi_n_3"],"out_wire":"csa_tree_ADD_TC_OP_groupi_n_23","level":2},{"id":"G_g205","kind":"GATE","gate_type":"OR","full_name":"csa_tree_ADD_TC_OP_groupi_g205__5526","short_name":"g205","in_wires":["csa_tree_ADD_TC_OP_groupi_n_9","csa_tree_ADD_TC_OP_groupi_n_7"],"out_wire":"csa_tree_ADD_TC_OP_groupi_n_22","level":2},{"id":"G_g206","kind":"GATE","gate_type":"NOT","full_name":"csa_tree_ADD_TC_OP_groupi_g206","short_name":"g206","in_wires":["csa_tree_ADD_TC_OP_groupi_n_21"],"out_wire":"csa_tree_ADD_TC_OP_groupi_n_20","level":3},{"id":"G_g207","kind":"GATE","gate_type":"OR","full_name":"csa_tree_ADD_TC_OP_groupi_g207__6783","short_name":"g207","in_wires":["csa_tree_ADD_TC_OP_groupi_n_4","csa_tree_ADD_TC_OP_groupi_n_5"],"out_wire":"csa_tree_ADD_TC_OP_groupi_n_21","level":2},{"id":"G_g208","kind":"GATE","gate_type":"NOT","full_name":"csa_tree_ADD_TC_OP_groupi_g208","short_name":"g208","in_wires":["csa_tree_ADD_TC_OP_groupi_n_18"],"out_wire":"csa_tree_ADD_TC_OP_groupi_n_19","level":2},{"id":"G_g209","kind":"GATE","gate_type":"AND","full_name":"csa_tree_ADD_TC_OP_groupi_g209__3680","short_name":"g209","in_wires":["in1[1]","in2[1]"],"out_wire":"csa_tree_ADD_TC_OP_groupi_n_18","level":1},{"id":"G_g210","kind":"GATE","gate_type":"OR","full_name":"csa_tree_ADD_TC_OP_groupi_g210__1617","short_name":"g210","in_wires":["csa_tree_ADD_TC_OP_groupi_n_4","csa_tree_ADD_TC_OP_groupi_n_12"],"out_wire":"csa_tree_ADD_TC_OP_groupi_n_17","level":2},{"id":"G_g211","kind":"GATE","gate_type":"OR","full_name":"csa_tree_ADD_TC_OP_groupi_g211__2802","short_name":"g211","in_wires":["csa_tree_ADD_TC_OP_groupi_n_4","csa_tree_ADD_TC_OP_groupi_n_2"],"out_wire":"csa_tree_ADD_TC_OP_groupi_n_16","level":4},{"id":"G_g212","kind":"GATE","gate_type":"NOT","full_name":"csa_tree_ADD_TC_OP_groupi_g212","short_name":"g212","in_wires":["csa_tree_ADD_TC_OP_groupi_n_14"],"out_wire":"csa_tree_ADD_TC_OP_groupi_n_15","level":2},{"id":"G_g213","kind":"GATE","gate_type":"AND","full_name":"csa_tree_ADD_TC_OP_groupi_g213__1705","short_name":"g213","in_wires":["in1[0]","in2[2]"],"out_wire":"csa_tree_ADD_TC_OP_groupi_n_14","level":1},{"id":"G_g214","kind":"GATE","gate_type":"OR","full_name":"csa_tree_ADD_TC_OP_groupi_g214__5122","short_name":"g214","in_wires":["csa_tree_ADD_TC_OP_groupi_n_11","csa_tree_ADD_TC_OP_groupi_n_2"],"out_wire":"csa_tree_ADD_TC_OP_groupi_n_13","level":4},{"id":"G_g215","kind":"GATE","gate_type":"NOT","full_name":"csa_tree_ADD_TC_OP_groupi_g215","short_name":"g215","in_wires":["in2[3]"],"out_wire":"csa_tree_ADD_TC_OP_groupi_n_12","level":1},{"id":"G_g216","kind":"GATE","gate_type":"NOT","full_name":"csa_tree_ADD_TC_OP_groupi_g216","short_name":"g216","in_wires":["in1[3]"],"out_wire":"csa_tree_ADD_TC_OP_groupi_n_11","level":1},{"id":"G_g217","kind":"GATE","gate_type":"NOT","full_name":"csa_tree_ADD_TC_OP_groupi_g217","short_name":"g217","in_wires":["in3[0]"],"out_wire":"csa_tree_ADD_TC_OP_groupi_n_10","level":1},{"id":"G_g218","kind":"GATE","gate_type":"NOT","full_name":"csa_tree_ADD_TC_OP_groupi_g218","short_name":"g218","in_wires":["in1[1]"],"out_wire":"csa_tree_ADD_TC_OP_groupi_n_9","level":1},{"id":"G_g219","kind":"GATE","gate_type":"NOT","full_name":"csa_tree_ADD_TC_OP_groupi_g219","short_name":"g219","in_wires":["in1[2]"],"out_wire":"csa_tree_ADD_TC_OP_groupi_n_8","level":1},{"id":"G_g220","kind":"GATE","gate_type":"NOT","full_name":"csa_tree_ADD_TC_OP_groupi_g220","short_name":"g220","in_wires":["in2[2]"],"out_wire":"csa_tree_ADD_TC_OP_groupi_n_7","level":1},{"id":"G_g221","kind":"GATE","gate_type":"NOT","full_name":"csa_tree_ADD_TC_OP_groupi_g221","short_name":"g221","in_wires":["in3[2]"],"out_wire":"csa_tree_ADD_TC_OP_groupi_n_6","level":1},{"id":"G_g222","kind":"GATE","gate_type":"NOT","full_name":"csa_tree_ADD_TC_OP_groupi_g222","short_name":"g222","in_wires":["in2[1]"],"out_wire":"csa_tree_ADD_TC_OP_groupi_n_5","level":1},{"id":"G_g223","kind":"GATE","gate_type":"NOT","full_name":"csa_tree_ADD_TC_OP_groupi_g223","short_name":"g223","in_wires":["in1[0]"],"out_wire":"csa_tree_ADD_TC_OP_groupi_n_4","level":1},{"id":"G_g224","kind":"GATE","gate_type":"NOT","full_name":"csa_tree_ADD_TC_OP_groupi_g224","short_name":"g224","in_wires":["in2[0]"],"out_wire":"csa_tree_ADD_TC_OP_groupi_n_3","level":1},{"id":"G_bufs225","kind":"GATE","gate_type":"NOT","full_name":"csa_tree_ADD_TC_OP_groupi_drc_bufs225","short_name":"bufs225","in_wires":["csa_tree_ADD_TC_OP_groupi_n_1"],"out_wire":"csa_tree_ADD_TC_OP_groupi_n_2","level":3},{"id":"G_bufs226","kind":"GATE","gate_type":"NOT","full_name":"csa_tree_ADD_TC_OP_groupi_drc_bufs226","short_name":"bufs226","in_wires":["csa_tree_ADD_TC_OP_groupi_n_3"],"out_wire":"csa_tree_ADD_TC_OP_groupi_n_1","level":2},{"id":"G_g2","kind":"GATE","gate_type":"XOR","full_name":"csa_tree_ADD_TC_OP_groupi_g2__8246","short_name":"g2","in_wires":["csa_tree_ADD_TC_OP_groupi_n_30","csa_tree_ADD_TC_OP_groupi_n_44"],"out_wire":"csa_tree_ADD_TC_OP_groupi_n_0","level":5}],"pos":[{"id":"PO_out1_0","kind":"PO","port":"out1","bit":0,"label":"out1[0]","level":11},{"id":"PO_out1_1","kind":"PO","port":"out1","bit":1,"label":"out1[1]","level":11},{"id":"PO_out1_2","kind":"PO","port":"out1","bit":2,"label":"out1[2]","level":11},{"id":"PO_out1_3","kind":"PO","port":"out1","bit":3,"label":"out1[3]","level":11}],"edges":[{"src":"G_g171","dst":"G_g168","pin":0,"wire":"csa_tree_ADD_TC_OP_groupi_n_54"},{"src":"G_g170","dst":"G_g168","pin":1,"wire":"csa_tree_ADD_TC_OP_groupi_n_55"},{"src":"G_g178","dst":"G_g169","pin":0,"wire":"csa_tree_ADD_TC_OP_groupi_n_48"},{"src":"G_g2","dst":"G_g169","pin":1,"wire":"csa_tree_ADD_TC_OP_groupi_n_0"},{"src":"G_g180","dst":"G_g170","pin":0,"wire":"csa_tree_ADD_TC_OP_groupi_n_46"},{"src":"G_g175","dst":"G_g170","pin":1,"wire":"csa_tree_ADD_TC_OP_groupi_n_51"},{"src":"G_g176","dst":"G_g171","pin":0,"wire":"csa_tree_ADD_TC_OP_groupi_n_50"},{"src":"G_g172","dst":"G_g171","pin":1,"wire":"csa_tree_ADD_TC_OP_groupi_n_53"},{"src":"G_g178","dst":"G_g172","pin":0,"wire":"csa_tree_ADD_TC_OP_groupi_n_48"},{"src":"G_g177","dst":"G_g172","pin":1,"wire":"csa_tree_ADD_TC_OP_groupi_n_49"},{"src":"G_g195","dst":"G_g174","pin":0,"wire":"csa_tree_ADD_TC_OP_groupi_n_31"},{"src":"G_g181","dst":"G_g174","pin":1,"wire":"csa_tree_ADD_TC_OP_groupi_n_45"},{"src":"G_g184","dst":"G_g175","pin":0,"wire":"csa_tree_ADD_TC_OP_groupi_n_42"},{"src":"G_g183","dst":"G_g175","pin":1,"wire":"csa_tree_ADD_TC_OP_groupi_n_43"},{"src":"G_g197","dst":"G_g176","pin":0,"wire":"csa_tree_ADD_TC_OP_groupi_n_30"},{"src":"G_g182","dst":"G_g176","pin":1,"wire":"csa_tree_ADD_TC_OP_groupi_n_44"},{"src":"G_g197","dst":"G_g177","pin":0,"wire":"csa_tree_ADD_TC_OP_groupi_n_30"},{"src":"G_g182","dst":"G_g177","pin":1,"wire":"csa_tree_ADD_TC_OP_groupi_n_44"},{"src":"G_g187","dst":"G_g178","pin":0,"wire":"csa_tree_ADD_TC_OP_groupi_n_39"},{"src":"G_g179","dst":"G_g178","pin":1,"wire":"csa_tree_ADD_TC_OP_groupi_n_47"},{"src":"G_g195","dst":"G_g179","pin":0,"wire":"csa_tree_ADD_TC_OP_groupi_n_31"},{"src":"G_g185","dst":"G_g179","pin":1,"wire":"csa_tree_ADD_TC_OP_groupi_n_41"},{"src":"G_g199","dst":"G_g180","pin":0,"wire":"csa_tree_ADD_TC_OP_groupi_n_28"},{"src":"G_g186","dst":"G_g180","pin":1,"wire":"csa_tree_ADD_TC_OP_groupi_n_40"},{"src":"G_g207","dst":"G_g181","pin":0,"wire":"csa_tree_ADD_TC_OP_groupi_n_21"},{"src":"G_g191","dst":"G_g181","pin":1,"wire":"csa_tree_ADD_TC_OP_groupi_n_36"},{"src":"G_g189","dst":"G_g182","pin":0,"wire":"csa_tree_ADD_TC_OP_groupi_n_37"},{"src":"G_g193","dst":"G_g182","pin":1,"wire":"csa_tree_ADD_TC_OP_groupi_n_33"},{"src":"G_g205","dst":"G_g183","pin":0,"wire":"csa_tree_ADD_TC_OP_groupi_n_22"},{"src":"G_g192","dst":"G_g183","pin":1,"wire":"csa_tree_ADD_TC_OP_groupi_n_34"},{"src":"G_g198","dst":"G_g184","pin":0,"wire":"csa_tree_ADD_TC_OP_groupi_n_29"},{"src":"G_g194","dst":"G_g184","pin":1,"wire":"csa_tree_ADD_TC_OP_groupi_n_32"},{"src":"G_g206","dst":"G_g185","pin":0,"wire":"csa_tree_ADD_TC_OP_groupi_n_20"},{"src":"G_g191","dst":"G_g185","pin":1,"wire":"csa_tree_ADD_TC_OP_groupi_n_36"},{"src":"G_g200","dst":"G_g186","pin":0,"wire":"csa_tree_ADD_TC_OP_groupi_n_27"},{"src":"G_g189","dst":"G_g186","pin":1,"wire":"csa_tree_ADD_TC_OP_groupi_n_37"},{"src":"G_g207","dst":"G_g187","pin":0,"wire":"csa_tree_ADD_TC_OP_groupi_n_21"},{"src":"G_g190","dst":"G_g187","pin":1,"wire":"csa_tree_ADD_TC_OP_groupi_n_35"},{"src":"G_g211","dst":"G_g188","pin":0,"wire":"csa_tree_ADD_TC_OP_groupi_n_16"},{"src":"PI_in3_0","dst":"G_g188","pin":1,"wire":"in3[0]"},{"src":"G_g204","dst":"G_g189","pin":0,"wire":"csa_tree_ADD_TC_OP_groupi_n_23"},{"src":"PI_in3_2","dst":"G_g189","pin":1,"wire":"in3[2]"},{"src":"G_g191","dst":"G_g190","pin":0,"wire":"csa_tree_ADD_TC_OP_groupi_n_36"},{"src":"G_g202","dst":"G_g191","pin":0,"wire":"csa_tree_ADD_TC_OP_groupi_n_25"},{"src":"PI_in3_1","dst":"G_g191","pin":1,"wire":"in3[1]"},{"src":"G_g210","dst":"G_g192","pin":0,"wire":"csa_tree_ADD_TC_OP_groupi_n_17"},{"src":"G_g203","dst":"G_g192","pin":1,"wire":"csa_tree_ADD_TC_OP_groupi_n_24"},{"src":"G_g212","dst":"G_g193","pin":0,"wire":"csa_tree_ADD_TC_OP_groupi_n_15"},{"src":"G_g208","dst":"G_g193","pin":1,"wire":"csa_tree_ADD_TC_OP_groupi_n_19"},{"src":"G_g214","dst":"G_g194","pin":0,"wire":"csa_tree_ADD_TC_OP_groupi_n_13"},{"src":"PI_in3_3","dst":"G_g194","pin":1,"wire":"in3[3]"},{"src":"G_g217","dst":"G_g195","pin":0,"wire":"csa_tree_ADD_TC_OP_groupi_n_10"},{"src":"G_g211","dst":"G_g195","pin":1,"wire":"csa_tree_ADD_TC_OP_groupi_n_16"},{"src":"PI_in3_1","dst":"G_g197","pin":0,"wire":"in3[1]"},{"src":"G_g201","dst":"G_g197","pin":1,"wire":"csa_tree_ADD_TC_OP_groupi_n_26"},{"src":"G_g221","dst":"G_g198","pin":0,"wire":"csa_tree_ADD_TC_OP_groupi_n_6"},{"src":"G_g204","dst":"G_g198","pin":1,"wire":"csa_tree_ADD_TC_OP_groupi_n_23"},{"src":"G_g212","dst":"G_g199","pin":0,"wire":"csa_tree_ADD_TC_OP_groupi_n_15"},{"src":"G_g208","dst":"G_g199","pin":1,"wire":"csa_tree_ADD_TC_OP_groupi_n_19"},{"src":"G_g213","dst":"G_g200","pin":0,"wire":"csa_tree_ADD_TC_OP_groupi_n_14"},{"src":"G_g209","dst":"G_g200","pin":1,"wire":"csa_tree_ADD_TC_OP_groupi_n_18"},{"src":"G_g202","dst":"G_g201","pin":0,"wire":"csa_tree_ADD_TC_OP_groupi_n_25"},{"src":"G_g218","dst":"G_g202","pin":0,"wire":"csa_tree_ADD_TC_OP_groupi_n_9"},{"src":"G_g224","dst":"G_g202","pin":1,"wire":"csa_tree_ADD_TC_OP_groupi_n_3"},{"src":"G_g219","dst":"G_g203","pin":0,"wire":"csa_tree_ADD_TC_OP_groupi_n_8"},{"src":"G_g222","dst":"G_g203","pin":1,"wire":"csa_tree_ADD_TC_OP_groupi_n_5"},{"src":"G_g219","dst":"G_g204","pin":0,"wire":"csa_tree_ADD_TC_OP_groupi_n_8"},{"src":"G_g224","dst":"G_g204","pin":1,"wire":"csa_tree_ADD_TC_OP_groupi_n_3"},{"src":"G_g218","dst":"G_g205","pin":0,"wire":"csa_tree_ADD_TC_OP_groupi_n_9"},{"src":"G_g220","dst":"G_g205","pin":1,"wire":"csa_tree_ADD_TC_OP_groupi_n_7"},{"src":"G_g207","dst":"G_g206","pin":0,"wire":"csa_tree_ADD_TC_OP_groupi_n_21"},{"src":"G_g223","dst":"G_g207","pin":0,"wire":"csa_tree_ADD_TC_OP_groupi_n_4"},{"src":"G_g222","dst":"G_g207","pin":1,"wire":"csa_tree_ADD_TC_OP_groupi_n_5"},{"src":"G_g209","dst":"G_g208","pin":0,"wire":"csa_tree_ADD_TC_OP_groupi_n_18"},{"src":"PI_in1_1","dst":"G_g209","pin":0,"wire":"in1[1]"},{"src":"PI_in2_1","dst":"G_g209","pin":1,"wire":"in2[1]"},{"src":"G_g223","dst":"G_g210","pin":0,"wire":"csa_tree_ADD_TC_OP_groupi_n_4"},{"src":"G_g215","dst":"G_g210","pin":1,"wire":"csa_tree_ADD_TC_OP_groupi_n_12"},{"src":"G_g223","dst":"G_g211","pin":0,"wire":"csa_tree_ADD_TC_OP_groupi_n_4"},{"src":"G_bufs225","dst":"G_g211","pin":1,"wire":"csa_tree_ADD_TC_OP_groupi_n_2"},{"src":"G_g213","dst":"G_g212","pin":0,"wire":"csa_tree_ADD_TC_OP_groupi_n_14"},{"src":"PI_in1_0","dst":"G_g213","pin":0,"wire":"in1[0]"},{"src":"PI_in2_2","dst":"G_g213","pin":1,"wire":"in2[2]"},{"src":"G_g216","dst":"G_g214","pin":0,"wire":"csa_tree_ADD_TC_OP_groupi_n_11"},{"src":"G_bufs225","dst":"G_g214","pin":1,"wire":"csa_tree_ADD_TC_OP_groupi_n_2"},{"src":"PI_in2_3","dst":"G_g215","pin":0,"wire":"in2[3]"},{"src":"PI_in1_3","dst":"G_g216","pin":0,"wire":"in1[3]"},{"src":"PI_in3_0","dst":"G_g217","pin":0,"wire":"in3[0]"},{"src":"PI_in1_1","dst":"G_g218","pin":0,"wire":"in1[1]"},{"src":"PI_in1_2","dst":"G_g219","pin":0,"wire":"in1[2]"},{"src":"PI_in2_2","dst":"G_g220","pin":0,"wire":"in2[2]"},{"src":"PI_in3_2","dst":"G_g221","pin":0,"wire":"in3[2]"},{"src":"PI_in2_1","dst":"G_g222","pin":0,"wire":"in2[1]"},{"src":"PI_in1_0","dst":"G_g223","pin":0,"wire":"in1[0]"},{"src":"PI_in2_0","dst":"G_g224","pin":0,"wire":"in2[0]"},{"src":"G_bufs226","dst":"G_bufs225","pin":0,"wire":"csa_tree_ADD_TC_OP_groupi_n_1"},{"src":"G_g224","dst":"G_bufs226","pin":0,"wire":"csa_tree_ADD_TC_OP_groupi_n_3"},{"src":"G_g197","dst":"G_g2","pin":0,"wire":"csa_tree_ADD_TC_OP_groupi_n_30"},{"src":"G_g182","dst":"G_g2","pin":1,"wire":"csa_tree_ADD_TC_OP_groupi_n_44"},{"src":"G_g188","dst":"PO_out1_0","pin":0,"wire":"out1[0]"},{"src":"G_g174","dst":"PO_out1_1","pin":0,"wire":"out1[1]"},{"src":"G_g169","dst":"PO_out1_2","pin":0,"wire":"out1[2]"},{"src":"G_g168","dst":"PO_out1_3","pin":0,"wire":"out1[3]"}],"topo_gates":["G_g223","G_g218","G_g219","G_g216","G_g224","G_g222","G_g209","G_g213","G_g220","G_g215","G_g217","G_g221","G_bufs226","G_g202","G_g204","G_g207","G_g203","G_g208","G_g200","G_g212","G_g205","G_g210","G_bufs225","G_g201","G_g191","G_g198","G_g189","G_g206","G_g193","G_g199","G_g192","G_g211","G_g214","G_g197","G_g181","G_g190","G_g186","G_g185","G_g182","G_g183","G_g195","G_g188","G_g194","G_g187","G_g180","G_g176","G_g2","G_g177","G_g174","G_g179","G_g184","G_g178","G_g175","G_g169","G_g172","G_g170","G_g171","G_g168"],"cones":{"out1[0]":["G_bufs225","G_bufs226","G_g188","G_g211","G_g223","G_g224","PI_in1_0","PI_in2_0","PI_in3_0","PO_out1_0"],"out1[1]":["G_bufs225","G_bufs226","G_g174","G_g181","G_g191","G_g195","G_g202","G_g207","G_g211","G_g217","G_g218","G_g222","G_g223","G_g224","PI_in1_0","PI_in1_1","PI_in2_0","PI_in2_1","PI_in3_0","PI_in3_1","PO_out1_1"],"out1[2]":["G_bufs225","G_bufs226","G_g169","G_g178","G_g179","G_g182","G_g185","G_g187","G_g189","G_g190","G_g191","G_g193","G_g195","G_g197","G_g2","G_g201","G_g202","G_g204","G_g206","G_g207","G_g208","G_g209","G_g211","G_g212","G_g213","G_g217","G_g218","G_g219","G_g222","G_g223","G_g224","PI_in1_0","PI_in1_1","PI_in1_2","PI_in2_0","PI_in2_1","PI_in2_2","PI_in3_0","PI_in3_1","PI_in3_2","PO_out1_2"],"out1[3]":["G_bufs225","G_bufs226","G_g168","G_g170","G_g171","G_g172","G_g175","G_g176","G_g177","G_g178","G_g179","G_g180","G_g182","G_g183","G_g184","G_g185","G_g186","G_g187","G_g189","G_g190","G_g191","G_g192","G_g193","G_g194","G_g195","G_g197","G_g198","G_g199","G_g200","G_g201","G_g202","G_g203","G_g204","G_g205","G_g206","G_g207","G_g208","G_g209","G_g210","G_g211","G_g212","G_g213","G_g214","G_g215","G_g216","G_g217","G_g218","G_g219","G_g220","G_g221","G_g222","G_g223","G_g224","PI_in1_0","PI_in1_1","PI_in1_2","PI_in1_3","PI_in2_0","PI_in2_1","PI_in2_2","PI_in2_3","PI_in3_0","PI_in3_1","PI_in3_2","PI_in3_3","PO_out1_3"]},"max_level":11},"layout":{"width":970.0,"height":737.8,"pos":{"PI_in1_0":[26.0,180.0],"PI_in1_1":[26.0,144.0],"PI_in1_2":[26.0,108.0],"PI_in1_3":[26.0,72.0],"PI_in2_0":[26.0,324.0],"PI_in2_1":[26.0,288.0],"PI_in2_2":[26.0,252.0],"PI_in2_3":[26.0,216.0],"PI_in3_0":[26.0,468.0],"PI_in3_1":[26.0,432.0],"PI_in3_2":[26.0,396.0],"PI_in3_3":[26.0,360.0],"G_g168":[852.0,383.0],"G_g169":[688.0,493.0],"G_g170":[688.0,241.0],"G_g171":[770.0,383.0],"G_g172":[688.0,403.0],"G_g174":[524.0,600.0],"G_g175":[606.0,241.0],"G_g176":[442.0,361.0],"G_g177":[442.0,403.0],"G_g178":[606.0,493.0],"G_g179":[524.0,531.0],"G_g180":[442.0,138.0],"G_g181":[360.0,619.0],"G_g182":[360.0,361.0],"G_g183":[360.0,199.0],"G_g184":[524.0,258.0],"G_g185":[360.0,505.0],"G_g186":[360.0,138.0],"G_g187":[442.0,543.0],"G_g188":[442.0,680.0],"G_g189":[278.0,317.0],"G_g190":[360.0,579.0],"G_g191":[278.0,583.0],"G_g192":[278.0,199.0],"G_g193":[278.0,137.0],"G_g194":[442.0,258.0],"G_g195":[442.0,638.0],"G_g197":[360.0,403.0],"G_g198":[278.0,359.0],"G_g199":[278.0,61.0],"G_g200":[196.0,77.0],"G_g201":[278.0,399.0],"G_g202":[196.0,393.0],"G_g203":[196.0,157.0],"G_g204":[196.0,351.0],"G_g205":[196.0,241.0],"G_g206":[278.0,509.0],"G_g207":[196.0,545.0],"G_g208":[196.0,117.0],"G_g209":[114.0,96.0],"G_g210":[196.0,199.0],"G_g211":[360.0,661.0],"G_g212":[196.0,37.0],"G_g213":[114.0,54.0],"G_g214":[360.0,241.0],"G_g215":[114.0,174.0],"G_g216":[278.0,11.0],"G_g217":[360.0,701.0],"G_g218":[114.0,250.0],"G_g219":[114.0,136.0],"G_g220":[114.0,212.0],"G_g221":[196.0,433.0],"G_g222":[114.0,288.0],"G_g223":[114.0,468.0],"G_g224":[114.0,394.0],"G_bufs225":[278.0,437.0],"G_bufs226":[196.0,471.0],"G_g2":[442.0,445.0],"PO_out1_0":[942.0,583.0],"PO_out1_1":[942.0,545.0],"PO_out1_2":[942.0,507.0],"PO_out1_3":[942.0,469.0]},"edge_paths":{"E81":"M 52.0,180.0 C 111.0,180.0 35.0,54.0 94.0,54.0","E93":"M 52.0,180.0 C 116.7,180.0 31.3,468.0 96.0,468.0","E74":"M 52.0,144.0 C 80.3,144.0 65.7,96.0 94.0,96.0","E88":"M 52.0,144.0 C 103.0,144.0 45.0,250.0 96.0,250.0","E89":"M 52.0,108.0 C 75.2,108.0 72.8,136.0 96.0,136.0","E86":"M 52.0,72.0 C 77.5,72.0 71.2,44.4 94.0,33.0 C 160.5,-0.4 185.6,11.0 260.0,11.0","E94":"M 52.0,324.0 C 88.7,324.0 59.3,394.0 96.0,394.0","E75":"M 52.0,288.0 C 139.3,288.0 6.6,96.0 94.0,96.0","E92":"M 52.0,288.0 C 71.6,288.0 76.4,288.0 96.0,288.0","E82":"M 52.0,252.0 C 142.0,252.0 4.0,54.0 94.0,54.0","E90":"M 52.0,252.0 C 78.4,252.0 69.6,212.0 96.0,212.0","E85":"M 52.0,216.0 C 79.0,216.0 69.0,174.0 96.0,174.0","E39":"M 52.0,468.0 C 117.0,468.0 64.1,550.3 94.0,608.0 C 127.5,672.7 122.2,737.0 195.0,737.0 C 195.0,737.0 195.0,737.0 279.0,737.0 C 324.5,737.0 339.3,740.4 380.0,720.0 C 403.1,708.5 396.2,680.0 422.0,680.0","E87":"M 52.0,468.0 C 96.5,468.0 65.4,524.9 94.0,559.0 C 175.6,656.3 215.0,701.0 342.0,701.0","E44":"M 52.0,432.0 C 95.3,432.0 64.4,488.4 94.0,520.0 C 147.4,577.0 179.9,583.0 258.0,583.0","E53":"M 52.0,432.0 C 82.8,432.0 66.7,472.9 94.0,487.0 C 142.2,511.9 162.8,500.6 216.0,490.0 C 254.7,482.3 266.5,479.8 298.0,456.0 C 322.0,437.9 309.9,403.0 340.0,403.0","E41":"M 52.0,396.0 C 55.9,396.0 172.3,331.2 176.0,330.0 C 211.0,318.3 221.1,317.0 258.0,317.0","E91":"M 52.0,396.0 C 72.1,396.0 74.8,406.9 94.0,413.0 C 130.6,424.7 139.6,433.0 178.0,433.0","E50":"M 52.0,360.0 C 81.5,360.0 147.7,320.5 176.0,312.0 C 229.6,295.9 366.0,258.0 422.0,258.0","E102":"M 872.0,383.0 C 914.5,383.0 871.5,469.0 914.0,469.0","E101":"M 708.0,493.0 C 799.8,493.0 822.2,507.0 914.0,507.0","E1":"M 708.0,241.0 C 749.9,241.0 790.1,383.0 832.0,383.0","E0":"M 790.0,383.0 C 808.7,383.0 813.3,383.0 832.0,383.0","E7":"M 708.0,403.0 C 728.7,403.0 729.3,383.0 750.0,383.0","E100":"M 544.0,600.0 C 610.0,600.0 621.0,560.0 687.0,560.0 C 687.0,560.0 687.0,560.0 771.0,560.0 C 834.9,560.0 850.1,545.0 914.0,545.0","E5":"M 626.0,241.0 C 644.7,241.0 649.3,241.0 668.0,241.0","E6":"M 462.0,361.0 C 526.2,361.0 685.8,383.0 750.0,383.0","E9":"M 462.0,403.0 C 553.6,403.0 576.4,403.0 668.0,403.0","E2":"M 626.0,493.0 C 644.7,493.0 649.3,493.0 668.0,493.0","E8":"M 626.0,493.0 C 670.1,493.0 623.9,403.0 668.0,403.0","E19":"M 544.0,531.0 C 569.2,531.0 560.8,493.0 586.0,493.0","E4":"M 462.0,138.0 C 462.0,138.0 668.0,241.0 668.0,241.0","E11":"M 380.0,619.0 C 435.8,619.0 448.2,600.0 504.0,600.0","E15":"M 380.0,361.0 C 398.7,361.0 403.3,361.0 422.0,361.0","E17":"M 380.0,361.0 C 406.4,361.0 395.6,403.0 422.0,403.0","E98":"M 380.0,361.0 C 421.7,361.0 380.3,445.0 422.0,445.0","E13":"M 380.0,199.0 C 426.7,199.0 539.3,241.0 586.0,241.0","E12":"M 544.0,258.0 C 564.1,258.0 565.9,241.0 586.0,241.0","E21":"M 380.0,505.0 C 417.2,505.0 425.6,514.3 462.0,522.0 C 480.7,525.9 484.9,531.0 504.0,531.0","E23":"M 380.0,138.0 C 398.7,138.0 403.3,138.0 422.0,138.0","E18":"M 462.0,543.0 C 485.7,543.0 482.5,520.0 504.0,510.0 C 537.8,494.3 548.8,493.0 586.0,493.0","E99":"M 462.0,680.0 C 526.2,680.0 540.8,659.0 605.0,659.0 C 605.0,659.0 605.0,659.0 771.0,659.0 C 843.0,659.0 842.0,583.0 914.0,583.0","E26":"M 298.0,317.0 C 325.0,317.0 313.0,361.0 340.0,361.0","E35":"M 298.0,317.0 C 379.7,317.0 258.3,138.0 340.0,138.0","E37":"M 378.0,579.0 C 403.3,579.0 396.7,543.0 422.0,543.0","E25":"M 298.0,583.0 C 322.6,583.0 315.4,619.0 340.0,619.0","E33":"M 298.0,583.0 C 337.4,583.0 300.6,505.0 340.0,505.0","E42":"M 298.0,583.0 C 317.6,583.0 322.4,579.0 342.0,579.0","E29":"M 298.0,199.0 C 316.7,199.0 321.3,199.0 340.0,199.0","E27":"M 298.0,137.0 C 399.3,137.0 238.7,361.0 340.0,361.0","E31":"M 462.0,258.0 C 480.7,258.0 485.3,258.0 504.0,258.0","E10":"M 462.0,638.0 C 487.2,638.0 478.8,600.0 504.0,600.0","E20":"M 462.0,638.0 C 513.1,638.0 452.9,531.0 504.0,531.0","E14":"M 380.0,403.0 C 406.4,403.0 395.6,361.0 422.0,361.0","E16":"M 380.0,403.0 C 398.7,403.0 403.3,403.0 422.0,403.0","E97":"M 380.0,403.0 C 406.4,403.0 395.6,445.0 422.0,445.0","E30":"M 298.0,359.0 C 303.1,359.0 457.5,281.2 462.0,279.0 C 480.7,269.8 483.1,258.0 504.0,258.0","E22":"M 298.0,61.0 C 330.4,61.0 389.6,138.0 422.0,138.0","E34":"M 216.0,77.0 C 256.4,77.0 261.9,98.0 298.0,116.0 C 316.9,125.4 318.9,138.0 340.0,138.0","E54":"M 296.0,399.0 C 315.6,399.0 320.4,403.0 340.0,403.0","E43":"M 216.0,393.0 C 302.5,393.0 171.5,583.0 258.0,583.0","E61":"M 216.0,393.0 C 235.7,393.0 240.3,399.0 260.0,399.0","E46":"M 216.0,157.0 C 242.4,157.0 231.6,199.0 258.0,199.0","E40":"M 216.0,351.0 C 240.0,351.0 234.0,317.0 258.0,317.0","E56":"M 216.0,351.0 C 235.0,351.0 239.0,359.0 258.0,359.0","E28":"M 216.0,241.0 C 253.6,241.0 262.8,233.2 298.0,220.0 C 317.6,212.7 319.1,199.0 340.0,199.0","E32":"M 296.0,509.0 C 315.6,509.0 320.4,505.0 340.0,505.0","E24":"M 216.0,545.0 C 248.2,545.0 230.8,586.7 258.0,604.0 C 289.3,623.9 302.9,619.0 340.0,619.0","E36":"M 216.0,545.0 C 307.6,545.0 330.4,543.0 422.0,543.0","E70":"M 216.0,545.0 C 241.3,545.0 234.7,509.0 260.0,509.0","E48":"M 214.0,117.0 C 235.5,117.0 236.5,137.0 258.0,137.0","E58":"M 214.0,117.0 C 245.7,117.0 226.3,61.0 258.0,61.0","E60":"M 134.0,96.0 C 154.5,96.0 155.5,77.0 176.0,77.0","E73":"M 134.0,96.0 C 155.7,96.0 156.3,117.0 178.0,117.0","E45":"M 216.0,199.0 C 234.7,199.0 239.3,199.0 258.0,199.0","E38":"M 380.0,661.0 C 400.5,661.0 401.5,680.0 422.0,680.0","E52":"M 380.0,661.0 C 401.3,661.0 400.7,638.0 422.0,638.0","E47":"M 214.0,37.0 C 262.6,37.0 209.4,137.0 258.0,137.0","E57":"M 214.0,37.0 C 236.3,37.0 235.7,61.0 258.0,61.0","E59":"M 134.0,54.0 C 155.3,54.0 154.7,77.0 176.0,77.0","E80":"M 134.0,54.0 C 155.0,54.0 157.0,37.0 178.0,37.0","E49":"M 380.0,241.0 C 400.1,241.0 401.9,258.0 422.0,258.0","E77":"M 132.0,174.0 C 154.5,174.0 153.5,199.0 176.0,199.0","E83":"M 296.0,11.0 C 400.1,11.0 235.9,241.0 340.0,241.0","E51":"M 378.0,701.0 C 412.1,701.0 387.9,638.0 422.0,638.0","E62":"M 132.0,250.0 C 198.5,250.0 109.5,393.0 176.0,393.0","E68":"M 132.0,250.0 C 152.0,250.0 156.0,241.0 176.0,241.0","E64":"M 132.0,136.0 C 153.7,136.0 154.3,157.0 176.0,157.0","E66":"M 132.0,136.0 C 229.5,136.0 78.5,351.0 176.0,351.0","E69":"M 132.0,212.0 C 155.4,212.0 152.6,241.0 176.0,241.0","E55":"M 214.0,433.0 C 252.3,433.0 219.7,359.0 258.0,359.0","E65":"M 132.0,288.0 C 193.4,288.0 114.6,157.0 176.0,157.0","E72":"M 132.0,288.0 C 247.9,288.0 60.1,545.0 176.0,545.0","E71":"M 132.0,468.0 C 171.4,468.0 136.6,545.0 176.0,545.0","E76":"M 132.0,468.0 C 253.1,468.0 54.9,199.0 176.0,199.0","E78":"M 132.0,468.0 C 179.7,468.0 145.5,529.3 176.0,566.0 C 229.8,630.8 255.8,661.0 340.0,661.0","E63":"M 132.0,394.0 C 151.6,394.0 156.4,393.0 176.0,393.0","E67":"M 132.0,394.0 C 159.3,394.0 148.7,351.0 176.0,351.0","E96":"M 132.0,394.0 C 171.9,394.0 138.1,471.0 178.0,471.0","E79":"M 296.0,437.0 C 397.5,437.0 238.5,661.0 340.0,661.0","E84":"M 296.0,437.0 C 385.3,437.0 250.7,241.0 340.0,241.0","E95":"M 214.0,471.0 C 239.4,471.0 234.6,437.0 260.0,437.0","E3":"M 462.0,445.0 C 535.9,445.0 555.7,449.2 626.0,472.0 C 645.9,478.4 647.1,493.0 668.0,493.0"}},"orig_verilog":"module top(in1, in2, in3, out1);\n  input [3:0] in1, in2, in3;\n  output [3:0] out1;\n  wire [3:0] in1, in2, in3;\n  wire [3:0] out1;\n  wire csa_tree_ADD_TC_OP_groupi_n_0, csa_tree_ADD_TC_OP_groupi_n_1, csa_tree_ADD_TC_OP_groupi_n_2, csa_tree_ADD_TC_OP_groupi_n_3, csa_tree_ADD_TC_OP_groupi_n_4, csa_tree_ADD_TC_OP_groupi_n_5, csa_tree_ADD_TC_OP_groupi_n_6, csa_tree_ADD_TC_OP_groupi_n_7;\n  wire csa_tree_ADD_TC_OP_groupi_n_8, csa_tree_ADD_TC_OP_groupi_n_9, csa_tree_ADD_TC_OP_groupi_n_10, csa_tree_ADD_TC_OP_groupi_n_11, csa_tree_ADD_TC_OP_groupi_n_12, csa_tree_ADD_TC_OP_groupi_n_13, csa_tree_ADD_TC_OP_groupi_n_14, csa_tree_ADD_TC_OP_groupi_n_15;\n  wire csa_tree_ADD_TC_OP_groupi_n_16, csa_tree_ADD_TC_OP_groupi_n_17, csa_tree_ADD_TC_OP_groupi_n_18, csa_tree_ADD_TC_OP_groupi_n_19, csa_tree_ADD_TC_OP_groupi_n_20, csa_tree_ADD_TC_OP_groupi_n_21, csa_tree_ADD_TC_OP_groupi_n_22, csa_tree_ADD_TC_OP_groupi_n_23;\n  wire csa_tree_ADD_TC_OP_groupi_n_24, csa_tree_ADD_TC_OP_groupi_n_25, csa_tree_ADD_TC_OP_groupi_n_26, csa_tree_ADD_TC_OP_groupi_n_27, csa_tree_ADD_TC_OP_groupi_n_28, csa_tree_ADD_TC_OP_groupi_n_29, csa_tree_ADD_TC_OP_groupi_n_30, csa_tree_ADD_TC_OP_groupi_n_31;\n  wire csa_tree_ADD_TC_OP_groupi_n_32, csa_tree_ADD_TC_OP_groupi_n_33, csa_tree_ADD_TC_OP_groupi_n_34, csa_tree_ADD_TC_OP_groupi_n_35, csa_tree_ADD_TC_OP_groupi_n_36, csa_tree_ADD_TC_OP_groupi_n_37, csa_tree_ADD_TC_OP_groupi_n_39, csa_tree_ADD_TC_OP_groupi_n_40;\n  wire csa_tree_ADD_TC_OP_groupi_n_41, csa_tree_ADD_TC_OP_groupi_n_42, csa_tree_ADD_TC_OP_groupi_n_43, csa_tree_ADD_TC_OP_groupi_n_44, csa_tree_ADD_TC_OP_groupi_n_45, csa_tree_ADD_TC_OP_groupi_n_46, csa_tree_ADD_TC_OP_groupi_n_47, csa_tree_ADD_TC_OP_groupi_n_48;\n  wire csa_tree_ADD_TC_OP_groupi_n_49, csa_tree_ADD_TC_OP_groupi_n_50, csa_tree_ADD_TC_OP_groupi_n_51, csa_tree_ADD_TC_OP_groupi_n_53, csa_tree_ADD_TC_OP_groupi_n_54, csa_tree_ADD_TC_OP_groupi_n_55;\n  xnor csa_tree_ADD_TC_OP_groupi_g168__2398(out1[3] ,csa_tree_ADD_TC_OP_groupi_n_54 ,csa_tree_ADD_TC_OP_groupi_n_55);\n  xnor csa_tree_ADD_TC_OP_groupi_g169__5107(out1[2] ,csa_tree_ADD_TC_OP_groupi_n_48 ,csa_tree_ADD_TC_OP_groupi_n_0);\n  xnor csa_tree_ADD_TC_OP_groupi_g170__6260(csa_tree_ADD_TC_OP_groupi_n_55 ,csa_tree_ADD_TC_OP_groupi_n_46 ,csa_tree_ADD_TC_OP_groupi_n_51);\n  nor csa_tree_ADD_TC_OP_groupi_g171__4319(csa_tree_ADD_TC_OP_groupi_n_54 ,csa_tree_ADD_TC_OP_groupi_n_50 ,csa_tree_ADD_TC_OP_groupi_n_53);\n  nor csa_tree_ADD_TC_OP_groupi_g172__8428(csa_tree_ADD_TC_OP_groupi_n_53 ,csa_tree_ADD_TC_OP_groupi_n_48 ,csa_tree_ADD_TC_OP_groupi_n_49);\n  xnor csa_tree_ADD_TC_OP_groupi_g174__5526(out1[1] ,csa_tree_ADD_TC_OP_groupi_n_31 ,csa_tree_ADD_TC_OP_groupi_n_45);\n  xnor csa_tree_ADD_TC_OP_groupi_g175__6783(csa_tree_ADD_TC_OP_groupi_n_51 ,csa_tree_ADD_TC_OP_groupi_n_42 ,csa_tree_ADD_TC_OP_groupi_n_43);\n  and csa_tree_ADD_TC_OP_groupi_g176__3680(csa_tree_ADD_TC_OP_groupi_n_50 ,csa_tree_ADD_TC_OP_groupi_n_30 ,csa_tree_ADD_TC_OP_groupi_n_44);\n  nor csa_tree_ADD_TC_OP_groupi_g177__1617(csa_tree_ADD_TC_OP_groupi_n_49 ,csa_tree_ADD_TC_OP_groupi_n_30 ,csa_tree_ADD_TC_OP_groupi_n_44);\n  and csa_tree_ADD_TC_OP_groupi_g178__2802(csa_tree_ADD_TC_OP_groupi_n_48 ,csa_tree_ADD_TC_OP_groupi_n_39 ,csa_tree_ADD_TC_OP_groupi_n_47);\n  or csa_tree_ADD_TC_OP_groupi_g179__1705(csa_tree_ADD_TC_OP_groupi_n_47 ,csa_tree_ADD_TC_OP_groupi_n_31 ,csa_tree_ADD_TC_OP_groupi_n_41);\n  nor csa_tree_ADD_TC_OP_groupi_g180__5122(csa_tree_ADD_TC_OP_groupi_n_46 ,csa_tree_ADD_TC_OP_groupi_n_28 ,csa_tree_ADD_TC_OP_groupi_n_40);\n  xnor csa_tree_ADD_TC_OP_groupi_g181__8246(csa_tree_ADD_TC_OP_groupi_n_45 ,csa_tree_ADD_TC_OP_groupi_n_21 ,csa_tree_ADD_TC_OP_groupi_n_36);\n  xnor csa_tree_ADD_TC_OP_groupi_g182__7098(csa_tree_ADD_TC_OP_groupi_n_44 ,csa_tree_ADD_TC_OP_groupi_n_37 ,csa_tree_ADD_TC_OP_groupi_n_33);\n  xnor csa_tree_ADD_TC_OP_groupi_g183__6131(csa_tree_ADD_TC_OP_groupi_n_43 ,csa_tree_ADD_TC_OP_groupi_n_22 ,csa_tree_ADD_TC_OP_groupi_n_34);\n  xnor csa_tree_ADD_TC_OP_groupi_g184__1881(csa_tree_ADD_TC_OP_groupi_n_42 ,csa_tree_ADD_TC_OP_groupi_n_29 ,csa_tree_ADD_TC_OP_groupi_n_32);\n  nor csa_tree_ADD_TC_OP_groupi_g185__5115(csa_tree_ADD_TC_OP_groupi_n_41 ,csa_tree_ADD_TC_OP_groupi_n_20 ,csa_tree_ADD_TC_OP_groupi_n_36);\n  and csa_tree_ADD_TC_OP_groupi_g186__7482(csa_tree_ADD_TC_OP_groupi_n_40 ,csa_tree_ADD_TC_OP_groupi_n_27 ,csa_tree_ADD_TC_OP_groupi_n_37);\n  or csa_tree_ADD_TC_OP_groupi_g187__4733(csa_tree_ADD_TC_OP_groupi_n_39 ,csa_tree_ADD_TC_OP_groupi_n_21 ,csa_tree_ADD_TC_OP_groupi_n_35);\n  xnor csa_tree_ADD_TC_OP_groupi_g188__6161(out1[0] ,csa_tree_ADD_TC_OP_groupi_n_16 ,in3[0]);\n  xnor csa_tree_ADD_TC_OP_groupi_g189__9315(csa_tree_ADD_TC_OP_groupi_n_37 ,csa_tree_ADD_TC_OP_groupi_n_23 ,in3[2]);\n  not csa_tree_ADD_TC_OP_groupi_g190(csa_tree_ADD_TC_OP_groupi_n_35 ,csa_tree_ADD_TC_OP_groupi_n_36);\n  xnor csa_tree_ADD_TC_OP_groupi_g191__9945(csa_tree_ADD_TC_OP_groupi_n_36 ,csa_tree_ADD_TC_OP_groupi_n_25 ,in3[1]);\n  xnor csa_tree_ADD_TC_OP_groupi_g192__2883(csa_tree_ADD_TC_OP_groupi_n_34 ,csa_tree_ADD_TC_OP_groupi_n_17 ,csa_tree_ADD_TC_OP_groupi_n_24);\n  xnor csa_tree_ADD_TC_OP_groupi_g193__2346(csa_tree_ADD_TC_OP_groupi_n_33 ,csa_tree_ADD_TC_OP_groupi_n_15 ,csa_tree_ADD_TC_OP_groupi_n_19);\n  xnor csa_tree_ADD_TC_OP_groupi_g194__1666(csa_tree_ADD_TC_OP_groupi_n_32 ,csa_tree_ADD_TC_OP_groupi_n_13 ,in3[3]);\n  or csa_tree_ADD_TC_OP_groupi_g195__7410(csa_tree_ADD_TC_OP_groupi_n_31 ,csa_tree_ADD_TC_OP_groupi_n_10 ,csa_tree_ADD_TC_OP_groupi_n_16);\n  and csa_tree_ADD_TC_OP_groupi_g197__6417(csa_tree_ADD_TC_OP_groupi_n_30 ,in3[1] ,csa_tree_ADD_TC_OP_groupi_n_26);\n  or csa_tree_ADD_TC_OP_groupi_g198__5477(csa_tree_ADD_TC_OP_groupi_n_29 ,csa_tree_ADD_TC_OP_groupi_n_6 ,csa_tree_ADD_TC_OP_groupi_n_23);\n  nor csa_tree_ADD_TC_OP_groupi_g199__2398(csa_tree_ADD_TC_OP_groupi_n_28 ,csa_tree_ADD_TC_OP_groupi_n_15 ,csa_tree_ADD_TC_OP_groupi_n_19);\n  or csa_tree_ADD_TC_OP_groupi_g200__5107(csa_tree_ADD_TC_OP_groupi_n_27 ,csa_tree_ADD_TC_OP_groupi_n_14 ,csa_tree_ADD_TC_OP_groupi_n_18);\n  not csa_tree_ADD_TC_OP_groupi_g201(csa_tree_ADD_TC_OP_groupi_n_26 ,csa_tree_ADD_TC_OP_groupi_n_25);\n  or csa_tree_ADD_TC_OP_groupi_g202__6260(csa_tree_ADD_TC_OP_groupi_n_25 ,csa_tree_ADD_TC_OP_groupi_n_9 ,csa_tree_ADD_TC_OP_groupi_n_3);\n  or csa_tree_ADD_TC_OP_groupi_g203__4319(csa_tree_ADD_TC_OP_groupi_n_24 ,csa_tree_ADD_TC_OP_groupi_n_8 ,csa_tree_ADD_TC_OP_groupi_n_5);\n  or csa_tree_ADD_TC_OP_groupi_g204__8428(csa_tree_ADD_TC_OP_groupi_n_23 ,csa_tree_ADD_TC_OP_groupi_n_8 ,csa_tree_ADD_TC_OP_groupi_n_3);\n  or csa_tree_ADD_TC_OP_groupi_g205__5526(csa_tree_ADD_TC_OP_groupi_n_22 ,csa_tree_ADD_TC_OP_groupi_n_9 ,csa_tree_ADD_TC_OP_groupi_n_7);\n  not csa_tree_ADD_TC_OP_groupi_g206(csa_tree_ADD_TC_OP_groupi_n_20 ,csa_tree_ADD_TC_OP_groupi_n_21);\n  or csa_tree_ADD_TC_OP_groupi_g207__6783(csa_tree_ADD_TC_OP_groupi_n_21 ,csa_tree_ADD_TC_OP_groupi_n_4 ,csa_tree_ADD_TC_OP_groupi_n_5);\n  not csa_tree_ADD_TC_OP_groupi_g208(csa_tree_ADD_TC_OP_groupi_n_19 ,csa_tree_ADD_TC_OP_groupi_n_18);\n  and csa_tree_ADD_TC_OP_groupi_g209__3680(csa_tree_ADD_TC_OP_groupi_n_18 ,in1[1] ,in2[1]);\n  or csa_tree_ADD_TC_OP_groupi_g210__1617(csa_tree_ADD_TC_OP_groupi_n_17 ,csa_tree_ADD_TC_OP_groupi_n_4 ,csa_tree_ADD_TC_OP_groupi_n_12);\n  or csa_tree_ADD_TC_OP_groupi_g211__2802(csa_tree_ADD_TC_OP_groupi_n_16 ,csa_tree_ADD_TC_OP_groupi_n_4 ,csa_tree_ADD_TC_OP_groupi_n_2);\n  not csa_tree_ADD_TC_OP_groupi_g212(csa_tree_ADD_TC_OP_groupi_n_15 ,csa_tree_ADD_TC_OP_groupi_n_14);\n  and csa_tree_ADD_TC_OP_groupi_g213__1705(csa_tree_ADD_TC_OP_groupi_n_14 ,in1[0] ,in2[2]);\n  or csa_tree_ADD_TC_OP_groupi_g214__5122(csa_tree_ADD_TC_OP_groupi_n_13 ,csa_tree_ADD_TC_OP_groupi_n_11 ,csa_tree_ADD_TC_OP_groupi_n_2);\n  not csa_tree_ADD_TC_OP_groupi_g215(csa_tree_ADD_TC_OP_groupi_n_12 ,in2[3]);\n  not csa_tree_ADD_TC_OP_groupi_g216(csa_tree_ADD_TC_OP_groupi_n_11 ,in1[3]);\n  not csa_tree_ADD_TC_OP_groupi_g217(csa_tree_ADD_TC_OP_groupi_n_10 ,in3[0]);\n  not csa_tree_ADD_TC_OP_groupi_g218(csa_tree_ADD_TC_OP_groupi_n_9 ,in1[1]);\n  not csa_tree_ADD_TC_OP_groupi_g219(csa_tree_ADD_TC_OP_groupi_n_8 ,in1[2]);\n  not csa_tree_ADD_TC_OP_groupi_g220(csa_tree_ADD_TC_OP_groupi_n_7 ,in2[2]);\n  not csa_tree_ADD_TC_OP_groupi_g221(csa_tree_ADD_TC_OP_groupi_n_6 ,in3[2]);\n  not csa_tree_ADD_TC_OP_groupi_g222(csa_tree_ADD_TC_OP_groupi_n_5 ,in2[1]);\n  not csa_tree_ADD_TC_OP_groupi_g223(csa_tree_ADD_TC_OP_groupi_n_4 ,in1[0]);\n  not csa_tree_ADD_TC_OP_groupi_g224(csa_tree_ADD_TC_OP_groupi_n_3 ,in2[0]);\n  not csa_tree_ADD_TC_OP_groupi_drc_bufs225(csa_tree_ADD_TC_OP_groupi_n_2 ,csa_tree_ADD_TC_OP_groupi_n_1);\n  not csa_tree_ADD_TC_OP_groupi_drc_bufs226(csa_tree_ADD_TC_OP_groupi_n_1 ,csa_tree_ADD_TC_OP_groupi_n_3);\n  xor csa_tree_ADD_TC_OP_groupi_g2__8246(csa_tree_ADD_TC_OP_groupi_n_0 ,csa_tree_ADD_TC_OP_groupi_n_30 ,csa_tree_ADD_TC_OP_groupi_n_44);\nendmodule\n","trace":{"session_id":"31c0f0867acb4185a38f995a2266f5bf","target_digest":"0f91a15627bdcb82bd3a99d9ebf7d29f11eaf855af1eecaede387c25759a4557","original_source_sha256":"a9f812b40559e183c41334e9392337f0384c0cca976c74117a2f8c12cf2e7753","gate_histogram":{"and":6,"nor":6,"not":17,"or":13,"xnor":15,"xor":1},"max_depth":10,"v_buggy":"module top(\n  input  [3:0] in1,\n  input  [3:0] in2,\n  input  [3:0] in3,\n  output [3:0] out1\n);\n  wire [3:0] prod = in1 * in2;\n  assign out1 = prod - in3;\nendmodule\n","refuted":{"evidence_id":"5e2a11cfceb5051453002ceee445da9335efe005d48f1f4efbaa5ebb2bc9136f","status":"refuted","method":"multi-density-simulation","seconds":0.866,"cex":{"in1":1,"in2":1,"in3":1},"fault_loc":{"available":true,"cex_count":4,"failing_outputs":["out1"],"seconds":0.0344,"single_bit_sensitivity":{"care_bits":1,"probed_support_bits":6,"seconds":0.0005,"sensitive_bits":1,"sensitive_inputs":{"in3":"[0]=1"},"target_output_bit":"out1[1]","total_pi_bits":12},"single_line_mcs_count":1,"suspect_lines":[{"code":"assign out1 = prod - in3;","gate_count":5,"in_unsat_core":true,"is_single_line_fix":true,"line":8,"trivial_output_alias":false}],"unsat_core_line_count":1},"artifact_sha256":"74bab4386c5359b26c0962e5a06154feb5c0b1588e7af5c2c7fe534c709fd7c3"},"v_mid":"module top(\n  input  [3:0] in1,\n  input  [3:0] in2,\n  input  [3:0] in3,\n  output [3:0] out1\n);\n  wire [3:0] p0 = in2[0] ? in1 : 4'd0;\n  wire [3:0] p1 = in2[1] ? (in1 << 1) : 4'd0;\n  wire [3:0] p2 = in2[2] ? (in1 << 2) : 4'd0;\n  wire [3:0] p3 = in2[3] ? (in1 << 3) : 4'd0;\n  assign out1 = p0 + p1 + p2 + p3 + in3;\nendmodule\n","proved_v1":{"evidence_id":"3893980c1507f2f94c894744b718acfe105adcd84941641b655e95b3b5eedc06","status":"proved","method":"source-certified-adder-polynomial","seconds":0.08,"cost":15,"cost_by_op":{"+":4,"<<":3,"?:":4,"select":4},"reduction_pct":74.14,"artifact_sha256":"739cbec46bcd1a4f11cf1e5f109665d926264276740472aba01a3cc3cc603905"},"v_final":"module top(\n  input  [3:0] in1,\n  input  [3:0] in2,\n  input  [3:0] in3,\n  output [3:0] out1\n);\n  assign out1 = (in1 * in2) + in3;\nendmodule\n","proved_v2":{"evidence_id":"2bb02479415ae3d5340859b1ebea41f61a1bc0c56b6f430e953e30e7527c2928","status":"proved","method":"source-certified-adder-polynomial","seconds":0.085,"cost":2,"cost_by_op":{"*":1,"+":1},"reduction_pct":96.55,"artifact_sha256":"cc7f8b8b737f55331aa6c6a24e82889351101901628323b9cf517de5f91b8c88"}}};
+const NET = DATA.net;
+const LAY = DATA.layout;
+const TR = DATA.trace;
+
+const GATE_BY_ID = Object.fromEntries(NET.gates.map(g => [g.id, g]));
+const PI_BY_ID = Object.fromEntries(NET.pis.map(p => [p.id, p]));
+const PO_BY_ID = Object.fromEntries(NET.pos.map(p => [p.id, p]));
+
+const state = {
+  step: 0,
+  view: "gate",
+  cone: "ALL",
+  flowOn: true,
+  inputs: { in1: 3, in2: 5, in3: 2 },
+  wireVals: {},
+  gateVals: {},
+  autoTimer: null,
+  waveRaf: null,
+  vb: { x: -24, y: -24, w: LAY.width + 48, h: LAY.height + 48 },
+};
+const BASE_VB = { x: -24, y: -24, w: LAY.width + 48, h: LAY.height + 48 };
+
+function esc(s) { return String(s || "").replace(/&/g,"&amp;").replace(/</g,"&lt;").replace(/>/g,"&gt;"); }
+function bin4(n) { return (n & 0xF).toString(2).padStart(4, "0"); }
+
+function evaluateNetlist() {
+  const wv = {};
+  for (const p of ["in1", "in2", "in3"]) {
+    const v = state.inputs[p];
+    for (let b = 0; b < 4; b++) wv[`${p}[${b}]`] = (v >> b) & 1;
+  }
+  const gv = {};
+  for (const gid of NET.topo_gates) {
+    const g = GATE_BY_ID[gid];
+    const ins = g.in_wires.map(w => wv[w] || 0);
+    let y = 0;
+    switch (g.gate_type) {
+      case "NOT":  y = 1 - ins[0]; break;
+      case "AND":  y = ins[0] & ins[1]; break;
+      case "NAND": y = 1 - (ins[0] & ins[1]); break;
+      case "OR":   y = ins[0] | ins[1]; break;
+      case "NOR":  y = 1 - (ins[0] | ins[1]); break;
+      case "XOR":  y = ins[0] ^ ins[1]; break;
+      case "XNOR": y = 1 - (ins[0] ^ ins[1]); break;
+    }
+    wv[g.out_wire] = y;
+    gv[gid] = y;
+  }
+  state.wireVals = wv;
+  state.gateVals = gv;
+  let out = 0;
+  for (let b = 0; b < 4; b++) out |= ((wv[`out1[${b}]`] || 0) << b);
+  return out;
+}
+
+function evalCandidate() {
+  const a = state.inputs.in1, b = state.inputs.in2, c = state.inputs.in3;
+  return state.step === 2 ? (((a * b) - c) & 0xF) : (((a * b) + c) & 0xF);
+}
+
+/* Pure textbook/KiCad IEEE logic symbols: white fill, crisp #18181B stroke */
+function gateBodyMarkup(gtype) {
+  const st = "#18181B";
+  if (gtype === "AND")
+    return `<path class="gate-body" d="M -17,-11 L 0,-11 A 11,11 0 0,1 0,11 L -17,11 Z" fill="#FFFFFF" stroke="${st}" stroke-width="1.5"/>`;
+  if (gtype === "NAND")
+    return `<path class="gate-body" d="M -17,-11 L -2,-11 A 11,11 0 0,1 -2,11 L -17,11 Z" fill="#FFFFFF" stroke="${st}" stroke-width="1.5"/><circle class="gate-bub" cx="12.5" cy="0" r="2.8" fill="#FFFFFF" stroke="${st}" stroke-width="1.5"/>`;
+  if (gtype === "OR")
+    return `<path class="gate-body" d="M -17,-11 Q -10,0 -17,11 L -4,11 Q 9,11 16,0 Q 9,-11 -4,-11 Z" fill="#FFFFFF" stroke="${st}" stroke-width="1.5"/>`;
+  if (gtype === "NOR")
+    return `<path class="gate-body" d="M -18,-11 Q -11,0 -18,11 L -6,11 Q 6,11 13,0 Q 6,-11 -6,-11 Z" fill="#FFFFFF" stroke="${st}" stroke-width="1.5"/><circle class="gate-bub" cx="16.5" cy="0" r="2.8" fill="#FFFFFF" stroke="${st}" stroke-width="1.5"/>`;
+  if (gtype === "XOR")
+    return `<path d="M -21,-11 Q -14,0 -21,11" fill="none" stroke="${st}" stroke-width="1.5"/><path class="gate-body" d="M -16,-11 Q -9,0 -16,11 L -4,11 Q 9,11 16,0 Q 9,-11 -4,-11 Z" fill="#FFFFFF" stroke="${st}" stroke-width="1.5"/>`;
+  if (gtype === "XNOR")
+    return `<path d="M -21,-11 Q -14,0 -21,11" fill="none" stroke="${st}" stroke-width="1.5"/><path class="gate-body" d="M -16,-11 Q -9,0 -16,11 L -5,11 Q 6,11 13,0 Q 6,-11 -5,-11 Z" fill="#FFFFFF" stroke="${st}" stroke-width="1.5"/><circle class="gate-bub" cx="16.5" cy="0" r="2.8" fill="#FFFFFF" stroke="${st}" stroke-width="1.5"/>`;
+  return `<polygon class="gate-body" points="-13,-9 9,0 -13,9" fill="#FFFFFF" stroke="${st}" stroke-width="1.5"/><circle class="gate-bub" cx="12.5" cy="0" r="2.8" fill="#FFFFFF" stroke="${st}" stroke-width="1.5"/>`;
+}
+
+function buildGateSvg() {
+  const svg = document.getElementById("gateSvg");
+  svg.setAttribute("viewBox", `${state.vb.x} ${state.vb.y} ${state.vb.w} ${state.vb.h}`);
+  let out = `<g id="wiresLayer">`;
+  NET.edges.forEach((e, idx) => {
+    const d = LAY.edge_paths[`E${idx}`];
+    if (!d) return;
+    out += `<path id="wire_${idx}" class="wire-path" data-src="${e.src}" data-dst="${e.dst}" data-wire="${e.wire}" d="${d}" fill="none" stroke="#D4D4D8" stroke-width="1.25"/>`;
+  });
+  out += `</g><g id="flowLayer">`;
+  NET.edges.forEach((e, idx) => {
+    const d = LAY.edge_paths[`E${idx}`];
+    if (!d) return;
+    out += `<path id="flow_${idx}" class="wire-flow" d="${d}"/>`;
+  });
+  out += `</g><g id="packetsLayer"></g><g id="nodesLayer">`;
+
+  for (const n of NET.pis) {
+    const [x, y] = LAY.pos[n.id];
+    out += `<g id="node_${n.id}" class="gate-node" data-nid="${n.id}" transform="translate(${x},${y})" onclick="togglePiBit('${n.port}',${n.bit})">
+      <polygon class="pi-box" points="-28,-9 19,-9 27,0 19,9 -28,9" fill="#FFFFFF" stroke="#18181B" stroke-width="1.3"/>
+      <text x="-3" y="3.2" text-anchor="middle" font-family="var(--mono)" font-size="9.2" font-weight="600" fill="#18181B">${n.label}</text>
+    </g>`;
+  }
+
+  for (const g of NET.gates) {
+    const [x, y] = LAY.pos[g.id];
+    const lbl = g.gate_type === "NOT" ? "" :
+      `<text x="${g.gate_type==='AND'?-5:(g.gate_type==='XNOR'||g.gate_type==='XOR'?-1:-3)}" y="2.4" text-anchor="middle" font-family="var(--sans)" font-size="${g.gate_type==='XNOR'?5.4:6.2}" font-weight="600" fill="#52525B" pointer-events="none">${g.gate_type}</text>`;
+    // Small output logic-state pin dot on right tip of gate
+    const px = g.gate_type === "NOT" ? 16 : (g.gate_type === "NOR" || g.gate_type === "XNOR" ? 20 : 17);
+    out += `<g id="node_${g.id}" class="gate-node" data-nid="${g.id}" data-lvl="${g.level}" transform="translate(${x},${y})">
+      ${gateBodyMarkup(g.gate_type)}
+      ${lbl}
+      <circle class="pin-dot" cx="${px}" cy="0" r="2.2" fill="#D4D4D8" stroke="none"/>
+    </g>`;
+  }
+
+  for (const n of NET.pos) {
+    const [x, y] = LAY.pos[n.id];
+    out += `<g id="node_${n.id}" class="gate-node" data-nid="${n.id}" transform="translate(${x},${y})" onclick="setCone('${n.label}')">
+      <polygon class="po-box" points="-28,0 -20,-9.5 32,-9.5 32,9.5 -20,9.5" fill="#FFFFFF" stroke="#18181B" stroke-width="1.4"/>
+      <text x="5" y="3.2" text-anchor="middle" font-family="var(--mono)" font-size="9.2" font-weight="700" fill="#18181B">${n.label}</text>
+    </g>`;
+  }
+  out += `</g>`;
+  svg.innerHTML = out;
+
+  const tip = document.getElementById("tooltip");
+  svg.querySelectorAll(".gate-node").forEach(el => {
+    el.addEventListener("mouseenter", () => {
+      const nid = el.dataset.nid;
+      let txt = "";
+      if (GATE_BY_ID[nid]) {
+        const g = GATE_BY_ID[nid];
+        const ins = g.in_wires.map(w => `${w.replace('csa_tree_ADD_TC_OP_groupi_','')}=${state.wireVals[w]}`).join(", ");
+        txt = `${g.gate_type} (${g.short_name}) · L${g.level}<br/>in: ${ins}<br/>out: ${g.out_wire.replace('csa_tree_ADD_TC_OP_groupi_','')} = ${state.gateVals[nid]}`;
+      } else if (PI_BY_ID[nid]) {
+        const p = PI_BY_ID[nid];
+        txt = `PI ${p.label} = ${state.wireVals[p.label]} (click to toggle)`;
+      } else if (PO_BY_ID[nid]) {
+        const p = PO_BY_ID[nid];
+        const cnt = NET.cones[p.label].filter(x => x.startsWith("G_")).length;
+        txt = `PO ${p.label} = ${state.wireVals[p.label]} · cone=${cnt} gates (click to isolate)`;
+      }
+      tip.innerHTML = txt;
+      tip.style.display = "block";
+    });
+    el.addEventListener("mousemove", ev => {
+      tip.style.left = (ev.clientX + 12) + "px";
+      tip.style.top = (ev.clientY + 12) + "px";
+    });
+    el.addEventListener("mouseleave", () => { tip.style.display = "none"; });
+  });
+}
+
+/* Clean KiCad / technical-schematic word-level RTL view (After) */
+function renderRtlSvg() {
+  const a = state.inputs.in1, b = state.inputs.in2, c = state.inputs.in3;
+  const prod = (a * b) & 0xF;
+  const isBug = state.step === 2;
+  const out = isBug ? ((prod - c) & 0xF) : ((prod + c) & 0xF);
+  const gold = ((a * b) + c) & 0xF;
+  const sigCol = isBug ? "#DC2626" : "#15803D";
+  const pulseCol = isBug ? "#EF4444" : "#22C55E";
+  const opSym = isBug ? "−" : "+";
+
+  document.getElementById("rtlSvg").innerHTML = `
+    <!-- Bus wires -->
+    <path d="M 220,165 C 300,165 310,195 375,195" fill="none" stroke="#15803D" stroke-opacity="0.35" stroke-width="3.2"/>
+    <path d="M 220,165 C 300,165 310,195 375,195" class="rtl-flow" stroke="#22C55E" stroke-width="2.6"/>
+    <path d="M 220,270 C 300,270 310,235 375,235" fill="none" stroke="#15803D" stroke-opacity="0.35" stroke-width="3.2"/>
+    <path d="M 220,270 C 300,270 310,235 375,235" class="rtl-flow" stroke="#22C55E" stroke-width="2.6"/>
+    <path d="M 485,215 C 550,215 550,260 610,260" fill="none" stroke="#15803D" stroke-opacity="0.35" stroke-width="3.2"/>
+    <path d="M 485,215 C 550,215 550,260 610,260" class="rtl-flow" stroke="#22C55E" stroke-width="2.6"/>
+    <path d="M 220,385 C 440,385 520,305 610,305" fill="none" stroke="${sigCol}" stroke-opacity="0.35" stroke-width="3.2"/>
+    <path d="M 220,385 C 440,385 520,305 610,305" class="rtl-flow" stroke="${pulseCol}" stroke-width="2.6"/>
+    <path d="M 720,282 L 788,282" fill="none" stroke="${sigCol}" stroke-opacity="0.38" stroke-width="3.4"/>
+    <path d="M 720,282 L 788,282" class="rtl-flow" stroke="${pulseCol}" stroke-width="2.8"/>
+
+    <!-- Intermediate wire annotation -->
+    <rect x="506" y="196" width="76" height="20" rx="2" fill="#FFFFFF" stroke="#E4E4E7"/>
+    <text x="544" y="210" text-anchor="middle" font-family="var(--mono)" font-size="10.5" font-weight="600" fill="#18181B">prod = ${prod}</text>
+
+    <!-- Input word ports -->
+    ${[["in1 [3:0]", a, 165], ["in2 [3:0]", b, 270], ["in3 [3:0]", c, 385]].map(([nm, val, cy]) => `
+      <g transform="translate(150,${cy})">
+        <polygon points="-74,-21 56,-21 70,0 56,21 -74,21" fill="#FFFFFF" stroke="#18181B" stroke-width="1.6"/>
+        <text x="-8" y="-3" text-anchor="middle" font-family="var(--mono)" font-size="11.5" font-weight="700" fill="#18181B">${nm}</text>
+        <text x="-8" y="12" text-anchor="middle" font-family="var(--mono)" font-size="10.5" fill="#15803D">${val} · 4'b${bin4(val)}</text>
+      </g>
+    `).join("")}
+
+    <!-- Multiplier block (pure white drafting box, crisp black outline) -->
+    <g transform="translate(430,215)">
+      <rect x="-55" y="-42" width="110" height="84" rx="3" fill="#FFFFFF" stroke="#18181B" stroke-width="1.8"/>
+      <text x="0" y="3" text-anchor="middle" font-family="var(--sans)" font-size="26" font-weight="600" fill="#18181B">×</text>
+      <text x="0" y="26" text-anchor="middle" font-family="var(--mono)" font-size="10" fill="#71717A">$mul · cost 1</text>
+    </g>
+
+    <!-- Adder / Subtractor block -->
+    <g transform="translate(665,282)">
+      <rect x="-55" y="-42" width="110" height="84" rx="3" fill="#FFFFFF" stroke="${isBug?'#DC2626':'#18181B'}" stroke-width="1.8"/>
+      <text x="0" y="4" text-anchor="middle" font-family="var(--sans)" font-size="26" font-weight="600" fill="${isBug?'#DC2626':'#18181B'}">${opSym}</text>
+      <text x="0" y="26" text-anchor="middle" font-family="var(--mono)" font-size="10" fill="${isBug?'#DC2626':'#71717A'}">${isBug?'$sub · BUG':'$add · cost 1'}</text>
+    </g>
+
+    <!-- Output word port -->
+    <g transform="translate(848,282)">
+      <polygon points="-60,0 -44,-22 68,-22 68,22 -44,22" fill="#FFFFFF" stroke="${sigCol}" stroke-width="1.8"/>
+      <text x="10" y="-3" text-anchor="middle" font-family="var(--mono)" font-size="11.5" font-weight="700" fill="${sigCol}">out1 [3:0]</text>
+      <text x="10" y="12" text-anchor="middle" font-family="var(--mono)" font-size="11" font-weight="600" fill="#18181B">${out} · 4'b${bin4(out)}</text>
+    </g>
+
+    <!-- Bottom formula line -->
+    <rect x="270" y="460" width="420" height="32" rx="2" fill="#FAFAFA" stroke="#E4E4E7"/>
+    <text x="480" y="480" text-anchor="middle" font-family="var(--mono)" font-size="12" font-weight="600" fill="${isBug?'#DC2626':'#18181B'}">
+      assign out1 = (in1 * in2) ${opSym} in3;  // ${out} ${out===gold?'==':'!='} gold(${gold})
+    </text>`;
+}
+
+function updateSimulationUI(maxVisibleLevel = 999) {
+  const goldOut = evaluateNetlist();
+  const candOut = evalCandidate();
+  const mismatch = goldOut !== candOut;
+
+  for (const p of ["in1", "in2", "in3"]) {
+    const v = state.inputs[p];
+    document.getElementById(`s_${p}`).value = v;
+    document.getElementById(`v_${p}`).textContent = v;
+    let bh = "";
+    for (let b = 3; b >= 0; b--) {
+      const hi = (v >> b) & 1;
+      bh += `<button class="bit ${hi?'hi':''}" onclick="togglePiBit('${p}',${b})">${hi}</button>`;
+    }
+    document.getElementById(`b_${p}`).innerHTML = bh;
+  }
+
+  const ro = document.getElementById("outReadout");
+  ro.className = "out-overlay" + (mismatch ? " err" : "");
+  if (mismatch) {
+    ro.innerHTML = `<span class="out-ok">gold=${goldOut} (${bin4(goldOut)})</span><span class="out-bad">≠ cand=${candOut} (${bin4(candOut)})</span>`;
+  } else {
+    ro.innerHTML = `<span class="out-ok">out1 = ${goldOut} (4'b${bin4(goldOut)})</span>`;
+  }
+
+  const coneSet = state.cone === "ALL" ? null : new Set(NET.cones[state.cone]);
+  const cexCone = (state.step === 2 && mismatch) ? new Set(NET.cones["out1[1]"]) : null;
+
+  NET.edges.forEach((e, idx) => {
+    const el = document.getElementById(`wire_${idx}`);
+    const fl = document.getElementById(`flow_${idx}`);
+    if (!el) return;
+    const srcNode = GATE_BY_ID[e.src] || PI_BY_ID[e.src];
+    const activeByWave = !srcNode || srcNode.level <= maxVisibleLevel;
+    const val = activeByWave ? (state.wireVals[e.wire] || 0) : 0;
+    const inCone = !coneSet || (coneSet.has(e.src) && coneSet.has(e.dst));
+    const isCexEdge = cexCone && cexCone.has(e.src) && cexCone.has(e.dst) && (e.wire === "in3[0]" || e.dst === "PO_out1_1");
+
+    el.classList.toggle("dimmed", !inCone);
+    el.classList.toggle("cex-wire", !!isCexEdge);
+    if (!isCexEdge) {
+      el.setAttribute("stroke", val ? "#15803D" : "#D4D4D8");
+      el.setAttribute("stroke-opacity", val ? "0.65" : "1");
+      el.setAttribute("stroke-width", val ? "1.65" : "1.15");
+    }
+    if (fl) {
+      fl.classList.remove("active-hi", "active-lo", "active-cex", "dimmed");
+      if (!inCone || !activeByWave) fl.classList.add("dimmed");
+      else if (isCexEdge) fl.classList.add("active-cex");
+      else if (val) fl.classList.add("active-hi");
+      else fl.classList.add("active-lo");
+    }
+  });
+
+  for (const n of NET.pis) {
+    const g = document.getElementById(`node_${n.id}`);
+    const v = state.wireVals[n.label] || 0;
+    const inCone = !coneSet || coneSet.has(n.id);
+    g.classList.toggle("dimmed", !inCone);
+    const poly = g.querySelector(".pi-box");
+    const txt = g.querySelector("text");
+    const isCexPin = (state.step === 2 && mismatch && n.label === "in3[0]");
+    poly.setAttribute("fill", isCexPin ? "#FEF2F2" : (v ? "#15803D" : "#FFFFFF"));
+    poly.setAttribute("stroke", isCexPin ? "#DC2626" : (v ? "#15803D" : "#71717A"));
+    txt.setAttribute("fill", isCexPin ? "#DC2626" : (v ? "#FFFFFF" : "#18181B"));
+  }
+
+  for (const n of NET.gates) {
+    const g = document.getElementById(`node_${n.id}`);
+    const v = n.level <= maxVisibleLevel ? (state.gateVals[n.id] || 0) : 0;
+    const inCone = !coneSet || coneSet.has(n.id);
+    g.classList.toggle("dimmed", !inCone);
+    // Keep gate fill crisp white; signal state is shown cleanly on output pin dot + wires
+    const body = g.querySelector(".gate-body");
+    body.setAttribute("stroke", v ? "#18181B" : "#71717A");
+    const dot = g.querySelector(".pin-dot");
+    if (dot) dot.setAttribute("fill", v ? "#15803D" : "#D4D4D8");
+  }
+
+  for (const n of NET.pos) {
+    const g = document.getElementById(`node_${n.id}`);
+    const v = state.wireVals[n.label] || 0;
+    const candBit = (candOut >> n.bit) & 1;
+    const bitDiff = (state.step === 2) && (v !== candBit);
+    const inCone = !coneSet || coneSet.has(n.id);
+    g.classList.toggle("dimmed", !inCone);
+    const poly = g.querySelector(".po-box");
+    const txt = g.querySelector("text");
+    poly.setAttribute("fill", bitDiff ? "#DC2626" : (v ? "#15803D" : "#FFFFFF"));
+    poly.setAttribute("stroke", bitDiff ? "#DC2626" : (v ? "#15803D" : "#18181B"));
+    txt.setAttribute("fill", (bitDiff || v) ? "#FFFFFF" : "#18181B");
+  }
+
+  renderRtlSvg();
+}
+
+function setInput(port, val) { state.inputs[port] = val & 0xF; updateSimulationUI(); }
+function togglePiBit(port, bit) { state.inputs[port] ^= (1 << bit); updateSimulationUI(); }
+function loadCex() {
+  state.inputs = { in1: TR.refuted.cex.in1, in2: TR.refuted.cex.in2, in3: TR.refuted.cex.in3 };
+  if (state.step !== 2) setStep(2); else updateSimulationUI();
+}
+function setCone(c) {
+  state.cone = c;
+  document.querySelectorAll("[data-cone]").forEach(b => b.classList.toggle("active", b.dataset.cone === c));
+  updateSimulationUI();
+}
+function setView(v) {
+  state.view = v;
+  document.getElementById("viewGateBtn").classList.toggle("active", v === "gate");
+  document.getElementById("viewCurtainBtn").classList.toggle("active", v === "curtain");
+  const showC = v === "curtain";
+  document.getElementById("afterLayer").style.display = showC ? "block" : "none";
+  document.getElementById("curtainHandle").style.display = showC ? "block" : "none";
+  document.getElementById("tagLeft").style.display = showC ? "block" : "none";
+  document.getElementById("tagRight").style.display = showC ? "block" : "none";
+}
+function toggleFlow() {
+  state.flowOn = !state.flowOn;
+  document.getElementById("flowBtn").classList.toggle("active", state.flowOn);
+  document.getElementById("canvasShell").classList.toggle("flow-paused", !state.flowOn);
+}
+
+function runWave() {
+  if (state.waveRaf) cancelAnimationFrame(state.waveRaf);
+  const pktLayer = document.getElementById("packetsLayer");
+  pktLayer.innerHTML = "";
+  const coneSet = state.cone === "ALL" ? null : new Set(NET.cones[state.cone]);
+  const levelDur = 150;
+  const maxL = NET.max_level;
+  const t0 = performance.now();
+
+  const activeEdges = [];
+  NET.edges.forEach((e, idx) => {
+    const inCone = !coneSet || (coneSet.has(e.src) && coneSet.has(e.dst));
+    if (!inCone) return;
+    const pathEl = document.getElementById(`wire_${idx}`);
+    if (!pathEl || typeof pathEl.getTotalLength !== "function") return;
+    const srcNode = GATE_BY_ID[e.src] || PI_BY_ID[e.src];
+    const lvl = srcNode ? srcNode.level : 0;
+    const val = state.wireVals[e.wire] || 0;
+    const dot = document.createElementNS("http://www.w3.org/2000/svg", "circle");
+    dot.setAttribute("r", val ? "3.2" : "2.1");
+    dot.setAttribute("fill", val ? "#15803D" : "#A1A1AA");
+    dot.setAttribute("stroke", "#FFFFFF");
+    dot.setAttribute("stroke-width", "1");
+    dot.style.display = "none";
+    pktLayer.appendChild(dot);
+    activeEdges.push({ pathEl, len: pathEl.getTotalLength(), lvl, dot });
+  });
+
+  let lastLvl = -1;
+  function tick(now) {
+    const elapsed = now - t0;
+    const curLvl = Math.floor(elapsed / levelDur);
+    if (curLvl !== lastLvl) {
+      lastLvl = curLvl;
+      updateSimulationUI(curLvl);
+      for (const g of NET.gates) {
+        const el = document.getElementById(`node_${g.id}`);
+        if (el) el.classList.toggle("firing", g.level === curLvl && (state.gateVals[g.id] || 0) === 1);
+      }
+    }
+    let anyAlive = curLvl <= maxL + 1;
+    for (const item of activeEdges) {
+      const localT = (elapsed - item.lvl * levelDur) / (levelDur * 1.15);
+      if (localT >= 0 && localT <= 1) {
+        const pt = item.pathEl.getPointAtLength(localT * item.len);
+        item.dot.setAttribute("cx", pt.x.toFixed(1));
+        item.dot.setAttribute("cy", pt.y.toFixed(1));
+        item.dot.style.display = "block";
+        anyAlive = true;
+      } else {
+        item.dot.style.display = "none";
+      }
+    }
+    if (anyAlive) {
+      state.waveRaf = requestAnimationFrame(tick);
+    } else {
+      pktLayer.innerHTML = "";
+      for (const g of NET.gates) {
+        const el = document.getElementById(`node_${g.id}`);
+        if (el) el.classList.remove("firing");
+      }
+      updateSimulationUI(999);
+      state.waveRaf = null;
+    }
+  }
+  state.waveRaf = requestAnimationFrame(tick);
+}
+
+function formatCode(code, hl = -1, cls = "") {
+  return code.trimEnd().split("\n").map((ln, i) => {
+    const no = i + 1;
+    return `<span class="cl ${no===hl?cls:''}"><span class="cl-no">${String(no).padStart(2,' ')}</span>${esc(ln)}</span>`;
+  }).join("");
+}
+
+function renderPanel() {
+  const s = state.step;
+  document.querySelectorAll(".tab-btn").forEach(b => {
+    const idx = +b.dataset.step;
+    b.classList.toggle("active", idx === s);
+    b.classList.toggle("err", idx === 2);
+  });
+
+  let h = "";
+  if (s === 0) {
+    const snippet = DATA.orig_verilog.split("\n").slice(0, 16).join("\n") + "\n  // ... 58 primitive gates ...\nendmodule";
+    h = `
+      <div class="ins-head"><h2>01 · Netlist Ingestion</h2><span class="status-tag">OBSERVED</span></div>
+      <p class="ins-desc"><code>open_target</code> locks the original structural netlist into an immutable SQLite session. Every subsequent proof certifies directly against this snapshot.</p>
+      <table class="kv">
+        <tr><td>Circuit</td><td>ICCAD'22 test02</td></tr>
+        <tr><td>Primitives</td><td>58 (17 NOT · 15 XNOR · 13 OR · 6 AND · 6 NOR · 1 XOR)</td></tr>
+        <tr><td>Topology</td><td>depth 10 · 12 PI → 4 PO bits</td></tr>
+        <tr><td>source_sha256</td><td>${TR.original_source_sha256.slice(0,20)}…</td></tr>
+      </table>
+      <div class="code-wrap">
+        <div class="code-hdr"><span>top_primitive.v</span><span>58 gates</span></div>
+        <pre class="code">${formatCode(snippet)}</pre>
+      </div>`;
+  } else if (s === 1) {
+    h = `
+      <div class="ins-head"><h2>02 · White-Box Cone Probing</h2><span class="status-tag">CONE</span></div>
+      <p class="ins-desc">The agent inspects per-bit fan-in cones via <code>cone</code> and probes I/O word boundaries rather than reading raw gate text. Click any row to isolate its cone on the schematic.</p>
+      <div class="bars">
+        ${[["out1[0]", 6], ["out1[1]", 14], ["out1[2]", 31], ["out1[3]", 53]].map(([nm, cnt]) => `
+          <div class="bar-r" style="cursor:pointer" onclick="setCone('${nm}')">
+            <span class="mono" style="font-weight:600">${nm}</span>
+            <div class="bar-tr"><div class="bar-fl" style="width:${(100*cnt/58).toFixed(1)}%;background:var(--ink)"></div></div>
+            <span class="mono" style="text-align:right;color:var(--muted)">${cnt} gates</span>
+          </div>
+        `).join("")}
+      </div>
+      <table class="kv">
+        <tr><td>Word buses</td><td>in1[3:0], in2[3:0], in3[3:0] → out1[3:0]</td></tr>
+        <tr><td>Cone growth</td><td>6 → 14 → 31 → 53 (carry-save MAC signature)</td></tr>
+      </table>`;
+  } else if (s === 2) {
+    const fl = TR.refuted.fault_loc;
+    const sl = fl.suspect_lines[0];
+    h = `
+      <div class="ins-head"><h2>03 · Fail-Closed Refutation</h2><span class="status-tag err">REFUTED</span></div>
+      <p class="ins-desc">A plausible candidate with a sign error (<code>prod - in3</code>) is refuted immediately. NetX returns a minimal counterexample and pinpoints the exact fault line via UNSAT-core localization.</p>
+      <div class="code-wrap">
+        <div class="code-hdr"><span>candidate_buggy.v</span><span style="color:var(--sig-err)">fault at line ${sl.line}</span></div>
+        <pre class="code">${formatCode(TR.v_buggy, sl.line, "err")}</pre>
+      </div>
+      <table class="kv">
+        <tr><td>Counterexample</td><td style="color:var(--sig-err)">in1=1, in2=1, in3=1</td></tr>
+        <tr><td>Gold vs Cand</td><td style="color:var(--sig-err)">out1: 2 (0010) ≠ 0 (0000)</td></tr>
+        <tr><td>Sensitive bit</td><td>in3[0]=1 → out1[1] (1 care bit)</td></tr>
+        <tr><td>UNSAT suspect</td><td>line ${sl.line} · single-line fix (${fl.seconds}s)</td></tr>
+      </table>`;
+  } else if (s === 3) {
+    h = `
+      <div class="ins-head"><h2>04 · Formal Certification (v1)</h2><span class="status-tag ok">PROVED</span></div>
+      <p class="ins-desc">After fixing the sign, the agent submits a bit-expanded partial-product RTL. NetX lowers the whole module in an isolated worker, proves equivalence, and audits operator cost.</p>
+      <div class="code-wrap">
+        <div class="code-hdr"><span>recovered_v1.v</span><span>cost ${TR.proved_v1.cost} (−${TR.proved_v1.reduction_pct}%)</span></div>
+        <pre class="code">${formatCode(TR.v_mid)}</pre>
+      </div>
+      <table class="kv">
+        <tr><td>Method</td><td>${TR.proved_v1.method}</td></tr>
+        <tr><td>Proof time</td><td>${TR.proved_v1.seconds}s</td></tr>
+        <tr><td>Cost hotspots</td><td>4×(+) · 4×(?:) · 4×(select) · 3×(&lt;&lt;) = 15</td></tr>
+        <tr><td>evidence_id</td><td>${TR.proved_v1.evidence_id.slice(0,20)}…</td></tr>
+      </table>`;
+  } else {
+    h = `
+      <div class="ins-head"><h2>05 · Cost Rewrite &amp; Final Proof</h2><span class="status-tag ok">PROVED · COST 2</span></div>
+      <p class="ins-desc"><code>audit_cost</code> guides folding 15 partial-product operators into one MAC line, re-certified end-to-end. Drag the <b>Before / After</b> divider on the left to inspect both schematics live.</p>
+      <div class="code-wrap">
+        <div class="code-hdr"><span>recovered_final.v</span><span style="color:var(--sig-hi)">cost ${TR.proved_v2.cost} (−${TR.proved_v2.reduction_pct}%)</span></div>
+        <pre class="code">${formatCode(TR.v_final, 7, "ok")}</pre>
+      </div>
+      <div class="bars">
+        <div class="bar-r"><span style="color:var(--muted)">Original</span><div class="bar-tr"><div class="bar-fl" style="width:100%;background:#A1A1AA"></div></div><span class="mono" style="text-align:right">58</span></div>
+        <div class="bar-r"><span style="color:var(--muted)">Proved v1</span><div class="bar-tr"><div class="bar-fl" style="width:25.9%;background:#52525B"></div></div><span class="mono" style="text-align:right">15</span></div>
+        <div class="bar-r"><span style="font-weight:700">Final MAC</span><div class="bar-tr"><div class="bar-fl" style="width:3.5%;background:var(--sig-hi)"></div></div><span class="mono" style="text-align:right;font-weight:700;color:var(--sig-hi)">2</span></div>
+      </div>
+      <table class="kv">
+        <tr><td>Method / time</td><td>${TR.proved_v2.method} · ${TR.proved_v2.seconds}s</td></tr>
+        <tr><td>source_sha256</td><td>${TR.original_source_sha256.slice(0,18)}…</td></tr>
+        <tr><td>artifact_sha256</td><td>${TR.proved_v2.artifact_sha256.slice(0,18)}…</td></tr>
+        <tr><td>evidence_id</td><td>${TR.proved_v2.evidence_id.slice(0,18)}…</td></tr>
+      </table>`;
+  }
+
+  h += `<div class="nav-bar">
+    <button class="tbtn outline" onclick="setStep(Math.max(0, state.step-1))" ${s===0?'disabled':''}>← Prev</button>
+    <button class="tbtn outline" onclick="toggleAutoPlay()">${state.autoTimer ? '⏸ Pause' : '▶ Auto'}</button>
+    <button class="tbtn active" onclick="setStep((state.step+1)%5)">${s===4?'Restart ↺':'Next →'}</button>
+  </div>`;
+  document.getElementById("panelBody").innerHTML = h;
+}
+
+function setStep(idx) {
+  state.step = idx;
+  if (idx === 1) { setCone("out1[2]"); setView("gate"); }
+  else if (idx === 2) {
+    state.inputs = { in1: TR.refuted.cex.in1, in2: TR.refuted.cex.in2, in3: TR.refuted.cex.in3 };
+    setCone("out1[1]"); setView("gate");
+  }
+  else if (idx === 4) { setCone("ALL"); setView("curtain"); }
+  else { setCone("ALL"); setView("gate"); }
+  renderPanel();
+  updateSimulationUI();
+}
+
+function toggleAutoPlay() {
+  if (state.autoTimer) { clearInterval(state.autoTimer); state.autoTimer = null; renderPanel(); return; }
+  state.autoTimer = setInterval(() => setStep((state.step + 1) % 5), 4000);
+  renderPanel();
+}
+
+function applyViewBox() {
+  document.getElementById("gateSvg").setAttribute("viewBox", `${state.vb.x} ${state.vb.y} ${state.vb.w} ${state.vb.h}`);
+}
+function resetZoom() { state.vb = { ...BASE_VB }; applyViewBox(); }
+
+(function initPanZoom() {
+  const svg = document.getElementById("gateSvg");
+  let dragging = false, sx = 0, sy = 0, svb = null;
+  svg.addEventListener("mousedown", e => {
+    if (e.target.closest(".gate-node")) return;
+    dragging = true; sx = e.clientX; sy = e.clientY; svb = { ...state.vb };
+  });
+  window.addEventListener("mousemove", e => {
+    if (!dragging) return;
+    const rect = svg.getBoundingClientRect();
+    state.vb.x = svb.x - (e.clientX - sx) * (svb.w / rect.width);
+    state.vb.y = svb.y - (e.clientY - sy) * (svb.h / rect.height);
+    applyViewBox();
+  });
+  window.addEventListener("mouseup", () => { dragging = false; });
+  svg.addEventListener("wheel", e => {
+    e.preventDefault();
+    const factor = e.deltaY > 0 ? 1.12 : 0.89;
+    const rect = svg.getBoundingClientRect();
+    const mx = state.vb.x + ((e.clientX - rect.left) / rect.width) * state.vb.w;
+    const my = state.vb.y + ((e.clientY - rect.top) / rect.height) * state.vb.h;
+    state.vb.w *= factor; state.vb.h *= factor;
+    state.vb.x = mx - ((e.clientX - rect.left) / rect.width) * state.vb.w;
+    state.vb.y = my - ((e.clientY - rect.top) / rect.height) * state.vb.h;
+    applyViewBox();
+  }, { passive: false });
+})();
+
+(function initCurtain() {
+  const wrap = document.getElementById("curtainWrap");
+  const handle = document.getElementById("curtainHandle");
+  let dragging = false;
+  handle.addEventListener("mousedown", () => { dragging = true; });
+  window.addEventListener("mousemove", e => {
+    if (!dragging) return;
+    const rect = wrap.getBoundingClientRect();
+    const pct = Math.max(8, Math.min(92, 100 * (e.clientX - rect.left) / rect.width));
+    wrap.style.setProperty("--split", pct.toFixed(1) + "%");
+  });
+  window.addEventListener("mouseup", () => { dragging = false; });
+})();
+
+buildGateSvg();
+renderPanel();
+updateSimulationUI();
+</script>
+</body>
+</html>

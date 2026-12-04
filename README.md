@@ -28,6 +28,21 @@ NetX bridges AI agents (**Claude Code**, **OpenAI Codex CLI**, **DeepSeek Harnes
 
 ---
 
+## Demo
+
+> *"Recover compact high-level behavioral Verilog from `test02/top_primitive.v` (58 primitive gates) and formally prove equivalence."*
+
+<p align="center">
+  <a href="docs/demo/index.html">
+    <img src="docs/figures/demo/test02-before-after.png" alt="NetX Before and After Walkthrough on ICCAD'22 test02: 58 primitive gates to 2 verified RTL operators" width="900" />
+  </a>
+</p>
+
+- **Interactive walkthrough**: Open [`docs/demo/index.html`](docs/demo/index.html) in any browser (zero external dependencies; ready for GitHub Pages) to step through all 5 stages with live signal-flow simulation across the 58 Yosys/Graphviz IEEE gates, per-bit cone isolation, UNSAT-core CEX line localization, and a draggable Before / After curtain.
+- **Closed loop on `ICCAD'22 test02`**: `open_target` (locks immutable `source_sha256`) → `cone` → `check_artifact` (refutes sign bug with minimal CEX + Line 8 localization in `0.03s`) → `check_artifact` (`proved`, `0.08s`, cost `15`) → cost rewrite (`58 → 15 → 2`, `−96.6%`, proved equivalent across all `4,096` input vectors).
+
+---
+
 ## Quick Start
 
 ### 1. Probe-First One-Command Install & Agent Setup
@@ -225,6 +240,18 @@ See [`skills/netx/SKILL.md`](skills/netx/SKILL.md) and [`skills/netx/references/
 
 ---
 
+## Benchmarks
+
+Across 300 controlled runs (50 combinational circuits from ICCAD'22 and anonymized EPFL × 2 models × 3 arms under identical 3,600s budgets and official Appendix A/B `≥ 70%` cost-reduction criteria), NetX achieves **0/100 false proofs**, **100% native certification on GPT-6.2-Astra** (`50/50`, `−26.2%` total RTL cost and `−18.3%` output tokens vs. Bare raw EDA), and **3.2× token efficiency with 9.3× faster median latency on DeepSeek-V4.1-Flash** (`43/50` certified vs. `31/50` Bare).
+
+<p align="center">
+  <img src="docs/figures/benchmarks/cost-vs-tokens.png" alt="Total RTL Cost vs Cumulative Output Tokens across 50 circuits" width="900" />
+</p>
+
+See [`docs/benchmarks/README.md`](docs/benchmarks/README.md) for the full 300-run per-circuit matrix, cactus curves, token-efficiency tables, evaluation protocol, and soundness audit.
+
+---
+
 ## Supported Backends & Configuration
 
 | Backend / Extra | Role | Environment Variable / Extra |
@@ -250,7 +277,9 @@ See [`skills/netx/SKILL.md`](skills/netx/SKILL.md) and [`skills/netx/references/
 - `netx/api/`, `circuit/`, `poly/`, `regress/`, `expr/`, `verify/`, `sat/`, `eco/`: symbolic analysis, SAT/CEC, SCA, compositional proof strategies, and ECO engines.
 - `skills/netx/`: portable Agent Skill (`SKILL.md` and `references/strategy-guide.md`).
 - `scripts/install.sh`: probe-first one-command toolchain, package, and agent installer.
-- `docs/figures/`: vector architecture diagrams (`svg`, `pdf`, `pptx`, `png`).
+- `docs/demo/`: standalone interactive HTML walkthrough of NetX's closed-loop recovery and formal verification (`index.html`).
+- `docs/benchmarks/`: controlled 300-run evaluation report, protocol, token-efficiency tables, and soundness audit.
+- `docs/figures/`: vector architecture, demo, and benchmark diagrams (`svg`, `pdf`, `pptx`, `png`).
 - `benchmarks/`: benchmark harnesses and contest adapters.
 
 *(Legacy interfaces remain available as `netx-ops`, `netx-legacy-mcp`, and `netx-legacy-agent` for historical reference only; they do not provide the durable ledger and proof-admission guarantees of the main application.)*
