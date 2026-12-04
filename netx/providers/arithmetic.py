@@ -139,7 +139,7 @@ def _verified_compact_emission(base, expressions, polys, source_polys, original_
                 yield optimized, "priority mux arithmetic"
 
     try:
-        from exp.rtl_cost import source_cost
+        from netx.providers.rtl_cost import source_cost
 
         original_cost = source_cost(original_text, top="top")["cost"]
         for forms, method in candidate_forms():

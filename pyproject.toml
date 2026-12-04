@@ -5,7 +5,7 @@ build-backend = "setuptools.build_meta"
 [project]
 name = "netx"
 version = "0.1.0"
-description = "NetX: programming neuro-symbolic interaction with gate-level netlists"
+description = "From netlists to semantics: formal gate-level netlist reverse engineering for LLMs and EDA workflows"
 requires-python = ">=3.10"
 dependencies = ["numpy", "sympy", "z3-solver", "networkx", "pydantic>=2.12,<3", "jsonschema>=4.20", "psutil>=7"]
 
@@ -20,8 +20,6 @@ all = ["python-sat", "scipy>=1.14", "pyslang==11.0.0", "mcp==1.30.0", "egglog==1
 
 [project.scripts]
 netx = "netx.cli:main"
-eco = "benchmarks.contest_submission:eco_main"
-netx-iccad22 = "benchmarks.contest_submission:reverse_main"
 netx-mcp = "netx.server.mcp:main"
 netx-legacy-mcp = "netx.mcp_server:mcp.run"
 netx-ops = "netx.api.cli:main"
@@ -29,12 +27,5 @@ netx-agent = "netx.agent.investigator:main"
 netx-legacy-agent = "netx.agent.loop:main"
 
 [tool.setuptools.packages.find]
-include = ["netx*", "benchmarks*", "exp*"]
+include = ["netx*"]
 namespaces = false
-
-[tool.setuptools.package-data]
-"benchmarks.dataset" = ["toolchain.lock.json", "lib/*", "recipes/*.json", "impl_variants/*/*.v", "hard/*.sv"]
-
-[tool.pytest.ini_options]
-testpaths = ["tests"]
-pythonpath = ["."]

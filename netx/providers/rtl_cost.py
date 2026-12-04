@@ -1,91 +1,402 @@
-"""Expose actual source-RTL cost separately from semantic proof/AST heuristics."""
-from pathlib import Path
+"""Source-RTL operator cost audit (ICCAD 2022 Appendix A/B) for NetX.
+
+Applies the published Appendix A/B operator pricing without synthesis or
+optimization using `pyslang` (optional `scoring` extra). Functions are charged
+at each call and modules at each instance; unsupported syntax fails closed.
+"""
+from collections import Counter
 import hashlib
-import math
+from pathlib import Path
+import re
+
+
+_BINARY = {
+    "Add": "+", "Subtract": "-", "Multiply": "*", "Divide": "/", "Mod": "%",
+    "BinaryAnd": "&", "BinaryOr": "|", "BinaryXor": "^", "BinaryXnor": "~^",
+    "Equality": "==", "Inequality": "!=", "CaseEquality": "===", "CaseInequality": "!==",
+    "GreaterThanEqual": ">=", "GreaterThan": ">", "LessThanEqual": "<=", "LessThan": "<",
+    "LogicalAnd": "&&", "LogicalOr": "||", "LogicalShiftLeft": "<<",
+    "LogicalShiftRight": ">>", "ArithmeticShiftLeft": "<<<", "ArithmeticShiftRight": ">>>",
+    "Power": "**",
+}
+_UNARY = {
+    "Plus": "unary+", "Minus": "unary-", "BitwiseNot": "~", "LogicalNot": "!",
+    "BitwiseAnd": "reduce&", "BitwiseOr": "reduce|", "BitwiseXor": "reduce^",
+    "BitwiseNand": "reduce~&", "BitwiseNor": "reduce~|", "BitwiseXnor": "reduce~^",
+}
+_FREE_EXPRESSIONS = {
+    "NamedValue", "HierarchicalValue", "IntegerLiteral",
+    "UnbasedUnsizedIntegerLiteral", "EmptyArgument", "Conversion",
+}
+_FREE_STATEMENTS = {
+    "List", "Block", "ExpressionStatement", "Empty", "Return", "VariableDeclaration",
+}
+_FREE_SYMBOLS = {
+    "InstanceBody", "InstanceArray", "Net", "Variable", "FormalArgument",
+    "ContinuousAssign", "ProceduralBlock", "StatementBlock", "Genvar",
+    "GenerateBlock", "GenerateBlockArray",
+}
+
+
+def _import_pyslang():
+    import pyslang
+    from pyslang import ast, syntax
+    return pyslang, ast, syntax
+
+
+class _Counter:
+    def __init__(self, source_manager, ast):
+        self.sm = source_manager
+        self.ast = ast
+        self.operations = []
+        self.modules = []
+        self.scope = ""
+        self.calls = []
+        self.context = None
+
+    def add(self, node, operator, cost):
+        ast = self.ast
+        loc = node.location if isinstance(node, ast.Symbol) else node.sourceRange.start
+        width = node.type.bitWidth if isinstance(node, ast.Expression) else None
+        self.operations.append({
+            "instance": self.scope, "calls": list(self.calls), "line": self.sm.getLineNumber(loc),
+            "column": self.sm.getColumnNumber(loc), "operator": operator, "width": width,
+            "signed": node.type.isSigned if isinstance(node, ast.Expression) else None,
+            "cost": cost,
+        })
+
+    def instance(self, node):
+        ast = self.ast
+        for connection in node.portConnections:
+            if connection.expression is not None:
+                connection.expression.visit(self.visit)
+        previous = self.scope
+        previous_context = self.context
+        self.context = ast.EvalContext(node)
+        self.scope = node.hierarchicalPath
+        start = len(self.operations)
+        node.body.visit(self.visit)
+        self.modules.append({
+            "instance": self.scope,
+            "module": node.definition.name,
+            "cost": sum(r["cost"] for r in self.operations[start:]),
+        })
+        self.scope = previous
+        self.context = previous_context
+
+    def visit(self, node):
+        ast = self.ast
+        kind = node.kind.name
+        if isinstance(node, ast.InstanceSymbol):
+            self.instance(node)
+            return ast.VisitAction.Skip
+        if isinstance(node, ast.SubroutineSymbol):
+            return ast.VisitAction.Skip
+        if isinstance(node, ast.PrimitiveInstanceSymbol):
+            self.add(node, "primitive", 1)
+        elif isinstance(node, ast.Symbol):
+            if kind in {"Port", "Parameter", "TypeParameter"}:
+                return ast.VisitAction.Skip
+            if kind not in _FREE_SYMBOLS:
+                raise ValueError(f"unsupported RTL symbol: {kind}")
+        elif isinstance(node, ast.BinaryExpression):
+            operator = _BINARY.get(node.op.name)
+            if operator is None:
+                raise ValueError(f"unsupported binary operator: {node.op}")
+            self.add(node, operator, node.type.bitWidth if operator in {"&", "|", "^", "~^"} else 1)
+        elif isinstance(node, ast.UnaryExpression):
+            operator = _UNARY.get(node.op.name)
+            if operator is None:
+                raise ValueError(f"unsupported unary operator: {node.op}")
+            self.add(node, operator, node.type.bitWidth if operator == "~" else 1)
+        elif isinstance(node, ast.ConcatenationExpression):
+            self.add(node, "concat", len(node.operands))
+        elif isinstance(node, ast.ReplicationExpression):
+            count = int(node.count.eval(self.context).value)
+            if not 0 <= count <= 65536:
+                raise ValueError("replication count outside the bounded source audit")
+            for _ in range(count):
+                node.concat.visit(self.visit)
+            return ast.VisitAction.Skip
+        elif isinstance(node, (ast.ElementSelectExpression, ast.RangeSelectExpression)):
+            self.add(node, "select", 1)
+        elif isinstance(node, ast.ConditionalExpression):
+            self.add(node, "?:", 1)
+        elif isinstance(node, ast.AssignmentExpression):
+            if node.op is not None:
+                raise ValueError("compound assignments require an explicit pricing rule")
+        elif isinstance(node, ast.CallExpression):
+            for argument in node.arguments:
+                argument.visit(self.visit)
+            if node.isSystemCall:
+                if node.subroutineName not in {"$signed", "$unsigned"}:
+                    raise ValueError(f"unsupported system call: {node.subroutineName}")
+            else:
+                name = node.subroutine.hierarchicalPath
+                if any(c["function"] == name for c in self.calls):
+                    raise ValueError(f"recursive function: {name}")
+                self.calls.append({"function": name, "line": self.sm.getLineNumber(node.sourceRange.start)})
+                node.subroutine.body.visit(self.visit)
+                self.calls.pop()
+            return ast.VisitAction.Skip
+        elif isinstance(node, ast.Expression):
+            if kind not in _FREE_EXPRESSIONS:
+                raise ValueError(f"unsupported RTL expression: {kind}")
+        elif isinstance(node, ast.ConditionalStatement):
+            self.add(node, "if", 1)
+        elif isinstance(node, ast.CaseStatement):
+            self.add(node, "case_item", 2 * len(node.items))
+        elif isinstance(node, ast.TimedStatement):
+            node.stmt.visit(self.visit)
+            return ast.VisitAction.Skip
+        elif isinstance(node, ast.ForLoopStatement):
+            for variable in node.loopVars:
+                self.context.createLocal(variable, variable.initializer.eval(self.context))
+            for expression in node.initializers:
+                if isinstance(expression, ast.AssignmentExpression):
+                    variable = expression.left.getSymbolReference()
+                    self.context.createLocal(variable, expression.right.eval(self.context))
+                expression.eval(self.context)
+            for _ in range(65536):
+                if node.stopExpr is None:
+                    raise ValueError("unbounded loop in source cost")
+                value = node.stopExpr.eval(self.context)
+                if value.value is None:
+                    raise ValueError("runtime-dependent loop in source cost")
+                if not int(value.value):
+                    return ast.VisitAction.Skip
+                node.body.visit(self.visit)
+                for step in node.steps:
+                    step.eval(self.context)
+            raise ValueError("loop exceeds bounded source cost audit")
+        elif isinstance(node, ast.RepeatLoopStatement):
+            value = node.count.eval(self.context)
+            if value.value is None:
+                raise ValueError("runtime-dependent loop in source cost")
+            count = int(value.value)
+            if not 0 <= count <= 65536:
+                raise ValueError("loop exceeds bounded source cost audit")
+            for _ in range(count):
+                node.body.visit(self.visit)
+            return ast.VisitAction.Skip
+        elif isinstance(node, ast.Statement):
+            if kind not in _FREE_STATEMENTS:
+                raise ValueError(f"unsupported RTL statement: {kind}")
+        else:
+            raise ValueError(f"unsupported RTL node: {type(node).__name__}")
+
+
+def _compile_text(text, *, top=None, language_version=None):
+    pyslang, ast, syntax = _import_pyslang()
+    options = ast.CompilationOptions()
+    options.flags |= ast.CompilationFlags.AllowUseBeforeDeclare
+    if top is not None:
+        options.topModules = {top}
+    bag_items = [options]
+    if language_version is not None:
+        options.languageVersion = language_version
+        for opt_cls in (
+            pyslang.parsing.LexerOptions,
+            pyslang.parsing.ParserOptions,
+            pyslang.parsing.PreprocessorOptions,
+        ):
+            opt = opt_cls()
+            opt.languageVersion = language_version
+            bag_items.append(opt)
+    bag = pyslang.Bag(bag_items)
+    compilation = ast.Compilation(bag)
+    if language_version is not None:
+        tree = syntax.SyntaxTree.fromText(text, pyslang.SourceManager(), "source", "", bag)
+    else:
+        tree = syntax.SyntaxTree.fromText(text)
+    compilation.addSyntaxTree(tree)
+    return compilation, tree
+
+
+def source_cost(text, *, top=None):
+    """Price one reachable hierarchy, retaining source operations and typed widths."""
+    pyslang, ast, _ = _import_pyslang()
+    normalized = re.sub(r"~~([A-Za-z_$][A-Za-z0-9_$]*(?:\[[^\[\]\n]+\])*)", r"~(~\1)", text)
+    compilation, tree = _compile_text(normalized, top=top)
+    diagnostics = compilation.getAllDiagnostics()
+    if any(d.isError() for d in diagnostics) and hasattr(pyslang, "LanguageVersion"):
+        v05_comp, v05_tree = _compile_text(
+            normalized, top=top, language_version=pyslang.LanguageVersion.v1364_2005
+        )
+        v05_diags = v05_comp.getAllDiagnostics()
+        if not any(d.isError() for d in v05_diags):
+            compilation, tree, diagnostics = v05_comp, v05_tree, v05_diags
+    roots = compilation.getRoot().topInstances
+    if any(d.isError() for d in diagnostics):
+        raise ValueError(
+            pyslang.DiagnosticEngine.reportAll(
+                tree.sourceManager, [d for d in diagnostics if d.isError()]
+            )
+        )
+    if len(roots) != 1:
+        raise ValueError(f"expected one RTL top; found {[r.name for r in roots]}")
+    counter = _Counter(tree.sourceManager, ast)
+    counter.instance(roots[0])
+    totals = Counter()
+    for operation in counter.operations:
+        totals[operation["operator"]] += operation["cost"]
+    return {
+        "schema": "netx.source-rtl-cost.v1",
+        "parser": f"pyslang {pyslang.__version__}",
+        "top": roots[0].name,
+        "cost": sum(totals.values()),
+        "cost_by_operator": dict(sorted(totals.items())),
+        "modules": counter.modules,
+        "operations": counter.operations,
+        "diagnostics": pyslang.DiagnosticEngine.reportAll(tree.sourceManager, diagnostics),
+    }
+
+
+def file_cost(path):
+    path = Path(path).resolve()
+    content = path.read_bytes()
+    return {
+        "path": str(path),
+        "sha256": hashlib.sha256(content).hexdigest(),
+        **source_cost(content.decode()),
+    }
+
+
+def gate_reduction(candidate_cost, original_audit):
+    """ICCAD 2022 Section 4: divide by original primitive gate count."""
+    ops = original_audit["cost_by_operator"]
+    if len(original_audit["modules"]) != 1 or set(ops) - {"primitive", "select"}:
+        raise ValueError("contest reduction requires a flat primitive-gate input netlist")
+    gates = ops.get("primitive", 0)
+    if type(gates) is not int or gates <= 0:
+        raise ValueError("contest reduction requires a positive input primitive gate count")
+    if type(candidate_cost) is not int or candidate_cost < 0:
+        raise ValueError("candidate cost must be a nonnegative integer")
+    return {
+        "original_gate_count": gates,
+        "reduction_denominator": "input-primitive-gate-count",
+        "reduction": 1 - candidate_cost / gates,
+        "passes_reduction_threshold": 10 * candidate_cost <= 3 * gates,
+    }
+
+
+def cost_hotspots(audit: dict, *, text: str | None = None, top_n: int = 10) -> list[dict]:
+    """Aggregate exact Appendix A/B operator costs by source line from `source_cost()` output."""
+    ops = audit.get("operations") or []
+    total_cost = int(audit.get("cost") or 0)
+    if not ops or total_cost <= 0 or top_n <= 0:
+        return []
+    line_cost: Counter[int] = Counter()
+    line_ops: dict[int, Counter[str]] = {}
+    for op in ops:
+        ln = int(op.get("line") or 0)
+        c = int(op.get("cost") or 0)
+        if ln <= 0 or c <= 0:
+            continue
+        line_cost[ln] += c
+        bucket = line_ops.setdefault(ln, Counter())
+        bucket[str(op.get("operator") or "?")] += c
+    src_lines = text.splitlines() if isinstance(text, str) else []
+    hotspots: list[dict] = []
+    for ln, c in line_cost.most_common(top_n):
+        row = {
+            "line": ln,
+            "cost": c,
+            "share_pct": round(100.0 * c / total_cost, 1),
+            "cost_by_operator": dict(sorted(line_ops[ln].items(), key=lambda kv: (-kv[1], kv[0]))),
+        }
+        if 1 <= ln <= len(src_lines):
+            row["code"] = src_lines[ln - 1].strip()[:140]
+        hotspots.append(row)
+    return hotspots
 
 
 def _quality_warning(audit):
     """Build an explicit warning when a candidate exceeds the 30% cost cap (fails >=70% reduction)."""
-    cand_cost = audit.get('candidate_cost')
-    max_allowed = audit.get('max_allowed_cost')
-    orig_gates = audit.get('original_gate_count')
-    if not isinstance(cand_cost, int) or not isinstance(max_allowed, int) or not isinstance(orig_gates, int) or orig_gates <= 0:
+    cand_cost = audit.get("candidate_cost")
+    max_allowed = audit.get("max_allowed_cost")
+    orig_gates = audit.get("original_gate_count")
+    if (
+        not isinstance(cand_cost, int)
+        or not isinstance(max_allowed, int)
+        or not isinstance(orig_gates, int)
+        or orig_gates <= 0
+    ):
         return None
-    if audit.get('passes_reduction_threshold'):
+    if audit.get("passes_reduction_threshold"):
         return None
     pct = round(100.0 * (1.0 - cand_cost / orig_gates), 2)
     excess = max(0, cand_cost - max_allowed)
-    top_lines = audit.get('top_cost_lines') or []
-    line_hint = ''
+    top_lines = audit.get("top_cost_lines") or []
+    line_hint = ""
     if top_lines:
-        locs = ', '.join(f"L{h['line']}({h['cost']})" for h in top_lines[:4])
-        line_hint = f' Highest-cost lines: {locs}.'
+        locs = ", ".join(f"L{h['line']}({h['cost']})" for h in top_lines[:4])
+        line_hint = f" Highest-cost lines: {locs}."
     return (
-        f'QUALITY THRESHOLD FAILED: candidate_cost={cand_cost} ({pct}% reduction) exceeds '
-        f'max_allowed_cost={max_allowed} (<=30% of {orig_gates} original gates; must cut at least '
-        f'{excess} more operators). A proved gate-level or partial rewrite below 70% reduction FAILS '
-        f'grading — lift the true high-level word/architectural semantics or iteratively simplify '
-        f'from a proved baseline with check_rewrite.{line_hint}'
+        f"QUALITY THRESHOLD FAILED: candidate_cost={cand_cost} ({pct}% reduction) exceeds "
+        f"max_allowed_cost={max_allowed} (<=30% of {orig_gates} original gates; must cut at least "
+        f"{excess} more operators). A proved gate-level or partial rewrite below 70% reduction FAILS "
+        f"grading — lift the true high-level word/architectural semantics or iteratively simplify "
+        f"from a proved baseline with check_rewrite.{line_hint}"
     )
 
 
-def _measure_source_cost(original_path, verilog, *, top='top', top_n_hotspots=8):
-    from exp.rtl_cost import cost_hotspots, gate_reduction, source_cost
+def _measure_source_cost(original_path, verilog, *, top="top", top_n_hotspots=8):
     from netx.verify.cache import load_cached_source_cost, store_cached_source_cost
 
     audit = {
-        'status': 'unavailable',
-        'metric': 'independent published-formula source RTL audit, not official checker',
-        'candidate_sha256': hashlib.sha256(verilog.encode()).hexdigest(),
-        'candidate_cost': None,
-        'original_cost': None,
-        'reduction': None,
-        'original_gate_count': None,
-        'max_allowed_cost': None,
-        'remaining_cost_to_cut': None,
-        'reduction_denominator': 'input-primitive-gate-count',
-        'required_reduction': 0.7,
-        'passes_reduction_threshold': None,
+        "status": "unavailable",
+        "metric": "independent published-formula source RTL audit, not official checker",
+        "candidate_sha256": hashlib.sha256(verilog.encode()).hexdigest(),
+        "candidate_cost": None,
+        "original_cost": None,
+        "reduction": None,
+        "original_gate_count": None,
+        "max_allowed_cost": None,
+        "remaining_cost_to_cut": None,
+        "reduction_denominator": "input-primitive-gate-count",
+        "required_reduction": 0.7,
+        "passes_reduction_threshold": None,
     }
     candidate = source_cost(verilog, top=top)
     audit.update(
-        status='partial',
-        parser=candidate['parser'],
-        candidate_cost=candidate['cost'],
-        candidate_cost_by_operator=candidate['cost_by_operator'],
+        status="partial",
+        parser=candidate["parser"],
+        candidate_cost=candidate["cost"],
+        candidate_cost_by_operator=candidate["cost_by_operator"],
         top_cost_lines=cost_hotspots(candidate, text=verilog, top_n=top_n_hotspots),
-        modules=candidate.get('modules', []),
+        modules=candidate.get("modules", []),
     )
     path = Path(original_path)
-    if path.suffix.lower() not in ('.v', '.sv'):
-        raise ValueError('original input is not source RTL')
+    if path.suffix.lower() not in (".v", ".sv"):
+        raise ValueError("original input is not source RTL")
     original_bytes = path.read_bytes()
     orig_sha = hashlib.sha256(original_bytes).hexdigest()
-    audit['original_source_sha256'] = orig_sha
-    parser_ver = candidate.get('parser', 'unknown')
+    audit["original_source_sha256"] = orig_sha
+    parser_ver = candidate.get("parser", "unknown")
     original = load_cached_source_cost(orig_sha, parser_ver)
     if original is None:
         original = source_cost(original_bytes.decode())
         store_cached_source_cost(orig_sha, parser_ver, original)
     audit.update(
-        original_cost=original['cost'],
-        original_top=original['top'],
-        original_cost_by_operator=original['cost_by_operator'],
+        original_cost=original["cost"],
+        original_top=original["top"],
+        original_cost_by_operator=original["cost_by_operator"],
     )
-    red = gate_reduction(candidate['cost'], original)
-    orig_gates = red['original_gate_count']
+    red = gate_reduction(candidate["cost"], original)
+    orig_gates = red["original_gate_count"]
     max_allowed = (3 * orig_gates) // 10
     audit.update(
-        status='measured',
+        status="measured",
         max_allowed_cost=max_allowed,
-        remaining_cost_to_cut=max(0, candidate['cost'] - max_allowed),
-        reduction_pct=round(red['reduction'] * 100.0, 2),
+        remaining_cost_to_cut=max(0, candidate["cost"] - max_allowed),
+        reduction_pct=round(red["reduction"] * 100.0, 2),
         **red,
     )
     return audit
 
 
-def audit_source_cost(original_path, verilog, *, top='top'):
+def audit_source_cost(original_path, verilog, *, top="top"):
     """Fast standalone Appendix A/B source-RTL cost audit (no Yosys/ABC/Session parse)."""
     from netx.contracts.strategy import validate_rtl_text
 
@@ -94,68 +405,63 @@ def audit_source_cost(original_path, verilog, *, top='top'):
         audit = _measure_source_cost(original_path, verilog, top=top, top_n_hotspots=10)
     except (ImportError, OSError, UnicodeError, ValueError, TypeError, RuntimeError) as exc:
         return {
-            'status': 'error',
-            'reason': f'{type(exc).__name__}: {exc}'[:1000],
-            'candidate_sha256': hashlib.sha256(verilog.encode()).hexdigest(),
-            'scope': 'source-cost-only; does not check functional equivalence or synthesis legality',
+            "status": "error",
+            "reason": f"{type(exc).__name__}: {exc}"[:1000],
+            "candidate_sha256": hashlib.sha256(verilog.encode()).hexdigest(),
+            "scope": "source-cost-only; does not check functional equivalence or synthesis legality",
         }
     out = {
-        'status': 'observed',
-        'proof_admission': False,
-        'scope': 'source-cost-only (official Appendix A/B pyslang formula); does not check functional equivalence or synthesis legality',
-        'rtl_cost_audit': audit,
-        'candidate_cost': audit.get('candidate_cost'),
-        'original_gate_count': audit.get('original_gate_count'),
-        'max_allowed_cost': audit.get('max_allowed_cost'),
-        'remaining_cost_to_cut': audit.get('remaining_cost_to_cut'),
-        'reduction_pct': audit.get('reduction_pct'),
-        'passes_reduction_threshold': audit.get('passes_reduction_threshold'),
-        'top_cost_lines': audit.get('top_cost_lines', []),
+        "status": "observed",
+        "proof_admission": False,
+        "scope": "source-cost-only (official Appendix A/B pyslang formula); does not check functional equivalence or synthesis legality",
+        "rtl_cost_audit": audit,
+        "candidate_cost": audit.get("candidate_cost"),
+        "original_gate_count": audit.get("original_gate_count"),
+        "max_allowed_cost": audit.get("max_allowed_cost"),
+        "remaining_cost_to_cut": audit.get("remaining_cost_to_cut"),
+        "reduction_pct": audit.get("reduction_pct"),
+        "passes_reduction_threshold": audit.get("passes_reduction_threshold"),
+        "top_cost_lines": audit.get("top_cost_lines", []),
     }
     warn = _quality_warning(audit)
     if warn is not None:
-        out['quality_warning'] = warn
+        out["quality_warning"] = warn
     return out
 
 
 def audit_result_for_path(original_path, result):
-    """Annotate a returned artifact against `original_path`; scoring failure never erases proof.
-
-    The optional scorer implements the published ICCAD 2022 formula, not the
-    official executable. Its reduction denominator is the original primitive
-    gate count. Original source cost remains a separate descriptive metric.
-    """
-    text = result.get('candidate_verilog')
+    """Annotate a returned artifact against `original_path`; scoring failure never erases proof."""
+    text = result.get("candidate_verilog")
     if not isinstance(text, str):
         return result
     audit = {
-        'status': 'unavailable',
-        'metric': 'independent published-formula source RTL audit, not official checker',
-        'candidate_sha256': hashlib.sha256(text.encode()).hexdigest(),
-        'candidate_cost': None,
-        'original_cost': None,
-        'reduction': None,
-        'original_gate_count': None,
-        'max_allowed_cost': None,
-        'remaining_cost_to_cut': None,
-        'reduction_denominator': 'input-primitive-gate-count',
-        'required_reduction': 0.7,
-        'passes_reduction_threshold': None,
+        "status": "unavailable",
+        "metric": "independent published-formula source RTL audit, not official checker",
+        "candidate_sha256": hashlib.sha256(text.encode()).hexdigest(),
+        "candidate_cost": None,
+        "original_cost": None,
+        "reduction": None,
+        "original_gate_count": None,
+        "max_allowed_cost": None,
+        "remaining_cost_to_cut": None,
+        "reduction_denominator": "input-primitive-gate-count",
+        "required_reduction": 0.7,
+        "passes_reduction_threshold": None,
     }
-    result['rtl_cost_audit'] = audit
-    proved = result.get('status') == 'proved' and result.get('artifact_status') == 'proved'
-    result['quality_accepted'] = None if proved else False
+    result["rtl_cost_audit"] = audit
+    proved = result.get("status") == "proved" and result.get("artifact_status") == "proved"
+    result["quality_accepted"] = None if proved else False
     try:
-        measured = _measure_source_cost(original_path, text, top='top', top_n_hotspots=8)
+        measured = _measure_source_cost(original_path, text, top="top", top_n_hotspots=8)
         audit.update(measured)
-        result['quality_accepted'] = proved and bool(audit.get('passes_reduction_threshold'))
-        should_warn = proved or (result.get('sim_only') is True and result.get('status') == 'candidate')
-        if should_warn and audit.get('passes_reduction_threshold') is False:
+        result["quality_accepted"] = proved and bool(audit.get("passes_reduction_threshold"))
+        should_warn = proved or (result.get("sim_only") is True and result.get("status") == "candidate")
+        if should_warn and audit.get("passes_reduction_threshold") is False:
             warn = _quality_warning(audit)
             if warn is not None:
-                result['quality_warning'] = warn
+                result["quality_warning"] = warn
     except (ImportError, OSError, UnicodeError, ValueError, TypeError, RuntimeError) as exc:
-        audit['reason'] = f'{type(exc).__name__}: {exc}'[:1000]
+        audit["reason"] = f"{type(exc).__name__}: {exc}"[:1000]
     return result
 
 

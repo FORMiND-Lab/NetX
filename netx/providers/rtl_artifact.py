@@ -1341,7 +1341,7 @@ def pack_weighted_sum(session, baseline, module=None, signal=None, *, lanes=None
                       order_trials=1, deadline_monotonic):
     """Admit a local universal digit identity by transitivity with a host proof."""
     try:
-        from exp.rtl_cost import source_cost
+        from netx.providers.rtl_cost import source_cost
         from netx.verify.weighted_packing import pack
         from netx.verify.weighted_partitions import pack_best, pack_grouped
     except ImportError:

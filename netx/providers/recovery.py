@@ -117,7 +117,7 @@ def _direct_recovery(session, engine, timeout, deadline_monotonic, shifted_proof
         candidate = emit(forms, fixed_width_literals)
         if incumbent is not None:
             try:
-                from exp.rtl_cost import source_cost
+                from netx.providers.rtl_cost import source_cost
                 before = source_cost(emit(incumbent, fixed_width_literals), top='top')['cost']
                 after = source_cost(candidate, top='top')['cost']
             except (ImportError, ValueError, RuntimeError, KeyError):
@@ -249,7 +249,7 @@ def _compact_mux_artifact(session, text, outputs, signed, timeout, deadline):
     candidate = expr_to_verilog('top', session.nl.in_words, specs, signed,
                                port_order=session.base.port_order)
     try:
-        from exp.rtl_cost import source_cost
+        from netx.providers.rtl_cost import source_cost
 
         if source_cost(candidate, top='top')['cost'] >= source_cost(text, top='top')['cost']:
             return None

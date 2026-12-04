@@ -337,7 +337,7 @@ def pack_grouped(reference, module, signal, *, group_sizes, order_trials, deadli
 
 def pack_best(reference, *, deadline):
     """Try the most promising accumulators and select the cheapest proved rewrite."""
-    from exp.rtl_cost import source_cost
+    from netx.providers.rtl_cost import source_cost
 
     best = None
     checked = 0

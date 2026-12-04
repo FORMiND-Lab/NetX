@@ -21,3 +21,9 @@ refer/
 benchmarks/epfl/cases/
 benchmarks/iccad17/cases/
 docs/
+exp/
+benchmarks/
+tests/
+scripts/eco21_run.py
+scripts/eco_2017.py
+scripts/eco_best.py
