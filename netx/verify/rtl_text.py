@@ -91,14 +91,16 @@ module _netx_ripple_alu (A, B, CI, BI, X, Y, CO);
   assign Y = P ^ C;
 endmodule
 """
-_RTL_AIG_CACHE_VER = "rtl-aig-v6"
+_RTL_AIG_CACHE_VER = "rtl-aig-v7"
 # Exact Yosys `proc` sequence omitting `proc_rom` (so pure combinational `always @* case`
-# LUTs remain combinational `$pmux` cells instead of `$mem_v2`) and `proc_rmdead` (so an
-# explicit `default:` branch in an exhaustive `case` is not stripped into an `'x'` fallback).
+# LUTs remain combinational `$pmux` cells instead of `$mem_v2`). Keeping `proc_rmdead`
+# lets Yosys prove exhaustive `2^W`-arm `case` statements have no implicit latch hold
+# path without requiring an unreachable `default:`; `_is_exhaustive_pmux_default` then
+# mathematically proves any resulting `$pmux.A` `'x'` fallback unreachable for `1 <= W <= 12`.
 # All stateful/latch/memory passes (`proc_init`, `proc_arst`, `proc_dlatch`, `proc_dff`,
 # `proc_memwr`) and `opt_expr -keepdc` remain intact so real state and real `'x'`/`'z'` fail closed.
 _COMB_PROC = (
-    'proc_clean; proc_prune; proc_init; proc_arst; proc_mux; '
+    'proc_clean; proc_rmdead; proc_prune; proc_init; proc_arst; proc_mux; '
     'proc_dlatch; proc_dff; proc_memwr; proc_clean; opt_expr -keepdc'
 )
 
@@ -209,6 +211,141 @@ def _is_exhaustive_pmux_default(module: dict, cell: dict, bit_drivers: dict[int,
     return len(covered) == n_arms
 
 
+_COMMUTATIVE_PRED_CELLS = frozenset({
+    '$eq', '$ne', '$and', '$or', '$xor', '$xnor', '$logic_and', '$logic_or', '$add', '$mul',
+})
+_PURE_PRED_CELLS = frozenset({
+    '$eq', '$ne', '$logic_not', '$logic_and', '$logic_or', '$not', '$and', '$or', '$xor', '$xnor',
+    '$reduce_and', '$reduce_or', '$reduce_xor', '$reduce_xnor', '$reduce_bool', '$lt', '$le', '$gt', '$ge',
+})
+
+
+def _bits_structurally_equal(
+    b1,
+    b2,
+    bit_drivers: dict[int, dict],
+    *,
+    depth: int = 0,
+    max_depth: int = 4,
+) -> bool:
+    """Prove two 1-bit signals are identically equal over all 2-state inputs by bounded structural equality."""
+    if b1 == b2:
+        return True
+    if depth >= max_depth or type(b1) is not int or type(b2) is not int:
+        return False
+    d1 = bit_drivers.get(b1)
+    d2 = bit_drivers.get(b2)
+    if d1 is None or d2 is None:
+        return False
+    t1 = d1.get('type')
+    if t1 != d2.get('type') or t1 not in _PURE_PRED_CELLS:
+        return False
+    if d1.get('parameters') != d2.get('parameters'):
+        return False
+    c1 = d1.get('connections', {})
+    c2 = d2.get('connections', {})
+    if c1.get('Y') != [b1] or c2.get('Y') != [b2]:
+        return False
+    pdirs1 = d1.get('port_directions', {})
+    if pdirs1 != d2.get('port_directions', {}):
+        return False
+    in_pins = sorted(p for p, pd in pdirs1.items() if pd == 'input')
+    if not in_pins:
+        return False
+    for pin in in_pins:
+        v1 = c1.get(pin, [])
+        v2 = c2.get(pin, [])
+        if len(v1) != len(v2):
+            return False
+        if any(type(x) is not int and x not in ('0', '1') for x in v1):
+            return False
+        if any(type(x) is not int and x not in ('0', '1') for x in v2):
+            return False
+    if t1 in _COMMUTATIVE_PRED_CELLS and in_pins == ['A', 'B']:
+        a1, b1v = c1['A'], c1['B']
+        a2, b2v = c2['A'], c2['B']
+        if (
+            all(_bits_structurally_equal(x, y, bit_drivers, depth=depth + 1, max_depth=max_depth) for x, y in zip(a1, a2))
+            and all(_bits_structurally_equal(x, y, bit_drivers, depth=depth + 1, max_depth=max_depth) for x, y in zip(b1v, b2v))
+        ):
+            return True
+        if len(a1) == len(b2v) and len(b1v) == len(a2):
+            return (
+                all(_bits_structurally_equal(x, y, bit_drivers, depth=depth + 1, max_depth=max_depth) for x, y in zip(a1, b2v))
+                and all(_bits_structurally_equal(x, y, bit_drivers, depth=depth + 1, max_depth=max_depth) for x, y in zip(b1v, a2))
+            )
+        return False
+    for pin in in_pins:
+        if not all(
+            _bits_structurally_equal(x, y, bit_drivers, depth=depth + 1, max_depth=max_depth)
+            for x, y in zip(c1[pin], c2[pin])
+        ):
+            return False
+    return True
+
+
+def _is_guarded_dead_mux_default(
+    cname: str,
+    cell: dict,
+    bit_drivers: dict[int, dict],
+    bit_consumers: dict[int, list[tuple[str, dict, str, int]]],
+    output_port_bits: set[int],
+) -> bool:
+    """Prove mathematically that a `$mux` cell's `A` port is unreachable in 2-state logic.
+
+    Yosys `proc_mux` lowers nested `case`/`if` statements inside a `case` arm into an
+    inner `$mux` with `A = W'bx` whose output `Y` feeds ONLY the matching `B` arm of an
+    enclosing `$mux`/`$pmux` guarded by an equivalent select bit `g == S`. We accept this
+    ONLY when every single consumer of every bit in `Y` is a `$mux`/`$pmux` `B` arm whose
+    select guard is proved identically equal to `cell.S[0]`, and `Y` never reaches a port
+    directly or remains unguarded.
+    """
+    if cell.get('type') != '$mux':
+        return False
+    conns = cell.get('connections', {})
+    s_bits = conns.get('S', [])
+    b_bits = conns.get('B', [])
+    y_bits = conns.get('Y', [])
+    if len(s_bits) != 1 or type(s_bits[0]) is not int:
+        return False
+    if not y_bits or any(type(b) is not int for b in y_bits):
+        return False
+    if any(type(b) is not int and b not in ('0', '1') for b in b_bits):
+        return False
+    if any(b in output_port_bits for b in y_bits):
+        return False
+    s_bit = s_bits[0]
+    for y_bit in y_bits:
+        uses = bit_consumers.get(y_bit, [])
+        if not uses:
+            return False
+        for cons_name, cons_cell, cons_pin, bit_pos in uses:
+            if cons_name == cname:
+                return False
+            ctype = cons_cell.get('type')
+            if cons_pin != 'B' or ctype not in ('$mux', '$pmux'):
+                return False
+            cons_s = cons_cell.get('connections', {}).get('S', [])
+            if ctype == '$mux':
+                if len(cons_s) != 1:
+                    return False
+                guard_bit = cons_s[0]
+            else:
+                try:
+                    cw = int(str(cons_cell.get('parameters', {}).get('WIDTH', '0')), 2)
+                except ValueError:
+                    return False
+                if cw <= 0:
+                    return False
+                arm_idx = bit_pos // cw
+                if arm_idx < 0 or arm_idx >= len(cons_s):
+                    return False
+                guard_bit = cons_s[arm_idx]
+            if not _bits_structurally_equal(s_bit, guard_bit, bit_drivers):
+                return False
+    return True
+
+
 def _is_dead_yosys_func_wire(wname: str, wire: dict) -> bool:
     """Allow ephemeral Yosys `$func$` nosync local wires left behind after inlining.
 
@@ -236,13 +373,19 @@ def _binary(design, allowed, *, stage='elaborated', check_netnames=True, sanitiz
     for module in design['modules'].values():
         bad_cells = sorted({c['type'] for c in module['cells'].values() if c['type'] not in allowed})
         if bad_cells:
+            hint = (
+                ' (for combinational case/if blocks, assign a default value or add a default branch)'
+                if any('latch' in ct for ct in bad_cells) else ''
+            )
             raise ValueError(
-                f'state, memory, formal cells or black boxes are unsupported (stage={stage}, cells={bad_cells[:6]})'
+                f'state, memory, formal cells or black boxes are unsupported (stage={stage}, cells={bad_cells[:6]}){hint}'
             )
         init_nets = [n for n, w in module['netnames'].items() if 'init' in w.get('attributes', {})]
         if init_nets:
             raise ValueError(f'initialized state is unsupported (stage={stage}, signals={init_nets[:6]})')
         bit_drivers: dict[int, dict] | None = None
+        bit_consumers: dict[int, list[tuple[str, dict, str, int]]] | None = None
+        output_port_bits: set[int] | None = None
         bad_signals: list[str] = []
         for pname, p in module['ports'].items():
             if any(type(bit) is not int and bit not in ('0', '1') for bit in p['bits']):
@@ -256,17 +399,37 @@ def _binary(design, allowed, *, stage='elaborated', check_netnames=True, sanitiz
         for cname, c in module['cells'].items():
             for pin, bits in c['connections'].items():
                 if any(type(bit) is not int and bit not in ('0', '1') for bit in bits):
-                    if stage == 'elaborated' and c['type'] == '$pmux' and pin == 'A':
+                    if stage == 'elaborated' and c['type'] in ('$pmux', '$mux') and pin == 'A':
                         if bit_drivers is None:
                             bit_drivers = {}
-                            for cell_obj in module['cells'].values():
+                            bit_consumers = {}
+                            for cn_obj, cell_obj in module['cells'].items():
                                 pdirs = cell_obj.get('port_directions', {})
                                 for cpin, cbits in cell_obj['connections'].items():
-                                    if pdirs.get(cpin) == 'output':
+                                    pdir = pdirs.get(cpin)
+                                    if pdir == 'output':
                                         for cb in cbits:
                                             if type(cb) is int:
                                                 bit_drivers[cb] = cell_obj
-                        if _is_exhaustive_pmux_default(module, c, bit_drivers):
+                                    elif pdir == 'input':
+                                        for pos, cb in enumerate(cbits):
+                                            if type(cb) is int:
+                                                bit_consumers.setdefault(cb, []).append((cn_obj, cell_obj, cpin, pos))
+                            output_port_bits = {
+                                bit
+                                for port_obj in module['ports'].values()
+                                if port_obj.get('direction') != 'input'
+                                for bit in port_obj.get('bits', ())
+                                if type(bit) is int
+                            }
+                        if c['type'] == '$pmux' and _is_exhaustive_pmux_default(module, c, bit_drivers):
+                            if sanitize_dead_pmux_a:
+                                c['connections']['A'] = ['0' for _ in bits]
+                                mutated = True
+                            continue
+                        if c['type'] == '$mux' and _is_guarded_dead_mux_default(
+                            cname, c, bit_drivers, bit_consumers or {}, output_port_bits or set(),
+                        ):
                             if sanitize_dead_pmux_a:
                                 c['connections']['A'] = ['0' for _ in bits]
                                 mutated = True

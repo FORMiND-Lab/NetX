@@ -44,12 +44,11 @@ _CPP_SOURCE = r"""
 #include <cstring>
 #include <fstream>
 #include <iostream>
+#include <mutex>
 #include <sstream>
 #include <string>
+#include <thread>
 #include <vector>
-#ifdef _OPENMP
-#include <omp.h>
-#endif
 
 typedef uint64_t v8u64 __attribute__((vector_size(64)));
 
@@ -197,21 +196,20 @@ int main(int argc, char** argv) {
         0xFFFFFFFF00000000ULL,
     };
 
-#ifdef _OPENMP
-    if (n_parts == 1ULL) {
-        omp_set_num_threads(1);
-    } else if (req_threads > 0) {
-        omp_set_num_threads(req_threads);
+    int hw_threads = static_cast<int>(std::thread::hardware_concurrency());
+    if (hw_threads <= 0) hw_threads = 4;
+    int actual_threads = (n_parts == 1ULL) ? 1 : (req_threads > 0 ? req_threads : hw_threads);
+    if (actual_threads < 1) actual_threads = 1;
+    if (static_cast<uint64_t>(actual_threads) > n_parts) {
+        actual_threads = static_cast<int>(n_parts);
     }
-    int actual_threads = omp_get_max_threads();
-#else
-    int actual_threads = 1;
-#endif
 
     std::atomic<bool> stop_flag{false};
     std::atomic<bool> found_cex{false};
     std::atomic<bool> timed_out{false};
     std::atomic<uint64_t> parts_done{0};
+    std::atomic<uint64_t> next_part{0};
+    std::mutex cex_mu;
     uint64_t best_cex_pat = ~0ULL;
     std::vector<uint32_t> best_cex_outs;
 
@@ -219,8 +217,7 @@ int main(int argc, char** argv) {
     const v8u64 all_ones = make_splat(~0ULL);
     const v8u64 inv_tbl[2] = {all_zero, all_ones};
 
-    #pragma omp parallel
-    {
+    auto worker = [&]() {
         std::vector<uint32_t> lit_map(total_nodes, 0u);
         std::vector<uint32_t> simp_l0(total_nodes, 0u);
         std::vector<uint32_t> simp_l1(total_nodes, 0u);
@@ -262,14 +259,18 @@ int main(int argc, char** argv) {
 
         uint64_t local_parts_done = 0;
 
-        #pragma omp for schedule(dynamic, 4)
-        for (uint64_t part = 0; part < n_parts; ++part) {
-            if (stop_flag.load(std::memory_order_relaxed)) continue;
-            if (std::chrono::steady_clock::now() >= t_deadline) {
-                timed_out.store(true, std::memory_order_relaxed);
-                stop_flag.store(true, std::memory_order_relaxed);
-                continue;
-            }
+        while (true) {
+            if (stop_flag.load(std::memory_order_relaxed)) break;
+            const uint64_t p_begin = next_part.fetch_add(uint64_t{4}, std::memory_order_relaxed);
+            if (p_begin >= n_parts) break;
+            const uint64_t p_end = std::min<uint64_t>(p_begin + uint64_t{4}, n_parts);
+            for (uint64_t part = p_begin; part < p_end; ++part) {
+                if (stop_flag.load(std::memory_order_relaxed)) break;
+                if (std::chrono::steady_clock::now() >= t_deadline) {
+                    timed_out.store(true, std::memory_order_relaxed);
+                    stop_flag.store(true, std::memory_order_relaxed);
+                    break;
+                }
 
             // 1. Forward constant propagation & local AND identities for this partition
             lit_map[0] = 0u;
@@ -318,8 +319,8 @@ int main(int argc, char** argv) {
             }
             if (instant_cex) {
                 uint64_t pat = part << low_bits;
-                #pragma omp critical
                 {
+                    std::lock_guard<std::mutex> lk(cex_mu);
                     if (!found_cex.load() || pat < best_cex_pat) {
                         best_cex_pat = pat;
                         best_cex_outs = std::move(instant_failing);
@@ -327,7 +328,7 @@ int main(int argc, char** argv) {
                     found_cex.store(true, std::memory_order_release);
                     stop_flag.store(true, std::memory_order_release);
                 }
-                continue;
+                break;
             }
             if (active_pos.empty()) {
                 ++local_parts_done;
@@ -476,8 +477,8 @@ int main(int argc, char** argv) {
                         uint64_t vc_b = ((tmp_c[hit_lane] >> hit_bit) & 1ULL) ^ (lc & 1u);
                         if (vo_b != vc_b) failing.push_back(po_ptr[k].po_idx);
                     }
-                    #pragma omp critical
                     {
+                        std::lock_guard<std::mutex> lk(cex_mu);
                         if (!found_cex.load() || pat < best_cex_pat) {
                             best_cex_pat = pat;
                             best_cex_outs = std::move(failing);
@@ -492,8 +493,22 @@ int main(int argc, char** argv) {
             if (!part_failed) {
                 ++local_parts_done;
             }
+            }
         }
         parts_done.fetch_add(local_parts_done, std::memory_order_relaxed);
+    };
+
+    if (actual_threads == 1) {
+        worker();
+    } else {
+        std::vector<std::thread> pool;
+        pool.reserve(static_cast<size_t>(actual_threads));
+        for (int t = 0; t < actual_threads; ++t) {
+            pool.emplace_back(worker);
+        }
+        for (auto& th : pool) {
+            th.join();
+        }
     }
 
     double elapsed = std::chrono::duration<double>(std::chrono::steady_clock::now() - t_start).count();
@@ -507,7 +522,7 @@ int main(int argc, char** argv) {
         std::cout << "],\"threads\":" << actual_threads << ",\"seconds\":" << elapsed << "}\n";
         return 0;
     }
-    if (!timed_out.load() && parts_done.load() == n_parts) {
+    if (!found_cex.load() && !timed_out.load() && parts_done.load() == n_parts) {
         std::cout << "{\"status\":\"proved\",\"patterns\":" << total_patterns
                   << ",\"partitions\":" << n_parts << ",\"threads\":" << actual_threads
                   << ",\"seconds\":" << elapsed << "}\n";
@@ -524,6 +539,37 @@ int main(int argc, char** argv) {
 
 _BIN_CACHE: Path | None = None
 _COMPILE_FAILED: bool = False
+_LAST_COMPILE_ERROR: str | None = None
+
+
+def _find_cxx_compiler() -> str | None:
+    """Find a C++17 compiler (portable across Linux GCC/Clang and macOS Apple Clang)."""
+    candidates: list[str] = []
+    for env_key in ("NETX_CXX", "CXX"):
+        v = os.environ.get(env_key, "").strip()
+        if v:
+            candidates.append(v)
+    candidates.extend(["c++", "g++", "clang++", "/usr/bin/c++", "/usr/bin/clang++", "/usr/bin/g++"])
+    for cand in candidates:
+        found = shutil.which(cand) if os.sep not in cand else (cand if Path(cand).is_file() else None)
+        if found:
+            return found
+    return None
+
+
+def last_compile_error() -> str | None:
+    return _LAST_COMPILE_ERROR
+
+
+def diagnose_omp_eps_toolchain() -> dict:
+    """Inspect C++17 compiler availability for the multi-threaded SIMD EPS prover."""
+    cxx = _find_cxx_compiler()
+    return {
+        "available": bool(cxx),
+        "compiler": str(Path(cxx).resolve()) if cxx else None,
+        "cached_binary": str(_BIN_CACHE) if (_BIN_CACHE and _BIN_CACHE.is_file()) else None,
+        "last_compile_error": _LAST_COMPILE_ERROR,
+    }
 
 
 def _default_threads() -> int:
@@ -540,47 +586,60 @@ def _default_threads() -> int:
 
 
 def _ensure_binary(timeout: float = 20.0) -> Path | None:
-    """Compile and content-hash cache the OpenMP SIMD EPS binary on demand."""
-    global _BIN_CACHE, _COMPILE_FAILED
+    """Compile and content-hash cache the multi-threaded C++17 SIMD EPS binary on demand."""
+    global _BIN_CACHE, _COMPILE_FAILED, _LAST_COMPILE_ERROR
     if _BIN_CACHE is not None and _BIN_CACHE.is_file():
         return _BIN_CACHE
     if _COMPILE_FAILED:
         return None
-    cxx = shutil.which("g++") or ("/usr/bin/g++" if Path("/usr/bin/g++").is_file() else None)
+    cxx = _find_cxx_compiler()
     if not cxx:
         _COMPILE_FAILED = True
+        _LAST_COMPILE_ERROR = "no C++17 compiler (c++/g++/clang++) found on PATH"
         return None
     src_sha = hashlib.sha256(_CPP_SOURCE.encode()).hexdigest()[:16]
     base_dir = (cache_root() or (Path(tempfile.gettempdir()) / "netx-omp-eps")) / "bin"
     try:
         base_dir.mkdir(parents=True, exist_ok=True)
-    except OSError:
+    except OSError as exc:
         _COMPILE_FAILED = True
+        _LAST_COMPILE_ERROR = f"cannot create cache dir {base_dir}: {exc}"
         return None
     bin_path = base_dir / f"aig_omp_eps_{src_sha}"
     if bin_path.is_file() and os.access(bin_path, os.X_OK):
         _BIN_CACHE = bin_path
+        _LAST_COMPILE_ERROR = None
         return bin_path
 
     tmp_cpp = base_dir / f".aig_omp_eps_{src_sha}_{uuid.uuid4().hex}.cpp"
     tmp_bin = base_dir / f".aig_omp_eps_{src_sha}_{uuid.uuid4().hex}.bin"
     try:
         tmp_cpp.write_text(_CPP_SOURCE)
-        cmd = [cxx, "-O3", "-std=c++17", "-fopenmp", "-march=native", str(tmp_cpp), "-o", str(tmp_bin)]
-        res = subprocess.run(cmd, capture_output=True, text=True, timeout=max(5.0, timeout))
-        if res.returncode != 0 or not tmp_bin.is_file():
-            # Fallback without -march=native if host CPU flags reject it
-            cmd_fb = [cxx, "-O3", "-std=c++17", "-fopenmp", str(tmp_cpp), "-o", str(tmp_bin)]
-            res = subprocess.run(cmd_fb, capture_output=True, text=True, timeout=max(5.0, timeout))
-        if res.returncode != 0 or not tmp_bin.is_file():
+        attempts = [
+            [cxx, "-O3", "-std=c++17", "-pthread", "-march=native", str(tmp_cpp), "-o", str(tmp_bin)],
+            [cxx, "-O3", "-std=c++17", "-pthread", str(tmp_cpp), "-o", str(tmp_bin)],
+        ]
+        last_err = ""
+        built = False
+        for cmd in attempts:
+            res = subprocess.run(cmd, capture_output=True, text=True, timeout=max(5.0, timeout))
+            if res.returncode == 0 and tmp_bin.is_file():
+                built = True
+                break
+            err_tail = (res.stderr or res.stdout).strip().replace("\n", " | ")[-300:]
+            last_err = f"{' '.join(cmd[:5])} failed (rc={res.returncode}): {err_tail}"
+        if not built:
             _COMPILE_FAILED = True
+            _LAST_COMPILE_ERROR = last_err or f"{cxx} failed to compile SIMD EPS binary"
             return None
         os.chmod(tmp_bin, 0o755)
         os.replace(tmp_bin, bin_path)
         _BIN_CACHE = bin_path
+        _LAST_COMPILE_ERROR = None
         return bin_path
-    except (OSError, subprocess.SubprocessError):
+    except (OSError, subprocess.SubprocessError) as exc:
         _COMPILE_FAILED = True
+        _LAST_COMPILE_ERROR = f"{cxx} compilation error: {exc}"
         return None
     finally:
         tmp_cpp.unlink(missing_ok=True)
@@ -671,10 +730,11 @@ def omp_eps_prove_pair(
 
     bin_path = _ensure_binary(timeout=min(timeout * 0.4, 20.0))
     if bin_path is None:
+        detail = _LAST_COMPILE_ERROR or "C++17 compiler unavailable"
         return {
             "status": "unknown",
             "method": "omp-simd-exhaustive-aig-miter",
-            "reason": "C++ OpenMP toolchain unavailable",
+            "reason": f"C++17 SIMD EPS toolchain unavailable: {detail}",
             "seconds": time.monotonic() - started,
         }
 

@@ -80,7 +80,15 @@ def run_portfolio(app, sid, *, deadline, remaining, proof_timeout, source_size):
     if result.get('result', {}).get('omitted'):
         result = app.ledger.evidence(result['evidence_id'])
     selected = 'netx'
-    trials = [{'strategy':selected, 'status':result['status'], 'evidence_id':result['evidence_id']}]
+    trials = [{
+        'strategy': selected,
+        'status': result['status'],
+        'evidence_id': result['evidence_id'],
+        'operation_budget_seconds': initial_budget,
+        **({'seconds': result['seconds']} if result.get('seconds') is not None else {}),
+        **({'reason': result.get('reason') or result.get('result', {}).get('reason')}
+           if (result.get('reason') or result.get('result', {}).get('reason')) else {}),
+    }]
     hierarchy = None
     hierarchy_deadline = deadline - reserved - idiom_reserved
     if (result['status'] != 'proved'
@@ -119,6 +127,7 @@ def run_portfolio(app, sid, *, deadline, remaining, proof_timeout, source_size):
         trials.append({'strategy':'weighted', 'status':candidate['status'],
                        'evidence_id':candidate['evidence_id'], 'operation_budget_seconds':left,
                        'arithmetic_budget_seconds':weighted_budget,
+                       **({'seconds': candidate['seconds']} if candidate.get('seconds') is not None else {}),
                        'reason':candidate.get('reason') or payload.get('reason')})
         if candidate['status'] == payload.get('artifact_status') == 'proved' and payload.get('candidate_verilog'):
             new_cost = payload.get('rtl_cost_audit', {}).get('candidate_cost')
@@ -144,6 +153,10 @@ def run_portfolio(app, sid, *, deadline, remaining, proof_timeout, source_size):
             idioms = app.ledger.evidence(idioms['evidence_id'])
         payload = idioms['result']
         trials.append({'strategy': 'idioms', 'status': idioms['status'], 'evidence_id': idioms['evidence_id'],
+                       'operation_budget_seconds': left,
+                       **({'seconds': idioms['seconds']} if idioms.get('seconds') is not None else {}),
+                       **({'reason': idioms.get('reason') or payload.get('reason')}
+                          if (idioms.get('reason') or payload.get('reason')) else {}),
                        'abstraction': payload.get('abstraction'),
                        'residual_outputs': len(payload.get('residual_outputs') or [])})
         if idioms['status'] == payload.get('artifact_status') == 'proved':
@@ -169,8 +182,22 @@ def result_for_session(app, sid, target, source_sha, *, deadline, proof_timeout,
     ]
     payload = receipt['result']
     if receipt['status'] != 'proved':
-        return dict(payload, status=receipt['status'], portfolio=trace,
-                    reason=receipt.get('reason') or payload.get('reason') or 'portfolio did not prove a complete artifact')
+        parts = []
+        for tr in trace.get('strategy_trials', ()):
+            sname = tr.get('strategy', '?')
+            sreason = tr.get('reason')
+            sbudget = tr.get('operation_budget_seconds')
+            if isinstance(sreason, str) and 'wall-clock deadline exceeded' in sreason and isinstance(sbudget, (int, float)):
+                parts.append(f'{sname}: stage budget {sbudget:.1f}s exceeded')
+            elif sreason:
+                parts.append(f'{sname}: {sreason}')
+            else:
+                parts.append(f'{sname}: {tr.get("status", "unknown")}')
+        summary_reason = (
+            f'portfolio did not prove a complete artifact ({"; ".join(parts)})'
+            if parts else (receipt.get('reason') or payload.get('reason') or 'portfolio did not prove a complete artifact')
+        )
+        return dict(payload, status=receipt['status'], portfolio=trace, reason=summary_reason)
     artifact = payload.get('candidate_verilog')
     proof = payload.get('artifact_proof', {})
     checksum = hashlib.sha256(artifact.encode()).hexdigest() if isinstance(artifact, str) and artifact else None

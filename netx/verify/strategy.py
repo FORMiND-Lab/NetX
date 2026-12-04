@@ -717,6 +717,7 @@ def _prove_local_obligation(
         return sub_o, sub_c
 
     eps_bit_cap = 20
+    omp_diag: str | None = None
     if used_bits <= eps_bit_cap and not legal and left() > 0.3:
         sub_o, sub_c = _build_used_sub_pair()
         eps_cap_s = min(left(), 5.0)
@@ -746,6 +747,18 @@ def _prove_local_obligation(
                 "counterexample": omp_res["counterexample"],
                 "seconds": time.monotonic() - started,
             }
+        if omp_res.get("reason"):
+            omp_diag = str(omp_res["reason"])
+        # If the C++17 multi-threaded prover toolchain is unavailable, fall back to
+        # in-process single-thread EPS for 21..24-bit cones before giving up on L1.
+        if used_bits <= 24 and omp_diag and "toolchain unavailable" in omp_diag.lower() and left() > 0.5:
+            eps_fb = eps_prove_pair(sub_o, sub_c, min(left() * 0.5, 5.0), max_bits=24)
+            if eps_fb["status"] == "proved" and left() > 0:
+                if ckey is not None:
+                    store.put_proved_cert(ckey, "local-eps")
+                return {"status": "proved", "method": "local-eps", "seconds": time.monotonic() - started}
+            if eps_fb["status"] == "refuted":
+                return {"status": "refuted", "method": "local-eps", "counterexample": eps_fb["counterexample"], "seconds": time.monotonic() - started}
 
     # 3b. Optional cut-scoped exhaustive control split (`cut.split`)
     if cut_split is not None and left() > 0.8:
@@ -1055,7 +1068,13 @@ def _prove_local_obligation(
                     "counterexample": omp_res["counterexample"],
                     "seconds": time.monotonic() - started,
                 }
-        return {"status": "unknown", "method": f"local-{res['method']}", "reason": "local obligation undecided", "seconds": time.monotonic() - started}
+            if omp_res.get("reason"):
+                omp_diag = str(omp_res["reason"])
+        reason_out = f"local obligation undecided ({omp_diag})" if omp_diag else "local obligation undecided"
+        out_unk = {"status": "unknown", "method": f"local-{res['method']}", "reason": reason_out, "seconds": time.monotonic() - started}
+        if omp_diag:
+            out_unk["omp_reason"] = omp_diag
+        return out_unk
 
 
 def _brugger_dependency_graph(
@@ -2571,6 +2590,7 @@ def _execute_split(
     # Fast-path: when splitting a large (>=5000-gate) 25..32-PI unconstrained circuit into >=64 cases,
     # partition-pruned OpenMP SIMD exhaustive simulation closes all 2^I inputs directly.
     total_pi_bits = sum(w.width for w in orig.in_words)
+    omp_top_reason: str | None = None
     if (
         not legal
         and len(orig.gates) >= 5000
@@ -2587,6 +2607,7 @@ def _execute_split(
                 "method": omp_res["method"],
                 "planned_cases": total,
                 "proved_cases": total,
+                "eps_proved_cases": total,
                 "planned_patterns": omp_res.get("planned_patterns"),
                 "covered_patterns": omp_res.get("covered_patterns"),
                 "outputs": [
@@ -2608,12 +2629,15 @@ def _execute_split(
                 ],
                 "seconds": round(time.monotonic() - started, 4),
             }
+        if omp_res.get("reason") and "toolchain unavailable" in str(omp_res["reason"]).lower():
+            omp_top_reason = str(omp_res["reason"])
     proved_cofactors: dict[tuple[str, str, tuple], int] = {}
     proved_cases = 0
     reused_cases = 0
     unreachable_cases = 0
     batched_proved_cases = 0
     eps_proved_cases = 0
+    local_proved_methods: dict[str, int] = {}
     abc_batches_run = 0
     straggler = None
     cex_found = None
@@ -2785,6 +2809,10 @@ def _execute_split(
                 if res["status"] == "proved":
                     proved_cofactors[(o_sha, c_sha, leaf_legal_key)] = case_idx
                     proved_cases += 1
+                    rmeth = str(res.get("method") or "local-unknown")
+                    local_proved_methods[rmeth] = local_proved_methods.get(rmeth, 0) + 1
+                    if rmeth == "local-eps" or "omp-simd-exhaustive" in rmeth or "exhaustive-aig" in rmeth:
+                        eps_proved_cases += 1
                 elif res["status"] == "refuted":
                     lifted = _lift_split_cex(orig, assigned, res.get("counterexample"))
                     if _confirm_split_cex(orig, cand, lifted, legal):
@@ -2819,7 +2847,7 @@ def _execute_split(
             "seconds": round(time.monotonic() - started, 4),
         }
     if proved_cases == total and time.monotonic() < deadline:
-        return {
+        proved_out = {
             "status": "proved",
             "method": "exhaustive-control-split",
             "planned_cases": total,
@@ -2832,7 +2860,10 @@ def _execute_split(
             "outputs": [{"po": w.name, "width": w.width, "status": "proved", "method": "exhaustive-control-split"} for w in orig.out_words],
             "seconds": round(time.monotonic() - started, 4),
         }
-    return {
+        if local_proved_methods:
+            proved_out["local_proved_methods"] = local_proved_methods
+        return proved_out
+    unk_out = {
         "status": "unknown",
         "method": "exhaustive-control-split",
         "planned_cases": total,
@@ -2846,6 +2877,11 @@ def _execute_split(
         "outputs": [{"po": w.name, "width": w.width, "status": "unknown"} for w in orig.out_words],
         "seconds": round(time.monotonic() - started, 4),
     }
+    if local_proved_methods:
+        unk_out["local_proved_methods"] = local_proved_methods
+    if omp_top_reason:
+        unk_out["omp_eps_reason"] = omp_top_reason
+    return unk_out
 
 
 def execute_strategy(

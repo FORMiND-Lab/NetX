@@ -35,7 +35,8 @@ def validate_rtl_text(text, max_bytes: int = MAX_RTL_SOURCE_BYTES, *, allow_proc
         raise ValueError("procedural constructs are outside scalar-primitive combinational subset")
     for name in re.findall(r"(?<![\w$])\$[A-Za-z_][\w$]*", code):
         if name not in _SAFE_RTL_FUNCTIONS:
-            raise ValueError("unsupported system identifier " + name)
+            supported = ", ".join(sorted(_SAFE_RTL_FUNCTIONS))
+            raise ValueError(f"unsupported system identifier {name} (supported: {supported})")
 
 STRATEGY_SCHEMA = {
     "type": "object",

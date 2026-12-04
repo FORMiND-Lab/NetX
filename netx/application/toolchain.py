@@ -136,6 +136,19 @@ def diagnose_environment(workspace=None) -> dict:
         'role': 'Optional C++ SIMD accelerator for exhaustive <=24-bit EPS proofs',
     }
 
+    from netx.verify.omp_eps import diagnose_omp_eps_toolchain
+
+    cxx_info = diagnose_omp_eps_toolchain()
+    binaries['c++'] = {
+        'available': cxx_info['available'],
+        'required': False,
+        'configured': os.environ.get('NETX_CXX') or os.environ.get('CXX') or 'c++',
+        'env_var': 'NETX_CXX',
+        'path': cxx_info['compiler'],
+        'role': 'Optional C++17 compiler for multi-threaded SIMD exhaustive EPS proofs (21..32 PIs)',
+        **({'last_compile_error': cxx_info['last_compile_error']} if cxx_info.get('last_compile_error') else {}),
+    }
+
     resolved_ws = str(Path(workspace or os.environ.get('NETX_WORKSPACE') or '.netx').expanduser().resolve())
     return {
         'status': 'ready' if not missing_req else 'missing-required-tools',

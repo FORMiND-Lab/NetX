@@ -51,6 +51,7 @@ class Netlist:
     const0: int | None = None
     const1: int | None = None
     port_order: tuple[str, ...] = ()
+    assign_buffers: int = 0
 
     def formal_port_names(self) -> tuple[str, ...]:
         """Names in the original formal order when this view retains every port."""

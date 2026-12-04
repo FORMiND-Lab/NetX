@@ -11,20 +11,28 @@ import psutil
 
 def kill_tree(process,*,own_group=True):
     # Prefer a descendant walk (covers tools that create their own groups).
-    # Sandboxed macOS can deny process enumeration; the worker owns a separate
-    # process group, so group termination still covers its supported backends.
+    # Sandboxed macOS can deny process enumeration or return EPERM from killpg
+    # during zombie/process-group teardown races; fall back to direct kill().
     try:
         children=psutil.Process(process.pid).children(recursive=True)
-    except (psutil.Error, PermissionError):
+    except (psutil.Error, PermissionError, OSError):
         children=[]
     for child in reversed(children):
         try: child.kill()
-        except (psutil.Error, PermissionError): pass
+        except (psutil.Error, PermissionError, OSError): pass
     try:
         if own_group:os.killpg(process.pid,signal.SIGKILL)
         else:process.kill()
-    except ProcessLookupError: pass
-    process.wait()
+    except (ProcessLookupError, PermissionError, OSError):
+        try: process.kill()
+        except (ProcessLookupError, PermissionError, OSError): pass
+    try:
+        process.wait(timeout=5.0)
+    except subprocess.TimeoutExpired:
+        try: process.kill()
+        except (ProcessLookupError, PermissionError, OSError): pass
+        try: process.wait(timeout=2.0)
+        except (subprocess.TimeoutExpired, OSError): pass
 
 
 def run(request,directory,timeout,*,own_group=True,cancel_event=None):

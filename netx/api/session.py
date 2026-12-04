@@ -279,6 +279,8 @@ class Session:
             ports = [w for w in self.nl.in_words + self.nl.out_words if w.name.removesuffix(".next") not in states]
             total_pi_bits = sum(w.width for w in self.nl.in_words)
             return {"case": self.nl.name, "path": self.path, "gates": len(self.nl.gates),
+                    "primitive_gates": max(0, len(self.nl.gates) - self.nl.assign_buffers),
+                    "assign_buffers": self.nl.assign_buffers,
                     "gate_histogram": gate_hist, "max_depth": max_depth,
                     "in_words": len(self.nl.in_words), "out_words": len(self.nl.out_words),
                     "state_bits": len(self.states), "defined_words": sorted(self.words),
@@ -305,6 +307,8 @@ class Session:
         )
         return {"case": self.nl.name, "path": self.path,
                 "gates": len(self.nl.gates),
+                "primitive_gates": max(0, len(self.nl.gates) - self.nl.assign_buffers),
+                "assign_buffers": self.nl.assign_buffers,
                 "gate_histogram": gate_hist,
                 "max_depth": max_depth,
                 "in_words": [{"name": w.name, "width": w.width}

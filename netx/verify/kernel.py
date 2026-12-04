@@ -62,7 +62,7 @@ def effective_verify_workers(max_workers: int = 4) -> int:
         aff = os.sched_getaffinity(0)
         return min(cap, max(1, len(aff)))
     except (AttributeError, OSError):
-        return 1
+        return min(cap, max(1, (os.cpu_count() or 1) // 2))
 
 
 def compile_native_circuit(nl: Netlist):

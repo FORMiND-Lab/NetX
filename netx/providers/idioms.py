@@ -121,6 +121,7 @@ def recover_idioms(session, abc_timeout=60.0, budget_s=600.0, *, deadline_monoto
         deadline = min(deadline, deadline_monotonic)
     chosen, tried, samples = propose(session, deadline)
     residual_names = [w.name for w in session.base.out_words if w.name not in chosen]
+    lut_outputs = [o for o, (c, _, _) in chosen.items() if c.name.startswith('lookup_table/')]
     report = {'recovery_method': 'idioms', 'samples': samples,
               'idioms_recovered_count': len(chosen),
               'residual_output_count': len(residual_names),
@@ -128,6 +129,12 @@ def recover_idioms(session, abc_timeout=60.0, budget_s=600.0, *, deadline_monoto
               'candidates_tried': tried,
               'residual_outputs': residual_names,
               'proposal_seconds': round(time.monotonic() - started, 3)}
+    if lut_outputs:
+        report['lookup_table_outputs'] = lut_outputs
+        report['semantic_warning'] = (
+            f'Proved baseline uses truth-table ROM fallback for outputs {lut_outputs}; '
+            'consider lifting word-level/behavioral semantics via check_rtl_rewrite.'
+        )
     if not chosen:
         return dict(report, status='unknown', reason='no idiom matched any output on the simulated vectors')
     verilog = emit(session, chosen, include_residual=True)

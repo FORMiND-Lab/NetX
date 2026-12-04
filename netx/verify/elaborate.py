@@ -30,17 +30,17 @@ from .cache import load_cached_aig, store_cached_aig
 from .cec import YOSYS
 
 # Exact Yosys `proc` sequence omitting `proc_rom` (so pure combinational `always @* case`
-# LUTs remain combinational `$pmux` cells instead of `$mem_v2`) and `proc_rmdead` (so an
-# explicit `default:` branch in an exhaustive `case` is not stripped into an `'x'` fallback).
+# LUTs remain combinational `$pmux` cells instead of `$mem_v2`). Keeping `proc_rmdead`
+# lets Yosys remove unreachable implicit fallthroughs in exhaustive `2^W`-arm `case` blocks.
 # All stateful/latch/memory passes (`proc_init`, `proc_arst`, `proc_dlatch`, `proc_dff`,
 # `proc_memwr`) and `opt_expr -keepdc` remain intact so real state and real `'x'`/`'z'` fail closed.
 COMB_PROC = (
-    "proc_clean; proc_prune; proc_init; proc_arst; proc_mux; "
+    "proc_clean; proc_rmdead; proc_prune; proc_init; proc_arst; proc_mux; "
     "proc_dlatch; proc_dff; proc_memwr; proc_clean; opt_expr -keepdc"
 )
 
 _SAFE_WIRE_SEL_RE = re.compile(r"^[A-Za-z_][A-Za-z0-9_$.]*(?:\[\d+\][A-Za-z0-9_$.]*)*$")
-_CUT_AIG_CACHE_VER = "cut-aig-v3"
+_CUT_AIG_CACHE_VER = "cut-aig-v4"
 
 
 def _terminate_process_group(proc: subprocess.Popen) -> None:

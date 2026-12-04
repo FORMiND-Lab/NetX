@@ -150,6 +150,7 @@ def parse_verilog_netlist(text: str, *, allow_undriven: bool = False) -> Netlist
             for index,out in enumerate(dest):
                 inp=source[index] if index<len(source) else nl.get_const(0)
                 nl.add_gate('buf',out,(inp,))
+                nl.assign_buffers += 1
             continue
         g=_INST.match(stmt)
         if g:

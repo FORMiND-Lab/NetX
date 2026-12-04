@@ -469,6 +469,104 @@ def test_updater_check_only_and_auth_diagnostics() -> None:
     print("[PASS] updater_check_only_and_auth_diagnostics")
 
 
+def test_macos_review_unit_regressions() -> None:
+    from netx.api.session import Session
+    from netx.application import process as proc_mod
+    from netx.application import reverse_portfolio as rp_mod
+    from netx.circuit.verilog import parse_verilog_netlist
+    from netx.verify import omp_eps, strategy as strat_mod
+
+    # 1. Bug 013: kill_tree survives macOS EPERM from os.killpg and falls back to process.kill()
+    killed = {"direct": False, "waited": False}
+
+    class FakeProc:
+        pid = 999999
+
+        def kill(self):
+            killed["direct"] = True
+
+        def wait(self, timeout=None):
+            killed["waited"] = True
+            return -9
+
+    with mock.patch.object(proc_mod.psutil, "Process", side_effect=PermissionError(1, "Operation not permitted")), \
+         mock.patch.object(proc_mod.os, "killpg", side_effect=PermissionError(1, "Operation not permitted")):
+        proc_mod.kill_tree(FakeProc(), own_group=True)
+    assert killed["direct"] and killed["waited"], killed
+
+    # 2. Bug 006: _ensure_binary records compiler stderr and surfaces it in omp_eps_prove_pair reason
+    prev_cache, prev_failed, prev_err = omp_eps._BIN_CACHE, omp_eps._COMPILE_FAILED, omp_eps._LAST_COMPILE_ERROR
+    try:
+        omp_eps._BIN_CACHE = None
+        omp_eps._COMPILE_FAILED = False
+        omp_eps._LAST_COMPILE_ERROR = None
+        fail_res = subprocess.CompletedProcess(["clang++"], 1, stdout="", stderr="clang++: error: simulated compiler failure\n")
+        nl = parse_verilog_netlist("module top(a, y); input a; output y; buf g0(y, a); endmodule")
+        with mock.patch.object(omp_eps, "_find_cxx_compiler", return_value="/usr/bin/clang++"), \
+             mock.patch.object(omp_eps.subprocess, "run", return_value=fail_res), \
+             tempfile.TemporaryDirectory(prefix="netx-omp-fail-") as td, \
+             mock.patch.object(omp_eps, "cache_root", return_value=Path(td)):
+            r_fail = omp_eps.omp_eps_prove_pair(nl, nl, 5.0)
+            assert r_fail["status"] == "unknown", r_fail
+            assert "simulated compiler failure" in r_fail["reason"], r_fail
+            assert omp_eps.last_compile_error() and "simulated compiler failure" in omp_eps.last_compile_error()
+    finally:
+        omp_eps._BIN_CACHE, omp_eps._COMPILE_FAILED, omp_eps._LAST_COMPILE_ERROR = prev_cache, prev_failed, prev_err
+
+    # 3. Bug 005: reverse_portfolio aggregates stage budgets instead of bubbling Stage-1 timeout as outer timeout
+    class FakePortfolioApp:
+        def call(self, spec):
+            op = spec["operation"]
+            if op == "recover":
+                return {
+                    "status": "unknown", "evidence_id": "e1", "seconds": 53.1,
+                    "reason": "wall-clock deadline exceeded; state not applied", "result": {},
+                }
+            if op == "recover_arithmetic":
+                return {
+                    "status": "unknown", "evidence_id": "e2", "seconds": 17.7,
+                    "reason": "ArithmeticLimit: arithmetic deadline", "result": {},
+                }
+            return {"status": "unknown", "evidence_id": "e3", "seconds": 0.5, "result": {}}
+
+    with mock.patch.object(rp_mod.time, "monotonic", return_value=100.0):
+        out = rp_mod.result_for_session(
+            FakePortfolioApp(), "sid1", {"target_digest": "d", "files": {}}, "srcsha",
+            deadline=188.5, proof_timeout=20.0, source_size=1024,
+        )
+    assert out["status"] == "unknown", out
+    assert "stage budget" in out["reason"] and "wall-clock deadline exceeded" not in out["reason"], out["reason"]
+    assert all("operation_budget_seconds" in t for t in out["portfolio"]["strategy_trials"]), out["portfolio"]
+
+    # 4. Bug 004: Session.overview separates source primitive_gates from assign_buffers
+    with tempfile.TemporaryDirectory(prefix="netx-ov-") as td:
+        vpath = Path(td) / "ov.v"
+        vpath.write_text(
+            "module top(a, y); input [1:0] a; output [1:0] y; wire n0 = a[0]; wire n1 = a[1]; "
+            "wire t; and g0(t, n0, n1); assign y[0] = t; assign y[1] = n0; endmodule\n",
+            encoding="utf-8",
+        )
+        ov = Session(str(vpath)).overview()
+        assert ov["gates"] == 5 and ov["primitive_gates"] == 1 and ov["assign_buffers"] == 4, ov
+
+    # 5. Bug 006 telemetry: _execute_split counts fallback local-omp-simd proofs in eps_proved_cases
+    nl2 = parse_verilog_netlist(
+        "module top(a, y); input [1:0] a; output y; xor g0(y, a[0], a[1]); endmodule"
+    )
+    with mock.patch.object(strat_mod, "eps_prove_pair", return_value={"status": "unknown", "method": "eps"}), \
+         mock.patch.object(strat_mod, "_run_abc_split_batch", return_value={0: ("unknown", ""), 1: ("unknown", "")}), \
+         mock.patch.object(
+             strat_mod,
+             "_prove_local_obligation",
+             return_value={"status": "proved", "method": "local-omp-simd-exhaustive-aig-miter(26b,4t)", "seconds": 0.1},
+         ):
+        sp = strat_mod._execute_split(nl2, nl2, {"controls": ["a[0]"], "max_cases": 2}, 15.0)
+    assert sp["status"] == "proved" and sp["proved_cases"] == 2 and sp["eps_proved_cases"] == 2, sp
+    assert sp.get("local_proved_methods") == {"local-omp-simd-exhaustive-aig-miter(26b,4t)": 2}, sp
+
+    print("[PASS] macos_review_unit_regressions")
+
+
 def run_e2e_smoke(netx_bin: str) -> None:
     """Run clean-room CLI + MCP smoke: doctor -> open -> refute -> prove -> export (SHA-256)."""
     with tempfile.TemporaryDirectory(prefix="netx-ci-e2e-") as tmp:
@@ -609,6 +707,64 @@ def run_e2e_smoke(netx_bin: str) -> None:
         asyncio.run(_run_mcp_flow())
         print(f"[PASS] e2e mcp core server ({len(tool_names)} tools; open -> refute -> prove -> export verified)")
 
+        # 5. Verify sound frontend handling of nested `case` (Bug 008) & exhaustive `case` without `default:` (Bug 015),
+        #    while confirming real 4-state `'x'` and real latches remain strictly rejected.
+        from netx.verify.rtl_text import lower_text
+
+        nested_ok = (
+            "module top(input [3:0] st, input [1:0] cmd, output [3:0] y);\n"
+            "  reg [3:0] t;\n"
+            "  always @* begin\n"
+            "    t = 4'd0;\n"
+            "    case (st)\n"
+            "      4'h0: case (cmd)\n"
+            "        2'h1: t = 4'h2;\n"
+            "        2'h2: t = 4'h4;\n"
+            "        default: t = 4'h0;\n"
+            "      endcase\n"
+            "      4'h1: t = 4'h8;\n"
+            "      default: t = 4'h0;\n"
+            "    endcase\n"
+            "  end\n"
+            "  assign y = t;\n"
+            "endmodule\n"
+        )
+        exh_no_default = (
+            "module top(input [2:0] s, output reg [3:0] y);\n"
+            "  always @* begin\n"
+            "    case (s)\n"
+            "      3'd0: y = 4'h1; 3'd1: y = 4'h2; 3'd2: y = 4'h3; 3'd3: y = 4'h4;\n"
+            "      3'd4: y = 4'h5; 3'd5: y = 4'h6; 3'd6: y = 4'h7; 3'd7: y = 4'h8;\n"
+            "    endcase\n"
+            "  end\n"
+            "endmodule\n"
+        )
+        assert lower_text(nested_ok, work / "nested_ok.aig", 15.0).out_words[0].width == 4
+        assert lower_text(exh_no_default, work / "exh_ok.aig", 15.0).out_words[0].width == 4
+        for bad_label, bad_rtl in [
+            ("real_x_ternary", "module top(input s, input a, output y); assign y = s ? a : 1'bx; endmodule\n"),
+            ("nested_real_x", nested_ok.replace("default: t = 4'h0;", "default: t = 4'hx;", 1)),
+            ("incomplete_latch", "module top(input [1:0] s, output reg y); always @* case (s) 2'd0: y=0; 2'd1: y=1; 2'd2: y=0; endcase endmodule\n"),
+        ]:
+            try:
+                lower_text(bad_rtl, work / f"bad_{bad_label}.aig", 15.0)
+                raise AssertionError(f"soundness violation: {bad_label} was accepted!")
+            except ValueError:
+                pass
+        print("[PASS] e2e rtl_text nested/exhaustive case soundness")
+
+        # 6. Verify portable C++17 std::thread SIMD EPS binary compiles & runs cleanly on host compiler (GCC / Apple Clang)
+        from netx.verify.omp_eps import omp_eps_prove_pair
+
+        nl_o = lower_text("module top(input [7:0] a, input [7:0] b, output [8:0] y); assign y = a + b; endmodule\n", work / "o_eps.aig", 15.0)
+        nl_c = lower_text("module top(input [7:0] a, input [7:0] b, output [8:0] y); assign y = b + a; endmodule\n", work / "c_eps.aig", 15.0)
+        nl_b = lower_text("module top(input [7:0] a, input [7:0] b, output [8:0] y); assign y = a - b; endmodule\n", work / "b_eps.aig", 15.0)
+        r_eq = omp_eps_prove_pair(nl_o, nl_c, 20.0, threads=2, workdir=work)
+        assert r_eq["status"] == "proved", r_eq
+        r_ne = omp_eps_prove_pair(nl_o, nl_b, 20.0, threads=2, workdir=work)
+        assert r_ne["status"] == "refuted" and r_ne.get("counterexample"), r_ne
+        print(f"[PASS] e2e c++17 simd eps prover ({r_eq['method']})")
+
 
 def main() -> int:
     ap = argparse.ArgumentParser(description=__doc__)
@@ -620,6 +776,7 @@ def main() -> int:
         test_no_removed_deps_at_import()
         test_darwin_export_root_prefix_normalization()
         test_updater_check_only_and_auth_diagnostics()
+        test_macos_review_unit_regressions()
         test_setup_auto_detects_installed_agents()
         test_setup_conflict_preserves_custom_skill()
         test_setup_fails_nonzero_when_required_eda_install_fails()
