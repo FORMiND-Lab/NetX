@@ -28,7 +28,6 @@ import time
 from typing import Protocol
 
 import numpy as np
-from scipy.optimize import Bounds, LinearConstraint, milp
 
 from .engine import Tseitin, SatSolver
 
@@ -637,6 +636,12 @@ def _set_cover(cands, weight, covers, time_limit=10.0):
         for i in cov:
             row[i] = 1.0
         rows.append(row)
+    try:
+        from scipy.optimize import Bounds, LinearConstraint, milp
+    except ImportError as exc:
+        raise ImportError(
+            "scipy is required for MILP minimum set-cover (`_set_cover`); install with `pip install scipy`"
+        ) from exc
     A = np.vstack(rows)
     cons = LinearConstraint(A, lb=np.ones(len(rows)), ub=np.full(len(rows), np.inf))
     res = milp(c=cost, constraints=[cons], integrality=np.ones(n),

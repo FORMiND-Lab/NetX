@@ -279,6 +279,32 @@ def test_setup_auto_detects_installed_agents() -> None:
     print("[PASS] setup_auto_detects_installed_agents")
 
 
+def test_no_removed_deps_at_import() -> None:
+    """Core modules must import cleanly without removed deps (scipy, z3, egglog, sympy, networkx, anthropic)."""
+    blocked = ("scipy", "z3", "egglog", "sympy", "networkx", "anthropic")
+    code = (
+        "import importlib, sys\n"
+        f"blocked = {blocked!r}\n"
+        "class _Block:\n"
+        "    def find_spec(self, fullname, path, target=None):\n"
+        "        root = fullname.split('.')[0]\n"
+        "        if root in blocked:\n"
+        "            raise ModuleNotFoundError(f'blocked {fullname}')\n"
+        "        return None\n"
+        "sys.meta_path.insert(0, _Block())\n"
+        "for mod in ('netx.cli', 'netx.sat', 'netx.sat.engine', 'netx.sat.learn', "
+        "'netx.providers.rtl_artifact', 'netx.providers.rtl_cost', 'netx.providers.recovery', "
+        "'netx.application.service', 'netx.server.mcp'):\n"
+        "    importlib.import_module(mod)\n"
+        "print('IMPORTS_CLEAN_OK')\n"
+    )
+    proc = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True, check=False)
+    assert proc.returncode == 0 and "IMPORTS_CLEAN_OK" in proc.stdout, (
+        f"clean-deps import failed (rc={proc.returncode}):\nSTDOUT:{proc.stdout}\nSTDERR:{proc.stderr}"
+    )
+    print("[PASS] no_removed_deps_at_import")
+
+
 def run_e2e_smoke(netx_bin: str) -> None:
     """Run clean-room CLI + MCP smoke: doctor -> open -> refute -> prove -> export (SHA-256)."""
     with tempfile.TemporaryDirectory(prefix="netx-ci-e2e-") as tmp:
@@ -328,7 +354,9 @@ def run_e2e_smoke(netx_bin: str) -> None:
             "--args", json.dumps({"verilog_path": str(bad_v)}),
             "--timeout", "60",
         )
-        assert refuted["status"] == "refuted", refuted
+        assert refuted["status"] == "refuted", (
+            f"expected refuted, got status={refuted.get('status')!r}, reason={refuted.get('reason')!r}"
+        )
         ref_res = refuted["result"]
         assert ref_res.get("fault_localization", {}).get("available") is True, ref_res
         assert ref_res.get("artifact_proof", {}).get("counterexample"), ref_res
@@ -340,7 +368,9 @@ def run_e2e_smoke(netx_bin: str) -> None:
             "--args", json.dumps({"verilog_path": str(good_v)}),
             "--timeout", "60",
         )
-        assert proved["status"] == "proved", proved
+        assert proved["status"] == "proved", (
+            f"expected proved, got status={proved.get('status')!r}, reason={proved.get('reason')!r}"
+        )
         prv_res = proved["result"]
         assert prv_res.get("quality_accepted") is True, prv_res
         audit = prv_res.get("rtl_cost_audit") or {}
@@ -390,9 +420,13 @@ def run_e2e_smoke(netx_bin: str) -> None:
             op = _decode(await srv.call_tool("open_target", {"path": str(orig_v)}))
             msid = op["session_id"]
             ref = _decode(await srv.call_tool("check_rtl", {"session_id": msid, "verilog_path": str(bad_v)}))
-            assert ref["status"] == "refuted", ref
+            assert ref["status"] == "refuted", (
+                f"expected MCP refuted, got status={ref.get('status')!r}, reason={ref.get('reason')!r}"
+            )
             prv = _decode(await srv.call_tool("check_rtl", {"session_id": msid, "verilog_path": str(good_v)}))
-            assert prv["status"] == "proved", prv
+            assert prv["status"] == "proved", (
+                f"expected MCP proved, got status={prv.get('status')!r}, reason={prv.get('reason')!r}"
+            )
             m_sha = (
                 prv.get("artifact_sha256")
                 or ((prv.get("result") or {}).get("artifact_proof") or {}).get("artifact_sha256")
@@ -419,6 +453,7 @@ def main() -> int:
     ns = ap.parse_args()
     if ns.mode == "unit":
         test_skill_sync()
+        test_no_removed_deps_at_import()
         test_setup_auto_detects_installed_agents()
         test_setup_conflict_preserves_custom_skill()
         test_setup_fails_nonzero_when_required_eda_install_fails()

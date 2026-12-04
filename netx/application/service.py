@@ -14,7 +14,7 @@ from netx.domain.identity import digest,implementation_id
 from .ledger import Ledger,Conflict
 from .registry import describe_operations, operations, validate
 from .process import run
-from .toolchain import fingerprints
+from .toolchain import ensure_tool_path, fingerprints
 from .presentation import field_text, result_field
 
 
@@ -50,6 +50,7 @@ def tool_versions():
 
 class Investigation:
     def __init__(self,root=None):
+        ensure_tool_path()
         self.ledger=Ledger(root or os.environ.get('NETX_WORKSPACE','.netx'))
         self._cancel_event=None
 

@@ -53,8 +53,23 @@ def execute(argv, work, timeout, env=None, cancel=None):
 
     A set `cancel` event stops the session like a timeout and raises Cancelled.
     """
+    from netx.application.toolchain import ensure_tool_path, extra_tool_dirs
+
+    ensure_tool_path()
     env = dict(env or os.environ)
-    env["PATH"] = str(EDA) + os.pathsep + env.get("PATH", "")
+    extra = [d for d in [str(EDA), *extra_tool_dirs()] if Path(d).is_dir()]
+    cur_parts = [p for p in env.get("PATH", "").split(os.pathsep) if p]
+    env["PATH"] = os.pathsep.join(list(dict.fromkeys(cur_parts + extra)))
+    if argv and not Path(argv[0]).is_file():
+        tool_name = Path(argv[0]).name
+        env_key = {"yosys": "NETX_YOSYS", "yosys-abc": "NETX_ABC"}.get(tool_name)
+        configured = env.get(env_key) if env_key else None
+        resolved = (
+            (configured if configured and Path(configured).is_file() else shutil.which(configured or tool_name, path=env["PATH"]))
+            or shutil.which(tool_name, path=env["PATH"])
+        )
+        if resolved:
+            argv = [resolved, *argv[1:]]
     process = subprocess.Popen(
         argv,
         cwd=work,

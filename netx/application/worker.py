@@ -10,6 +10,8 @@ from netx.domain.identity import canonical
 
 def main():
     import os
+    from netx.application.toolchain import ensure_tool_path
+    ensure_tool_path()
     request_path, response_path = map(Path,sys.argv[1:3])
     request=json.loads(request_path.read_text())
     target, state = request['target'], request['state']
