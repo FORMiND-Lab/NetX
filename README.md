@@ -102,7 +102,11 @@ bash scripts/install.sh                 # optional: also installs missing EDA bi
 Logic synthesis flattens human-readable RTL into opaque graphs of primitive gates, stripping away the arithmetic structure, control intent, and modularity needed for post-synthesis verification, third-party IP trust auditing, and late-stage ECO.
 
 <p align="center">
-  <img src="docs/figures/netx-architecture.png" alt="NetX closed-loop reverse engineering and formal verification architecture" width="900" />
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="docs/figures/netx-architecture-dark.png" />
+    <source media="(prefers-color-scheme: light)" srcset="docs/figures/netx-architecture.png" />
+    <img src="docs/figures/netx-architecture.png" alt="NetX closed-loop reverse engineering and formal verification architecture" width="900" />
+  </picture>
 </p>
 
 1. **Agent calls NetX over MCP**: Your coding agent opens a structural netlist (`.v` or `.aig`) into an isolated local workspace. NetX hashes the untouched netlist snapshot (`original_source_sha256`) into a transactional SQLite evidence ledger.
