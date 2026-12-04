@@ -276,6 +276,39 @@ class Investigation:
         return result
 
     @staticmethod
+    def _compact_warnings_and_cost(source, omitted):
+        if 'quality_accepted' in source:
+            omitted['quality_accepted'] = source['quality_accepted']
+        for wkey in ('quality_warning', 'budget_warning'):
+            val = source.get(wkey)
+            if isinstance(val, str) and val:
+                omitted[wkey] = val[:4096]
+        sem_warn = source.get('semantic_warning')
+        if isinstance(sem_warn, str) and sem_warn:
+            omitted['semantic_warning'] = (
+                sem_warn if len(sem_warn) <= 2048
+                else sem_warn[:1980].rstrip() + ' ... (truncated; inspect_evidence for full list)'
+            )
+        lut_outs = source.get('lookup_table_outputs')
+        if isinstance(lut_outs, list) and lut_outs:
+            omitted['lookup_table_output_count'] = len(lut_outs)
+            if len(json.dumps(lut_outs)) <= 4096:
+                omitted['lookup_table_outputs'] = lut_outs
+        audit = source.get('rtl_cost_audit')
+        if isinstance(audit, dict):
+            if 'rtl_cost_audit' not in omitted and len(json.dumps(audit)) <= 8192:
+                omitted['rtl_cost_audit'] = audit
+            for k in (
+                'candidate_cost',
+                'original_gate_count',
+                'max_allowed_cost',
+                'reduction_pct',
+                'passes_reduction_threshold',
+            ):
+                if audit.get(k) is not None:
+                    omitted[k] = audit[k]
+
+    @staticmethod
     def compact(record):
         text=json.dumps(record['result'])
         if len(text)>128_000:
@@ -289,19 +322,24 @@ class Investigation:
                             'note', 'fault_localization', 'timeout_telemetry'):
                     if key in source and len(json.dumps(source[key])) <= 16384:
                         omitted[key] = source[key]
+                Investigation._compact_warnings_and_cost(source, omitted)
                 sha = source.get('artifact_proof', {}).get('artifact_sha256')
                 if sha is not None:
                     omitted['artifact_sha256'] = sha
             if record.get('operation')=='recover_portfolio':
                 source=record['result']
-                omitted.update({k:source[k] for k in ('artifact_status','proof_input_view','original_source_sha256')
+                omitted.update({k:source[k] for k in ('artifact_status','proof_input_view','original_source_sha256',
+                                                      'outputs_total','proved_outputs','abstraction')
                                 if k in source})
+                if isinstance(source.get('reason'), str) and source['reason']:
+                    omitted['reason'] = source['reason'][:4096]
                 for name, value in (
                     ('artifact_sha256', source.get('artifact_proof',{}).get('artifact_sha256')),
                     ('selected_strategy', source.get('portfolio',{}).get('selected_strategy')),
                     ('candidate_cost', source.get('rtl_cost_audit',{}).get('candidate_cost')),
                 ):
                     if value is not None:omitted[name]=value
+                Investigation._compact_warnings_and_cost(source, omitted)
             if record.get('operation')=='prove_component_chunk':
                 fields=('status','complete','start','count','requested_count','planned','bdd_calls',
                         'native_bdd_calls','native_bdd_proofs','identical_cofactors_reused','reason')
@@ -317,12 +355,30 @@ class Investigation:
                                candidate_cost=source.get('rtl_cost_audit', {}).get('candidate_cost'))
             if record.get('operation') == 'recover_idioms':
                 source = record['result']
-                for key in ('status', 'idioms_recovered_count', 'residual_output_count',
-                            'abstraction', 'reason', 'proposal_seconds'):
+                for key in ('status', 'artifact_status', 'original_source_sha256',
+                            'outputs_total', 'proved_outputs', 'idioms_recovered_count',
+                            'residual_output_count', 'abstraction', 'proposal_seconds'):
                     if key in source:
                         omitted[key] = source[key]
+                if isinstance(source.get('reason'), str) and source['reason']:
+                    omitted['reason'] = source['reason'][:4096]
+                sha = source.get('artifact_proof', {}).get('artifact_sha256')
+                if sha is not None:
+                    omitted['artifact_sha256'] = sha
+                Investigation._compact_warnings_and_cost(source, omitted)
                 if 'idiom_skeleton_verilog' in source:
                     omitted['idiom_skeleton_bytes'] = len(source['idiom_skeleton_verilog'].encode('utf-8'))
+            if record.get('operation') == 'recover_arithmetic':
+                source = record['result']
+                for key in ('artifact_status', 'original_source_sha256', 'outputs_total', 'proved_outputs'):
+                    if key in source:
+                        omitted[key] = source[key]
+                if isinstance(source.get('reason'), str) and source['reason']:
+                    omitted['reason'] = source['reason'][:4096]
+                sha = source.get('artifact_proof', {}).get('artifact_sha256')
+                if sha is not None:
+                    omitted['artifact_sha256'] = sha
+                Investigation._compact_warnings_and_cost(source, omitted)
             record=dict(record,result=omitted)
         return record
 

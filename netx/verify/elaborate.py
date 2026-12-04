@@ -40,7 +40,7 @@ COMB_PROC = (
 )
 
 _SAFE_WIRE_SEL_RE = re.compile(r"^[A-Za-z_][A-Za-z0-9_$.]*(?:\[\d+\][A-Za-z0-9_$.]*)*$")
-_CUT_AIG_CACHE_VER = "cut-aig-v4"
+_CUT_AIG_CACHE_VER = "cut-aig-v5"
 
 
 def _terminate_process_group(proc: subprocess.Popen) -> None:
@@ -375,6 +375,120 @@ def _extract_exposed_cut_netlist(
     return cand_nl, named_wires, cand_tap_map
 
 
+def _elaborate_sanitized_stage1(
+    root: Path,
+    top: str,
+    timeout: float,
+    *,
+    keep_src: bool = False,
+    flags: tuple[str, ...] = ("-sv -icells", "-icells"),
+    cancel_event=None,
+    diag: dict | None = None,
+) -> tuple[str, dict, Path] | None:
+    """Run Stage-1 Yosys elaboration with the exact same 2-state check and dead `$pmux`/`$mux`
+    sanitization as `rtl_text.lower_text`.
+
+    Never uses `setundef`; real `'x'`/`'z'`, latches, state cells, and driver conflicts fail
+    closed and populate `diag` when provided.
+    """
+    from .rtl_text import _COMB_PROC, _COMBINATIONAL, _PRIMITIVES, _binary, _check_connectivity
+
+    if timeout <= 0.2 or (cancel_event is not None and cancel_event.is_set()):
+        if diag is not None:
+            diag["stage"] = "stage1"
+            diag["error"] = "elaboration budget exhausted or cancelled"
+        return None
+    unset_src = "" if keep_src else "setattr -unset src; "
+    stage1_json = root / "stage1.json"
+    flag_hit, rc, out, err = run_yosys_verilog_with_fallback(
+        lambda fl: (
+            f"read_verilog {fl} candidate.v; hierarchy -check -top {top}; "
+            f"{_COMB_PROC}; flatten -noscopeinfo; {unset_src}write_json stage1.json"
+        ),
+        root,
+        timeout,
+        flags=flags,
+        cancel_event=cancel_event,
+    )
+    if flag_hit is None or not stage1_json.is_file():
+        if diag is not None:
+            diag["stage"] = "stage1-yosys"
+            detail = (err or out or "yosys elaboration failed").strip().replace("\n", " | ")[-400:]
+            diag["error"] = f"rc={rc}: {detail}" if rc is not None else detail
+        return None
+    try:
+        design = json.loads(stage1_json.read_bytes())
+    except (OSError, ValueError) as exc:
+        if diag is not None:
+            diag["stage"] = "stage1-json"
+            diag["error"] = f"invalid stage1 JSON: {exc}"
+        return None
+    try:
+        mutated = _binary(
+            design,
+            _COMBINATIONAL | _PRIMITIVES,
+            stage="elaborated",
+            check_netnames=True,
+            sanitize_dead_pmux_a=True,
+        )
+        _check_connectivity(design, stage="elaborated")
+    except ValueError as exc:
+        if diag is not None:
+            diag["stage"] = "stage1-validate"
+            diag["error"] = str(exc)
+        return None
+    mod = design.get("modules", {}).get(top)
+    if mod is None:
+        if diag is not None:
+            diag["stage"] = "stage1-top"
+            diag["error"] = f"top module {top!r} missing after elaboration"
+        return None
+    if mutated:
+        try:
+            stage1_json.write_text(json.dumps(design))
+        except OSError as exc:
+            if diag is not None:
+                diag["stage"] = "stage1-write"
+                diag["error"] = str(exc)
+            return None
+    return flag_hit, mod, stage1_json
+
+
+def _run_yosys_stage2(
+    script: str,
+    cwd: Path,
+    timeout: float,
+    *,
+    cancel_event=None,
+    diag: dict | None = None,
+) -> bool:
+    """Execute Stage-2 lowering starting from validated `stage1.json`."""
+    if timeout <= 0.1 or (cancel_event is not None and cancel_event.is_set()):
+        if diag is not None:
+            diag["stage"] = "stage2-yosys"
+            diag["error"] = "stage2 budget exhausted or cancelled"
+        return False
+    try:
+        outcome, rc, out, err = run_cancellable_cmd(
+            [YOSYS, "-Q", "-q", "-p", script],
+            cwd=cwd,
+            timeout=timeout,
+            cancel_event=cancel_event,
+        )
+    except OSError as exc:
+        if diag is not None:
+            diag["stage"] = "stage2-yosys"
+            diag["error"] = str(exc)
+        return False
+    if outcome != "ok" or rc != 0:
+        if diag is not None:
+            diag["stage"] = "stage2-yosys"
+            detail = (err or out or outcome).strip().replace("\n", " | ")[-400:]
+            diag["error"] = f"rc={rc}: {detail}" if rc is not None else detail
+        return False
+    return True
+
+
 def elaborate_cut_aiger(
     cand_verilog: str,
     timeout: float,
@@ -385,8 +499,9 @@ def elaborate_cut_aiger(
     min_width: int = 4,
     preserve_boundary: bool = False,
     cancel_event=None,
+    diag: dict | None = None,
 ) -> tuple[Netlist, dict[str, dict], dict[int, int]] | None:
-    """Fast binary-AIGER named-wire elaboration via targeted Yosys `expose` + `FAST_ALU_MAP`.
+    """Fast binary-AIGER named-wire elaboration via Stage-1 validation + targeted Yosys `expose`.
 
     Caches the compact binary `.aig` on disk through `cache.load_cached_aig` /
     `store_cached_aig` (tool-stamped, SHA-256 verified, UUID atomic writes).
@@ -431,29 +546,17 @@ def elaborate_cut_aiger(
         (root / "candidate.v").write_text(cand_verilog)
         write_yosys_maps(root)
 
-        chosen_flag = None
+        rem = deadline - time.monotonic()
+        stage1_budget = min(rem, max(15.0, timeout * 0.50))
+        stage1 = _elaborate_sanitized_stage1(
+            root, top, stage1_budget, keep_src=False, cancel_event=cancel_event, diag=diag,
+        )
+        if stage1 is None:
+            return None
+        _chosen_flag, wmod, _stage1_path = stage1
+
         target_names: list[str] = list(safe_req)
         if keep_wires is None:
-            rem = deadline - time.monotonic()
-            if rem <= 0.3:
-                return None
-            flag_hit, _rc1, _out1, _err1 = run_yosys_verilog_with_fallback(
-                lambda fl: (
-                    f"read_verilog {fl} candidate.v; hierarchy -check -top {top}; "
-                    f"{COMB_PROC}; flatten -noscopeinfo; setattr -unset src; write_json w.json"
-                ),
-                root,
-                min(rem, 15.0),
-                cancel_event=cancel_event,
-            )
-            if flag_hit is None or not (root / "w.json").is_file():
-                return None
-            try:
-                wmod = json.loads((root / "w.json").read_bytes()).get("modules", {}).get(top)
-            except (OSError, ValueError):
-                return None
-            if wmod is None:
-                return None
             ports = set(wmod.get("ports", {}))
             target_names = [
                 nm for nm, info in wmod.get("netnames", {}).items()
@@ -463,7 +566,6 @@ def elaborate_cut_aiger(
                 and min_width <= len(info.get("bits", [])) <= 512
                 and _SAFE_WIRE_SEL_RE.fullmatch(nm)
             ]
-            chosen_flag = flag_hit
             if len(target_names) < 2:
                 return None
 
@@ -489,18 +591,14 @@ def elaborate_cut_aiger(
         rem = deadline - time.monotonic()
         if rem <= 0.3:
             return None
-        flags_to_try = ("-sv -icells", "-icells") if keep_wires is not None else (chosen_flag,)
-        flag_hit2, _rc2, _out2, _err2 = run_yosys_verilog_with_fallback(
-            lambda fl: (
-                f"read_verilog {fl} candidate.v; hierarchy -check -top {top}; {COMB_PROC}; "
-                f"flatten -noscopeinfo; setattr -set keep 1 {keep_cmds}; expose {keep_cmds}; {lower_passes}"
-            ),
+        ok2 = _run_yosys_stage2(
+            f"read_json stage1.json; setattr -set keep 1 {keep_cmds}; expose {keep_cmds}; {lower_passes}",
             root,
             rem,
-            flags=flags_to_try,
             cancel_event=cancel_event,
+            diag=diag,
         )
-        if flag_hit2 is not None and (root / "out.aig").is_file():
+        if ok2 and (root / "out.aig").is_file():
             try:
                 aig_bytes = (root / "out.aig").read_bytes()
                 raw_nl = parse_aiger(str(root / "out.aig"))
@@ -510,7 +608,10 @@ def elaborate_cut_aiger(
                 if extracted is not None:
                     store_cached_aig("cut_aig", cache_payload, aig_bytes, {"top": top, "sig_key": sig_key})
                     return extracted
-            except (OSError, ValueError):
+            except (OSError, ValueError) as exc:
+                if diag is not None:
+                    diag["stage"] = "stage2-parse"
+                    diag["error"] = str(exc)
                 return None
     return None
 
@@ -523,8 +624,9 @@ def elaborate_word_frontier_gates(
     min_width: int = 4,
     keep_wires: list[str] | None = None,
     cancel_event=None,
+    diag: dict | None = None,
 ) -> dict | None:
-    """Two-pass wire elaboration without `opt_expr` bypassing kept boundaries."""
+    """Two-stage wire elaboration without `opt_expr` bypassing kept boundaries."""
     if timeout <= 0.5 or (cancel_event is not None and cancel_event.is_set()):
         return None
     started = time.monotonic()
@@ -533,31 +635,19 @@ def elaborate_word_frontier_gates(
         root = Path(td)
         (root / "candidate.v").write_text(cand_verilog)
         write_yosys_maps(root)
-        chosen_flag = None
+        rem = deadline - time.monotonic()
+        stage1_budget = min(rem, max(15.0, timeout * 0.50))
+        stage1 = _elaborate_sanitized_stage1(
+            root, top, stage1_budget, keep_src=False, cancel_event=cancel_event, diag=diag,
+        )
+        if stage1 is None:
+            return None
+        _chosen_flag, wmod, _stage1_path = stage1
+
         multi_names: list[str] = []
         if keep_wires:
             multi_names = [nm for nm in dict.fromkeys(keep_wires) if _SAFE_WIRE_SEL_RE.fullmatch(nm)]
         else:
-            rem = deadline - time.monotonic()
-            if rem <= 0.3:
-                return None
-            chosen_flag, _rc, _out, _err = run_yosys_verilog_with_fallback(
-                lambda fl: (
-                    f"read_verilog {fl} candidate.v; hierarchy -check -top {top}; "
-                    f"{COMB_PROC}; flatten -noscopeinfo; setattr -unset src; write_json w.json"
-                ),
-                root,
-                min(rem, 15.0),
-                cancel_event=cancel_event,
-            )
-            if chosen_flag is None or not (root / "w.json").is_file():
-                return None
-            try:
-                wmod = json.loads((root / "w.json").read_bytes()).get("modules", {}).get(top)
-            except (OSError, ValueError):
-                return None
-            if wmod is None:
-                return None
             ports = set(wmod.get("ports", {}))
             multi_names = [
                 nm for nm, info in wmod.get("netnames", {}).items()
@@ -576,25 +666,24 @@ def elaborate_word_frontier_gates(
         if not safe_names or (not keep_wires and len(safe_names) < 2):
             return None
         keep_cmds = " ".join(f"w:{nm}" for nm in safe_names)
-        flags_to_try = ("-sv -icells", "-icells") if keep_wires else (chosen_flag,)
-        flag_hit2, _rc2, _out2, _err2 = run_yosys_verilog_with_fallback(
-            lambda fl: (
-                f"read_verilog {fl} candidate.v; hierarchy -check -top {top}; {COMB_PROC}; flatten -noscopeinfo; "
-                f"setattr -set keep 1 {keep_cmds}; "
-                "wreduce; peepopt; opt_muxtree; opt_reduce; techmap -autoproc -map power.v; "
-                "techmap -map shr_bmux.v; alumacc t:$add t:$sub t:$neg t:$lt t:$le t:$gt t:$ge; "
-                "techmap -map fast_alu.v; techmap; aigmap; opt_merge; opt_clean -purge; "
-                "setattr -unset src; write_json -compat-int out.json"
-            ),
+        ok2 = _run_yosys_stage2(
+            f"read_json stage1.json; setattr -set keep 1 {keep_cmds}; "
+            "wreduce; peepopt; opt_muxtree; opt_reduce; techmap -autoproc -map power.v; "
+            "techmap -map shr_bmux.v; alumacc t:$add t:$sub t:$neg t:$lt t:$le t:$gt t:$ge; "
+            "techmap -map fast_alu.v; techmap; aigmap; opt_merge; opt_clean -purge; "
+            "setattr -unset src; write_json -compat-int out.json",
             root,
             rem,
-            flags=flags_to_try,
             cancel_event=cancel_event,
+            diag=diag,
         )
-        if flag_hit2 is not None and (root / "out.json").is_file():
+        if ok2 and (root / "out.json").is_file():
             try:
                 return json.loads((root / "out.json").read_bytes()).get("modules", {}).get(top)
-            except (OSError, ValueError):
+            except (OSError, ValueError) as exc:
+                if diag is not None:
+                    diag["stage"] = "stage2-json"
+                    diag["error"] = str(exc)
                 return None
     return None
 
@@ -606,34 +695,46 @@ def elaborate_named_gates(
     top: str = "top",
     keep_src: bool = True,
     cancel_event=None,
+    diag: dict | None = None,
 ) -> dict | None:
     """Elaborate candidate RTL into single-bit primitive gates while preserving named wires & src lines."""
-    if timeout <= 0.2:
+    if timeout <= 0.2 or (cancel_event is not None and cancel_event.is_set()):
         return None
+    deadline = time.monotonic() + timeout
     with tempfile.TemporaryDirectory(prefix="netx-named-elab-") as td:
         root = Path(td)
         (root / "candidate.v").write_text(cand_verilog)
         write_yosys_maps(root)
+        rem = deadline - time.monotonic()
+        stage1_budget = min(rem, max(15.0, timeout * 0.50))
+        stage1 = _elaborate_sanitized_stage1(
+            root, top, stage1_budget, keep_src=keep_src, cancel_event=cancel_event, diag=diag,
+        )
+        if stage1 is None:
+            return None
+        rem = deadline - time.monotonic()
+        if rem <= 0.2:
+            return None
         unset_src = "" if keep_src else "setattr -unset src; "
-        tail = (
-            f"hierarchy -check -top {top}; {COMB_PROC}; flatten -noscopeinfo; "
-            "setattr -set keep 1 w:* w:$* %d; "
+        ok2 = _run_yosys_stage2(
+            "read_json stage1.json; setattr -set keep 1 w:* w:$* %d; "
             "wreduce; peepopt; opt_expr; opt_clean -purge; "
             "techmap -autoproc -map power.v; techmap -map shr_bmux.v; "
             "opt_expr; opt_clean -purge; alumacc t:$add t:$sub t:$neg t:$lt t:$le t:$gt t:$ge; "
             "techmap -map fast_alu.v; opt_expr; opt_clean -purge; techmap; opt_expr; opt_clean -purge; "
-            f"aigmap; opt_clean -purge; {unset_src}write_json -compat-int named.json"
-        )
-        flag_hit, _rc, _out, _err = run_yosys_verilog_with_fallback(
-            lambda fl: f"read_verilog {fl} candidate.v; {tail}",
+            f"aigmap; opt_clean -purge; {unset_src}write_json -compat-int named.json",
             root,
-            timeout,
+            rem,
             cancel_event=cancel_event,
+            diag=diag,
         )
-        if flag_hit is not None and (root / "named.json").is_file():
+        if ok2 and (root / "named.json").is_file():
             try:
                 return json.loads((root / "named.json").read_bytes()).get("modules", {}).get(top)
-            except (OSError, ValueError):
+            except (OSError, ValueError) as exc:
+                if diag is not None:
+                    diag["stage"] = "stage2-json"
+                    diag["error"] = str(exc)
                 return None
     return None
 
@@ -645,13 +746,25 @@ def elaborate_word_json(
     top: str = "top",
     keep_wires: list[str] | None = None,
     cancel_event=None,
+    diag: dict | None = None,
 ) -> dict | None:
     """Fast word-level Yosys JSON elaboration (no techmap/aigmap) for PolynomialRTL cut checks."""
-    if timeout <= 0.2:
+    if timeout <= 0.2 or (cancel_event is not None and cancel_event.is_set()):
         return None
+    deadline = time.monotonic() + timeout
     with tempfile.TemporaryDirectory(prefix="netx-word-cut-") as td:
         root = Path(td)
         (root / "candidate.v").write_text(cand_verilog)
+        rem = deadline - time.monotonic()
+        stage1_budget = min(rem, max(15.0, timeout * 0.50))
+        stage1 = _elaborate_sanitized_stage1(
+            root, top, stage1_budget, keep_src=False, cancel_event=cancel_event, diag=diag,
+        )
+        if stage1 is None:
+            return None
+        rem = deadline - time.monotonic()
+        if rem <= 0.15:
+            return None
         keep_cmds = ""
         if keep_wires:
             safe_wires = [w for w in dict.fromkeys(keep_wires) if re.fullmatch(r"[A-Za-z_][A-Za-z0-9_$]*", str(w))]
@@ -659,19 +772,19 @@ def elaborate_word_json(
                 keep_cmds = "".join(f"setattr -set keep 1 w:{w}; " for w in safe_wires)
         # Do NOT pass `-purge` to `opt_clean`: `-purge` drops aliased public wire names
         # (e.g. `assign out1 = wide_sum;`), breaking PolynomialRTL lookup on cut signals.
-        tail = (
-            f"hierarchy -check -top {top}; {COMB_PROC}; flatten -noscopeinfo; "
-            f"{keep_cmds}opt_expr; opt_clean; setattr -unset src; write_json word.json"
-        )
-        flag_hit, _rc, _out, _err = run_yosys_verilog_with_fallback(
-            lambda fl: f"read_verilog {fl} candidate.v; {tail}",
+        ok2 = _run_yosys_stage2(
+            f"read_json stage1.json; {keep_cmds}opt_expr; opt_clean; write_json word.json",
             root,
-            timeout,
+            rem,
             cancel_event=cancel_event,
+            diag=diag,
         )
-        if flag_hit is not None and (root / "word.json").is_file():
+        if ok2 and (root / "word.json").is_file():
             try:
                 return json.loads((root / "word.json").read_bytes()).get("modules", {}).get(top)
-            except (OSError, ValueError):
+            except (OSError, ValueError) as exc:
+                if diag is not None:
+                    diag["stage"] = "stage2-json"
+                    diag["error"] = str(exc)
                 return None
     return None

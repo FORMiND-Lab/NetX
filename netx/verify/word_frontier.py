@@ -412,7 +412,10 @@ def auto_word_frontier_cec(
         )
         if mod is None:
             return _unknown("word-frontier elaboration unavailable or fewer than 2 multi-bit wires")
-        parsed = yosys_mod_to_netlist(mod)
+        try:
+            parsed = yosys_mod_to_netlist(mod)
+        except ValueError as exc:
+            return _unknown(f"candidate word-frontier netlist rejected: {exc}")
         if parsed is None:
             return _unknown("candidate elaborated cells unsupported for word-frontier extraction")
         cand, nw = parsed

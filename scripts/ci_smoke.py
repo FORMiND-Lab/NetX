@@ -495,14 +495,18 @@ def test_macos_review_unit_regressions() -> None:
     assert killed["direct"] and killed["waited"], killed
 
     # 2. Bug 006: _ensure_binary records compiler stderr and surfaces it in omp_eps_prove_pair reason
-    prev_cache, prev_failed, prev_err = omp_eps._BIN_CACHE, omp_eps._COMPILE_FAILED, omp_eps._LAST_COMPILE_ERROR
+    prev_cache = omp_eps._BIN_CACHE
+    prev_by_cxx = dict(omp_eps._BIN_CACHE_BY_CXX)
+    prev_failed = dict(omp_eps._FAILED_COMPILERS)
+    prev_err = omp_eps._LAST_COMPILE_ERROR
     try:
         omp_eps._BIN_CACHE = None
-        omp_eps._COMPILE_FAILED = False
+        omp_eps._BIN_CACHE_BY_CXX.clear()
+        omp_eps._FAILED_COMPILERS.clear()
         omp_eps._LAST_COMPILE_ERROR = None
         fail_res = subprocess.CompletedProcess(["clang++"], 1, stdout="", stderr="clang++: error: simulated compiler failure\n")
         nl = parse_verilog_netlist("module top(a, y); input a; output y; buf g0(y, a); endmodule")
-        with mock.patch.object(omp_eps, "_find_cxx_compiler", return_value="/usr/bin/clang++"), \
+        with mock.patch.object(omp_eps, "_resolve_cxx_compiler", return_value=("/usr/bin/clang++", "PATH", None)), \
              mock.patch.object(omp_eps.subprocess, "run", return_value=fail_res), \
              tempfile.TemporaryDirectory(prefix="netx-omp-fail-") as td, \
              mock.patch.object(omp_eps, "cache_root", return_value=Path(td)):
@@ -511,7 +515,12 @@ def test_macos_review_unit_regressions() -> None:
             assert "simulated compiler failure" in r_fail["reason"], r_fail
             assert omp_eps.last_compile_error() and "simulated compiler failure" in omp_eps.last_compile_error()
     finally:
-        omp_eps._BIN_CACHE, omp_eps._COMPILE_FAILED, omp_eps._LAST_COMPILE_ERROR = prev_cache, prev_failed, prev_err
+        omp_eps._BIN_CACHE = prev_cache
+        omp_eps._BIN_CACHE_BY_CXX.clear()
+        omp_eps._BIN_CACHE_BY_CXX.update(prev_by_cxx)
+        omp_eps._FAILED_COMPILERS.clear()
+        omp_eps._FAILED_COMPILERS.update(prev_failed)
+        omp_eps._LAST_COMPILE_ERROR = prev_err
 
     # 3. Bug 005: reverse_portfolio aggregates stage budgets instead of bubbling Stage-1 timeout as outer timeout
     class FakePortfolioApp:
@@ -565,6 +574,193 @@ def test_macos_review_unit_regressions() -> None:
     assert sp.get("local_proved_methods") == {"local-omp-simd-exhaustive-aig-miter(26b,4t)": 2}, sp
 
     print("[PASS] macos_review_unit_regressions")
+
+
+def test_81da624_followup_unit_regressions() -> None:
+    from netx.application.service import Investigation
+    from netx.application.toolchain import diagnose_environment
+    from netx.circuit.netlist import Netlist, Word
+    from netx.circuit.verilog import parse_verilog_netlist
+    from netx.verify import omp_eps, strategy as strat_mod
+
+    # 1. Step 2: Large >128KB compact() replies preserve inline quality/semantic warnings & cost summary
+    big_verilog = "module top(input a, output y);\n" + ("// padding\n" * 15000) + "assign y = a;\nendmodule\n"
+    lut_100 = [f"out_{i}" for i in range(100)]
+    port_rec = {
+        "operation": "recover_portfolio",
+        "status": "proved",
+        "result": {
+            "status": "proved",
+            "artifact_status": "proved",
+            "proof_input_view": "original input/output interface",
+            "original_source_sha256": "abc123",
+            "outputs_total": 100,
+            "proved_outputs": 100,
+            "quality_accepted": False,
+            "quality_warning": "Candidate cost 5000 exceeds 30% cap (max 1500).",
+            "semantic_warning": "Proved baseline uses truth-table ROM fallback for outputs " + str(lut_100),
+            "lookup_table_outputs": lut_100,
+            "candidate_verilog": big_verilog,
+            "artifact_proof": {"artifact_sha256": "deadbeef"},
+            "portfolio": {"selected_strategy": "idioms"},
+            "rtl_cost_audit": {
+                "candidate_cost": 5000,
+                "original_gate_count": 5000,
+                "max_allowed_cost": 1500,
+                "reduction_pct": 0.0,
+                "passes_reduction_threshold": False,
+            },
+        },
+    }
+    comp_port = Investigation.compact(port_rec)["result"]
+    assert comp_port.get("omitted") is True, comp_port
+    assert comp_port.get("quality_accepted") is False, comp_port
+    assert "exceeds 30% cap" in comp_port.get("quality_warning", ""), comp_port
+    assert "truth-table ROM fallback" in comp_port.get("semantic_warning", ""), comp_port
+    assert comp_port.get("lookup_table_output_count") == 100, comp_port
+    assert comp_port.get("candidate_cost") == 5000, comp_port
+    assert comp_port.get("original_gate_count") == 5000, comp_port
+    assert comp_port.get("max_allowed_cost") == 1500, comp_port
+    assert comp_port.get("reduction_pct") == 0.0, comp_port
+    assert comp_port.get("artifact_sha256") == "deadbeef", comp_port
+    assert len(json.dumps(comp_port)) < 16384, len(json.dumps(comp_port))
+
+    idiom_rec = {
+        "operation": "recover_idioms",
+        "status": "proved",
+        "result": {
+            "status": "proved",
+            "artifact_status": "proved",
+            "original_source_sha256": "abc123",
+            "outputs_total": 5,
+            "proved_outputs": 5,
+            "idioms_recovered_count": 5,
+            "residual_output_count": 0,
+            "abstraction": "complete",
+            "proposal_seconds": 0.4,
+            "quality_accepted": False,
+            "quality_warning": "Candidate cost 900 exceeds 30% cap.",
+            "semantic_warning": "Proved baseline uses truth-table ROM fallback for outputs ['y0', 'y1']",
+            "lookup_table_outputs": ["y0", "y1"],
+            "candidate_verilog": big_verilog,
+            "artifact_proof": {"artifact_sha256": "cafebabe"},
+            "rtl_cost_audit": {
+                "candidate_cost": 900,
+                "original_gate_count": 1000,
+                "max_allowed_cost": 300,
+                "reduction_pct": 10.0,
+                "passes_reduction_threshold": False,
+            },
+        },
+    }
+    comp_idiom = Investigation.compact(idiom_rec)["result"]
+    assert comp_idiom.get("omitted") is True, comp_idiom
+    assert comp_idiom.get("quality_accepted") is False, comp_idiom
+    assert "exceeds 30% cap" in comp_idiom.get("quality_warning", ""), comp_idiom
+    assert comp_idiom.get("lookup_table_output_count") == 2, comp_idiom
+    assert comp_idiom.get("lookup_table_outputs") == ["y0", "y1"], comp_idiom
+    assert comp_idiom.get("artifact_sha256") == "cafebabe", comp_idiom
+    assert comp_idiom.get("reduction_pct") == 10.0, comp_idiom
+
+    # 2. Step 3: skip_whole_omp prevents duplicate 30s OMP call, and 0/32 ABC + >=16 EPS skips later ABC batches
+    # Build a 6-bit control + 17-bit data netlist with 64 unique cofactors so batch_size=32 runs 2 batches.
+    # For testing skip_whole_omp, construct a lightweight 26-PI netlist with 5000 gates.
+    nl_big = Netlist(name="big26")
+    pi_bits = [nl_big.new_net(f"x_{i}") for i in range(26)]
+    nl_big.pis.extend(pi_bits)
+    nl_big.in_words.append(Word("x", pi_bits, True))
+    cur = pi_bits[0]
+    for gi in range(5000):
+        nxt = nl_big.new_net(f"g_{gi}")
+        nl_big.add_gate("xor", nxt, (cur, pi_bits[gi % 26]))
+        cur = nxt
+    nl_big.pos.append(cur)
+    nl_big.out_words.append(Word("y", [cur], False))
+
+    omp_calls = {"n": 0}
+
+    def fake_omp(*_a, **_kw):
+        omp_calls["n"] += 1
+        return {"status": "timeout", "method": "omp-simd-exhaustive", "reason": "simulated timeout"}
+
+    abc_calls = {"n": 0}
+
+    def fake_abc_batch(batch, *_a, **_kw):
+        abc_calls["n"] += 1
+        return {cid: ("unknown", "") for cid, _, _ in batch}
+
+    # First verify skip_whole_omp=True skips whole-circuit OMP, while adaptive ABC skip runs only 1 batch for 64 cases
+    nl_64 = parse_verilog_netlist(
+        "module top(c, d, y); input [5:0] c; input [16:0] d; output [5:0] y; "
+        "xor g0(y[0], c[0], d[0]); xor g1(y[1], c[1], d[1]); xor g2(y[2], c[2], d[2]); "
+        "xor g3(y[3], c[3], d[3]); xor g4(y[4], c[4], d[4]); xor g5(y[5], c[5], d[5]); endmodule"
+    )
+    with mock.patch.object(omp_eps, "omp_eps_prove_pair", side_effect=fake_omp), \
+         mock.patch.object(strat_mod, "eps_prove_pair", return_value={"status": "unknown", "method": "eps"}), \
+         mock.patch.object(strat_mod, "_run_abc_split_batch", side_effect=fake_abc_batch), \
+         mock.patch.object(
+             strat_mod,
+             "_prove_local_obligation",
+             return_value={"status": "proved", "method": "local-omp-simd-exhaustive-aig-miter(17b,4t)", "seconds": 0.01},
+         ):
+        # 2a. skip_whole_omp=True must NOT invoke whole-circuit omp_eps_prove_pair
+        r_skip = strat_mod.execute_strategy(
+            nl_big, nl_big, "", None, None,
+            {"schema": "netx.proof_strategy.v1", "split": {"controls": [f"x[{i}]" for i in range(6)], "max_cases": 64}},
+            15.0,
+            skip_whole_omp=True,
+        )
+        assert omp_calls["n"] == 0, f"expected 0 whole-circuit OMP calls when skip_whole_omp=True, got {omp_calls['n']}"
+        assert r_skip["status"] == "proved", r_skip
+
+        # 2b. Adaptive ABC batch skip on 64-case split with 64 unique cofactors
+        abc_calls["n"] = 0
+        # Vary each cofactor's hash by making all 6 control bits affect distinct outputs via c[i] ^ d[i]
+        # Wait: c_cf cofactors of c[i]^d[i] produce 2^6 = 64 distinct canonical digests!
+        r_adapt = strat_mod._execute_split(
+            nl_64, nl_64,
+            {"controls": [f"c[{i}]" for i in range(6)], "max_cases": 64},
+            30.0,
+            skip_whole_omp=True,
+        )
+        assert r_adapt["status"] == "proved" and r_adapt["proved_cases"] == 64, r_adapt
+        assert r_adapt["eps_proved_cases"] == 64, r_adapt
+        assert r_adapt["abc_batches_run"] == 1 and abc_calls["n"] == 1, (
+            f"expected adaptive ABC skip after batch 0 (1 batch), got abc_batches_run={r_adapt['abc_batches_run']}"
+        )
+
+    # 3. Step 4: NETX_CXX non-executable regular file fails closed instead of reporting available=True
+    with tempfile.TemporaryDirectory(prefix="netx-cxx-perm-") as td:
+        non_exec = Path(td) / "not_executable_cxx"
+        non_exec.write_text("#!/bin/sh\nexit 0\n", encoding="utf-8")
+        os.chmod(non_exec, 0o644)
+        missing_cxx = Path(td) / "does_not_exist_cxx"
+
+        with mock.patch.dict(os.environ, {"NETX_CXX": str(non_exec)}, clear=False):
+            info_ne = omp_eps.diagnose_omp_eps_toolchain()
+            assert info_ne["available"] is False, info_ne
+            assert info_ne["compiler"] is None, info_ne
+            assert info_ne["source"] == "NETX_CXX", info_ne
+            assert "not executable" in info_ne.get("error", "").lower(), info_ne
+            doc_ne = diagnose_environment()["binaries"]["c++"]
+            assert doc_ne["available"] is False and doc_ne["path"] is None, doc_ne
+            assert "not executable" in doc_ne.get("error", "").lower(), doc_ne
+            assert omp_eps._ensure_binary(2.0) is None
+            assert "not executable" in (omp_eps.last_compile_error() or "").lower()
+
+        with mock.patch.dict(os.environ, {"NETX_CXX": str(missing_cxx)}, clear=False):
+            info_ms = omp_eps.diagnose_omp_eps_toolchain()
+            assert info_ms["available"] is False and info_ms["source"] == "NETX_CXX", info_ms
+            assert "does not exist" in info_ms.get("error", "").lower(), info_ms
+
+        os.chmod(non_exec, 0o755)
+        with mock.patch.dict(os.environ, {"NETX_CXX": str(non_exec)}, clear=False):
+            info_ok = omp_eps.diagnose_omp_eps_toolchain()
+            assert info_ok["available"] is True and info_ok["source"] == "NETX_CXX", info_ok
+            assert info_ok["compiler"] == str(non_exec.resolve()), info_ok
+            assert "error" not in info_ok, info_ok
+
+    print("[PASS] 81da624_followup_unit_regressions")
 
 
 def run_e2e_smoke(netx_bin: str) -> None:
@@ -765,6 +961,144 @@ def run_e2e_smoke(netx_bin: str) -> None:
         assert r_ne["status"] == "refuted" and r_ne.get("counterexample"), r_ne
         print(f"[PASS] e2e c++17 simd eps prover ({r_eq['method']})")
 
+        # 7. Step 1 (81da624 P0 regression): named-wire cut lowering matches Stage-1 sanitization
+        #    for exhaustive 256-arm `case` tables (with and without `default:`), nested `case`,
+        #    and combinational `function`, while failing closed on real `'x'` and `$dlatch` without
+        #    raising uncaught ValueError in `_execute_cuts`.
+        from netx.verify.elaborate import (
+            elaborate_cut_aiger,
+            elaborate_named_gates,
+            elaborate_word_frontier_gates,
+            elaborate_word_json,
+            yosys_mod_to_netlist,
+        )
+        from netx.verify.strategy import _execute_cuts
+
+        arms = "\n".join(
+            f"      8'd{i}: begin coeff_a = 8'd{(i * 3 + 7) & 0xff}; coeff_b = 8'd{(i ^ 0x5a) & 0xff}; end"
+            for i in range(256)
+        )
+        exh256_no_default = (
+            "module top(input [7:0] idx, input [7:0] x, output [8:0] y);\n"
+            "  reg [7:0] coeff_a, coeff_b;\n"
+            "  always @* begin\n"
+            "    case (idx)\n"
+            f"{arms}\n"
+            "    endcase\n"
+            "  end\n"
+            "  wire [8:0] sum_ab = coeff_a + coeff_b;\n"
+            "  assign y = sum_ab ^ {1'b0, x};\n"
+            "endmodule\n"
+        )
+        exh256_with_default = exh256_no_default.replace(
+            "    endcase",
+            "      default: begin coeff_a = 8'd0; coeff_b = 8'd0; end\n    endcase",
+        )
+        func_named = (
+            "module top(input [7:0] a, input [7:0] b, output [8:0] y);\n"
+            "  function [8:0] add_fn(input [7:0] u, input [7:0] v);\n"
+            "    add_fn = u + v;\n"
+            "  endfunction\n"
+            "  wire [8:0] mid = add_fn(a, b);\n"
+            "  assign y = mid;\n"
+            "endmodule\n"
+        )
+        nested_named = (
+            "module top(input [3:0] st, input [1:0] cmd, input [3:0] b, output [3:0] y);\n"
+            "  reg [3:0] lut_val;\n"
+            "  always @* begin\n"
+            "    lut_val = 4'd0;\n"
+            "    case (st)\n"
+            "      4'h0: case (cmd)\n"
+            "        2'h1: lut_val = 4'h2;\n"
+            "        2'h2: lut_val = 4'h4;\n"
+            "        default: lut_val = 4'h0;\n"
+            "      endcase\n"
+            "      4'h1: lut_val = 4'h8;\n"
+            "      default: lut_val = 4'h0;\n"
+            "    endcase\n"
+            "  end\n"
+            "  assign y = lut_val ^ b;\n"
+            "endmodule\n"
+        )
+
+        # Positive checks across all 4 named-wire elaboration frontends
+        for lbl, rtl_src, cut_wires in [
+            ("exh256_no_default", exh256_no_default, ["coeff_a", "sum_ab"]),
+            ("exh256_with_default", exh256_with_default, ["coeff_a", "sum_ab"]),
+            ("func_named", func_named, ["mid"]),
+            ("nested_named", nested_named, ["lut_val"]),
+        ]:
+            d_aig = {}
+            res_aig = elaborate_cut_aiger(
+                rtl_src, 20.0, orig_out_names={"y"}, keep_wires=cut_wires, preserve_boundary=True, diag=d_aig,
+            )
+            assert res_aig is not None and all(w in res_aig[1] for w in cut_wires), (lbl, d_aig, res_aig)
+            d_wf = {}
+            mod_wf = elaborate_word_frontier_gates(rtl_src, 20.0, keep_wires=cut_wires, diag=d_wf)
+            assert mod_wf is not None, (lbl, d_wf)
+            parsed_wf = yosys_mod_to_netlist(mod_wf)
+            assert parsed_wf is not None and all(w in parsed_wf[1] for w in cut_wires), (lbl, parsed_wf)
+            d_nm = {}
+            mod_nm = elaborate_named_gates(rtl_src, 20.0, keep_src=True, diag=d_nm)
+            assert mod_nm is not None, (lbl, d_nm)
+            parsed_nm = yosys_mod_to_netlist(mod_nm)
+            assert parsed_nm is not None and all(w in parsed_nm[1] for w in cut_wires), (lbl, parsed_nm)
+            d_wj = {}
+            mod_wj = elaborate_word_json(rtl_src, 20.0, keep_wires=cut_wires, diag=d_wj)
+            assert mod_wj is not None, (lbl, d_wj)
+
+        # End-to-end `_execute_cuts` proof on the 256-arm no-default candidate
+        orig_256 = lower_text(exh256_with_default, work / "orig256.aig", 20.0)
+        cut_proved = _execute_cuts(
+            orig_256,
+            exh256_no_default,
+            [{"name": "c_sum", "candidate_signal": "sum_ab", "inputs": ["idx"]}],
+            30.0,
+        )
+        assert cut_proved["status"] == "proved", cut_proved
+
+        # Negative soundness checks: real `'x'` and incomplete `$dlatch` fail closed with structured diagnostics
+        bad_latch_cut = (
+            "module top(input [2:0] idx, output [3:0] y);\n"
+            "  reg [3:0] lut_w;\n"
+            "  always @* case (idx)\n"
+            "    3'd0: lut_w = 4'h1; 3'd1: lut_w = 4'h2; 3'd2: lut_w = 4'h3; 3'd3: lut_w = 4'h4;\n"
+            "    3'd4: lut_w = 4'h5; 3'd5: lut_w = 4'h6; 3'd6: lut_w = 4'h7;\n"
+            "  endcase\n"
+            "  assign y = lut_w;\n"
+            "endmodule\n"
+        )
+        bad_x_case = exh256_no_default.replace("coeff_a = 8'd7;", "coeff_a = 8'hxx;", 1)
+        bad_x_wire = (
+            "module top(input sel, input [3:0] a, output [3:0] y);\n"
+            "  wire [3:0] cut_w = sel ? a : 4'hx;\n"
+            "  assign y = cut_w;\n"
+            "endmodule\n"
+        )
+        for bad_lbl, bad_src, expected_sub, bad_cut in [
+            ("incomplete_latch", bad_latch_cut, "latch", "lut_w"),
+            ("explicit_x_case", bad_x_case, "four-state", "coeff_a"),
+            ("explicit_x_wire", bad_x_wire, "four-state", "cut_w"),
+        ]:
+            d1, d2, d3, d4 = {}, {}, {}, {}
+            assert elaborate_cut_aiger(bad_src, 15.0, orig_out_names={"y"}, keep_wires=[bad_cut], diag=d1) is None, bad_lbl
+            assert d1.get("stage") == "stage1-validate" and expected_sub in d1.get("error", "").lower(), (bad_lbl, d1)
+            assert elaborate_word_frontier_gates(bad_src, 15.0, keep_wires=[bad_cut], diag=d2) is None, bad_lbl
+            assert d2.get("stage") == "stage1-validate" and expected_sub in d2.get("error", "").lower(), (bad_lbl, d2)
+            assert elaborate_named_gates(bad_src, 15.0, diag=d3) is None, bad_lbl
+            assert d3.get("stage") == "stage1-validate" and expected_sub in d3.get("error", "").lower(), (bad_lbl, d3)
+            assert elaborate_word_json(bad_src, 15.0, keep_wires=[bad_cut], diag=d4) is None, bad_lbl
+            assert d4.get("stage") == "stage1-validate" and expected_sub in d4.get("error", "").lower(), (bad_lbl, d4)
+
+        # `_execute_cuts` on bad 4-state RTL returns structured unknown (never raises ValueError)
+        orig_x = lower_text("module top(input sel, input [3:0] a, output [3:0] y); assign y = sel ? a : 4'h0; endmodule\n", work / "origx.aig", 15.0)
+        cut_bad = _execute_cuts(orig_x, bad_x_wire, [{"name": "c0", "candidate_signal": "cut_w"}], 15.0)
+        assert cut_bad["status"] == "unknown", cut_bad
+        assert "four-state" in cut_bad.get("reason", "").lower(), cut_bad
+        assert cut_bad.get("elaboration_diagnostics", {}).get("stage") == "stage1-validate", cut_bad
+        print("[PASS] e2e named-wire cut Stage-1 sanitization & soundness")
+
 
 def main() -> int:
     ap = argparse.ArgumentParser(description=__doc__)
@@ -777,6 +1111,7 @@ def main() -> int:
         test_darwin_export_root_prefix_normalization()
         test_updater_check_only_and_auth_diagnostics()
         test_macos_review_unit_regressions()
+        test_81da624_followup_unit_regressions()
         test_setup_auto_detects_installed_agents()
         test_setup_conflict_preserves_custom_skill()
         test_setup_fails_nonzero_when_required_eda_install_fails()

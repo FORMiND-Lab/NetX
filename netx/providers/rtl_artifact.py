@@ -931,6 +931,7 @@ def check_artifact(
                     # partition-pruned OpenMP SIMD exhaustive simulation closes all 2^I inputs in ~10s,
                     # avoiding multi-minute cut timeouts or 1024-case split blowups.
                     omp_tried_whole = False
+                    omp_whole_reason: str | None = None
                     if (
                         not session.legal
                         and 25 <= total_pi_bits <= OMP_EPS_MAX_BITS
@@ -944,6 +945,8 @@ def check_artifact(
                         )
                         if omp_fast.get("status") in ("proved", "refuted"):
                             return _wrap_omp_strat_result(omp_fast)
+                        if omp_fast.get("reason") and "toolchain unavailable" in str(omp_fast["reason"]).lower():
+                            omp_whole_reason = str(omp_fast["reason"])
                         outer_left = remaining(abc_timeout)
                         strat_budget = max(0.5, outer_left - (2.5 if outer_left > 8.0 else 0.0))
 
@@ -980,8 +983,11 @@ def check_artifact(
                     res = execute_strategy(
                         strat_orig, candidate, verilog, orig_aig_path, cand_aig_path,
                         use_strategy, strat_budget, legal=session.legal, store=store,
+                        skip_whole_omp=omp_tried_whole,
                     )
                     res["artifact_sha256"] = artifact_sha
+                    if res["status"] == "unknown" and omp_whole_reason and "omp_eps_reason" not in res:
+                        res["omp_eps_reason"] = omp_whole_reason
                     if res["status"] == "refuted" and res.get("counterexample"):
                         store.add_cex(source_sha, res["counterexample"], session.legal)
                     if (

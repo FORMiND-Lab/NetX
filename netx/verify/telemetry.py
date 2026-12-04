@@ -157,7 +157,10 @@ def cross_aig_cut_frontier(
     elab_budget = min(max(0.2, (deadline - time.monotonic()) * 0.65), 4.0)
     skip_named_elab = cand_lowered is not None and len(cand_lowered.gates) > 250000
     mod = None if skip_named_elab else elaborate_named_gates(cand_verilog, elab_budget)
-    parsed = _yosys_mod_to_netlist(mod) if mod is not None else None
+    try:
+        parsed = _yosys_mod_to_netlist(mod) if mod is not None else None
+    except ValueError:
+        parsed = None
 
     if parsed is None or not parsed[1] or time.monotonic() >= deadline:
         # Large-netlist fallback: match genuine internal (non-PI, non-PO, non-const) gates

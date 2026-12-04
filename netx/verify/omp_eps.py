@@ -538,23 +538,63 @@ int main(int argc, char** argv) {
 """
 
 _BIN_CACHE: Path | None = None
-_COMPILE_FAILED: bool = False
+_BIN_CACHE_BY_CXX: dict[str, Path] = {}
+_FAILED_COMPILERS: dict[str, str] = {}
 _LAST_COMPILE_ERROR: str | None = None
 
 
+def _is_executable_file(path: Path) -> bool:
+    return path.is_file() and os.access(path, os.X_OK)
+
+
+def _resolve_cxx_compiler() -> tuple[str | None, str | None, str | None]:
+    """Resolve a C++17 compiler (portable across Linux GCC/Clang and macOS Apple Clang).
+
+    Returns `(resolved_path, source, error)`. Explicit `NETX_CXX` overrides fail closed
+    when missing or non-executable rather than reporting `available=True` or silently
+    falling back to another compiler.
+    """
+    netx_cxx = os.environ.get("NETX_CXX", "").strip()
+    if netx_cxx:
+        if os.sep in netx_cxx or (os.altsep and os.altsep in netx_cxx):
+            p = Path(netx_cxx).expanduser()
+            if _is_executable_file(p):
+                return str(p.resolve()), "NETX_CXX", None
+            if p.exists():
+                return None, "NETX_CXX", f"configured NETX_CXX path is not executable: {netx_cxx}"
+            return None, "NETX_CXX", f"configured NETX_CXX path does not exist: {netx_cxx}"
+        found = shutil.which(netx_cxx)
+        if found and _is_executable_file(Path(found)):
+            return str(Path(found).resolve()), "NETX_CXX", None
+        return None, "NETX_CXX", f"configured NETX_CXX command not found or not executable: {netx_cxx}"
+
+    cxx_env = os.environ.get("CXX", "").strip()
+    if cxx_env:
+        if os.sep in cxx_env or (os.altsep and os.altsep in cxx_env):
+            p = Path(cxx_env).expanduser()
+            if _is_executable_file(p):
+                return str(p.resolve()), "CXX", None
+        else:
+            found = shutil.which(cxx_env)
+            if found and _is_executable_file(Path(found)):
+                return str(Path(found).resolve()), "CXX", None
+
+    for cand in ("c++", "g++", "clang++", "/usr/bin/c++", "/usr/bin/clang++", "/usr/bin/g++"):
+        if os.sep in cand:
+            p = Path(cand)
+            if _is_executable_file(p):
+                return str(p.resolve()), "PATH", None
+        else:
+            found = shutil.which(cand)
+            if found and _is_executable_file(Path(found)):
+                return str(Path(found).resolve()), "PATH", None
+    return None, None, "no executable C++17 compiler (c++/g++/clang++) found on PATH"
+
+
 def _find_cxx_compiler() -> str | None:
-    """Find a C++17 compiler (portable across Linux GCC/Clang and macOS Apple Clang)."""
-    candidates: list[str] = []
-    for env_key in ("NETX_CXX", "CXX"):
-        v = os.environ.get(env_key, "").strip()
-        if v:
-            candidates.append(v)
-    candidates.extend(["c++", "g++", "clang++", "/usr/bin/c++", "/usr/bin/clang++", "/usr/bin/g++"])
-    for cand in candidates:
-        found = shutil.which(cand) if os.sep not in cand else (cand if Path(cand).is_file() else None)
-        if found:
-            return found
-    return None
+    """Find an executable C++17 compiler."""
+    cxx, _source, _err = _resolve_cxx_compiler()
+    return cxx
 
 
 def last_compile_error() -> str | None:
@@ -563,13 +603,17 @@ def last_compile_error() -> str | None:
 
 def diagnose_omp_eps_toolchain() -> dict:
     """Inspect C++17 compiler availability for the multi-threaded SIMD EPS prover."""
-    cxx = _find_cxx_compiler()
-    return {
+    cxx, source, error = _resolve_cxx_compiler()
+    out = {
         "available": bool(cxx),
-        "compiler": str(Path(cxx).resolve()) if cxx else None,
+        "compiler": cxx,
+        "source": source,
         "cached_binary": str(_BIN_CACHE) if (_BIN_CACHE and _BIN_CACHE.is_file()) else None,
         "last_compile_error": _LAST_COMPILE_ERROR,
     }
+    if error:
+        out["error"] = error
+    return out
 
 
 def _default_threads() -> int:
@@ -587,26 +631,32 @@ def _default_threads() -> int:
 
 def _ensure_binary(timeout: float = 20.0) -> Path | None:
     """Compile and content-hash cache the multi-threaded C++17 SIMD EPS binary on demand."""
-    global _BIN_CACHE, _COMPILE_FAILED, _LAST_COMPILE_ERROR
-    if _BIN_CACHE is not None and _BIN_CACHE.is_file():
-        return _BIN_CACHE
-    if _COMPILE_FAILED:
-        return None
-    cxx = _find_cxx_compiler()
+    global _BIN_CACHE, _LAST_COMPILE_ERROR
+    cxx, source, resolve_err = _resolve_cxx_compiler()
     if not cxx:
-        _COMPILE_FAILED = True
-        _LAST_COMPILE_ERROR = "no C++17 compiler (c++/g++/clang++) found on PATH"
+        _LAST_COMPILE_ERROR = resolve_err or "no executable C++17 compiler (c++/g++/clang++) found on PATH"
+        return None
+    cached_for_cxx = _BIN_CACHE_BY_CXX.get(cxx)
+    if cached_for_cxx is not None and cached_for_cxx.is_file():
+        _BIN_CACHE = cached_for_cxx
+        return cached_for_cxx
+    if cxx in _FAILED_COMPILERS:
+        _LAST_COMPILE_ERROR = _FAILED_COMPILERS[cxx]
         return None
     src_sha = hashlib.sha256(_CPP_SOURCE.encode()).hexdigest()[:16]
     base_dir = (cache_root() or (Path(tempfile.gettempdir()) / "netx-omp-eps")) / "bin"
     try:
         base_dir.mkdir(parents=True, exist_ok=True)
     except OSError as exc:
-        _COMPILE_FAILED = True
         _LAST_COMPILE_ERROR = f"cannot create cache dir {base_dir}: {exc}"
         return None
-    bin_path = base_dir / f"aig_omp_eps_{src_sha}"
+    if source == "NETX_CXX":
+        cxx_tag = hashlib.sha256(cxx.encode()).hexdigest()[:8]
+        bin_path = base_dir / f"aig_omp_eps_{src_sha}_{cxx_tag}"
+    else:
+        bin_path = base_dir / f"aig_omp_eps_{src_sha}"
     if bin_path.is_file() and os.access(bin_path, os.X_OK):
+        _BIN_CACHE_BY_CXX[cxx] = bin_path
         _BIN_CACHE = bin_path
         _LAST_COMPILE_ERROR = None
         return bin_path
@@ -629,17 +679,20 @@ def _ensure_binary(timeout: float = 20.0) -> Path | None:
             err_tail = (res.stderr or res.stdout).strip().replace("\n", " | ")[-300:]
             last_err = f"{' '.join(cmd[:5])} failed (rc={res.returncode}): {err_tail}"
         if not built:
-            _COMPILE_FAILED = True
-            _LAST_COMPILE_ERROR = last_err or f"{cxx} failed to compile SIMD EPS binary"
+            err_msg = last_err or f"{cxx} failed to compile SIMD EPS binary"
+            _FAILED_COMPILERS[cxx] = err_msg
+            _LAST_COMPILE_ERROR = err_msg
             return None
         os.chmod(tmp_bin, 0o755)
         os.replace(tmp_bin, bin_path)
+        _BIN_CACHE_BY_CXX[cxx] = bin_path
         _BIN_CACHE = bin_path
         _LAST_COMPILE_ERROR = None
         return bin_path
     except (OSError, subprocess.SubprocessError) as exc:
-        _COMPILE_FAILED = True
-        _LAST_COMPILE_ERROR = f"{cxx} compilation error: {exc}"
+        err_msg = f"{cxx} compilation error: {exc}"
+        _FAILED_COMPILERS[cxx] = err_msg
+        _LAST_COMPILE_ERROR = err_msg
         return None
     finally:
         tmp_cpp.unlink(missing_ok=True)

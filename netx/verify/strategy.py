@@ -1229,30 +1229,70 @@ def _execute_cuts(
     named_wires: dict[str, dict] = {}
     cand_tap_map: dict[int, int] = {}
 
+    elab_diag: dict[str, str] = {}
     cut_aig = elaborate_cut_aiger(
         cand_verilog, elab_budget,
         orig_out_names=orig_out_names,
         keep_wires=req_sigs,
         preserve_boundary=prefer_boundary,
+        diag=elab_diag,
     )
     if cut_aig is not None:
         cand_nl, named_wires, cand_tap_map = cut_aig
     if cand_nl is None:
+        if elab_diag.get("stage") == "stage1-validate":
+            report["reason"] = f"named-wire cut elaboration rejected candidate RTL: {elab_diag.get('error', 'validation failed')}"
+            report["elaboration_diagnostics"] = {
+                "stage": elab_diag["stage"],
+                "cuts": req_sigs,
+                "error": elab_diag.get("error", ""),
+            }
+            return report
         fb_rem = max(0.3, min(deadline - time.monotonic() - 0.3, elab_budget))
         mod = None
+        parsed_err: str | None = None
         if prefer_boundary:
-            mod = elaborate_word_frontier_gates(cand_verilog, fb_rem, keep_wires=req_sigs)
+            wf_diag: dict[str, str] = {}
+            mod = elaborate_word_frontier_gates(cand_verilog, fb_rem, keep_wires=req_sigs, diag=wf_diag)
+            if wf_diag:
+                elab_diag = wf_diag
             if mod is not None:
-                parsed_chk = _yosys_mod_to_netlist(mod)
+                try:
+                    parsed_chk = _yosys_mod_to_netlist(mod)
+                except ValueError as exc:
+                    parsed_chk = None
+                    parsed_err = str(exc)
                 if parsed_chk is None or not all(s in parsed_chk[1] for s in req_sigs):
                     mod = None
-        if mod is None:
+        if mod is None and elab_diag.get("stage") != "stage1-validate":
             fb_rem2 = max(0.3, min(deadline - time.monotonic() - 0.3, elab_budget))
-            mod = elaborate_named_gates(cand_verilog, fb_rem2, keep_src=False)
+            named_diag: dict[str, str] = {}
+            mod = elaborate_named_gates(cand_verilog, fb_rem2, keep_src=False, diag=named_diag)
+            if named_diag:
+                elab_diag = named_diag
         if mod is None:
-            report["reason"] = "could not elaborate named internal wires from candidate RTL"
+            detail = elab_diag.get("error") or parsed_err
+            report["reason"] = (
+                f"could not elaborate named internal wires from candidate RTL: {detail}"
+                if detail else "could not elaborate named internal wires from candidate RTL"
+            )
+            if elab_diag or parsed_err:
+                report["elaboration_diagnostics"] = {
+                    "stage": elab_diag.get("stage", "netlist-parse"),
+                    "cuts": req_sigs,
+                    "error": detail or "",
+                }
             return report
-        parsed = _yosys_mod_to_netlist(mod)
+        try:
+            parsed = _yosys_mod_to_netlist(mod)
+        except ValueError as exc:
+            report["reason"] = f"candidate named-wire elaboration produced unsupported netlist: {exc}"
+            report["elaboration_diagnostics"] = {
+                "stage": "netlist-parse",
+                "cuts": req_sigs,
+                "error": str(exc),
+            }
+            return report
         if parsed is None:
             report["reason"] = "candidate elaborated cells unsupported for named-wire cut extraction"
             return report
@@ -2573,6 +2613,7 @@ def _execute_split(
     cand_verilog: str | None = None,
     legal: dict[str, list[int]] | None = None,
     store: VerifyStore | None = None,
+    skip_whole_omp: bool = False,
 ) -> dict:
     """Exhaustive bit/word cofactor partition with single-process batched ABC + SIMD EPS."""
     started = time.monotonic()
@@ -2592,7 +2633,8 @@ def _execute_split(
     total_pi_bits = sum(w.width for w in orig.in_words)
     omp_top_reason: str | None = None
     if (
-        not legal
+        not skip_whole_omp
+        and not legal
         and len(orig.gates) >= 5000
         and total >= 64
         and 25 <= total_pi_bits <= 32
@@ -2639,6 +2681,7 @@ def _execute_split(
     eps_proved_cases = 0
     local_proved_methods: dict[str, int] = {}
     abc_batches_run = 0
+    skip_abc_batches = False
     straggler = None
     cex_found = None
     batch_size = 32
@@ -2654,6 +2697,8 @@ def _execute_split(
             abc_batch: list[tuple[int, Path, Path]] = []
             batch_meta: dict[int, tuple[dict, Netlist, Netlist, str, str, tuple, str | None]] = {}
             fallback_cases: list[tuple[int, dict, Netlist, Netlist, str, str, dict[str, list[int]], tuple]] = []
+            batch_abc_proved = 0
+            batch_eps_proved = 0
 
             for case_idx in range(batch_start, min(total, batch_start + batch_size)):
                 rem = deadline - time.monotonic()
@@ -2713,7 +2758,7 @@ def _execute_split(
                             cex_found = lifted
                             break
 
-                if not leaf_legal:
+                if not leaf_legal and not skip_abc_batches:
                     # Arithmetic split fast-path: if candidate RTL contains `*`, try SCA first on
                     # the cofactor leaf before queuing a slow bit-blasted ABC CEC batch!
                     if (
@@ -2766,6 +2811,7 @@ def _execute_split(
                             store.put_proved_cert(ckey, "split-batched-abc-cec")
                         proved_cases += 1
                         batched_proved_cases += 1
+                        batch_abc_proved += 1
                     elif st == "cex":
                         sub_cex = _parse_cex(seg, o_cf.in_words)
                         if sub_cex is not None:
@@ -2813,6 +2859,7 @@ def _execute_split(
                     local_proved_methods[rmeth] = local_proved_methods.get(rmeth, 0) + 1
                     if rmeth == "local-eps" or "omp-simd-exhaustive" in rmeth or "exhaustive-aig" in rmeth:
                         eps_proved_cases += 1
+                        batch_eps_proved += 1
                 elif res["status"] == "refuted":
                     lifted = _lift_split_cex(orig, assigned, res.get("counterexample"))
                     if _confirm_split_cex(orig, cand, lifted, legal):
@@ -2833,6 +2880,8 @@ def _execute_split(
                     break
             if cex_found is not None or straggler is not None:
                 break
+            if len(abc_batch) >= 16 and batch_abc_proved == 0 and batch_eps_proved >= 16:
+                skip_abc_batches = True
 
     if cex_found is not None:
         return {
@@ -2895,6 +2944,7 @@ def execute_strategy(
     *,
     legal: dict[str, list[int]] | None = None,
     store: VerifyStore | None = None,
+    skip_whole_omp: bool = False,
 ) -> dict:
     """Execute one untrusted `netx.proof_strategy.v1` object with strict independent certification."""
     validate_strategy(strategy)
@@ -2907,6 +2957,7 @@ def execute_strategy(
         return _execute_split(
             orig, cand, strategy["split"], timeout,
             cand_verilog=cand_verilog, legal=legal, store=store,
+            skip_whole_omp=skip_whole_omp,
         )
     bridge = strategy["bridge"]
     if "reverse_deltas_b64" in bridge:

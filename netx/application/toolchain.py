@@ -145,7 +145,9 @@ def diagnose_environment(workspace=None) -> dict:
         'configured': os.environ.get('NETX_CXX') or os.environ.get('CXX') or 'c++',
         'env_var': 'NETX_CXX',
         'path': cxx_info['compiler'],
+        'source': cxx_info.get('source'),
         'role': 'Optional C++17 compiler for multi-threaded SIMD exhaustive EPS proofs (21..32 PIs)',
+        **({'error': cxx_info['error']} if cxx_info.get('error') else {}),
         **({'last_compile_error': cxx_info['last_compile_error']} if cxx_info.get('last_compile_error') else {}),
     }
 

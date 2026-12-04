@@ -42,6 +42,7 @@ When `recover_rtl` does not prove a complete low-cost baseline, analyze the netl
   - Bitwise `&`, `|`, `^`, `~`, `~&`, `~|`, `~^` cost **their bit width** (a 128-bit `&` costs 128).
   - Word operators `+`, `-`, `*`, `/`, `%`, `==`, `!=`, `<`, `<=`, `>`, `>=`, `<<`, `>>`, `?:` cost **1 regardless of width**.
   - Concatenation `{a, b, ...}` costs operand count; bit/slice select `x[hi:lo]` costs 1; wires/constants cost 0.
+  - **Supported system functions**: only `$signed`, `$unsigned`, `$clog2`, `$bits`, `$size`, `$left`, `$right`, `$low`, and `$high` are permitted in closed combinational RTL. Express popcount / Hamming-weight / majority logic with an explicit Verilog `for`-loop or adder tree rather than `$countones` (excluded by the ICCAD'22 operator-cost rules).
 - **White-box analysis tips (especially for `>5k`-gate anonymous netlists)**:
   - Compute per-node input-support bitmasks and fanouts to find **support-restricted boundaries** (narrow control/index signals crossing into wide datapaths — revealing decoders, mux trees, or coefficient/LUT tables) and repeated datapath stages (carry chains, CSA/adder trees, partial-product arrays, barrel shifters).
   - Keep temporary analysis scripts in a scratch directory (e.g. `/tmp/netx-scratch/` or `.recovery/`) and write candidate RTL to disk so you pass `verilog_path` instead of copying large Verilog inline.
