@@ -323,6 +323,152 @@ def test_darwin_export_root_prefix_normalization() -> None:
     print("[PASS] darwin_export_root_prefix_normalization")
 
 
+def test_updater_check_only_and_auth_diagnostics() -> None:
+    import urllib.error
+    from netx.application import updater
+
+    head_sha = "a12b92fd049c3576ae26baa383961cd84f2c851d"
+    older_sha = "55f7e0d049c3576ae26baa383961cd84f2c851d"
+    tag_obj_sha = "889fb841b771bf73d01b4182f639857bf541a1bb"
+    tag_commit_sha = "9902a541eaeac4e5c9205489280fe6ea227ccbec"
+
+    # 1. Annotated tag peeling & semver ordering
+    ls_out = (
+        f"{head_sha}\tHEAD\n"
+        f"{head_sha}\trefs/heads/main\n"
+        f"{tag_obj_sha}\trefs/tags/v1.0.0\n"
+        f"{tag_commit_sha}\trefs/tags/v1.0.0^{{}}\n"
+    )
+    parsed_head, parsed_heads, parsed_tags = updater._parse_ls_remote(ls_out)
+    assert parsed_head == head_sha
+    assert parsed_heads["main"] == head_sha
+    assert parsed_tags["v1.0.0"] == tag_commit_sha, f"expected peeled commit SHA, got {parsed_tags}"
+    assert updater._semver_key("v1.0.0") > updater._semver_key("v1.0.0-rc1")
+    assert updater._semver_key("v1.10.0") > updater._semver_key("v1.2.0")
+
+    def _http_err(code: int, body: str = "Not Found", hdrs: dict | None = None):
+        return urllib.error.HTTPError(
+            updater.NETX_RELEASES_API,
+            code,
+            body,
+            hdrs or {},
+            io.BytesIO(body.encode("utf-8")),
+        )
+
+    vcs_on_head = {
+        "url": updater.NETX_GITHUB_REPO,
+        "vcs": "git",
+        "commit_id": head_sha,
+        "requested_revision": None,
+    }
+    git_ok_proc = subprocess.CompletedProcess(["git", "ls-remote"], 0, stdout=ls_out, stderr="")
+
+    # 2. `netx update --check-only` right after installing remote HEAD -> up_to_date (even if GitHub API is 404)
+    with mock.patch.object(updater, "detect_install_mode", return_value="uv_tool"), \
+         mock.patch.object(updater, "_read_installed_vcs_info", return_value=vcs_on_head), \
+         mock.patch.object(updater, "_run", return_value=git_ok_proc), \
+         mock.patch.object(updater.urllib.request, "urlopen", side_effect=_http_err(404)):
+        res = updater.update_netx(check_only=True)
+        assert res["status"] == "up_to_date", res
+        assert res["update_available"] is False, res
+        assert res["current_commit"] == head_sha[:7], res
+        assert res["target_commit"] == head_sha[:7], res
+        assert res["target_ref"] == "main", res
+
+    # 3. `netx update --check-only` when installed commit is behind remote HEAD -> update_available
+    vcs_behind = dict(vcs_on_head, commit_id=older_sha)
+    with mock.patch.object(updater, "detect_install_mode", return_value="uv_tool"), \
+         mock.patch.object(updater, "_read_installed_vcs_info", return_value=vcs_behind), \
+         mock.patch.object(updater, "_run", return_value=git_ok_proc):
+        res_behind = updater.update_netx(check_only=True)
+        assert res_behind["status"] == "update_available", res_behind
+        assert res_behind["update_available"] is True, res_behind
+        assert res_behind["current_commit"] == older_sha[:7], res_behind
+        assert res_behind["target_commit"] == head_sha[:7], res_behind
+
+    # 4. `netx update --release --check-only` falls back to authorized Git when anonymous GitHub API returns 404
+    clean_env = {k: v for k, v in os.environ.items() if k not in ("GITHUB_TOKEN", "GH_TOKEN")}
+    with mock.patch.dict(os.environ, clean_env, clear=True), \
+         mock.patch.object(updater, "detect_install_mode", return_value="uv_tool"), \
+         mock.patch.object(updater, "_read_installed_vcs_info", return_value=vcs_on_head), \
+         mock.patch.object(updater, "_run", return_value=git_ok_proc), \
+         mock.patch.object(updater.urllib.request, "urlopen", side_effect=_http_err(404)):
+        res_rel = updater.update_netx(release=True, check_only=True)
+        assert res_rel["status"] == "up_to_date", res_rel
+        assert res_rel["update_available"] is False, res_rel
+        assert res_rel["latest_release_tag"] == "v1.0.0", res_rel
+        assert res_rel["tag_source"] == "git", res_rel
+        assert res_rel["target_commit"] == tag_commit_sha[:7], res_rel
+
+    # 5. `netx update --release --check-only` reports auth/access error (NOT network error) when API 404 + Git auth fail
+    git_auth_fail = subprocess.CompletedProcess(
+        ["git", "ls-remote"],
+        128,
+        stdout="",
+        stderr="fatal: could not read Username for 'https://github.com': terminal prompts disabled\n",
+    )
+    with mock.patch.dict(os.environ, clean_env, clear=True), \
+         mock.patch.object(updater, "detect_install_mode", return_value="uv_tool"), \
+         mock.patch.object(updater, "_read_installed_vcs_info", return_value=vcs_on_head), \
+         mock.patch.object(updater, "_run", return_value=git_auth_fail), \
+         mock.patch.object(updater.urllib.request, "urlopen", side_effect=_http_err(404)):
+        try:
+            updater.update_netx(release=True, check_only=True)
+            raise AssertionError("expected auth failure RuntimeError")
+        except RuntimeError as exc:
+            msg = str(exc)
+            assert "authentication" in msg.lower() or "access" in msg.lower(), msg
+            assert "404" in msg, msg
+            assert "network connectivity" not in msg.lower(), msg
+
+        # Default `netx update --check-only` must also raise instead of false-positive update_available
+        try:
+            updater.update_netx(check_only=True)
+            raise AssertionError("expected auth failure RuntimeError on --check-only")
+        except RuntimeError as exc:
+            msg2 = str(exc)
+            assert "authentication" in msg2.lower() or "access" in msg2.lower(), msg2
+            assert "network connectivity" not in msg2.lower(), msg2
+
+    # 6. True network failure (both API URLError and Git DNS failure) -> accurately reports network connectivity error
+    git_net_fail = subprocess.CompletedProcess(
+        ["git", "ls-remote"],
+        128,
+        stdout="",
+        stderr="fatal: unable to access 'https://github.com/FORMiND-Lab/NetX.git/': Could not resolve host: github.com\n",
+    )
+    with mock.patch.dict(os.environ, clean_env, clear=True), \
+         mock.patch.object(updater, "detect_install_mode", return_value="uv_tool"), \
+         mock.patch.object(updater, "_read_installed_vcs_info", return_value=vcs_on_head), \
+         mock.patch.object(updater, "_run", return_value=git_net_fail), \
+         mock.patch.object(updater.urllib.request, "urlopen", side_effect=urllib.error.URLError("Name or service not known")):
+        try:
+            updater.update_netx(release=True, check_only=True)
+            raise AssertionError("expected network failure RuntimeError")
+        except RuntimeError as exc:
+            msg3 = str(exc)
+            assert "network connectivity" in msg3.lower(), msg3
+
+    # 7. GitHub API HTTP 403 rate limit -> accurately reports rate limit (NOT network error)
+    with mock.patch.dict(os.environ, clean_env, clear=True), \
+         mock.patch.object(updater, "detect_install_mode", return_value="uv_tool"), \
+         mock.patch.object(updater, "_read_installed_vcs_info", return_value=vcs_on_head), \
+         mock.patch.object(updater, "_run", return_value=git_net_fail), \
+         mock.patch.object(
+             updater.urllib.request,
+             "urlopen",
+             side_effect=_http_err(403, "API rate limit exceeded", {"X-RateLimit-Remaining": "0"}),
+         ):
+        try:
+            updater.update_netx(release=True, check_only=True)
+            raise AssertionError("expected rate-limit RuntimeError")
+        except RuntimeError as exc:
+            msg4 = str(exc)
+            assert "rate limit" in msg4.lower(), msg4
+
+    print("[PASS] updater_check_only_and_auth_diagnostics")
+
+
 def run_e2e_smoke(netx_bin: str) -> None:
     """Run clean-room CLI + MCP smoke: doctor -> open -> refute -> prove -> export (SHA-256)."""
     with tempfile.TemporaryDirectory(prefix="netx-ci-e2e-") as tmp:
@@ -473,6 +619,7 @@ def main() -> int:
         test_skill_sync()
         test_no_removed_deps_at_import()
         test_darwin_export_root_prefix_normalization()
+        test_updater_check_only_and_auth_diagnostics()
         test_setup_auto_detects_installed_agents()
         test_setup_conflict_preserves_custom_skill()
         test_setup_fails_nonzero_when_required_eda_install_fails()
