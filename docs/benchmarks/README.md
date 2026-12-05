@@ -13,19 +13,46 @@ Controlled 300-run evaluation comparing **NetX**, [**RTLREX**](https://github.co
   - **NetX**: NetX MCP server + [`skills/netx/SKILL.md`](../../skills/netx/SKILL.md) with native whole-artifact formal certification and SQLite evidence ledger.
   - **RTLREX**: External LLM-guided RTL reverse-engineering skill + MCP baseline from [wuqian-tang/RTLREX](https://github.com/wuqian-tang/RTLREX) (Wuqian Tang, Fangzhou Liu, Ruijie Wang, TingTing Hwang, Bei Yu, and Chun-Yao Wang, *"RTLREX: LLM-Guided Framework for Exact High-Level RTL Recovery"*, [arXiv:2611.10798](https://arxiv.org/abs/2611.10798)).
   - **Bare**: Direct shell access to the same local EDA binaries (`yosys`, `yosys-abc`, `arisca`, `bitwuzla`, `python3`) with identical ICCAD 2022 Problem A operator-cost scoring rules (Appendix A/B) in the prompt.
-- **Models & Harness**: `GPT-6.2-Astra` and `DeepSeek-V4.1-Flash` via identical Codex CLI harness (`reasoning_effort=high`, `3,600s` per-circuit wall-clock cap, isolated workspace, 0 infrastructure errors across all 300 runs).
-- **Acceptance & Proof Tiers**:
-  - Passing requires both formally proved whole-module combinational equivalence and `pyslang`-scored ICCAD'22 Appendix A/B operator cost reduction `≥ 70%`.
+- **Models, Harness & Budgets**:
+  - `GPT-6.2-Astra` and `DeepSeek-V4.1-Flash` via identical Codex CLI harness (`reasoning_effort=high`, memory disabled, isolated `workspace-write` sandbox, no reading outside workspace/skill, 0 infrastructure errors across all 300 runs).
+  - **Single-shot protocol**: exactly `1` isolated run per `(circuit, model, arm)` (`50 × 2 × 3 = 300` runs total; no best-of-N retries or cross-run cache sharing).
+  - **Time & concurrency caps**: hard **`3,600 s` (1 hour)** wall-clock budget per circuit across all 3 arms (`1,800 s` single-tool timeout cap); scheduled with `4`-way cross-circuit concurrency (`--jobs 4`) and `NETX_MAX_CONCURRENT_PROOFS=2` per NetX session.
+  - **Save-first & bounded refinement (identical across all 3 arms)**: agents must verify whole-module combinational equivalence before saving `recovered.v` (simulation alone never suffices), immediately checkpoint their first verified RTL, and only overwrite with a strictly verified candidate of strictly lower operator cost. After saving the first verified passing RTL (`≥ 70%` cost reduction), agents are capped at **at most 3 optimization rounds** to further cut cost (stopping earlier if already near-minimal).
+- **Acceptance, Cost Scoring & Proof Tiers**:
+  - Passing requires both formally proved whole-module combinational equivalence (preserving exact module name, port order, names, directions, and widths) and **`≥ 70%` operator cost reduction** (`cost(recovered.v) ≤ 0.30 × primitive_gate_count(top_primitive.v)`), scored directly on the unoptimized Verilog AST (`pyslang 11.0.0`, ICCAD'22 Problem A Appendix A/B): word/arithmetic/comparison/shift/logical/reduction ops, `?:`, `if`, bit/part-selects, and primitive gates cost `1`; bitwise `&`/`|`/`^`/`~^`/`~` cost their output bit-width; concatenation `{e1, ..., ek}` costs `k` (replication expands `N` times); `case` costs `2` per item; elaborated `for`/`generate` loops, functions, and submodule instances are expanded and charged per occurrence.
   - **`certify_proof`**: Native trusted certification binding `original_sha256` to `artifact_sha256` in the SQLite ledger.
   - **`bash_proof`**: Externally audited whole-module CLI equivalence proof (after rejecting vacuous/partial proofs; see [Soundness Audit](#soundness-audit)).
   - **`unproved` / `timeout` / `<70%`**: Receives `0%` reduction credit and retains its original netlist `orig_cost` in `Total Cost` totals.
 - **Token Accounting**: Exact per-run counts read from rollout logs (including timed-out runs). `True Unc` measures cache-invariant unique context (eliminating server-side KV-cache routing misses). Effective billed tokens are defined as `Eff·MTok = (1.0 × True Unc + 0.1 × Cached In + 4.0 × Output) / 10^6`. Verified cost-reduction efficiency divides `Σ(Verified Red%)` across accepted runs by total suite tokens.
 
+### Hardware & Software Environment
+
+All 300 runs across all three arms (**NetX**, **RTLREX**, **Bare**) were executed on the same CPU-only Linux server using identical local EDA binaries:
+
+| Component | Benchmark Environment |
+| :--- | :--- |
+| **OS & Architecture** | `Debian GNU/Linux 12 (bookworm)`, Linux `6.1`, `x86_64` |
+| **CPU** | `2 × AMD EPYC 9Y24` (192 physical cores / 384 logical threads, CPU-only, no local GPU) |
+| **Memory** | `1.5 TiB` RAM |
+| **EDA & C++ Toolchain** | `Yosys 0.68+206`, `ABC 1.01`, `Arisca`, `Bitwuzla`, `g++ 12.2.0` (C++17) |
+| **Python Runtime** | `Python 3.12.14`, `pyslang 11.0.0`, `python-sat`, `mcp 1.30.0` |
+| **NetX MCP Concurrency** | `NETX_MAX_CONCURRENT_PROOFS=2` per circuit session |
+
+> **Reproducing on laptops / smaller workstations**:
+> - Reported `Med. Time` includes both **remote LLM API round-trip latency** and **local EDA solver execution**.
+> - Core EDA passes (`Yosys`, `ABC`, `Arisca`, `Bitwuzla`) are single-threaded per invocation, so small-to-medium circuits (`< 50k` gates) exhibit broadly comparable local verification times on modern x86 or Apple Silicon laptops.
+> - Parallel cut-DAG waves, CEC portfolios, and NetX's 21–32-bit C++17 `std::thread` SIMD exhaustive simulator (default `min(64, max(4, ncpu // 4))` threads, overridable via `NETX_OMP_EPS_THREADS`) scale with available CPU cores — up to 64 threads on the benchmark server vs. 4–8 threads on a typical laptop.
+> - Consequently, large EPFL circuits (such as 420k-gate `hyp` or 32-bit `log2`) will take noticeably longer wall-clock time on 8–16-core laptops (e.g., several minutes cold-cache on macOS arm64), while **formal proof soundness (`0` false proofs) and verified RTL operator costs remain identical**.
+
 ---
 
 ## Total RTL Cost vs. Cumulative Output Tokens
 
-Starting from the unoptimized 50-circuit total cost (`1,114,296`), each curve traces remaining total RTL cost as cumulative output tokens across all 50 circuits increase under a sweeping per-circuit cap $B$ ($\sum_i \min(\text{out}_i, B)$).
+Starting from the unoptimized 50-circuit total cost (`1,114,296`), each curve traces remaining total RTL cost as cumulative output tokens across all 50 circuits increase under a sweeping per-circuit output-token cap $B$:
+
+$$
+\text{Cumulative Output Tokens}(B) = \sum_{i=1}^{50} \min(\text{out}_i,\, B)
+$$
 
 <p align="center">
   <img src="../figures/benchmarks/cost-vs-tokens.png" alt="Total RTL Cost vs Cumulative Output Tokens across 50 circuits" width="900" />

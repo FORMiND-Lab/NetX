@@ -135,13 +135,15 @@ Open the [**live interactive showcase**](https://formind-lab.github.io/NetX/demo
 
 ### 300-run controlled evaluation (`ICCAD'22` + `EPFL`)
 
-Across 50 combinational circuits (30 ICCAD'22 + 20 anonymized EPFL × 2 models × 3 arms — **NetX**, [**RTLREX**](https://github.com/wuqian-tang/RTLREX) [[arXiv:2611.10798](https://arxiv.org/abs/2611.10798)], and **Bare** raw EDA — under identical 3,600s budgets and the ICCAD'22 Problem A operator-cost scoring criterion (`≥ 70%` reduction)), NetX achieves **0/100 false proofs**, **100% native certification on GPT-6.2-Astra** (`50/50`, `−26.2%` total RTL cost vs. Bare and `−42.3%` vs. RTLREX, with `−18.3%` / `−26.0%` fewer output tokens), and **3.2× token efficiency with 9.3× faster median latency on DeepSeek-V4.1-Flash** (`43/50` certified vs. `38/50` RTLREX and `31/50` Bare).
+Across 50 combinational circuits (30 ICCAD'22 + 20 anonymized EPFL × 2 models × 3 arms — **NetX**, [**RTLREX**](https://github.com/wuqian-tang/RTLREX) [[arXiv:2611.10798](https://arxiv.org/abs/2611.10798)], and **Bare** raw EDA — under identical single-shot runs, 1-hour (`3,600s`) per-circuit wall-clock caps, at most 3 post-pass optimization rounds, and the ICCAD'22 Problem A operator-cost scoring criterion (`≥ 70%` reduction)), NetX achieves **0/100 false proofs**, **100% native certification on GPT-6.2-Astra** (`50/50`, `−26.2%` total RTL cost vs. Bare and `−42.3%` vs. RTLREX, with `−18.3%` / `−26.0%` fewer output tokens), and **3.2× token efficiency with 9.3× faster median latency on DeepSeek-V4.1-Flash** (`43/50` certified vs. `38/50` RTLREX and `31/50` Bare).
 
 <p align="center">
   <img src="docs/figures/benchmarks/cost-vs-tokens.png" alt="Total RTL Cost vs Cumulative Output Tokens across 50 circuits" width="900" />
 </p>
 
 See [`docs/benchmarks/README.md`](docs/benchmarks/README.md) for the complete 300-run per-circuit matrix, cactus curves, multi-metric token-efficiency tables, evaluation protocol, and soundness audit.
+
+> **Hardware & runtime note**: All 300 benchmark runs were executed CPU-only on a Linux server (`Debian 12 x86_64`, `2 × AMD EPYC 9Y24`, 192 cores / 384 threads, `1.5 TiB` RAM; `Yosys 0.68+206`, `ABC 1.01`, `Arisca`, `Bitwuzla`). Reported wall-clock times include remote LLM API latency and scale with local core count on parallel cut-DAG and multi-threaded SIMD proofs—expect longer runtimes on laptops for the largest EPFL circuits (e.g. 420k-gate `hyp`, 32-bit `log2`), while formal equivalence guarantees and verified RTL costs remain unchanged. See [`Hardware & Software Environment`](docs/benchmarks/README.md#hardware--software-environment) for details.
 
 ---
 
