@@ -98,8 +98,9 @@ def _sha256_file(path: Path) -> str:
     return h.hexdigest()
 
 
-def _safe_extract_tar(tar: tarfile.TarFile, dest: Path) -> None:
+def _safe_extract_tar(tar: tarfile.TarFile, dest: Path, *, skip_outside_links: bool = False) -> None:
     dest_resolved = dest.resolve()
+    safe_members: list[tarfile.TarInfo] = []
     for member in tar.getmembers():
         target = (dest / member.name).resolve()
         if target != dest_resolved and dest_resolved not in target.parents:
@@ -108,11 +109,22 @@ def _safe_extract_tar(tar: tarfile.TarFile, dest: Path) -> None:
             link_base = target.parent if member.issym() else dest_resolved
             link_target = (link_base / member.linkname).resolve()
             if link_target != dest_resolved and dest_resolved not in link_target.parents:
+                if skip_outside_links:
+                    continue
                 raise RuntimeError(f'unsafe tar link target: {member.name} -> {member.linkname}')
+        safe_members.append(member)
     if hasattr(tarfile, 'data_filter'):
-        tar.extractall(path=dest, filter='data')
+        if skip_outside_links:
+            def _filt(member: tarfile.TarInfo, dest_path: str):
+                try:
+                    return tarfile.data_filter(member, dest_path)
+                except (tarfile.LinkOutsideDestinationError, tarfile.AbsoluteLinkError, tarfile.SpecialFileError):
+                    return None
+            tar.extractall(path=dest, members=safe_members, filter=_filt)
+        else:
+            tar.extractall(path=dest, members=safe_members, filter='data')
     else:
-        tar.extractall(path=dest)
+        tar.extractall(path=dest, members=safe_members)
 
 
 def _assert_safe_toolchain_target(tc_dir: Path) -> None:
@@ -281,7 +293,7 @@ def _install_oss_cad_suite(tc_dir: Path, *, plat: str | None, log_fn) -> dict:
         if target_dir.exists():
             shutil.rmtree(target_dir)
         with tarfile.open(tarball, 'r:gz') as tar:
-            _safe_extract_tar(tar, tc_dir)
+            _safe_extract_tar(tar, tc_dir, skip_outside_links=True)
 
     installed_bins: list[str] = []
     for tool in ('yosys', 'yosys-abc', 'bitwuzla', 'sby'):

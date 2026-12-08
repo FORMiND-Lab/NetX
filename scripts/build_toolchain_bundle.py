@@ -75,6 +75,19 @@ def _fetch_oss_cad_release(plat: str) -> tuple[str, str, str]:
     raise RuntimeError(f'No oss-cad-suite-{plat}-*.tgz asset found in recent releases ({OSS_CAD_RELEASES_API})')
 
 
+def _extract_oss_cad(tar: tarfile.TarFile, dest: Path) -> None:
+    """Extract upstream OSS CAD Suite safely, skipping broken out-of-tree symlinks (e.g. Adwaita icons)."""
+    if hasattr(tarfile, 'data_filter'):
+        def _filt(member: tarfile.TarInfo, dest_path: str):
+            try:
+                return tarfile.data_filter(member, dest_path)
+            except (tarfile.LinkOutsideDestinationError, tarfile.AbsoluteLinkError, tarfile.SpecialFileError):
+                return None
+        tar.extractall(path=dest, filter=_filt)
+    else:
+        tar.extractall(path=dest)
+
+
 def _download(url: str, dest: Path) -> None:
     print(f'[bundle] Downloading {url} ...', flush=True)
     req = urllib.request.Request(url, headers=_gh_headers(url))
@@ -326,7 +339,7 @@ def main(argv: list[str] | None = None) -> int:
         osscad_raw = work / 'raw-osscad'
         osscad_raw.mkdir()
         with tarfile.open(osscad_tgz, 'r:gz') as tar:
-            tar.extractall(path=osscad_raw, filter='data') if hasattr(tarfile, 'data_filter') else tar.extractall(path=osscad_raw)
+            _extract_oss_cad(tar, osscad_raw)
         osscad_src = osscad_raw / 'oss-cad-suite'
         trim_oss_cad_suite(osscad_src, bundle_root / 'oss-cad-suite', plat)
         for sdir in (osscad_src / 'license', osscad_src / 'share' / 'licenses'):
