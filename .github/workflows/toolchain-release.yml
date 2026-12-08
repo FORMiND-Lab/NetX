@@ -32,7 +32,7 @@ jobs:
           - plat: linux-arm64
             os: ubuntu-24.04-arm
           - plat: darwin-arm64
-            os: macos-14
+            os: macos-15
           - plat: darwin-x64
             os: macos-15-intel
     steps:
@@ -97,8 +97,16 @@ jobs:
           else
             LATEST_FLAG=""
             case "$TAG" in
-              v*) LATEST_FLAG="--latest" ;;
-              *)  LATEST_FLAG="--latest=false" ;;
+              v*)
+                LATEST_FLAG="--latest"
+                TITLE="NetX $TAG"
+                NOTES_ARGS=(--generate-notes --notes "Prebuilt minimal native EDA toolchain bundles for NetX (\`yosys\`, \`yosys-abc\`, \`bitwuzla\`, and precompiled \`arisca\`) are attached below and installed automatically into \`~/.netx/toolchain\` by \`uvx netx-eda setup\`. Arisca (GPL-3.0) corresponding source: https://github.com/LittleBlackCQ/arisca at commit \`ba259cd574a38e1770acd5edca18f4658183bb03\` (\`git clone --recursive\`).")
+                ;;
+              *)
+                LATEST_FLAG="--latest=false"
+                TITLE="NetX Prebuilt EDA Toolchain ($TAG)"
+                NOTES_ARGS=(--notes "Prebuilt minimal native EDA toolchain bundles for NetX (\`yosys\`, \`yosys-abc\`, \`bitwuzla\`, and precompiled \`arisca\`). Installed automatically into \`~/.netx/toolchain\` by \`uvx netx-eda setup\`. Arisca (GPL-3.0) corresponding source: https://github.com/LittleBlackCQ/arisca at commit \`ba259cd574a38e1770acd5edca18f4658183bb03\` (\`git clone --recursive\`).")
+                ;;
             esac
             gh release create "$TAG" \
               --target "$GITHUB_SHA" \
@@ -106,6 +114,6 @@ jobs:
               dist/all/netx-toolchain-*.tar.gz \
               dist/all/netx-toolchain-*.tar.gz.sha256 \
               dist/all/SHA256SUMS.txt \
-              --title "NetX Prebuilt EDA Toolchain ($TAG)" \
-              --notes "Prebuilt minimal native EDA toolchain bundles for NetX (\`yosys\`, \`yosys-abc\`, \`bitwuzla\`, and precompiled \`arisca\`). Installed automatically into \`~/.netx/toolchain\` by \`uvx netx-eda setup\`. Arisca (GPL-3.0) corresponding source: https://github.com/LittleBlackCQ/arisca at commit \`ba259cd574a38e1770acd5edca18f4658183bb03\` (\`git clone --recursive\`)."
+              --title "$TITLE" \
+              "${NOTES_ARGS[@]}"
           fi
