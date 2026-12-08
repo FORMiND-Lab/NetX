@@ -24,7 +24,7 @@ import urllib.request
 
 ARISCA_REPO = 'https://github.com/LittleBlackCQ/arisca.git'
 ARISCA_REV = 'ba259cd574a38e1770acd5edca18f4658183bb03'
-OSS_CAD_RELEASE_API = 'https://api.github.com/repos/YosysHQ/oss-cad-suite-build/releases/latest'
+OSS_CAD_RELEASES_API = 'https://api.github.com/repos/YosysHQ/oss-cad-suite-build/releases?per_page=10'
 OSS_CAD_TOOLS = ('yosys', 'yosys-abc', 'bitwuzla')
 LINUX_CORE_LIB_PREFIXES = (
     'ld-linux', 'libc.so', 'libm.so', 'libdl.so', 'libpthread.so',
@@ -59,15 +59,20 @@ def _gh_headers(url: str) -> dict[str, str]:
 
 
 def _fetch_oss_cad_release(plat: str) -> tuple[str, str, str]:
-    req = urllib.request.Request(OSS_CAD_RELEASE_API, headers=_gh_headers(OSS_CAD_RELEASE_API))
+    req = urllib.request.Request(OSS_CAD_RELEASES_API, headers=_gh_headers(OSS_CAD_RELEASES_API))
     with urllib.request.urlopen(req, timeout=30.0) as resp:
-        rel = json.loads(resp.read().decode('utf-8'))
-    tag = rel.get('tag_name') or 'latest'
-    for asset in rel.get('assets', []):
-        name = asset.get('name', '')
-        if f'oss-cad-suite-{plat}-' in name and name.endswith('.tgz'):
-            return tag, name, asset['browser_download_url']
-    raise RuntimeError(f'No oss-cad-suite-{plat}-*.tgz asset found in {OSS_CAD_RELEASE_API}')
+        releases = json.loads(resp.read().decode('utf-8'))
+    if isinstance(releases, dict):
+        releases = [releases]
+    for rel in releases:
+        if not isinstance(rel, dict) or rel.get('draft'):
+            continue
+        tag = rel.get('tag_name') or 'latest'
+        for asset in rel.get('assets', []):
+            name = asset.get('name', '')
+            if f'oss-cad-suite-{plat}-' in name and name.endswith('.tgz'):
+                return tag, name, asset['browser_download_url']
+    raise RuntimeError(f'No oss-cad-suite-{plat}-*.tgz asset found in recent releases ({OSS_CAD_RELEASES_API})')
 
 
 def _download(url: str, dest: Path) -> None:

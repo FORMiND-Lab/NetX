@@ -32,7 +32,7 @@ from netx.application.toolchain import diagnose_environment, ensure_tool_path, t
 
 ARISCA_REPO = 'https://github.com/LittleBlackCQ/arisca.git'
 ARISCA_REV = 'ba259cd574a38e1770acd5edca18f4658183bb03'
-OSS_CAD_RELEASE_API = 'https://api.github.com/repos/YosysHQ/oss-cad-suite-build/releases/latest'
+OSS_CAD_RELEASE_API = 'https://api.github.com/repos/YosysHQ/oss-cad-suite-build/releases?per_page=10'
 NETX_RELEASE_BY_TAG_API = 'https://api.github.com/repos/FORMiND-Lab/NetX/releases/tags/v{version}'
 NETX_RELEASE_LATEST_API = 'https://api.github.com/repos/FORMiND-Lab/NetX/releases/latest'
 
@@ -250,14 +250,20 @@ def _install_oss_cad_suite(tc_dir: Path, *, plat: str | None, log_fn) -> dict:
             'status': 'skipped',
             'reason': f'unsupported OS/arch ({platform.system()}/{platform.machine()}); install yosys and yosys-abc manually',
         }
-    log_fn(f'Querying latest YosysHQ/oss-cad-suite-build release for {plat}...')
-    rel = _fetch_json(OSS_CAD_RELEASE_API)
+    log_fn(f'Querying recent YosysHQ/oss-cad-suite-build releases for {plat}...')
+    raw_rels = _fetch_json(OSS_CAD_RELEASE_API)
+    releases = raw_rels if isinstance(raw_rels, list) else [raw_rels]
     asset_url = asset_name = None
-    for asset in rel.get('assets', []):
-        name = asset.get('name', '')
-        if f'oss-cad-suite-{plat}-' in name and name.endswith('.tgz'):
-            asset_url = asset.get('browser_download_url')
-            asset_name = name
+    for rel in releases:
+        if not isinstance(rel, dict) or rel.get('draft'):
+            continue
+        for asset in rel.get('assets', []):
+            name = asset.get('name', '')
+            if f'oss-cad-suite-{plat}-' in name and name.endswith('.tgz'):
+                asset_url = asset.get('browser_download_url')
+                asset_name = name
+                break
+        if asset_url:
             break
     if not asset_url:
         return {'status': 'failed', 'reason': f'no OSS CAD Suite asset found for {plat}'}
