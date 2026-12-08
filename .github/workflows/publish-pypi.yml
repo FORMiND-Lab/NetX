@@ -1,0 +1,116 @@
+name: Publish netx-eda to PyPI
+
+on:
+  push:
+    tags:
+      - "v*"
+  workflow_dispatch:
+    inputs:
+      skip_publish:
+        description: "Build and verify wheel/sdist only without uploading to PyPI"
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+jobs:
+  build-and-verify:
+    name: Build & Verify Wheel/Sdist
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Install uv
+        uses: astral-sh/setup-uv@v10.4.2
+        with:
+          enable-cache: true
+
+      - name: Verify package name, version consistency, and uv.lock
+        env:
+          REF_TYPE: ${{ github.ref_type }}
+          REF_NAME: ${{ github.ref_name }}
+        run: |
+          uv lock --check
+          python3 - <<'PY'
+          import os, tomllib
+          from pathlib import Path
+          import netx
+
+          meta = tomllib.loads(Path("pyproject.toml").read_text(encoding="utf-8"))["project"]
+          assert meta["name"] == "netx-eda", f"unexpected package name: {meta['name']!r}"
+          assert meta["version"] == netx.__version__, (
+              f"version mismatch: pyproject.toml={meta['version']!r} vs netx.__version__={netx.__version__!r}"
+          )
+          if os.environ.get("REF_TYPE") == "tag":
+              tag_ver = os.environ["REF_NAME"].lstrip("v")
+              assert tag_ver == meta["version"], (
+                  f"git tag {os.environ['REF_NAME']!r} does not match pyproject.toml version {meta['version']!r}"
+              )
+          print(f"[OK] {meta['name']}=={meta['version']}")
+          PY
+
+      - name: Build sdist and wheel
+        run: uv build --out-dir dist
+
+      - name: Inspect wheel contents and validate PyPI metadata
+        run: |
+          uvx twine check --strict dist/*
+          python3 - <<'PY'
+          from pathlib import Path
+          import zipfile
+
+          wheels = sorted(Path("dist").glob("netx_eda-*.whl"))
+          sdists = sorted(Path("dist").glob("netx_eda-*.tar.gz"))
+          assert len(wheels) == 1, f"expected 1 wheel, found {wheels}"
+          assert len(sdists) == 1, f"expected 1 sdist, found {sdists}"
+          assert wheels[0].name.endswith("-py3-none-any.whl"), f"unexpected wheel tag: {wheels[0].name}"
+
+          with zipfile.ZipFile(wheels[0]) as zf:
+              names = zf.namelist()
+          assert "netx/skills/netx/SKILL.md" in names, "missing bundled SKILL.md in wheel"
+          assert "netx/skills/netx/references/strategy-guide.md" in names, "missing bundled strategy-guide.md in wheel"
+          leaked = [n for n in names if n.endswith((".so", ".dylib", ".pyd", ".pyc"))]
+          assert not leaked, f"unexpected binary/cache files in wheel: {leaked}"
+          print(f"[OK] wheel verified: {wheels[0].name} ({len(names)} entries)")
+          PY
+
+      - name: Clean-room wheel install smoke test
+        env:
+          UV_TOOL_BIN_DIR: ${{ runner.temp }}/pypi-bin
+          UV_TOOL_DIR: ${{ runner.temp }}/pypi-tools
+          HOME: ${{ runner.temp }}/pypi-home
+        run: |
+          mkdir -p "$HOME"
+          uv tool install dist/netx_eda-*.whl
+          cd "${{ runner.temp }}"
+          "$UV_TOOL_BIN_DIR/netx" --version
+          "$UV_TOOL_BIN_DIR/netx-eda" --version
+          "$UV_TOOL_BIN_DIR/netx" setup --dry-run
+
+      - name: Upload dist artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: pypi-dist
+          path: dist/
+          retention-days: 7
+
+  publish-pypi:
+    name: Publish to PyPI (Trusted Publishing)
+    needs: build-and-verify
+    if: ${{ github.event_name == 'push' || !inputs.skip_publish }}
+    runs-on: ubuntu-latest
+    environment:
+      name: pypi
+      url: https://pypi.org/p/netx-eda
+    permissions:
+      id-token: write
+    steps:
+      - name: Download built distributions
+        uses: actions/download-artifact@v4
+        with:
+          name: pypi-dist
+          path: dist/
+
+      - name: Publish distribution to PyPI
+        uses: pypa/gh-action-pypi-publish@release/v1

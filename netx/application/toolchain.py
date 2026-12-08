@@ -8,10 +8,23 @@ import shutil
 import sys
 
 
+def netx_home() -> Path:
+    """Private NetX user directory (`$NETX_HOME` or `~/.netx`)."""
+    raw = os.environ.get("NETX_HOME", "").strip()
+    return Path(raw).expanduser().resolve() if raw else (Path.home() / ".netx")
+
+
+def toolchain_dir() -> Path:
+    """Private NetX-managed EDA toolchain directory (`$NETX_TOOLCHAIN_DIR` or `~/.netx/toolchain`)."""
+    raw = os.environ.get("NETX_TOOLCHAIN_DIR", "").strip()
+    return Path(raw).expanduser().resolve() if raw else (netx_home() / "toolchain")
+
+
 def extra_tool_dirs() -> list[str]:
     """Standard non-login install locations checked after PATH for EDA binaries."""
     home = Path.home()
     candidates = (
+        toolchain_dir() / "bin",
         Path(sys.executable).parent,
         home / ".local" / "bin",
         home / ".local" / "opt" / "oss-cad-suite" / "bin",
@@ -30,18 +43,25 @@ def extra_tool_dirs() -> list[str]:
 
 
 def ensure_tool_path() -> None:
-    """Append existing standard EDA directories to PATH without overriding user PATH."""
+    """Ensure private `~/.netx/toolchain/bin` and standard EDA dirs are on PATH."""
     cur = os.environ.get("PATH", "")
     parts = [p for p in cur.split(os.pathsep) if p]
+    tc_bin = toolchain_dir() / "bin"
+    if tc_bin.is_dir():
+        tc_s = str(tc_bin)
+        parts = [tc_s] + [p for p in parts if p != tc_s]
     seen = set(parts)
     added = [d for d in extra_tool_dirs() if d not in seen]
-    if added:
-        os.environ["PATH"] = os.pathsep.join(parts + added)
+    new_path = os.pathsep.join(parts + added)
+    if new_path != cur:
+        os.environ["PATH"] = new_path
 
 
 def _search_path() -> str:
     cur = os.environ.get("PATH", "")
-    parts = [str(Path(sys.executable).parent)] + [p for p in cur.split(os.pathsep) if p] + extra_tool_dirs()
+    tc_bin = toolchain_dir() / "bin"
+    head = ([str(tc_bin)] if tc_bin.is_dir() else []) + [str(Path(sys.executable).parent)]
+    parts = head + [p for p in cur.split(os.pathsep) if p] + extra_tool_dirs()
     dedup = list(dict.fromkeys(parts))
     return os.pathsep.join(dedup)
 
@@ -59,6 +79,7 @@ def fingerprints():
     search=_search_path()
     for name,configured in (('yosys',os.environ.get('NETX_YOSYS','yosys')),
                             ('yosys-abc',os.environ.get('NETX_ABC','yosys-abc')),
+                            ('bitwuzla',os.environ.get('NETX_BITWUZLA','bitwuzla')),
                             ('sby','sby'), ('arisca',os.environ.get('NETX_ARISCA','arisca')),
                             ('amulet',os.environ.get('NETX_AMULET','amulet'))):
         path=shutil.which(configured,path=search)
@@ -91,12 +112,19 @@ def diagnose_environment(workspace=None) -> dict:
         if not found and configured != default_bin:
             found = shutil.which(default_bin, path=search)
         avail = bool(found)
+        tc_bin = toolchain_dir() / 'bin'
+        src_kind = None
+        if found:
+            fp = Path(found).resolve()
+            tc_resolved = toolchain_dir().resolve()
+            src_kind = 'bundled' if (tc_resolved in fp.parents or Path(found).parent.resolve() == tc_bin.resolve()) else 'system'
         binaries[name] = {
             'available': avail,
             'required': required,
             'configured': configured,
             'env_var': env_var,
             'path': str(Path(found).resolve()) if found else None,
+            'source': src_kind,
             'role': role,
         }
         if not avail:
@@ -157,9 +185,10 @@ def diagnose_environment(workspace=None) -> dict:
         'ready': not missing_req,
         'python': {'executable': sys.executable, 'version': sys.version.split()[0]},
         'workspace': resolved_ws,
+        'toolchain_dir': str(toolchain_dir()),
         'binaries': binaries,
         'python_packages': packages,
         'missing_required': missing_req,
         'missing_optional': missing_opt,
-        'install_hint': 'netx install-tools',
+        'install_hint': 'uvx netx-eda setup',
     }

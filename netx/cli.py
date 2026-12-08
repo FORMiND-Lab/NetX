@@ -9,7 +9,13 @@ from netx.application.tool_installer import install_eda_tools
 from netx.application.toolchain import diagnose_environment, ensure_tool_path
 from netx.application.updater import update_netx
 from netx.contracts.strategy import MAX_RTL_SOURCE_BYTES
-from netx.server.setup_agent import SUPPORTED_AGENTS, apply_agents_setup, detect_installed_agents, run_interactive_setup
+from netx.server.setup_agent import (
+    SUPPORTED_AGENTS,
+    apply_agents_setup,
+    detect_installed_agents,
+    run_interactive_setup,
+    uninstall_netx,
+)
 
 _VERILOG_PATH_OPS = frozenset({'audit_cost', 'check_artifact', 'check_rewrite'})
 
@@ -54,11 +60,21 @@ def main(argv=None):
     p.add_argument('--workspace',default=None)
     commands=p.add_subparsers(dest='command',required=True)
     commands.add_parser('doctor',help='Check local EDA binaries and Python dependencies')
-    it_cmd=commands.add_parser('install-tools',help='Probe local EDA tools and install only missing binaries (yosys, yosys-abc, bitwuzla, arisca)')
-    it_cmd.add_argument('--prefix',default=None,help='Install prefix for EDA binaries (default: ~/.local)')
-    it_cmd.add_argument('--skip-eda',action='store_true',help='Skip OSS CAD Suite (yosys, yosys-abc, bitwuzla) installation')
+    it_cmd=commands.add_parser('install-tools',help='Install missing EDA binaries (yosys, yosys-abc, bitwuzla, arisca) privately into ~/.netx/toolchain')
+    it_cmd.add_argument('--toolchain-dir',default=None,help='Private toolchain directory (default: ~/.netx/toolchain)')
+    it_cmd.add_argument('--prefix',default=None,help='Alias for --toolchain-dir')
+    it_cmd.add_argument('--bundle',default=None,help='Optional local path or URL to netx-toolchain-<plat>.tar.gz')
+    it_cmd.add_argument('--skip-eda',action='store_true',help='Skip Yosys/ABC/Bitwuzla installation')
     it_cmd.add_argument('--skip-arisca',action='store_true',help='Skip Arisca arithmetic verifier installation')
     it_cmd.add_argument('--check-only',action='store_true',help='Probe local tools without installing anything')
+    un_cmd=commands.add_parser('uninstall',help='Disconnect NetX MCP + Skill from agents and optionally purge ~/.netx')
+    un_cmd.add_argument('--agent',choices=['all','claude','codex','dsh'],default='all')
+    un_cmd.add_argument('--scope',choices=['user','project'],default='user')
+    un_cmd.add_argument('--project-dir',default=None)
+    un_cmd.add_argument('--dsh-dir',default=None)
+    un_cmd.add_argument('--dsh-profile',default=None)
+    un_cmd.add_argument('--purge-data',action='store_true',help='Also remove ~/.netx/toolchain, empty ~/.netx, and ~/.cache/netx')
+    un_cmd.add_argument('--dry-run',action='store_true',help='Preview uninstall actions without modifying files')
     up_cmd=commands.add_parser('update',help='Check for and install the latest NetX update')
     up_cmd.add_argument('--version',dest='target_version',default=None,help='Pin/switch to a specific tag, branch, or commit (e.g. v1.0.0)')
     up_cmd.add_argument('--release',action='store_true',help='Update to the latest tagged GitHub release (v*)')
@@ -72,6 +88,7 @@ def main(argv=None):
     sa.add_argument('--dsh-dir',default=None,help='DeepSeek Harness (DSH) home (~/.dsh) or profile directory')
     sa.add_argument('--dsh-profile',default=None,help='DSH profile name (default: auto-detect desktop/web)')
     sa.add_argument('--install',action='store_true',help='Write MCP config and install NetX Skill (default prints dry-run plan when --agent is given)')
+    sa.add_argument('--dry-run',action='store_true',help='Preview MCP + Skill changes without modifying files')
     sa.add_argument('--install-tools',action='store_true',help='Also install missing EDA binaries (yosys, yosys-abc, bitwuzla, arisca) before configuring agents')
     sa.add_argument('--skip-arisca',action='store_true',help='When used with --install-tools, skip optional Arisca Rust build')
     sa.add_argument('--force',action='store_true',help='Back up and replace existing custom Skill directories when installing')
@@ -98,12 +115,27 @@ def main(argv=None):
         if a.command=='install-tools':
             result=install_eda_tools(
                 prefix=a.prefix,
+                toolchain_root=a.toolchain_dir,
+                bundle=a.bundle,
                 skip_eda=a.skip_eda,
                 skip_arisca=a.skip_arisca,
                 check_only=a.check_only,
             )
             print(json.dumps(result,indent=2))
             return 0 if result.get('ready', result.get('status')=='ready') else 1
+        if a.command=='uninstall':
+            un_targets=('claude','codex','dsh') if a.agent=='all' else (a.agent,)
+            result=uninstall_netx(
+                un_targets,
+                scope=a.scope,
+                project_dir=a.project_dir,
+                dsh_dir=a.dsh_dir,
+                dsh_profile=a.dsh_profile,
+                purge_data=a.purge_data,
+                dry_run=a.dry_run,
+            )
+            print(json.dumps(result,indent=2))
+            return 0
         if a.command=='update':
             result=update_netx(
                 version=a.target_version,
@@ -115,7 +147,7 @@ def main(argv=None):
             print(json.dumps(result,indent=2))
             return 0
         if a.command in ('setup-agent','setup'):
-            if a.agent is None and not a.install and not a.install_tools and sys.stdin.isatty():
+            if a.agent is None and not a.install and not a.install_tools and not a.dry_run and sys.stdin.isatty():
                 return run_interactive_setup(
                     scope=a.scope,
                     workspace=a.workspace,
@@ -125,7 +157,7 @@ def main(argv=None):
                     force=a.force,
                 )
             tool_res=None
-            if a.install_tools:
+            if a.install_tools and not a.dry_run:
                 tool_res=install_eda_tools(skip_arisca=a.skip_arisca)
                 if not tool_res.get('ready', False):
                     missing=tool_res.get('missing_required') or []
@@ -150,6 +182,7 @@ def main(argv=None):
                 targets=('claude','codex','dsh')
             else:
                 targets=(eff_agent,)
+            eff_install = bool(a.install and not a.dry_run)
             items=apply_agents_setup(
                 targets,
                 scope=a.scope,
@@ -157,10 +190,12 @@ def main(argv=None):
                 project_dir=a.project_dir,
                 dsh_dir=a.dsh_dir,
                 dsh_profile=a.dsh_profile,
-                install=a.install,
+                install=eff_install,
                 force=a.force,
             )
-            result=items[0] if len(items)==1 else {'agents':items,'installed':a.install}
+            result=items[0] if len(items)==1 else {'agents':items,'installed':eff_install}
+            if a.dry_run and isinstance(result,dict):
+                result['dry_run']=True
             if detected is not None and isinstance(result,dict):
                 result['detected_agents']=detected
             if tool_res is not None:

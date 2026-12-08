@@ -1,0 +1,111 @@
+name: Build & Publish Prebuilt EDA Toolchain Bundles
+
+on:
+  push:
+    tags:
+      - "v*"
+      - "toolchain-*"
+  workflow_dispatch:
+    inputs:
+      release_tag:
+        description: "GitHub Release tag to attach toolchain bundles to (defaults to toolchain-latest)"
+        required: false
+        default: "toolchain-latest"
+      publish:
+        description: "Upload built bundles to GitHub Release"
+        type: boolean
+        default: true
+
+permissions:
+  contents: read
+
+jobs:
+  build-bundle:
+    name: Build & Smoke-Test Bundle (${{ matrix.plat }})
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - plat: linux-x64
+            os: ubuntu-22.04
+          - plat: linux-arm64
+            os: ubuntu-24.04-arm
+          - plat: darwin-arm64
+            os: macos-14
+          - plat: darwin-x64
+            os: macos-15-intel
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Install Rust toolchain (for prebuilt Arisca)
+        run: |
+          if ! command -v cargo >/dev/null 2>&1; then
+            curl -fsSL https://sh.rustup.rs | sh -s -- -y --profile minimal --no-modify-path
+          fi
+          echo "$HOME/.cargo/bin" >> "$GITHUB_PATH"
+
+      - name: Build and verify trimmed netx-toolchain-${{ matrix.plat }}.tar.gz
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          python3 scripts/build_toolchain_bundle.py \
+            --platform "${{ matrix.plat }}" \
+            --out-dir dist/toolchain
+
+      - name: Upload bundle artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: netx-toolchain-${{ matrix.plat }}
+          path: |
+            dist/toolchain/netx-toolchain-${{ matrix.plat }}.tar.gz
+            dist/toolchain/netx-toolchain-${{ matrix.plat }}.tar.gz.sha256
+          retention-days: 14
+
+  publish-release:
+    name: Publish Toolchain Bundles to GitHub Release
+    needs: build-bundle
+    if: ${{ github.event_name == 'push' || inputs.publish }}
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Download all platform bundles
+        uses: actions/download-artifact@v4
+        with:
+          path: dist/all
+          pattern: netx-toolchain-*
+          merge-multiple: true
+
+      - name: Consolidate SHA256SUMS.txt
+        run: |
+          cd dist/all
+          cat netx-toolchain-*.tar.gz.sha256 | sort -k2 > SHA256SUMS.txt
+          ls -lh
+          cat SHA256SUMS.txt
+
+      - name: Attach bundles to GitHub Release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAG: ${{ github.event_name == 'push' && github.ref_name || inputs.release_tag }}
+        run: |
+          set -euo pipefail
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            gh release upload "$TAG" dist/all/netx-toolchain-*.tar.gz dist/all/netx-toolchain-*.tar.gz.sha256 dist/all/SHA256SUMS.txt --clobber
+          else
+            LATEST_FLAG=""
+            case "$TAG" in
+              v*) LATEST_FLAG="--latest" ;;
+              *)  LATEST_FLAG="--latest=false" ;;
+            esac
+            gh release create "$TAG" \
+              --target "$GITHUB_SHA" \
+              $LATEST_FLAG \
+              dist/all/netx-toolchain-*.tar.gz \
+              dist/all/netx-toolchain-*.tar.gz.sha256 \
+              dist/all/SHA256SUMS.txt \
+              --title "NetX Prebuilt EDA Toolchain ($TAG)" \
+              --notes "Prebuilt minimal native EDA toolchain bundles for NetX (\`yosys\`, \`yosys-abc\`, \`bitwuzla\`, and precompiled \`arisca\`). Installed automatically into \`~/.netx/toolchain\` by \`uvx netx-eda setup\`. Arisca (GPL-3.0) corresponding source: https://github.com/LittleBlackCQ/arisca at commit \`ba259cd574a38e1770acd5edca18f4658183bb03\` (\`git clone --recursive\`)."
+          fi

@@ -16,6 +16,8 @@ import urllib.request
 
 from netx import __version__
 
+NETX_PYPI_PACKAGE = 'netx-eda'
+NETX_PYPI_JSON_API = f'https://pypi.org/pypi/{NETX_PYPI_PACKAGE}/json'
 NETX_GITHUB_REPO = 'https://github.com/FORMiND-Lab/NetX.git'
 NETX_GITHUB_SSH_REPO = 'ssh://git@github.com/FORMiND-Lab/NetX.git'
 NETX_RELEASES_API = 'https://api.github.com/repos/FORMiND-Lab/NetX/releases/latest'
@@ -157,19 +159,21 @@ def _is_canonical_https_repo(url: str) -> bool:
     )
 
 
-def _read_installed_vcs_info() -> dict[str, str | None]:
-    """Read PEP 610 `direct_url.json` metadata recorded by `uv tool install` or `pip install`."""
-    info: dict[str, str | None] = {
+def _read_installed_vcs_info() -> dict[str, str | bool | None]:
+    """Read PEP 610 `direct_url.json` metadata for `netx-eda`."""
+    info: dict[str, str | bool | None] = {
+        'has_direct_url': False,
         'url': None,
         'vcs': None,
         'commit_id': None,
         'requested_revision': None,
     }
     try:
-        dist = importlib.metadata.distribution('netx')
+        dist = importlib.metadata.distribution(NETX_PYPI_PACKAGE)
         raw = dist.read_text('direct_url.json')
         if not raw:
             return info
+        info['has_direct_url'] = True
         data = json.loads(raw)
     except Exception:
         return info
@@ -530,6 +534,82 @@ def _resolve_target_commit(target_ref: str, git_probe: _GitRemoteProbe) -> str |
     return None
 
 
+def _probe_pypi_latest(package: str = NETX_PYPI_PACKAGE, timeout: float = 20.0) -> tuple[str | None, set[str]]:
+    url = f'https://pypi.org/pypi/{package}/json'
+    req = urllib.request.Request(url, headers={'User-Agent': 'netx-cli', 'Accept': 'application/json'})
+    try:
+        with urllib.request.urlopen(req, timeout=timeout) as resp:
+            data = json.loads(resp.read().decode('utf-8'))
+    except urllib.error.HTTPError as exc:
+        if exc.code == 404:
+            return None, set()
+        raise RuntimeError(f'PyPI check failed for {package} (HTTP {exc.code})') from exc
+    except Exception as exc:
+        raise RuntimeError(f'PyPI check failed for {package}: {exc}') from exc
+    latest = (data.get('info') or {}).get('version') if isinstance(data, dict) else None
+    releases = data.get('releases') if isinstance(data, dict) else {}
+    versions = {str(v) for v in releases} if isinstance(releases, dict) else set()
+    if isinstance(latest, str) and latest.strip():
+        versions.add(latest.strip())
+        return latest.strip(), versions
+    return None, versions
+
+
+def _update_pypi_install(mode: str, *, version: str | None, check_only: bool) -> dict | None:
+    latest, versions = _probe_pypi_latest(NETX_PYPI_PACKAGE)
+    if latest is None:
+        return None
+    if version:
+        target_ver = version.lstrip('v')
+        if versions and target_ver not in versions:
+            raise RuntimeError(f'version {version!r} not found on PyPI for {NETX_PYPI_PACKAGE}')
+        update_available = target_ver != __version__
+    else:
+        target_ver = latest
+        update_available = _semver_key(latest) > _semver_key(__version__)
+
+    summary: dict = {
+        'install_mode': mode,
+        'install_source': 'pypi',
+        'package': NETX_PYPI_PACKAGE,
+        'current_version': __version__,
+        'latest_release_tag': f'v{latest}',
+        'target_ref': f'v{target_ver}',
+        'update_available': update_available,
+    }
+    if check_only or not update_available:
+        summary['status'] = 'update_available' if update_available else 'up_to_date'
+        summary['updated'] = False
+        if not check_only:
+            summary['new_version'] = __version__
+            summary['skills_refreshed'] = _refresh_skills_via_python(sys.executable)
+        return summary
+
+    spec = f'{NETX_PYPI_PACKAGE}=={target_ver}'
+    py_ver = f'{sys.version_info.major}.{sys.version_info.minor}'
+    if mode == 'uv_tool':
+        uv_bin = shutil.which('uv')
+        if not uv_bin:
+            raise RuntimeError('uv not found on PATH; cannot upgrade uv tool installation')
+        cmd = [uv_bin, 'tool', 'install', '--force', '--reinstall', '--python', py_ver, spec]
+    else:
+        cmd = [sys.executable, '-m', 'pip', 'install', '--upgrade', spec]
+    r = _run(cmd, timeout=600.0)
+    if r.returncode != 0:
+        raise RuntimeError(f'upgrade failed: {(r.stderr or r.stdout).strip()[-500:]}')
+    ver_r = _run([sys.executable, '-c', 'from netx import __version__; print(__version__)'], timeout=15.0)
+    new_version = ver_r.stdout.strip() if ver_r.returncode == 0 and ver_r.stdout.strip() else target_ver
+    summary.update({
+        'status': 'updated',
+        'updated': True,
+        'new_version': new_version,
+        'upgrade_command': ' '.join(cmd),
+        'skills_refreshed': _refresh_skills_via_python(sys.executable),
+        'hint': 'Restart your coding agent (Claude Code / Codex / DSH) to load updated MCP tools and skills.',
+    })
+    return summary
+
+
 def _update_package_install(
     mode: str,
     *,
@@ -537,7 +617,19 @@ def _update_package_install(
     release: bool,
     check_only: bool,
 ) -> dict:
+    py_norm = os.path.abspath(sys.executable).replace('\\', '/')
+    if '/archive-v' in py_norm or '/cache/uv/' in py_norm or '/uv/cache/' in py_norm:
+        raise RuntimeError(
+            'netx update is not supported inside an ephemeral uvx environment; '
+            'run `uvx netx-eda@latest setup` to upgrade.'
+        )
     vcs = _read_installed_vcs_info()
+    is_pypi = vcs.get('vcs') != 'git' and not vcs.get('url') and not vcs.get('has_direct_url')
+    wants_pypi_ver = (version is None) or bool(re.match(r'^v?\d+\.\d+', version.strip()))
+    if is_pypi and not release and wants_pypi_ver:
+        pypi_res = _update_pypi_install(mode, version=version, check_only=check_only)
+        if pypi_res is not None:
+            return pypi_res
     current_commit = vcs['commit_id'] if vcs['vcs'] == 'git' else None
     requested_revision = vcs['requested_revision'] if vcs['vcs'] == 'git' else None
     installed_url = vcs['url'] if vcs['vcs'] == 'git' and _is_remote_git_url(vcs['url']) else None

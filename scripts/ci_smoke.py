@@ -848,6 +848,103 @@ def test_hyp_cut_frontend_budget_and_shortcircuit() -> None:
     print("[PASS] hyp_cut_frontend_budget_and_shortcircuit")
 
 
+def test_v11_uvx_private_toolchain_and_uninstall() -> None:
+    import tarfile
+    import netx
+    from netx import cli
+    from netx.application import tool_installer, toolchain, updater
+    from netx.server import setup_agent
+
+    repo = Path(__file__).resolve().parents[1]
+
+    # 1. PyPI package metadata (`netx-eda`, v1.1.0, `netx-eda` CLI entrypoint)
+    py_txt = (repo / "pyproject.toml").read_text(encoding="utf-8")
+    assert 'name = "netx-eda"' in py_txt, py_txt
+    assert f'version = "{netx.__version__}"' in py_txt, py_txt
+    assert 'netx-eda = "netx.cli:main"' in py_txt, py_txt
+
+    with tempfile.TemporaryDirectory(prefix="netx-ci-v11-") as tmp:
+        root = Path(tmp)
+        home = root / "home"
+        home.mkdir()
+
+        # 2. Private `~/.netx/toolchain` bundle install + discovery (without touching ~/.local)
+        src_tc = root / "bundle-src" / "netx-toolchain"
+        (src_tc / "bin").mkdir(parents=True)
+        for nm in ("yosys", "yosys-abc", "bitwuzla", "arisca"):
+            bp = src_tc / "bin" / nm
+            bp.write_text("#!/bin/sh\necho ok\n", encoding="utf-8")
+            bp.chmod(0o755)
+        bundle_tgz = root / "netx-toolchain-test.tar.gz"
+        with tarfile.open(bundle_tgz, "w:gz") as tf:
+            tf.add(src_tc, arcname="netx-toolchain")
+
+        env = {"HOME": str(home), "NETX_HOME": str(home / ".netx"), "PATH": "/usr/bin:/bin"}
+        with mock.patch.dict(os.environ, env, clear=True):
+            res_it = tool_installer.install_eda_tools(bundle=str(bundle_tgz), quiet=True)
+            assert res_it["ready"] is True, res_it
+            assert (home / ".netx" / "toolchain" / "manifest.json").is_file()
+            assert not (home / ".local" / "bin").exists()
+            diag = toolchain.diagnose_environment()
+            assert diag["ready"] is True and diag["binaries"]["yosys"]["source"] == "bundled", diag
+
+            # 3. Ephemeral `uvx` env (including `--no-cache`) emits version-pinned `uvx --from netx-eda==<ver> netx-mcp`
+            fake_uvx_py = "/tmp/custom-cache/archive-v0/abc123/bin/python"
+            with mock.patch.object(setup_agent, "_is_editable_checkout", return_value=False), \
+                 mock.patch.object(setup_agent.sys, "executable", fake_uvx_py), \
+                 mock.patch.object(setup_agent.shutil, "which", side_effect=lambda n, **_k: "/usr/local/bin/uvx" if n == "uvx" else None):
+                spec = setup_agent._mcp_launch_spec()
+                assert spec["command"] == "/usr/local/bin/uvx", spec
+                assert spec["args"] == ["--from", f"netx-eda=={netx.__version__}", "netx-mcp"], spec
+
+            # Unmanaged non-empty directory (e.g. ~/.local) is never overwritten by install-tools
+            user_dir = root / "user-local"
+            user_dir.mkdir()
+            (user_dir / "keep.txt").write_text("keep\n", encoding="utf-8")
+            try:
+                tool_installer.install_eda_tools(prefix=user_dir, bundle=str(bundle_tgz), quiet=True)
+                raise AssertionError("must refuse to overwrite non-empty unmanaged directory")
+            except RuntimeError as exc:
+                assert "unmanaged" in str(exc).lower(), exc
+            assert (user_dir / "keep.txt").is_file()
+
+            # 4. `setup --dry-run`, `setup --install`, and `uninstall --purge-data` lifecycle
+            (home / ".codex").mkdir()
+            (home / ".dsh" / "profiles" / "desktop").mkdir(parents=True)
+            with mock.patch.object(setup_agent, "_is_editable_checkout", return_value=False):
+                buf_dry = io.StringIO()
+                with mock.patch.object(sys, "stdout", buf_dry):
+                    assert cli.main(["setup", "--agent", "all", "--install", "--dry-run"]) == 0
+                assert not (home / ".claude.json").exists()
+                assert not (home / ".codex" / "config.toml").exists()
+
+                buf_inst = io.StringIO()
+                with mock.patch.object(sys, "stdout", buf_inst):
+                    assert cli.main(["setup", "--agent", "all", "--install"]) == 0
+                assert (home / ".claude.json").is_file()
+                assert (home / ".codex" / "config.toml").is_file()
+                assert (home / ".dsh" / "profiles" / "desktop" / "cordis.patch.yml").is_file()
+                assert (home / ".claude" / "skills" / "netx" / "SKILL.md").is_file()
+
+                buf_un = io.StringIO()
+                with mock.patch.object(sys, "stdout", buf_un):
+                    assert cli.main(["uninstall", "--purge-data"]) == 0
+                assert "netx" not in json.loads((home / ".claude.json").read_text(encoding="utf-8"))["mcpServers"]
+                assert "# >>> netx-mcp >>>" not in (home / ".codex" / "config.toml").read_text(encoding="utf-8")
+                assert not (home / ".claude" / "skills" / "netx").exists()
+                assert not (home / ".netx" / "toolchain").exists()
+
+    # 5. PyPI updater checks `netx-eda` cleanly
+    no_du = {"has_direct_url": False, "url": None, "vcs": None, "commit_id": None, "requested_revision": None}
+    with mock.patch.object(updater, "detect_install_mode", return_value="uv_tool"), \
+         mock.patch.object(updater, "_read_installed_vcs_info", return_value=no_du), \
+         mock.patch.object(updater, "_probe_pypi_latest", return_value=("9.0.0", {"9.0.0"})):
+        r_up = updater.update_netx(check_only=True)
+        assert r_up["install_source"] == "pypi" and r_up["package"] == "netx-eda" and r_up["update_available"] is True, r_up
+
+    print("[PASS] v11_uvx_private_toolchain_and_uninstall")
+
+
 def run_e2e_smoke(netx_bin: str) -> None:
     """Run clean-room CLI + MCP smoke: doctor -> open -> refute -> prove -> export (SHA-256)."""
     with tempfile.TemporaryDirectory(prefix="netx-ci-e2e-") as tmp:
@@ -1242,6 +1339,7 @@ def main() -> int:
         test_setup_auto_detects_installed_agents()
         test_setup_conflict_preserves_custom_skill()
         test_setup_fails_nonzero_when_required_eda_install_fails()
+        test_v11_uvx_private_toolchain_and_uninstall()
     else:
         run_e2e_smoke(ns.netx_bin)
     return 0

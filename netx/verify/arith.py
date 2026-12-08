@@ -56,12 +56,28 @@ SPEC = re.compile(r"\s*(\[\d+\]|[-+*()])")
 
 
 def binary(name):
+    from netx.application.toolchain import toolchain_dir
     path = os.environ.get("NETX_" + name.upper()) or shutil.which(name)
     if not path:
-        fallback = Path.home() / ".local" / "bin" / name
-        if fallback.is_file() and os.access(fallback, os.X_OK):
-            path = str(fallback)
+        for fallback in (toolchain_dir() / "bin" / name, Path.home() / ".local" / "bin" / name):
+            if fallback.is_file() and os.access(fallback, os.X_OK):
+                path = str(fallback)
+                break
     return Path(path) if path else None
+
+
+def _arisca_portfolio_options(tool: Path) -> list[str]:
+    cfg_env = os.environ.get("NETX_ARISCA_PORTFOLIO_CONFIG", "").strip()
+    cands = [Path(cfg_env).expanduser()] if cfg_env else []
+    cands.extend([
+        tool.parent / "portfolio.toml",
+        tool.parent.parent / "arisca" / "portfolio.toml",
+        tool.resolve().parent / "portfolio.toml",
+    ])
+    for cand in cands:
+        if cand.is_file():
+            return ["--portfolio", "--portfolio-config", str(cand.resolve())]
+    return ["--portfolio"]
 
 
 def spec_operands(spec):
@@ -234,7 +250,7 @@ def prove_aig(aig, spec, signed, work, timeout, backend="auto"):
             aig_path = Path(aig)
             can_dc2 = aig_path.is_file() and total_arisca_budget >= 2.0
             if mode == "portfolio":
-                raw_options = ["--portfolio"]
+                raw_options = _arisca_portfolio_options(tool)
                 raw_budget = total_arisca_budget * 0.55 if can_dc2 else total_arisca_budget
             else:
                 # Stage 1: Fast raw Worker0 probe (-m heuristic --cone-expansion low)
@@ -268,7 +284,7 @@ def prove_aig(aig, spec, signed, work, timeout, backend="auto"):
             if should_try_dc2:
                 dc2_aag, bridge = _dc2_normalize_aig(aig_path, work, min((arisca_deadline - time.monotonic()) * 0.5, 15.0))
                 if mode == "portfolio":
-                    followups = ([(dc2_aag, f"{name}+dc2", ["--portfolio"], 1.0)] if dc2_aag is not None else [])
+                    followups = ([(dc2_aag, f"{name}+dc2", _arisca_portfolio_options(tool), 1.0)] if dc2_aag is not None else [])
                 else:
                     followups = []
                     dc2_smaller = (

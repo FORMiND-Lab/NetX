@@ -129,9 +129,11 @@ def bitwuzla_rtl_equiv(
     rtl_a: str, rtl_b: str, in_words: list[Word], out_words: list[Word], timeout: float, *, top: str = "top"
 ) -> dict:
     """Optional word-level Bitwuzla SMT equivalence check for compact closed RTL-to-RTL bridges."""
+    from netx.application.toolchain import toolchain_dir
     bw = os.environ.get("NETX_BITWUZLA") or shutil.which("bitwuzla")
     if not bw:
         for cand_bw in (
+            toolchain_dir() / "bin" / "bitwuzla",
             Path.home() / ".local" / "bin" / "bitwuzla",
             Path.home() / ".local" / "opt" / "oss-cad-suite" / "bin" / "bitwuzla",
             Path("/opt/oss-cad-suite/bin/bitwuzla"),

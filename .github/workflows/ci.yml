@@ -81,7 +81,7 @@ jobs:
           UV_TOOL_DIR: ${{ runner.temp }}/netx-tools
         run: |
           cd "${{ runner.temp }}"
-          NETX_PY="$UV_TOOL_DIR/netx/bin/python"
+          NETX_PY="$UV_TOOL_DIR/netx-eda/bin/python"
           "$NETX_PY" "${{ github.workspace }}/scripts/ci_smoke.py" \
             --mode e2e \
             --netx-bin "$UV_TOOL_BIN_DIR/netx"

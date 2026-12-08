@@ -10,7 +10,7 @@ import re
 import shutil
 import sys
 import tempfile
-from netx.application.toolchain import diagnose_environment, ensure_tool_path
+from netx.application.toolchain import diagnose_environment, ensure_tool_path, netx_home, toolchain_dir
 
 
 SUPPORTED_AGENTS = ('claude', 'codex', 'dsh', 'generic')
@@ -38,6 +38,11 @@ def skill_source_dir() -> Path:
     raise FileNotFoundError(f'NetX SKILL.md not found in {_repo_root() / "skills" / "netx"} or {bundled}')
 
 
+def _is_ephemeral_uvx_env(py_exe: str) -> bool:
+    norm = py_exe.replace('\\', '/')
+    return '/archive-v' in norm or '/cache/uv/' in norm or '/uv/cache/' in norm
+
+
 def _mcp_launch_spec(workspace: str | None = None, *, allow_export_path: bool = True) -> dict:
     """Build an absolute, non-login-shell-safe stdio MCP launch specification."""
     ensure_tool_path()
@@ -53,7 +58,16 @@ def _mcp_launch_spec(workspace: str | None = None, *, allow_export_path: bool = 
     if allow_export_path:
         env['NETX_ALLOW_EXPORT_PATH'] = '1'
     if _is_editable_checkout():
+        command = py_exe
+        args = ['-m', 'netx.server.mcp']
         env['PYTHONPATH'] = str(_repo_root())
+    elif _is_ephemeral_uvx_env(py_exe):
+        from netx import __version__
+        command = shutil.which('uvx') or 'uvx'
+        args = ['--from', f'netx-eda=={__version__}', 'netx-mcp']
+    else:
+        command = py_exe
+        args = ['-m', 'netx.server.mcp']
     for bin_name, env_key in (
         ('yosys', 'NETX_YOSYS'),
         ('yosys-abc', 'NETX_ABC'),
@@ -64,8 +78,8 @@ def _mcp_launch_spec(workspace: str | None = None, *, allow_export_path: bool = 
         if p:
             env[env_key] = p
     return {
-        'command': py_exe,
-        'args': ['-m', 'netx.server.mcp'],
+        'command': command,
+        'args': args,
         'env': env,
         'workspace': ws,
         'diagnostics': diag,
@@ -123,7 +137,7 @@ def _upsert_dsh_cordis_patch(config_path: Path, block: str) -> str:
     existing = config_path.read_text(encoding='utf-8') if config_path.is_file() else ''
     marked = re.compile(r'# >>> netx-mcp >>>.*?# <<< netx-mcp <<<\n?', re.S)
     if marked.search(existing):
-        updated = marked.sub(block, existing)
+        updated = marked.sub(lambda _m: block, existing)
     elif re.search(r'^\s*-\s*id:\s*[\'"]?mcp-netx[\'"]?\s*$', existing, re.M):
         raise ValueError(
             f'{config_path} already contains an unmanaged mcp-netx entry; '
@@ -502,7 +516,7 @@ def _upsert_codex_toml(config_path: Path, block: str) -> str:
     existing = config_path.read_text(encoding='utf-8') if config_path.is_file() else ''
     marked = re.compile(r'# >>> netx-mcp >>>.*?# <<< netx-mcp <<<\n?', re.S)
     if marked.search(existing):
-        updated = marked.sub(block, existing)
+        updated = marked.sub(lambda _m: block, existing)
     elif re.search(r'^\[mcp_servers\.netx(?:\.|\])', existing, re.M):
         raise ValueError(
             f'{config_path} already contains an unmanaged [mcp_servers.netx] section; '
@@ -738,7 +752,7 @@ def run_interactive_setup(
     missing_any = [t for t in ('yosys', 'yosys-abc', 'bitwuzla', 'arisca') if not bins.get(t, {}).get('available')]
     if missing_any:
         default_yn = 'Y/n' if not diag['ready'] else 'y/N'
-        ans = input(f'\nInstall missing EDA tools ({", ".join(missing_any)}) into ~/.local? [{default_yn}]: ').strip().lower()
+        ans = input(f'\nInstall missing EDA tools ({", ".join(missing_any)}) into {toolchain_dir()}? [{default_yn}]: ').strip().lower()
         want_install = (ans in ('y', 'yes')) if diag['ready'] else (ans in ('', 'y', 'yes'))
         if want_install:
             res = install_eda_tools(quiet=False)
@@ -797,7 +811,7 @@ def run_interactive_setup(
         choices = [('1', 'claude', 'Claude Code (~/.claude.json + ~/.claude/skills/netx)'),
                    ('2', 'codex', 'OpenAI Codex CLI (~/.codex/config.toml + ~/.agents/skills/netx)'),
                    ('3', 'dsh', 'DeepSeek Harness / DSH (~/.dsh/profiles/.../cordis.patch.yml)'),
-                   ('4', 'generic', 'Print generic stdio MCP JSON (Cursor / Windsurf / custom)')]
+                   ('4', 'generic', 'Print generic stdio MCP JSON')]
         for num, key, label in choices:
             print(f'   [{num}] {label}')
         raw = input('\nEnter numbers or names (comma-separated, or "all") [default: generic]: ').strip()
@@ -862,5 +876,148 @@ def run_interactive_setup(
 
     print('\nSetup complete! Restart your agent and try asking:')
     print('  "Recover compact high-level behavioral Verilog from /path/to/top_primitive.v and formally prove equivalence."')
-    print('\nRun `netx update` anytime to upgrade to the latest release.\n')
+    print('\nRun `uvx netx-eda@latest setup` anytime to upgrade to the latest release.\n')
     return 0
+
+
+def _remove_managed_block(config_path: Path, *, dry_run: bool) -> str:
+    if not config_path.is_file():
+        return 'not-present'
+    existing = config_path.read_text(encoding='utf-8')
+    marked = re.compile(r'\n?# >>> netx-mcp >>>.*?# <<< netx-mcp <<<\n?', re.S)
+    if not marked.search(existing):
+        return 'not-present'
+    if dry_run:
+        return 'would-remove'
+    updated = marked.sub('\n', existing).strip()
+    config_path.write_text((updated + '\n') if updated else '', encoding='utf-8')
+    return 'removed'
+
+
+def _remove_managed_skill(dst: Path, *, dry_run: bool) -> dict:
+    if not dst.exists() and not dst.is_symlink():
+        return {'kind': 'skill', 'target': str(dst), 'action': 'not-present'}
+    src = skill_source_dir()
+    info = _inspect_skill_target(src, dst)
+    if not info['safe']:
+        return {'kind': 'skill', 'target': str(dst), 'action': 'skipped-custom', 'reason': info['reason']}
+    if dry_run:
+        return {'kind': 'skill', 'target': str(dst), 'action': 'would-remove'}
+    if dst.is_symlink() or dst.is_file():
+        dst.unlink()
+    else:
+        shutil.rmtree(dst)
+    return {'kind': 'skill', 'target': str(dst), 'action': 'removed'}
+
+
+def uninstall_agent_setup(
+    agent: str,
+    *,
+    scope: str = 'user',
+    project_dir: str | None = None,
+    dsh_dir: str | None = None,
+    dsh_profile: str | None = None,
+    dry_run: bool = False,
+) -> dict:
+    """Disconnect NetX MCP config and remove NetX-managed Skill directories for one agent."""
+    if agent not in ('claude', 'codex', 'dsh'):
+        raise ValueError(f'unsupported uninstall agent {agent!r}; expected claude, codex, or dsh')
+    plan = build_agent_plan(
+        agent, scope=scope, project_dir=project_dir, dsh_dir=dsh_dir, dsh_profile=dsh_profile,
+    )
+    actions: list[dict] = []
+    mcp_path = Path(plan['mcp_config_path'])
+    if agent == 'claude':
+        if not mcp_path.is_file():
+            act = 'not-present'
+        else:
+            data = json.loads(mcp_path.read_text(encoding='utf-8'))
+            servers = data.get('mcpServers') if isinstance(data, dict) else None
+            if isinstance(servers, dict) and 'netx' in servers:
+                if dry_run:
+                    act = 'would-remove'
+                else:
+                    del servers['netx']
+                    mcp_path.write_text(json.dumps(data, indent=2) + '\n', encoding='utf-8')
+                    act = 'removed'
+            else:
+                act = 'not-present'
+        actions.append({'kind': 'mcp_config', 'target': str(mcp_path), 'action': act})
+    else:
+        act = _remove_managed_block(mcp_path, dry_run=dry_run)
+        actions.append({'kind': 'mcp_config', 'target': str(mcp_path), 'action': act})
+
+    skill_targets = plan.get('skill_targets') or [plan['skill_target']]
+    for target in skill_targets:
+        actions.append(_remove_managed_skill(Path(target), dry_run=dry_run))
+    return {'agent': agent, 'scope': scope, 'dry_run': dry_run, 'actions': actions}
+
+
+def uninstall_netx(
+    agents: tuple[str, ...] | list[str] | None = None,
+    *,
+    scope: str = 'user',
+    project_dir: str | None = None,
+    dsh_dir: str | None = None,
+    dsh_profile: str | None = None,
+    purge_data: bool = False,
+    dry_run: bool = False,
+) -> dict:
+    """Disconnect NetX from coding agents and optionally purge `~/.netx` + `~/.cache/netx`."""
+    from netx.application.tool_installer import is_managed_toolchain_dir
+
+    targets = tuple(agents) if agents else ('claude', 'codex', 'dsh')
+    agent_results = [
+        uninstall_agent_setup(
+            ag, scope=scope, project_dir=project_dir, dsh_dir=dsh_dir, dsh_profile=dsh_profile, dry_run=dry_run,
+        )
+        for ag in targets
+    ]
+
+    data_actions: list[dict] = []
+    if purge_data:
+        tc = toolchain_dir()
+        nh = netx_home()
+        cache_dir = Path.home() / '.cache' / 'netx'
+
+        tc_removed = False
+        if not tc.exists():
+            data_actions.append({'kind': 'data', 'target': str(tc), 'action': 'not-present'})
+        elif not is_managed_toolchain_dir(tc):
+            data_actions.append({'kind': 'data', 'target': str(tc), 'action': 'skipped-unmanaged'})
+        elif dry_run:
+            tc_removed = True
+            data_actions.append({'kind': 'data', 'target': str(tc), 'action': 'would-remove'})
+        else:
+            shutil.rmtree(tc)
+            tc_removed = True
+            data_actions.append({'kind': 'data', 'target': str(tc), 'action': 'removed'})
+
+        if not nh.exists():
+            data_actions.append({'kind': 'data', 'target': str(nh), 'action': 'not-present'})
+        elif nh.is_dir():
+            remaining = [c.name for c in nh.iterdir() if not (tc_removed and c == tc)]
+            if remaining:
+                data_actions.append({'kind': 'data', 'target': str(nh), 'action': 'skipped-nonempty'})
+            elif dry_run:
+                data_actions.append({'kind': 'data', 'target': str(nh), 'action': 'would-remove'})
+            else:
+                shutil.rmtree(nh)
+                data_actions.append({'kind': 'data', 'target': str(nh), 'action': 'removed'})
+
+        if not cache_dir.exists():
+            data_actions.append({'kind': 'data', 'target': str(cache_dir), 'action': 'not-present'})
+        elif cache_dir.is_dir():
+            if dry_run:
+                data_actions.append({'kind': 'data', 'target': str(cache_dir), 'action': 'would-remove'})
+            else:
+                shutil.rmtree(cache_dir)
+                data_actions.append({'kind': 'data', 'target': str(cache_dir), 'action': 'removed'})
+
+    return {
+        'status': 'dry-run' if dry_run else 'uninstalled',
+        'dry_run': dry_run,
+        'purge_data': purge_data,
+        'agents': agent_results,
+        'data': data_actions,
+    }
