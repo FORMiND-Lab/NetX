@@ -37,6 +37,21 @@ from typing import Any
 from netx.loca.metrics import compare_candidate_rank, count_all_operators
 from netx.loca.resources import check_host_health, resolve_tool, run_safe
 from netx.loca.verify import _rename_verilog_top_module
+from netx.providers.rtl_cost import source_cost as _ast_source_cost
+
+
+def rtl_quality_rank(verilog: str, *, top: str = "dut") -> tuple[int, int, int, int]:
+    """Joint reference-free RTL quality rank (smaller is better):
+    `(pyslang_ast_cost, n_bool_char, n_all_ops, line_count)`.
+    Prioritizes true elaborated ICCAD'22 AST operator cost while breaking ties
+    by Boolean operator count (LOCA R), total lexical ops, and line count.
+    """
+    m = count_all_operators(verilog)
+    try:
+        ast_cost = int(_ast_source_cost(verilog, top=top)["cost"])
+    except Exception:
+        ast_cost = 999_999
+    return (ast_cost, m.n_bool_char, m.n_all_ops, m.line_count)
 
 _WIRE_DECL_ASSIGN_RE = re.compile(
     r"^(?P<indent>[ \t]*)wire\s+(?P<lhs>[A-Za-z_][A-Za-z0-9_$]*)\s*=\s*(?P<rhs>[^;]+);\s*(?://[^\n]*)?$"
@@ -639,7 +654,7 @@ def _try_refactor_seq_comb_section(verilog: str, *, top: str = "dut") -> str | N
 
     # Extract maximal contiguous blocks of single-line 1-bit `wire name = rhs;`
     best_candidate: str | None = None
-    best_rank = compare_candidate_rank(verilog)
+    best_rank = rtl_quality_rank(verilog, top=top)
 
     _KW = {"if", "else", "begin", "end", "wire", "reg", "assign", "and", "or", "not"}
 
@@ -770,11 +785,11 @@ def _try_refactor_seq_comb_section(verilog: str, *, top: str = "dut") -> str | N
         replacement = decls + clean_body
         trial_lines = cur_lines[: start + offset] + replacement + cur_lines[end + offset :]
         trial_text = "\n".join(trial_lines) + "\n"
-        trial_rank = compare_candidate_rank(trial_text)
-        # Accept this block refactor only if it strictly reduces operator count or bool ops without bloating
-        t_m = count_all_operators(trial_text)
-        b_m = count_all_operators("\n".join(cur_lines) + "\n")
-        if trial_rank < best_rank or (t_m.n_bool_char + 4 <= b_m.n_bool_char and t_m.n_all_ops <= b_m.n_all_ops):
+        trial_rank = rtl_quality_rank(trial_text, top=top)
+        # Accept ONLY when true elaborated AST cost strictly drops (or ties with >=4 fewer bool ops)
+        if trial_rank[0] < best_rank[0] or (
+            trial_rank[0] == best_rank[0] and trial_rank[1] + 4 <= best_rank[1]
+        ):
             cur_lines = trial_lines
             offset += len(replacement) - (end - start)
             best_rank = trial_rank

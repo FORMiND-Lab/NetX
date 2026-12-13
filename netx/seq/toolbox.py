@@ -37,6 +37,13 @@ import time
 
 os.environ["PATH"] = "/opt/oss-cad-suite/bin:/usr/local/bin:/usr/bin:/bin"
 _ROOT = Path.cwd().resolve()
+_OPAQUE_LIB = _ROOT.parent / "_lib"
+_OPAQUE_PY = _ROOT.parent / "_bin" / "python3"
+if _OPAQUE_PY.exists() and sys.version_info < (3, 12) and not os.environ.get("_NX_REEXEC"):
+    _re_env = dict(os.environ, _NX_REEXEC="1", PYTHONPATH=str(_OPAQUE_LIB))
+    os.execvpe(str(_OPAQUE_PY), [str(_OPAQUE_PY), *sys.argv], _re_env)
+if _OPAQUE_LIB.is_dir() and str(_OPAQUE_LIB) not in sys.path:
+    sys.path.insert(0, str(_OPAQUE_LIB))
 _TMP = (_ROOT / "_tmp").resolve()
 _CACHE = (_ROOT / "_cache").resolve()
 _TMP.mkdir(parents=True, exist_ok=True)
@@ -144,8 +151,8 @@ def _strip_preserve_lines(text: str) -> str:
     return _STRIP_RE.sub(_repl, text)
 
 
-def _analyze_candidate_ops(text: str, top_k: int = 8) -> dict:
-    """Reference-free candidate-local operator audit + top-K hotspot lines."""
+def _analyze_candidate_ops(text: str, top_k: int = 8, top: str = "dut") -> dict:
+    """Reference-free candidate-local AST RTL cost (`pyslang`) + Boolean operator audit."""
     clean = _strip_preserve_lines(text)
     raw_lines = text.splitlines()
     clean_lines = clean.splitlines()
@@ -156,7 +163,7 @@ def _analyze_candidate_ops(text: str, top_k: int = 8) -> dict:
 
     n_case_items = 0
     in_case = 0
-    hotspots: list[tuple[int, int, int, str]] = []
+    lex_hotspots: list[tuple[int, int, int, str]] = []
     for idx, cln in enumerate(clean_lines, start=1):
         s = cln.strip()
         if not s:
@@ -175,7 +182,7 @@ def _analyze_candidate_ops(text: str, top_k: int = 8) -> dict:
             code = raw_lines[idx - 1].strip() if idx - 1 < len(raw_lines) else s
             if len(code) > 110:
                 code = code[:107] + "..."
-            hotspots.append((l_ops, l_bool, idx, code))
+            lex_hotspots.append((l_ops, l_bool, idx, code))
 
     n_all_ops = len(toks) - n_colon + n_case_items
     n_nonblocking = toks.count("<=")
@@ -187,47 +194,103 @@ def _analyze_candidate_ops(text: str, top_k: int = 8) -> dict:
     n_always = len(re.findall(r"\balways\b", clean))
     n_modules = len(re.findall(r"^\s*module\b", clean, re.MULTILINE))
 
-    hotspots.sort(key=lambda x: (-x[0], -x[1], x[2]))
+    # Elaborated ICCAD'22 AST operator cost via standalone `_ast_cost` (pyslang)
+    rtl_cost: int | None = None
+    cost_by_op: dict[str, int] = {}
+    ast_hotspots: list[dict] = []
+    ast_error: str | None = None
+    try:
+        import _ast_cost  # deployed hermetically into opaque sandbox `_lib/`
+        audit = _ast_cost.source_cost(text, top=top)
+        rtl_cost = int(audit["cost"])
+        cost_by_op = dict(audit.get("cost_by_operator") or {})
+        if top_k > 0:
+            ast_hotspots = _ast_cost.cost_hotspots(audit, text=text, top_n=top_k)
+    except Exception as exc:
+        ast_error = str(exc)[:180]
+
+    lex_hotspots.sort(key=lambda x: (-x[0], -x[1], x[2]))
     stats: dict = {
-        "total_ops": n_all_ops,
+        "rtl_cost": rtl_cost,
         "bool_ops": n_bool_char,
         "bitwise_ops": n_bool_bw,
         "logical_and_or": n_land + n_lor,
+        "total_ops": n_all_ops,
         "nonblocking_assigns": n_nonblocking,
         "ternary": n_ternary,
         "case_items": n_case_items,
         "always_blocks": n_always,
         "modules": n_modules,
         "lines": n_lines,
-        "hotspots": [
-            {"line": ln_no, "ops": ops, "bool_ops": bops, "code": code}
-            for ops, bops, ln_no, code in hotspots[:top_k]
-        ],
     }
-    # Purely candidate-local structural hints (reference-free; aligns with NetX diminishing-returns discipline)
-    flat_ctrl = n_land + n_lor + n_ternary
-    if flat_ctrl >= 12 or n_bool_char >= 30:
-        stats["polish_recommended"] = True
-        stats["optimization_hint"] = (
-            f"Flat boolean/ternary control logic dominates ({n_bool_char} bool chars, {flat_ctrl} &&/||/?:). "
-            "Hoisting shared guards into structured always @* if/case blocks can cut control ops sharply."
-        )
-    elif n_nonblocking >= 24 and n_all_ops >= 40:
-        stats["polish_recommended"] = True
-        stats["optimization_hint"] = (
-            f"Sequential assignments ({n_nonblocking} <=) are a major share of total_ops ({n_all_ops}). "
-            "Pack reset vectors ({a,b} <= 0;), factor repeated lanes into one submodule, or use a clean "
-            "two-process always @* next-state block (d = q; ... q <= d;) if it yields >=15% fewer ops."
-        )
-    if n_all_ops <= 18 and n_bool_char <= 4:
-        stats["stop_hint"] = (
-            "Already compact and clean — stop now unless a major structural simplification (>=15% fewer ops) exists."
-        )
+    if cost_by_op:
+        stats["cost_by_operator"] = cost_by_op
+    if ast_hotspots:
+        stats["top_cost_lines"] = ast_hotspots
+    elif top_k > 0:
+        stats["hotspots"] = [
+            {"line": ln_no, "ops": ops, "bool_ops": bops, "code": code}
+            for ops, bops, ln_no, code in lex_hotspots[:top_k]
+        ]
+    if ast_error and rtl_cost is None:
+        stats["rtl_cost_warning"] = f"AST cost parser unavailable/unsupported syntax ({ast_error}); avoid SV typedef struct."
+
+    # Candidate-local structural optimization hints (100% reference-free!)
+    hints: list[str] = []
+    if rtl_cost is not None:
+        top0 = ast_hotspots[0] if ast_hotspots else {}
+        concat_c = int(cost_by_op.get("concat", 0))
+        select_c = int(cost_by_op.get("select", 0))
+        case_c = int(cost_by_op.get("case_item", 0))
+        bw_c = sum(int(cost_by_op.get(k, 0)) for k in ("&", "|", "^", "~^", "~"))
+        if isinstance(top0.get("cost"), int) and top0["cost"] >= 30 and float(top0.get("share_pct") or 0.0) >= 22.0:
+            hints.append(
+                f"Line {top0['line']} expands to {top0['cost']} AST ops ({top0['share_pct']}% of rtl_cost={rtl_cost}) — "
+                "eliminate unrolled for/generate loops or repeated bit/byte expressions via direct word/array indexing."
+            )
+        if concat_c >= 12 and concat_c * 5 >= rtl_cost:
+            hints.append(
+                f"Concatenation (`concat`={concat_c}) is a major share of rtl_cost={rtl_cost} — "
+                "do NOT pack resets/assignments into `{a,b,c} <= 0;` (plain `a <= 0; b <= 0;` costs 0 in AST cost!)."
+            )
+        if bw_c >= 16 or n_bool_char >= 16:
+            hints.append(
+                f"Boolean/bitwise ops remain high (bool_ops={n_bool_char}, bitwise_cost={bw_c}) — "
+                "replace wide bitwise masks and flat `&&`/`||`/`?:` chains with structured `if`/`else`/`case` or word comparisons."
+            )
+        if select_c >= 35 and rtl_cost >= 80 and select_c * 4 >= rtl_cost:
+            hints.append(
+                f"Per-bit selects (`select`={select_c}) dominate rtl_cost={rtl_cost} — "
+                "replace bit-by-bit indexing with word slices, shifts, or arithmetic where possible."
+            )
+        if case_c >= 24 and rtl_cost >= 60 and case_c * 4 >= rtl_cost:
+            hints.append(
+                f"Case items (`case_item`={case_c}, 2 ops each) are large — simplify or merge redundant cases."
+            )
+        if hints and (rtl_cost > 55 or n_bool_char >= 12):
+            stats["polish_recommended"] = True
+            stats["optimization_hint"] = " ".join(hints[:2])
+        if rtl_cost <= 55 and n_bool_char <= 4:
+            stats["stop_hint"] = (
+                f"Already compact (rtl_cost={rtl_cost}, bool_ops={n_bool_char}) — stop now unless a >=20% structural leap is clear."
+            )
+    else:
+        flat_ctrl = n_land + n_lor + n_ternary
+        if flat_ctrl >= 12 or n_bool_char >= 24:
+            stats["polish_recommended"] = True
+            stats["optimization_hint"] = (
+                f"Flat boolean/ternary control logic dominates ({n_bool_char} bool chars, {flat_ctrl} &&/||/?:). "
+                "Hoist shared guards into structured always @* if/case blocks."
+            )
+        if n_all_ops <= 18 and n_bool_char <= 4:
+            stats["stop_hint"] = "Already compact — stop now unless a >=15% structural drop is clear."
     return stats
 
 
-def _rank_key(stats: dict) -> tuple[int, int, int]:
-    return (int(stats["total_ops"]), int(stats["lines"]), int(stats["bool_ops"]))
+def _rank_key(stats: dict) -> tuple[int, int, int, int]:
+    rc = stats.get("rtl_cost")
+    rc_val = int(rc) if isinstance(rc, int) else 999_999
+    return (rc_val, int(stats["bool_ops"]), int(stats["total_ops"]), int(stats["lines"]))
 
 
 def _rename_top(verilog_text: str, old_top: str, new_top: str) -> str | None:
@@ -419,7 +482,53 @@ def _cosim(
     return False, "\n".join(mlines[:5]) or out_r[-400:]
 
 
-def _formal_prove(gold_v: Path, cand_v: Path, meta: dict, tdir: Path, timeout_s: int = 90) -> tuple[str, str]:
+def _decode_abc_cex(map_path: Path, cex_path: Path, ports: list[dict], clk: str, rst: str | None) -> str | None:
+    """Decode ABC `write_cex -n` + Yosys `write_aiger -map` into readable cycle-by-cycle port values."""
+    if not map_path.is_file() or not cex_path.is_file():
+        return None
+    pi_map: dict[int, tuple[str, int]] = {}
+    for ln in map_path.read_text(encoding="utf-8", errors="replace").splitlines():
+        parts = ln.strip().split()
+        if len(parts) >= 4 and parts[0] == "input":
+            try:
+                pi_map[int(parts[1])] = (parts[3].lstrip("\\"), int(parts[2]))
+            except ValueError:
+                pass
+    if not pi_map:
+        return None
+    # Parse `pi<idx>@<frame>=<bit>`
+    frames: dict[int, dict[str, int]] = {}
+    max_f = -1
+    for ln in cex_path.read_text(encoding="utf-8", errors="replace").splitlines():
+        m = re.match(r"^pi(\d+)@(\d+)=([01])$", ln.strip())
+        if not m:
+            continue
+        pidx, fr, bv = int(m.group(1)), int(m.group(2)), int(m.group(3))
+        if pidx not in pi_map:
+            continue
+        pname, bit_pos = pi_map[pidx]
+        if pname == clk:
+            continue
+        if fr > max_f:
+            max_f = fr
+        fdict = frames.setdefault(fr, {})
+        if bv:
+            fdict[pname] = fdict.get(pname, 0) | (1 << bit_pos)
+        else:
+            fdict.setdefault(pname, 0)
+    if max_f < 0:
+        return None
+    in_names = [p["name"] for p in ports if p["direction"] == "input" and p["name"] != clk]
+    show_frames = list(range(max(0, max_f - 11), max_f + 1))
+    lines = [f"Formal SEC counterexample (asserted at frame {max_f}, showing frames {show_frames[0]}..{max_f}):"]
+    for fr in show_frames:
+        fd = frames.get(fr, {})
+        vals = " ".join(f"{pn}=0x{fd.get(pn, 0):x}" for pn in in_names[:12])
+        lines.append(f"  frame {fr:3d}: {vals}")
+    return "\n".join(lines)
+
+
+def _formal_prove(gold_v: Path, cand_v: Path, meta: dict, tdir: Path, timeout_s: int = 90) -> tuple[str, str, str | None]:
     top = meta["top"]
     clk = meta["clock_port"]
     rst = meta.get("reset_port")
@@ -433,7 +542,7 @@ def _formal_prove(gold_v: Path, cand_v: Path, meta: dict, tdir: Path, timeout_s:
         try:
             gold_formal, _ = _ensure_cached_gold(gold_v, meta)
         except Exception as exc:
-            return "error", str(exc)[-600:]
+            return "error", str(exc)[-600:], None
     else:
         gold_formal = tdir / "gold.v"
         r1, o1, _ = _run_proc(
@@ -445,7 +554,7 @@ def _formal_prove(gold_v: Path, cand_v: Path, meta: dict, tdir: Path, timeout_s:
             tdir, 30.0,
         )
         if r1 != 0:
-            return "error", o1[-600:]
+            return "error", o1[-600:], None
 
     gate_formal = tdir / "gate.v"
     r2, o2, _ = _run_proc(
@@ -457,7 +566,7 @@ def _formal_prove(gold_v: Path, cand_v: Path, meta: dict, tdir: Path, timeout_s:
         tdir, 30.0,
     )
     if r2 != 0:
-        return "error", o2[-600:]
+        return "error", o2[-600:], None
 
     # 1. Sound 1-reset-cycle AIGER miter (with memory_map BEFORE aigmap!)
     dm = [f"module dp_miter({', '.join(p['name'] for p in ins)}, output trigger);"]
@@ -485,44 +594,47 @@ def _formal_prove(gold_v: Path, cand_v: Path, meta: dict, tdir: Path, timeout_s:
     (tdir / "dp_miter.v").write_text("\n".join(dm) + "\n", encoding="utf-8")
 
     miter_aig = tdir / "miter.aig"
+    miter_map = tdir / "miter.map"
     ra, _, _ = _run_proc(
         [
             "yosys", "-q", "-p",
             f"read_verilog -formal -sv {gold_formal} {gate_formal} {tdir/'dp_miter.v'}; "
             "prep -top dp_miter -flatten; memory_map; async2sync; dffunmap; techmap; setundef -anyseq; "
-            f"aigmap; opt_clean; write_aiger -zinit {miter_aig}",
+            f"aigmap; opt_clean; write_aiger -zinit -map {miter_map} {miter_aig}",
         ],
         tdir, 45.0,
     )
     if ra == 0 and miter_aig.is_file() and miter_aig.stat().st_size > 0:
-        # Parallel portfolio race: dprove || pdr (first definitive verdict kills sibling immediately!)
-        race_budget = min(45.0, max(20.0, timeout_s * 0.55))
+        # Parallel portfolio race: dprove || pdr bounded <= 26s (stays under Codex 30s yield!)
+        race_budget = min(26.0, max(12.0, float(timeout_s)))
         cancel = threading.Event()
         lanes = [
-            ("abc dprove", ["yosys-abc", "-c", f"read_aiger {miter_aig}; dprove"]),
-            ("abc pdr", ["yosys-abc", "-c", f"read_aiger {miter_aig}; pdr"]),
+            ("abc dprove", tdir / "cex_dp.txt", ["yosys-abc", "-c", f"read_aiger {miter_aig}; dprove; write_cex -n {tdir/'cex_dp.txt'}"]),
+            ("abc pdr", tdir / "cex_pdr.txt", ["yosys-abc", "-c", f"read_aiger {miter_aig}; pdr; write_cex -n {tdir/'cex_pdr.txt'}"]),
         ]
 
-        def _lane(name: str, cmd: list[str]) -> tuple[str, str]:
+        def _lane(name: str, cex_p: Path, cmd: list[str]) -> tuple[str, str, str | None]:
             _, out_l, to_l = _run_proc(cmd, tdir, race_budget, cancel=cancel)
             if not to_l:
                 if any(k in out_l for k in ("Networks are equivalent", "Property proved", "UNSATISFIABLE")):
                     cancel.set()
-                    return "equiv", name
+                    return "equiv", name, None
                 if any(k in out_l for k in ("Networks are not equivalent", "was asserted in frame", "SATISFIABLE")):
                     cancel.set()
-                    return "different", f"{name} counterexample"
-            return "unknown", name
+                    cex_txt = _decode_abc_cex(miter_map, cex_p, ports, clk, rst)
+                    return "different", f"{name} counterexample", cex_txt
+            return "unknown", name, None
 
         with concurrent.futures.ThreadPoolExecutor(max_workers=2) as pool:
-            futs = [pool.submit(_lane, n, c) for n, c in lanes]
+            futs = [pool.submit(_lane, n, cp, c) for n, cp, c in lanes]
             for f in concurrent.futures.as_completed(futs):
-                st, eng = f.result()
+                st, eng, cex_txt = f.result()
                 if st in ("equiv", "different"):
                     cancel.set()
-                    return st, eng
+                    return st, eng, cex_txt
+        return "unknown", "formal proof exceeded 22s interactive budget — check state/counter alignment or debug with sim-diff/check-cone", None
 
-    # 2. SBY word-level fallback (`smtbmc bitwuzla`, then `abc pdr`)
+    # 2. Fast bounded SBY fallback only if AIGER export failed (strictly capped <= 22s)
     if gold_formal != (tdir / "gold.v"):
         (tdir / "gold.v").write_text(gold_formal.read_text(encoding="utf-8"), encoding="utf-8")
     miter = [f"module miter({', '.join(p['name'] for p in ins)});"]
@@ -545,28 +657,23 @@ def _formal_prove(gold_v: Path, cand_v: Path, meta: dict, tdir: Path, timeout_s:
     miter += ["    started <= 1;", "  end", "endmodule"]
     (tdir / "miter.sv").write_text("\n".join(miter) + "\n", encoding="utf-8")
 
-    for eng, extra in [
-        ("smtbmc bitwuzla", ""),
-        ("abc pdr", "memory_map\ntechmap\nsetundef -anyseq\nopt_clean\n"),
-    ]:
-        sby_cfg = (
-            f"[options]\nmode prove\ndepth 32\ntimeout {timeout_s}\n"
-            f"[engines]\n{eng}\n"
-            "[script]\nread_verilog -formal -sv gold.v gate.v miter.sv\n"
-            "prep -top miter -flatten\nasync2sync\ndffunmap\n"
-            + extra
-            + "[files]\ngold.v\ngate.v\nmiter.sv\n"
-        )
-        sby_f = tdir / f"chk_{eng.replace(' ', '_')}.sby"
-        sby_f.write_text(sby_cfg, encoding="utf-8")
-        _, out_s, to_s = _run_proc(["sby", "-f", str(sby_f)], tdir, timeout_s + 10.0)
-        if to_s:
-            continue
+    sby_bud = min(22, max(10, int(timeout_s)))
+    sby_cfg = (
+        f"[options]\nmode prove\ndepth 32\ntimeout {sby_bud}\n"
+        "[engines]\nsmtbmc bitwuzla\n"
+        "[script]\nread_verilog -formal -sv gold.v gate.v miter.sv\n"
+        "prep -top miter -flatten\nasync2sync\ndffunmap\n"
+        "[files]\ngold.v\ngate.v\nmiter.sv\n"
+    )
+    sby_f = tdir / "chk_bitwuzla.sby"
+    sby_f.write_text(sby_cfg, encoding="utf-8")
+    _, out_s, to_s = _run_proc(["sby", "-f", str(sby_f)], tdir, sby_bud + 3.0)
+    if not to_s:
         if "DONE (PASS" in out_s:
-            return "equiv", eng
+            return "equiv", "smtbmc bitwuzla", None
         if "DONE (FAIL" in out_s:
-            return "different", f"{eng} counterexample"
-    return "unknown", "formal proof timed out"
+            return "different", "smtbmc bitwuzla counterexample", None
+    return "unknown", "formal proof timed out", None
 
 
 def _cmd_verify(args: argparse.Namespace) -> int:
@@ -580,7 +687,7 @@ def _cmd_verify(args: argparse.Namespace) -> int:
 
     t0 = time.monotonic()
     cand_text = cand.read_text(encoding="utf-8", errors="replace")
-    cand_stats = _analyze_candidate_ops(cand_text)
+    cand_stats = _analyze_candidate_ops(cand_text, top=top)
 
     with tempfile.TemporaryDirectory(dir=_TMP) as td:
         tdir = Path(td)
@@ -645,32 +752,56 @@ def _cmd_verify(args: argparse.Namespace) -> int:
         timeout_s = int(args.timeout or meta.get("check_timeout_s", 90))
         best_path = _TMP / "best_verified.v"
         prove_ref = best_path if (getattr(args, "against_best", False) and best_path.is_file()) else ref
-        status, eng = _formal_prove(prove_ref, cand, meta, tdir, timeout_s=timeout_s)
+        status, eng, formal_cex = _formal_prove(prove_ref, cand, meta, tdir, timeout_s=timeout_s)
         if prove_ref == best_path and status == "unknown":
-            status, eng = _formal_prove(ref, cand, meta, tdir, timeout_s=timeout_s)
+            status, eng, formal_cex = _formal_prove(ref, cand, meta, tdir, timeout_s=timeout_s)
         elif prove_ref == best_path and status == "equiv":
             eng = f"lcf_trans:{eng}"
 
-        # 5. Track best verified snapshot automatically in _tmp/best_verified.v
+        # 5. Track best verified snapshot, 3-refinement budget (counting ALL attempts after baseline!), & 2-strike breaker
         is_new_best = False
+        best_rtl_cost = None
         best_ops = None
         best_lines = None
+        state_path = _TMP / "verify_state.json"
+        max_refinements = 3
+        state = {"has_baseline": False, "ref_attempts": 0, "unknown_after_base": 0}
+        if state_path.is_file():
+            try:
+                state = json.loads(state_path.read_text(encoding="utf-8"))
+            except Exception:
+                state = {"has_baseline": False, "ref_attempts": 0, "unknown_after_base": 0}
+        had_baseline = bool(state.get("has_baseline"))
+        if had_baseline:
+            state["ref_attempts"] = int(state.get("ref_attempts", 0)) + 1
+            if status == "unknown":
+                state["unknown_after_base"] = int(state.get("unknown_after_base", 0)) + 1
+
+        prev_best_rc = None
+        prev_best_bo = None
         if status == "equiv":
+            state["has_baseline"] = True
             if best_path.is_file():
-                prev_stats = _analyze_candidate_ops(best_path.read_text(encoding="utf-8", errors="replace"), top_k=0)
+                prev_stats = _analyze_candidate_ops(best_path.read_text(encoding="utf-8", errors="replace"), top_k=0, top=top)
+                prev_best_rc = prev_stats.get("rtl_cost")
+                prev_best_bo = prev_stats.get("bool_ops")
                 if _rank_key(cand_stats) < _rank_key(prev_stats):
                     best_path.write_text(cand_text, encoding="utf-8")
                     is_new_best = True
+                    best_rtl_cost = cand_stats.get("rtl_cost")
                     best_ops = cand_stats["total_ops"]
                     best_lines = cand_stats["lines"]
                 else:
+                    best_rtl_cost = prev_stats.get("rtl_cost")
                     best_ops = prev_stats["total_ops"]
                     best_lines = prev_stats["lines"]
             else:
                 best_path.write_text(cand_text, encoding="utf-8")
                 is_new_best = True
+                best_rtl_cost = cand_stats.get("rtl_cost")
                 best_ops = cand_stats["total_ops"]
                 best_lines = cand_stats["lines"]
+        state_path.write_text(json.dumps(state), encoding="utf-8")
 
         res = {
             "status": status,
@@ -679,10 +810,46 @@ def _cmd_verify(args: argparse.Namespace) -> int:
             "lint_warnings": lint_warnings,
             "cand_stats": cand_stats,
         }
-        if status == "equiv":
-            res["is_new_best"] = is_new_best
-            res["best_verified_ops"] = best_ops
-            res["best_verified_lines"] = best_lines
+        if formal_cex:
+            res["cex"] = formal_cex
+        if state.get("has_baseline"):
+            refs_used = int(state.get("ref_attempts", 0))
+            refs_rem = max(0, max_refinements - refs_used)
+            res["refinements_used"] = refs_used
+            res["refinements_remaining"] = refs_rem
+            if status == "equiv":
+                res["is_new_best"] = is_new_best
+                res["best_verified_rtl_cost"] = best_rtl_cost
+                res["best_verified_ops"] = best_ops
+                res["best_verified_lines"] = best_lines
+            if refs_rem == 0:
+                res["cand_stats"]["stop_hint"] = (
+                    "Refinement budget exhausted (3/3 attempts used). Copy `_tmp/best_verified.v` to `recovered.v` and finish."
+                )
+            elif status == "unknown" and int(state.get("unknown_after_base", 0)) >= 2:
+                res["cand_stats"]["stop_hint"] = (
+                    "2-strike formal timeout circuit-breaker triggered with verified baseline on disk. "
+                    "Copy `_tmp/best_verified.v` to `recovered.v` and finish cleanly."
+                )
+            elif status == "unknown":
+                res["cand_stats"]["stop_hint"] = (
+                    "Refinement timed out at 22s while verified baseline exists in `_tmp/best_verified.v` — "
+                    "restore `_tmp/best_verified.v` and finish unless an alignment-preserving simplification is obvious."
+                )
+            elif (
+                status == "equiv"
+                and refs_used >= 1
+                and isinstance(prev_best_rc, int)
+                and isinstance(best_rtl_cost, int)
+                and isinstance(prev_best_bo, int)
+            ):
+                rc_saved = prev_best_rc - best_rtl_cost
+                bo_saved = prev_best_bo - int(cand_stats["bool_ops"])
+                if rc_saved < 20 and rc_saved * 100 < max(1, prev_best_rc) * 20 and bo_saved < 10:
+                    res["cand_stats"]["stop_hint"] = (
+                        f"Diminishing returns (saved {rc_saved} rtl_cost, {bo_saved} bool_ops on last refinement). "
+                        "Stop now and deliver `_tmp/best_verified.v` as `recovered.v`."
+                    )
         print(json.dumps(res, indent=2))
         return 0 if status == "equiv" else 1
 
@@ -905,6 +1072,17 @@ def _cmd_table(args: argparse.Namespace) -> int:
         return 0
 
 
+def _cmd_cost(args: argparse.Namespace) -> int:
+    cand = Path(args.candidate).resolve()
+    if not cand.is_file():
+        print(json.dumps({"status": "error", "detail": f"missing file: {cand}"}))
+        return 1
+    meta = _load_meta()
+    stats = _analyze_candidate_ops(cand.read_text(encoding="utf-8", errors="replace"), top_k=8, top=meta["top"])
+    print(json.dumps(stats, indent=2))
+    return 0
+
+
 def _cmd_sim_diff(args: argparse.Namespace) -> int:
     cand = Path(args.candidate).resolve()
     ref = (_ROOT / "netlist.v").resolve()
@@ -928,10 +1106,13 @@ def main() -> int:
     ap = argparse.ArgumentParser(prog="netx_seq.py")
     sub = ap.add_subparsers(dest="cmd", required=True)
 
-    p_v = sub.add_parser("verify", help="Full syntax, port, co-sim, formal SEC, and hotspot audit")
+    p_v = sub.add_parser("verify", help="Full syntax, port, co-sim, formal SEC, and AST RTL cost audit")
     p_v.add_argument("candidate")
     p_v.add_argument("--timeout", type=int, default=0)
     p_v.add_argument("--against-best", action="store_true", help="Fast LCF transitivity proof against _tmp/best_verified.v")
+
+    p_cost = sub.add_parser("cost", help="Instant (<0.05s) elaborated AST rtl_cost & bool_ops audit")
+    p_cost.add_argument("candidate")
 
     p_c = sub.add_parser("cone", help="Inspect folded equations and interface of a register group or cone")
     p_c.add_argument("name", nargs="?", default="")
@@ -953,6 +1134,8 @@ def main() -> int:
     args = ap.parse_args()
     if args.cmd == "verify":
         return _cmd_verify(args)
+    if args.cmd == "cost":
+        return _cmd_cost(args)
     if args.cmd == "cone":
         return _cmd_cone(args)
     if args.cmd == "check-cone":
@@ -972,3 +1155,17 @@ if __name__ == "__main__":
 def render_toolbox_script() -> str:
     """Return the self-contained hermetic `netx_seq.py` CLI script."""
     return _TOOLBOX_SCRIPT
+
+
+def render_ast_cost_module() -> str:
+    """Extract pure reference-free `source_cost` & `cost_hotspots` from `netx/providers/rtl_cost.py`.
+
+    Single source of truth with ZERO NetX imports, ZERO host paths, and ZERO thresholds.
+    """
+    from pathlib import Path as _Path
+
+    src = (_Path(__file__).resolve().parents[1] / "providers" / "rtl_cost.py").read_text(encoding="utf-8")
+    cut_gate = src.index("\ndef gate_reduction(")
+    idx_hotspots = src.index("\ndef cost_hotspots(")
+    cut_warn = src.index("\ndef _quality_warning(")
+    return src[:cut_gate].rstrip() + "\n\n" + src[idx_hotspots:cut_warn].lstrip()
