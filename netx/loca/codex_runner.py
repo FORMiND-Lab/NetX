@@ -23,6 +23,7 @@ import threading
 import time
 import tomllib
 
+from netx.verify.resource_guard import make_child_preexec
 from .resources import kill_session, _session_rss_mb
 
 CODEX_BIN = Path(os.environ.get("CODEX_BIN", "/home/xudong/.local/bin/codex"))
@@ -270,7 +271,7 @@ def run_codex_worker(
         stderr=subprocess.PIPE,
         text=True,
         bufsize=1,
-        start_new_session=True,
+        preexec_fn=make_child_preexec(oom_score_adj=500, start_new_session=True),
     )
 
     err_lines: list[str] = []

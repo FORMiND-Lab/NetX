@@ -10,13 +10,29 @@ recovery only when single-session recovery does not converge.
 """
 
 from .analyze import SequentialDossier, analyze_sequential_netlist
+from .kernel import (
+    GoldArtifacts,
+    SeqCertificate,
+    SeqProofResult,
+    certify_control_refactor,
+    prepare_gold_cache,
+    prove_seq_direct,
+    prove_seq_trans,
+)
 from .pipeline import NetxSeqResult, run_netx_seq_pipeline
 from .toolbox import render_toolbox_script
 
 __all__ = [
+    "GoldArtifacts",
     "NetxSeqResult",
+    "SeqCertificate",
+    "SeqProofResult",
     "SequentialDossier",
     "analyze_sequential_netlist",
+    "certify_control_refactor",
+    "prepare_gold_cache",
+    "prove_seq_direct",
+    "prove_seq_trans",
     "render_toolbox_script",
     "run_netx_seq_pipeline",
 ]

@@ -15,6 +15,8 @@ import subprocess
 import threading
 import time
 
+from netx.verify.resource_guard import disk_snapshot, make_child_preexec, memory_snapshot
+
 LOG_MAX_BYTES = 1024 * 1024  # 1 MiB bounded head+tail log capture
 EDA_BIN_DIR = Path("/opt/oss-cad-suite/bin")
 
@@ -35,20 +37,18 @@ class SafeRunResult:
 
 
 def available_ram_gb() -> float:
-    """Return Linux MemAvailable in GiB from /proc/meminfo."""
-    try:
-        with open("/proc/meminfo", "r", encoding="utf-8") as fh:
-            for line in fh:
-                if line.startswith("MemAvailable:"):
-                    kb = int(line.split()[1])
-                    return kb / (1024.0 * 1024.0)
-    except OSError:
-        pass
+    """Return effective available RAM (GiB) honoring both /proc/meminfo and cgroups."""
+    snap = memory_snapshot()
+    if snap is not None:
+        return snap.available_bytes / (1024.0 ** 3)
     return 0.0
 
 
 def free_disk_gb(path: str | Path = ".") -> float:
     """Return free disk space in GiB for the filesystem containing `path`."""
+    snap = disk_snapshot(Path(path).resolve())
+    if snap is not None:
+        return snap.free_bytes / (1024.0 ** 3)
     usage = shutil.disk_usage(str(Path(path).resolve()))
     return usage.free / (1024.0 ** 3)
 
@@ -155,9 +155,11 @@ def run_safe(
     timeout: float,
     mem_limit_mb: float = 4096.0,
     env: dict[str, str] | None = None,
-    poll_interval: float = 0.25,
+    poll_interval: float = 0.2,
+    cancel: threading.Event | None = None,
+    oom_score_adj: int = 500,
 ) -> SafeRunResult:
-    """Run a subprocess in its own session with timeout, RSS guard, and bounded logs."""
+    """Run a subprocess in its own session with OOM score adj, timeout, cancel, RSS guard, and bounded logs."""
     work = Path(cwd).resolve()
     work.mkdir(parents=True, exist_ok=True)
     run_env = tool_env(env)
@@ -174,7 +176,7 @@ def run_safe(
         env=run_env,
         stdout=subprocess.PIPE,
         stderr=subprocess.STDOUT,
-        start_new_session=True,
+        preexec_fn=make_child_preexec(oom_score_adj=oom_score_adj, start_new_session=True),
     )
 
     head = bytearray()
@@ -214,9 +216,13 @@ def run_safe(
     deadline = t0 + max(0.1, float(timeout))
     timed_out = False
     oom_killed = False
+    cancelled = False
     peak_rss = 0.0
     try:
         while True:
+            if cancel is not None and cancel.is_set():
+                cancelled = True
+                break
             rem = deadline - time.monotonic()
             if rem <= 0:
                 timed_out = True
@@ -232,7 +238,7 @@ def run_safe(
                     if rss > mem_limit_mb:
                         oom_killed = True
                         break
-        if timed_out or oom_killed:
+        if timed_out or oom_killed or cancelled:
             kill_session(proc.pid)
             try:
                 proc.wait(timeout=2.0)

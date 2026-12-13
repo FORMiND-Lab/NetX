@@ -452,7 +452,7 @@ def _verify_abc_dprove(
 
         ys_aig = (
             f"read_verilog -formal -sv {tdir/'gold.v'} {tdir/'gate.v'} {tdir/'miter.v'}; "
-            "prep -top __dp_miter -flatten; async2sync; dffunmap; techmap; "
+            "prep -top __dp_miter -flatten; memory_map; async2sync; dffunmap; techmap; "
             "setundef -anyseq; aigmap; opt_clean; "
             "write_aiger -zinit miter.aig"
         )

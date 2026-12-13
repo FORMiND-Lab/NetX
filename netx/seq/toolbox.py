@@ -23,6 +23,7 @@ _TOOLBOX_SCRIPT = r'''#!/usr/bin/env python3
 from __future__ import annotations
 
 import argparse
+import concurrent.futures
 import json
 import os
 from pathlib import Path
@@ -31,12 +32,15 @@ import signal
 import subprocess
 import sys
 import tempfile
+import threading
 import time
 
 os.environ["PATH"] = "/opt/oss-cad-suite/bin:/usr/local/bin:/usr/bin:/bin"
 _ROOT = Path.cwd().resolve()
 _TMP = (_ROOT / "_tmp").resolve()
+_CACHE = (_ROOT / "_cache").resolve()
 _TMP.mkdir(parents=True, exist_ok=True)
+_CACHE.mkdir(parents=True, exist_ok=True)
 os.environ["TMPDIR"] = str(_TMP)
 
 _STRIP_RE = re.compile(r"//[^\n]*|/\*.*?\*/|\"(?:\\.|[^\"\\])*\"", re.DOTALL)
@@ -49,33 +53,88 @@ _CASE_ITEM_RE = re.compile(
 )
 
 
-def _run_proc(cmd: list[str], cwd: Path, timeout: float) -> tuple[int, str, bool]:
-    """Run subprocess in its own process group and kill entire group on timeout."""
+def _child_preexec() -> None:
+    try:
+        os.setsid()
+    except OSError:
+        pass
+    try:
+        Path("/proc/self/oom_score_adj").write_text("500")
+    except OSError:
+        pass
+
+
+def _kill_pg(pid: int) -> None:
+    try:
+        os.killpg(pid, signal.SIGTERM)
+    except OSError:
+        pass
+    time.sleep(0.15)
+    try:
+        os.killpg(pid, signal.SIGKILL)
+    except OSError:
+        pass
+
+
+def _run_proc(
+    cmd: list[str],
+    cwd: Path,
+    timeout: float,
+    cancel: threading.Event | None = None,
+) -> tuple[int, str, bool]:
+    """Run subprocess in its own process group (oom_score_adj=500), supporting timeout & cancel."""
     proc = subprocess.Popen(
         cmd,
         cwd=str(cwd),
         stdout=subprocess.PIPE,
         stderr=subprocess.STDOUT,
         text=True,
-        start_new_session=True,
+        preexec_fn=_child_preexec,
     )
+    deadline = time.monotonic() + max(0.2, float(timeout))
+    chunks: list[str] = []
+
+    def _drain() -> None:
+        assert proc.stdout is not None
+        for ln in proc.stdout:
+            if len(chunks) < 8000:
+                chunks.append(ln)
+
+    t_rd = threading.Thread(target=_drain, daemon=True)
+    t_rd.start()
+    timed_out = False
+    cancelled = False
     try:
-        out, _ = proc.communicate(timeout=timeout)
-        return int(proc.returncode or 0), out or "", False
-    except subprocess.TimeoutExpired:
-        try:
-            os.killpg(proc.pid, signal.SIGTERM)
-        except OSError:
-            pass
-        try:
-            out, _ = proc.communicate(timeout=2.0)
-        except subprocess.TimeoutExpired:
+        while True:
+            if cancel is not None and cancel.is_set():
+                cancelled = True
+                break
+            rem = deadline - time.monotonic()
+            if rem <= 0:
+                timed_out = True
+                break
             try:
-                os.killpg(proc.pid, signal.SIGKILL)
-            except OSError:
-                pass
-            out, _ = proc.communicate()
-        return 124, out or "", True
+                proc.wait(timeout=min(0.15, rem))
+                break
+            except subprocess.TimeoutExpired:
+                continue
+        if timed_out or cancelled:
+            _kill_pg(proc.pid)
+            try:
+                proc.wait(timeout=1.5)
+            except subprocess.TimeoutExpired:
+                proc.kill()
+                proc.wait()
+        t_rd.join(timeout=1.5)
+    except BaseException:
+        _kill_pg(proc.pid)
+        raise
+    out = "".join(chunks)
+    if timed_out:
+        return 124, out, True
+    if cancelled:
+        return 130, out, False
+    return int(proc.returncode or 0), out, False
 
 
 def _strip_preserve_lines(text: str) -> str:
@@ -129,7 +188,7 @@ def _analyze_candidate_ops(text: str, top_k: int = 8) -> dict:
     n_modules = len(re.findall(r"^\s*module\b", clean, re.MULTILINE))
 
     hotspots.sort(key=lambda x: (-x[0], -x[1], x[2]))
-    return {
+    stats: dict = {
         "total_ops": n_all_ops,
         "bool_ops": n_bool_char,
         "bitwise_ops": n_bool_bw,
@@ -145,6 +204,26 @@ def _analyze_candidate_ops(text: str, top_k: int = 8) -> dict:
             for ops, bops, ln_no, code in hotspots[:top_k]
         ],
     }
+    # Purely candidate-local structural hints (reference-free; aligns with NetX diminishing-returns discipline)
+    flat_ctrl = n_land + n_lor + n_ternary
+    if flat_ctrl >= 12 or n_bool_char >= 30:
+        stats["polish_recommended"] = True
+        stats["optimization_hint"] = (
+            f"Flat boolean/ternary control logic dominates ({n_bool_char} bool chars, {flat_ctrl} &&/||/?:). "
+            "Hoisting shared guards into structured always @* if/case blocks can cut control ops sharply."
+        )
+    elif n_nonblocking >= 24 and n_all_ops >= 40:
+        stats["polish_recommended"] = True
+        stats["optimization_hint"] = (
+            f"Sequential assignments ({n_nonblocking} <=) are a major share of total_ops ({n_all_ops}). "
+            "Pack reset vectors ({a,b} <= 0;), factor repeated lanes into one submodule, or use a clean "
+            "two-process always @* next-state block (d = q; ... q <= d;) if it yields >=15% fewer ops."
+        )
+    if n_all_ops <= 18 and n_bool_char <= 4:
+        stats["stop_hint"] = (
+            "Already compact and clean — stop now unless a major structural simplification (>=15% fewer ops) exists."
+        )
+    return stats
 
 
 def _rank_key(stats: dict) -> tuple[int, int, int]:
@@ -175,6 +254,28 @@ def _resolve_cone(name: str) -> dict | None:
     return None
 
 
+def _ensure_cached_gold(gold_v: Path, meta: dict) -> tuple[Path, Path]:
+    """Elaborate immutable netlist.v ONCE into `_cache/gold_formal.v` and `_cache/gold_sim.v`."""
+    gf = _CACHE / "gold_formal.v"
+    gs = _CACHE / "gold_sim.v"
+    if gold_v.resolve() == (_ROOT / "netlist.v").resolve() and gf.is_file() and gs.is_file():
+        return gf, gs
+    top = meta["top"]
+    if gold_v.resolve() == (_ROOT / "netlist.v").resolve():
+        ys = (
+            f"read_verilog -formal -sv {gold_v}; hierarchy -check -top {top}; proc; flatten; opt_clean; "
+            f"setattr -unset init w:*; rename {top} gold; write_verilog -noattr {gf}; "
+            f"design -reset; "
+            f"read_verilog -sv {gold_v}; hierarchy -top {top}; proc; flatten; opt_clean; "
+            f"rename {top} __g; write_verilog -noattr {gs}"
+        )
+        rc, out, _ = _run_proc(["yosys", "-q", "-p", ys], _CACHE, 35.0)
+        if rc == 0 and gf.is_file() and gs.is_file():
+            return gf, gs
+        raise RuntimeError(out[-600:])
+    raise RuntimeError("non-default gold")
+
+
 def _cosim(
     gold_v: Path,
     cand_v: Path,
@@ -191,18 +292,24 @@ def _cosim(
     rst_act = meta.get("reset_active")
     ports = meta["ports"]
 
-    g_sim = tdir / "g_sim.v"
     c_sim = tdir / "c_sim.v"
-    rc1, out1, _ = _run_proc(
-        [
-            "yosys", "-q", "-p",
-            f"read_verilog -sv {gold_v}; hierarchy -top {top}; proc; flatten; opt_clean; "
-            f"rename {top} __g; write_verilog -noattr {g_sim}",
-        ],
-        tdir, 30.0,
-    )
-    if rc1 != 0:
-        return False, out1[-600:]
+    if gold_v.resolve() == (_ROOT / "netlist.v").resolve():
+        try:
+            _, g_sim = _ensure_cached_gold(gold_v, meta)
+        except Exception as exc:
+            return False, str(exc)[-600:]
+    else:
+        g_sim = tdir / "g_sim.v"
+        rc1, out1, _ = _run_proc(
+            [
+                "yosys", "-q", "-p",
+                f"read_verilog -sv {gold_v}; hierarchy -top {top}; proc; flatten; opt_clean; "
+                f"rename {top} __g; write_verilog -noattr {g_sim}",
+            ],
+            tdir, 30.0,
+        )
+        if rc1 != 0:
+            return False, out1[-600:]
 
     cand_txt = cand_v.read_text(encoding="utf-8", errors="replace")
     cand_ren = _rename_top(cand_txt, top, "__c")
@@ -321,27 +428,38 @@ def _formal_prove(gold_v: Path, cand_v: Path, meta: dict, tdir: Path, timeout_s:
     ins = [p for p in ports if p["direction"] == "input"]
     outs = [p for p in ports if p["direction"] == "output"]
 
-    # Sound 1-reset-cycle miter: clear init attributes on both sides before miter!
-    r1, o1, _ = _run_proc(
-        [
-            "yosys", "-q", "-p",
-            f"read_verilog -formal -sv {gold_v}; hierarchy -check -top {top}; proc; flatten; opt_clean; "
-            f"setattr -unset init w:*; rename {top} gold; write_verilog -noattr {tdir/'gold.v'}",
-        ],
-        tdir, 30.0,
-    )
+    # Reuse cached init-stripped gold when verifying against netlist.v
+    if gold_v.resolve() == (_ROOT / "netlist.v").resolve():
+        try:
+            gold_formal, _ = _ensure_cached_gold(gold_v, meta)
+        except Exception as exc:
+            return "error", str(exc)[-600:]
+    else:
+        gold_formal = tdir / "gold.v"
+        r1, o1, _ = _run_proc(
+            [
+                "yosys", "-q", "-p",
+                f"read_verilog -formal -sv {gold_v}; hierarchy -check -top {top}; proc; flatten; opt_clean; "
+                f"setattr -unset init w:*; rename {top} gold; write_verilog -noattr {gold_formal}",
+            ],
+            tdir, 30.0,
+        )
+        if r1 != 0:
+            return "error", o1[-600:]
+
+    gate_formal = tdir / "gate.v"
     r2, o2, _ = _run_proc(
         [
             "yosys", "-q", "-p",
             f"read_verilog -formal -sv {cand_v}; hierarchy -check -top {top}; proc; flatten; opt_clean; "
-            f"setattr -unset init w:*; rename {top} gate; write_verilog -noattr {tdir/'gate.v'}",
+            f"setattr -unset init w:*; rename {top} gate; write_verilog -noattr {gate_formal}",
         ],
         tdir, 30.0,
     )
-    if r1 != 0 or r2 != 0:
-        return "error", (o1 + o2)[-600:]
+    if r2 != 0:
+        return "error", o2[-600:]
 
-    # 1. Fast sound ABC dprove
+    # 1. Sound 1-reset-cycle AIGER miter (with memory_map BEFORE aigmap!)
     dm = [f"module dp_miter({', '.join(p['name'] for p in ins)}, output trigger);"]
     for p in ins:
         rng = f"[{p['width']-1}:0] " if p["width"] > 1 else ""
@@ -366,40 +484,47 @@ def _formal_prove(gold_v: Path, cand_v: Path, meta: dict, tdir: Path, timeout_s:
     dm += [f"  always @(posedge {clk}) started <= 1'b1;", "endmodule"]
     (tdir / "dp_miter.v").write_text("\n".join(dm) + "\n", encoding="utf-8")
 
+    miter_aig = tdir / "miter.aig"
     ra, _, _ = _run_proc(
         [
             "yosys", "-q", "-p",
-            f"read_verilog -formal -sv {tdir/'gold.v'} {tdir/'gate.v'} {tdir/'dp_miter.v'}; "
-            "prep -top dp_miter -flatten; async2sync; dffunmap; techmap; setundef -anyseq; "
-            f"aigmap; opt_clean; write_aiger -zinit {tdir/'miter.aig'}",
+            f"read_verilog -formal -sv {gold_formal} {gate_formal} {tdir/'dp_miter.v'}; "
+            "prep -top dp_miter -flatten; memory_map; async2sync; dffunmap; techmap; setundef -anyseq; "
+            f"aigmap; opt_clean; write_aiger -zinit {miter_aig}",
         ],
         tdir, 45.0,
     )
-    if ra == 0 and (tdir / "miter.aig").is_file():
-        dp_budget = min(25.0, max(15.0, timeout_s / 3.0))
-        _, dp_out, dp_to = _run_proc(
-            ["yosys-abc", "-c", f"read_aiger {tdir/'miter.aig'}; dprove"],
-            tdir, dp_budget,
-        )
-        if not dp_to:
-            if "Networks are equivalent" in dp_out or "Property proved" in dp_out or "UNSATISFIABLE" in dp_out:
-                return "equiv", "abc dprove"
-            if "Networks are not equivalent" in dp_out or "was asserted in frame" in dp_out:
-                return "different", "abc dprove counterexample"
+    if ra == 0 and miter_aig.is_file() and miter_aig.stat().st_size > 0:
+        # Parallel portfolio race: dprove || pdr (first definitive verdict kills sibling immediately!)
+        race_budget = min(45.0, max(20.0, timeout_s * 0.55))
+        cancel = threading.Event()
+        lanes = [
+            ("abc dprove", ["yosys-abc", "-c", f"read_aiger {miter_aig}; dprove"]),
+            ("abc pdr", ["yosys-abc", "-c", f"read_aiger {miter_aig}; pdr"]),
+        ]
 
-        # Fast direct ABC PDR on the exact same sound AIGER miter (no Yosys re-elaboration overhead)
-        pdr_budget = min(40.0, max(20.0, timeout_s / 2.0))
-        _, pdr_out, pdr_to = _run_proc(
-            ["yosys-abc", "-c", f"read_aiger {tdir/'miter.aig'}; pdr"],
-            tdir, pdr_budget,
-        )
-        if not pdr_to:
-            if "Property proved" in pdr_out or "Networks are equivalent" in pdr_out:
-                return "equiv", "abc pdr"
-            if "was asserted in frame" in pdr_out or "Networks are not equivalent" in pdr_out:
-                return "different", "abc pdr counterexample"
+        def _lane(name: str, cmd: list[str]) -> tuple[str, str]:
+            _, out_l, to_l = _run_proc(cmd, tdir, race_budget, cancel=cancel)
+            if not to_l:
+                if any(k in out_l for k in ("Networks are equivalent", "Property proved", "UNSATISFIABLE")):
+                    cancel.set()
+                    return "equiv", name
+                if any(k in out_l for k in ("Networks are not equivalent", "was asserted in frame", "SATISFIABLE")):
+                    cancel.set()
+                    return "different", f"{name} counterexample"
+            return "unknown", name
 
-    # 2. SBY fallback (abc pdr, then smtbmc bitwuzla)
+        with concurrent.futures.ThreadPoolExecutor(max_workers=2) as pool:
+            futs = [pool.submit(_lane, n, c) for n, c in lanes]
+            for f in concurrent.futures.as_completed(futs):
+                st, eng = f.result()
+                if st in ("equiv", "different"):
+                    cancel.set()
+                    return st, eng
+
+    # 2. SBY word-level fallback (`smtbmc bitwuzla`, then `abc pdr`)
+    if gold_formal != (tdir / "gold.v"):
+        (tdir / "gold.v").write_text(gold_formal.read_text(encoding="utf-8"), encoding="utf-8")
     miter = [f"module miter({', '.join(p['name'] for p in ins)});"]
     for p in ins:
         rng = f"[{p['width']-1}:0] " if p["width"] > 1 else ""
@@ -421,8 +546,8 @@ def _formal_prove(gold_v: Path, cand_v: Path, meta: dict, tdir: Path, timeout_s:
     (tdir / "miter.sv").write_text("\n".join(miter) + "\n", encoding="utf-8")
 
     for eng, extra in [
-        ("abc pdr", "techmap\nsetundef -anyseq\nopt_clean\n"),
         ("smtbmc bitwuzla", ""),
+        ("abc pdr", "memory_map\ntechmap\nsetundef -anyseq\nopt_clean\n"),
     ]:
         sby_cfg = (
             f"[options]\nmode prove\ndepth 32\ntimeout {timeout_s}\n"
@@ -516,12 +641,17 @@ def _cmd_verify(args: argparse.Namespace) -> int:
             }))
             return 1
 
-        # 4. Unbounded 1-reset-cycle formal equivalence
+        # 4. Unbounded 1-reset-cycle formal equivalence (optionally fast-chained against _tmp/best_verified.v)
         timeout_s = int(args.timeout or meta.get("check_timeout_s", 90))
-        status, eng = _formal_prove(ref, cand, meta, tdir, timeout_s=timeout_s)
+        best_path = _TMP / "best_verified.v"
+        prove_ref = best_path if (getattr(args, "against_best", False) and best_path.is_file()) else ref
+        status, eng = _formal_prove(prove_ref, cand, meta, tdir, timeout_s=timeout_s)
+        if prove_ref == best_path and status == "unknown":
+            status, eng = _formal_prove(ref, cand, meta, tdir, timeout_s=timeout_s)
+        elif prove_ref == best_path and status == "equiv":
+            eng = f"lcf_trans:{eng}"
 
         # 5. Track best verified snapshot automatically in _tmp/best_verified.v
-        best_path = _TMP / "best_verified.v"
         is_new_best = False
         best_ops = None
         best_lines = None
@@ -801,6 +931,7 @@ def main() -> int:
     p_v = sub.add_parser("verify", help="Full syntax, port, co-sim, formal SEC, and hotspot audit")
     p_v.add_argument("candidate")
     p_v.add_argument("--timeout", type=int, default=0)
+    p_v.add_argument("--against-best", action="store_true", help="Fast LCF transitivity proof against _tmp/best_verified.v")
 
     p_c = sub.add_parser("cone", help="Inspect folded equations and interface of a register group or cone")
     p_c.add_argument("name", nargs="?", default="")

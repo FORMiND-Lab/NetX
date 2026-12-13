@@ -565,6 +565,136 @@ def _extract_small_fsm_table(
     return lines
 
 
+def _extract_single_reg_luts(
+    *,
+    driver_of: dict[int, dict],
+    bit_to_source: dict[int, tuple[str, int, int]],
+    leaf_name: dict[int, str],
+    ffs: list[FFNode],
+    mod_ports: dict[str, dict],
+    max_tables: int = 6,
+) -> list[str]:
+    """Detect non-trivial single-register-indexed ROM/LUT/decoder boundaries (3..5 index bits)
+    and emit exact exhaustive value tables in <0.01s so the agent never writes decode scripts.
+    """
+    if not driver_of or len(driver_of) > 6000:
+        return []
+
+    topo_all: list[int] = []
+    vis: set[int] = set()
+    for root_b in driver_of:
+        if root_b in vis:
+            continue
+        stack: list[tuple[int, bool]] = [(root_b, False)]
+        while stack:
+            node, post = stack.pop()
+            if post:
+                topo_all.append(node)
+                continue
+            if node in vis or node not in driver_of:
+                continue
+            vis.add(node)
+            stack.append((node, True))
+            for inp in _gate_inputs(driver_of[node]):
+                if isinstance(inp, int) and inp in driver_of and inp not in vis:
+                    stack.append((inp, False))
+
+    leaf_list = sorted(leaf_name.keys())
+    leaf_idx = {b: i for i, b in enumerate(leaf_list)}
+    supp: dict[int, int] = {}
+    depth: dict[int, int] = {}
+    parents: dict[int, list[int]] = defaultdict(list)
+    for b in topo_all:
+        sm = 0
+        dm = 0
+        for inp in _gate_inputs(driver_of[b]):
+            if isinstance(inp, int):
+                if inp in leaf_idx:
+                    sm |= 1 << leaf_idx[inp]
+                elif inp in supp:
+                    sm |= supp[inp]
+                    if depth[inp] > dm:
+                        dm = depth[inp]
+                    parents[inp].append(b)
+        supp[b] = sm
+        depth[b] = dm + 1
+
+    # Check both direct multi-bit combinational POs and internal maximal boundaries
+    roots = {ff.d_bit for ff in ffs if isinstance(ff.d_bit, int)}
+    po_name_of_bit: dict[int, str] = {}
+    for pname, pinfo in sorted(mod_ports.items()):
+        if pinfo["direction"] == "output":
+            bits = pinfo["bits"]
+            for i, b in enumerate(bits):
+                if isinstance(b, int):
+                    roots.add(b)
+                    po_name_of_bit[b] = pname if len(bits) == 1 else f"{pname}[{i}]"
+
+    by_supp: dict[int, list[int]] = defaultdict(list)
+    for b in topo_all:
+        sm = supp[b]
+        pc = sm.bit_count()
+        if 3 <= pc <= 5 and depth[b] >= 3:
+            is_boundary = (b in roots) or any(supp.get(p, 0) != sm for p in parents.get(b, ()))
+            if is_boundary:
+                by_supp[sm].append(b)
+
+    tables: list[tuple[int, list[str]]] = []
+    for sm, nodes in by_supp.items():
+        if len(nodes) < 4 or len(nodes) > 16:
+            continue
+        in_bits = [leaf_list[i] for i in range(len(leaf_list)) if (sm >> i) & 1]
+        sigs = {bit_to_source[b][0] for b in in_bits if b in bit_to_source}
+        if len(sigs) != 1:
+            continue
+        sig_name = next(iter(sigs))
+        pos_map = {bit_to_source[b][1]: b for b in in_bits if b in bit_to_source}
+        positions = sorted(pos_map.keys())
+        sw = bit_to_source[in_bits[0]][2]
+        if positions[-1] - positions[0] + 1 != len(positions):
+            continue
+        tc, _ = _fanin_cone(nodes, driver_of)
+        if len(tc) < 20:
+            continue
+
+        lo, hi = positions[0], positions[-1]
+        iw = len(positions)
+        sig_ref = sig_name if (lo == 0 and hi == sw - 1) else f"{sig_name}[{hi}:{lo}]"
+        # Prefer PO bit ordering when outputs are PO bits; else stable bit ID order
+        out_bits = sorted(nodes, key=lambda b: (0, po_name_of_bit[b]) if b in po_name_of_bit else (1, b))
+        ow = len(out_bits)
+        vals: list[int] = []
+        for idx_v in range(1 << iw):
+            env = {pos_map[lo + k]: (idx_v >> k) & 1 for k in range(iw)}
+            ev = _eval_cone_bits(tc, driver_of, env)
+            ov = 0
+            for k, ob in enumerate(out_bits):
+                ov |= (ev.get(ob, 0) << k)
+            vals.append(ov)
+        if len(set(vals)) <= 2:
+            continue
+
+        po_tags = [po_name_of_bit[b] for b in out_bits if b in po_name_of_bit]
+        dst_desc = (
+            f"POs {po_tags[0]}..{po_tags[-1]}" if len(po_tags) == ow else f"{ow}-bit internal LUT ({len(tc)} gates)"
+        )
+        hex_w = (ow + 3) // 4
+        lines_t = [f"// LUT({sig_ref}) -> {dst_desc} ({1 << iw}x{ow}b):"]
+        for row in range(0, len(vals), 8):
+            chunk = " ".join(f"{row + j:02d}:{v:0{hex_w}x}" for j, v in enumerate(vals[row : row + 8]))
+            lines_t.append(f"//   {chunk}")
+        tables.append((-len(tc), lines_t))
+
+    if not tables:
+        return []
+    tables.sort(key=lambda x: x[0])
+    out_lines = ["// === Auto-Extracted Single-Register ROM / LUT Tables ==="]
+    for _, tlines in tables[:max_tables]:
+        out_lines.extend(tlines)
+    out_lines.append("")
+    return out_lines
+
+
 def _build_folded_exprs(
     *,
     roots: list[int | str],
@@ -1025,6 +1155,16 @@ def analyze_sequential_netlist(
             else:
                 f_lines.extend(_collapse_vector_runs(pname, comb_indices, rexprs))
 
+    lut_lines = _extract_single_reg_luts(
+        driver_of=driver_of,
+        bit_to_source=bit_to_source,
+        leaf_name=leaf_name,
+        ffs=ffs,
+        mod_ports=mod["ports"],
+    )
+    if lut_lines:
+        f_lines.extend(lut_lines)
+
     folded_path = out_dir / "folded_cones.v"
     folded_text = "\n".join(f_lines) + "\n"
     folded_path.write_text(folded_text, encoding="utf-8")
@@ -1033,6 +1173,11 @@ def analyze_sequential_netlist(
     # 5. Emit `dossier.md`: crisp high-signal architectural map for Turn 1
     in_ports = [p for p in manifest["ports"] if p["direction"] == "input"]
     out_ports = [p for p in manifest["ports"] if p["direction"] == "output"]
+    data_pi_bits = sum(
+        int(p["width"])
+        for p in in_ports
+        if p["name"] not in (manifest["clock_port"], manifest.get("reset_port"))
+    )
     rst_desc = (
         "none"
         if manifest["reset_port"] is None
@@ -1066,7 +1211,7 @@ def analyze_sequential_netlist(
         "",
         f"- **Clock**: `{manifest['clock_port']}` | **Reset**: {rst_desc}",
         f"- **FF Sensitivity**: {ff_sens_summary}",
-        f"- **Stats**: {len(ffs)} FFs ({len(driver_of)} unique 2-input gates) grouped into **{len(groups)} structural register groups** ({decomp.n_cones} cones); raw netlist {raw_lines} lines -> folded view **{folded_lines} lines** ({100.0 * (1.0 - folded_lines / max(1, raw_lines)):+.1f}%)",
+        f"- **Stats**: {len(ffs)} FFs ({len(driver_of)} unique 2-input gates) -> **{len(groups)} register groups** ({decomp.n_cones} cones), **{data_pi_bits} data PI bits**; raw {raw_lines} -> folded **{folded_lines} lines** ({100.0 * (1.0 - folded_lines / max(1, raw_lines)):+.1f}%)",
         "",
         "## Exact Module Interface (copy verbatim)",
         "```verilog",
@@ -1082,7 +1227,7 @@ def analyze_sequential_netlist(
         d_lines.append(
             f"| `{gs['name']}` | {gs['width']} | `{gs['rst_lit']}` | `{gs['kind_hint']}` | {gs['cone_gates']} | "
             f"{', '.join(gs['hints']) or '-'} | {', '.join(gs['in_groups'][:6]) or '-'} | "
-            f"{', '.join(gs['out_groups'][:6]) or '-'} | {', '.join(gs['in_pis'][:5]) or '-'} |"
+            f"{', '.join(gs['out_groups'][:6]) or '-'} | {', '.join(gs['in_pis'][:5]) or '0 (autonomous)'} |"
         )
 
     if ctrl_records:
