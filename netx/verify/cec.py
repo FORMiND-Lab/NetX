@@ -77,7 +77,6 @@ def sim_refute(nl: Netlist, po: Word, expr: Expr, signed_out: bool,
     legal = legal or {}
     names = [w.name for w in nl.in_words]
     widths = {w.name: w.width for w in nl.in_words}
-    pats: list[dict[str, int]] = list(extra or [])
     corner_pool = {nm: _corner_values(widths[nm]) for nm in names}
     # full cartesian product of corner values for small input counts:
     # catches truncation/sign boundary bugs that random sampling misses
@@ -86,28 +85,56 @@ def sim_refute(nl: Netlist, po: Word, expr: Expr, signed_out: bool,
         n_cart *= len(corner_pool[nm])
         if n_cart > 8192:
             break
+    in_vals: dict[str, list[int]] = {nm: [p[nm] for p in (extra or ())] for nm in names}
     if n_cart <= 8192:
         import itertools
         for combo in itertools.product(*(corner_pool[nm] for nm in names)):
-            pats.append(dict(zip(names, combo)))
+            for nm, val in zip(names, combo):
+                in_vals[nm].append(val)
     else:
-        for _ in range(512):
-            pats.append({nm: rng.choice(corner_pool[nm]) for nm in names})
+        n_corner = 512
+        for nm in names:
+            pool = corner_pool[nm]
+            if len(pool) == 2 and pool[0] == 0 and pool[1] == 1:
+                bits = rng.getrandbits(n_corner)
+                in_vals[nm].extend((bits >> k) & 1 for k in range(n_corner))
+            else:
+                in_vals[nm].extend(rng.choices(pool, k=n_corner))
     # random + small-magnitude random
-    for _ in range(n_random):
-        pats.append({nm: rng.choice(legal[nm]) if nm in legal else rng.getrandbits(widths[nm]) for nm in names})
-    for _ in range(n_random // 4):
-        pats.append({nm: rng.getrandbits(min(6, widths[nm])) for nm in names})
-    in_vals = {nm: [p[nm] for p in pats] for nm in names}
-    out = sim_words(nl, in_vals)[po.name]
+    n_small = n_random // 4
+    for nm in names:
+        w = widths[nm]
+        col = in_vals[nm]
+        if nm in legal:
+            col.extend(rng.choices(legal[nm], k=n_random))
+        elif w == 1:
+            bits = rng.getrandbits(n_random)
+            col.extend((bits >> k) & 1 for k in range(n_random))
+        else:
+            col.extend(rng.getrandbits(w) for _ in range(n_random))
+        sw = min(6, w)
+        if sw == 1:
+            bits = rng.getrandbits(n_small)
+            col.extend((bits >> k) & 1 for k in range(n_small))
+        else:
+            col.extend(rng.getrandbits(sw) for _ in range(n_small))
+    n_pats = len(in_vals[names[0]]) if names else 0
+    out = sim_words(nl, in_vals, out_names=(po.name,))[po.name] if n_pats else []
     mask = (1 << po.width) - 1
-    for i, p in enumerate(pats):
-        if any(p[nm] not in values for nm, values in legal.items() if nm in p):
+    from ..expr.ast import variables as _expr_vars
+    eval_names = sorted((_expr_vars(expr) & set(widths)) | set(legal))
+    legal_sets = {nm: set(values) for nm, values in legal.items() if nm in widths}
+    signed_eval = signed_inputs & set(eval_names)
+    for i in range(n_pats):
+        if legal_sets and any(in_vals[nm][i] not in vals for nm, vals in legal_sets.items()):
             continue
         want = out[i]
-        got = evaluate(expr, signed_env(p, widths, signed_inputs)) & mask
+        env = {nm: in_vals[nm][i] for nm in eval_names}
+        if signed_eval:
+            env = signed_env(env, widths, signed_eval)
+        got = evaluate(expr, env) & mask
         if got != want:
-            return p
+            return {nm: in_vals[nm][i] for nm in names}
     return None
 
 

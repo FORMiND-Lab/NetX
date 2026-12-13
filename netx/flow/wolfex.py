@@ -237,7 +237,7 @@ class WolfexFlow:
 
         def batch(pats: list[dict[str, int]]) -> list[int]:
             ins = {nm: [p[nm] for p in pats] for nm in self.widths}
-            return [v & mask for v in sim_words(self.nl, ins)[po.name]]
+            return [v & mask for v in sim_words(self.nl, ins, out_names=(po.name,))[po.name]]
 
         if po.width > 1:
             multi = [nm for nm in sup if self.widths[nm] > 1]

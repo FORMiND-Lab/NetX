@@ -20,7 +20,7 @@ from pathlib import Path
 from ..circuit.netlist import Netlist, Word
 from ..expr import ast
 from ..expr.simplify import simplify
-from .arith import prove_aig
+from .arith import binary as _arith_binary, prove_aig
 
 
 def _transparent(e: ast.Expr, width: int) -> bool:
@@ -559,25 +559,36 @@ def prove(nl: Netlist, po: Word, expr: ast.Expr, signed: set[str], timeout: floa
     from .scoped_polynomial import prove as scoped_prove
     from .diagnostics import stage
 
-    left = remaining()
-    if left <= 0:
-        return None
-    scoped_budget = min(left, 10.0)
-    with stage("scoped-polynomial", scoped_budget) as observation:
-        certificate = scoped_prove(nl, po, expr, signed, scoped_budget)
-        observation.update(certificate)
-    left = remaining()
-    if left <= 0:
-        return None
-    if certificate["status"] == "proved":
-        return (
-            "scoped-certified-adder-polynomial(view="
-            + certificate["view_digest"]
-            + "; polynomial="
-            + certificate["polynomial_digest"]
-            + ")"
-        )
-    split = split_polynomial(expr, po.width, widths)
+    # On large (>10k gate) Arisca-compatible polynomial cones, skip slow Python
+    # sparse polynomial reduction so Arisca gets the full cut budget immediately.
+    split: tuple[ast.Expr, int] | None = None
+    split_computed = False
+    skip_scoped = False
+    if len(nl.gates) > 10_000 and _arith_binary("arisca") is not None:
+        split = split_polynomial(expr, po.width, widths)
+        split_computed = True
+        skip_scoped = split is not None
+    if not skip_scoped:
+        left = remaining()
+        if left <= 0:
+            return None
+        scoped_budget = min(left, 10.0)
+        with stage("scoped-polynomial", scoped_budget) as observation:
+            certificate = scoped_prove(nl, po, expr, signed, scoped_budget)
+            observation.update(certificate)
+        left = remaining()
+        if left <= 0:
+            return None
+        if certificate["status"] == "proved":
+            return (
+                "scoped-certified-adder-polynomial(view="
+                + certificate["view_digest"]
+                + "; polynomial="
+                + certificate["polynomial_digest"]
+                + ")"
+            )
+    if not split_computed:
+        split = split_polynomial(expr, po.width, widths)
     if split is None:
         from .shifted import prove as prove_shifted
         left = remaining()

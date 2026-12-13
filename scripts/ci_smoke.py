@@ -791,6 +791,7 @@ def test_hyp_cut_frontend_budget_and_shortcircuit() -> None:
     dummy_rtl = "module top(input a, output y); wire [3:0] w; assign w = {4{a}}; assign y = w[0]; endmodule\n"
     with mock.patch.object(elab_mod.time, "monotonic", side_effect=fake_mono), \
          mock.patch.object(elab_mod, "load_cached_aig", return_value=False), \
+         mock.patch.object(elab_mod, "_get_cached_stage1_wmod", return_value=None), \
          mock.patch.object(elab_mod, "_elaborate_sanitized_stage1", side_effect=fake_stage1), \
          mock.patch.object(elab_mod, "_run_yosys_stage2", side_effect=fake_stage2):
         elab_mod.elaborate_cut_aiger(dummy_rtl, 90.0, orig_out_names={"y"}, keep_wires=["w"])

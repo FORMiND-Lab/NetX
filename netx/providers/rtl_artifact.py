@@ -15,7 +15,7 @@ from netx.domain.identity import digest
 from netx.expr.ast import variables
 from netx.providers.rtl_cost import audit_result, audit_result_for_path
 from netx.verify.artifact import verify_hybrid_public
-from netx.verify.rtl_text import _primitive_keywords, lower_text, validate_text
+from netx.verify.rtl_text import _primitive_keywords, lower_primitive_original_text, lower_text, validate_text
 
 
 def _budget(value, *, allow_zero=False):
@@ -46,13 +46,23 @@ def _load_original_netlist(original_path, raw, source_sha, base, orig_aig_path, 
     if load_cached_original_aig(source_sha, base.name, norm_sha, orig_aig_path):
         return parse_aiger(str(orig_aig_path)), orig_aig_path, normalization
     orig_budget = remaining(max(abc_timeout, 120.0))
-    original = lower_text(
-        text,
-        orig_aig_path,
-        orig_budget,
-        base.name,
-        max_source_bytes=128 * 1024 * 1024,
-    )
+    original = None
+    if len(text) >= 50_000:
+        original = lower_primitive_original_text(
+            text,
+            orig_aig_path,
+            orig_budget,
+            base.name,
+            max_source_bytes=128 * 1024 * 1024,
+        )
+    if original is None:
+        original = lower_text(
+            text,
+            orig_aig_path,
+            remaining(max(abc_timeout, 120.0)),
+            base.name,
+            max_source_bytes=128 * 1024 * 1024,
+        )
     store_cached_original_aig(source_sha, base.name, norm_sha, orig_aig_path)
     return original, orig_aig_path, normalization
 
@@ -73,20 +83,32 @@ def _run_cec_portfolio(
     from netx.verify.cut_utils import has_multi_word_candidates
     from netx.verify.kernel import adaptive_cec_prove, effective_verify_workers
     from netx.verify.omp_eps import OMP_EPS_MAX_BITS, omp_eps_prove_pair
+    from netx.verify.sat_sweep import sat_sweep_prove
     from netx.verify.word_frontier import auto_word_frontier_cec
+
+    if not legal and len(original.gates) >= 2_000 and cec_left >= 6.0:
+        sw_budget = min(cec_left * 0.15, 10.0)
+        sw_res = sat_sweep_prove(
+            original, candidate, sw_budget, legal=legal,
+            deadline_monotonic=min(work_deadline, time.monotonic() + sw_budget),
+        )
+        if sw_res.get("status") in ("proved", "refuted"):
+            return sw_res
+        cec_left = max(0.1, work_deadline - time.monotonic())
 
     workers = effective_verify_workers(2)
     total_pi_bits = sum(w.width for w in original.in_words)
-    use_wfront = (
-        not legal
-        and len(original.gates) >= 1000
-        and cec_left >= 15.0
-        and has_multi_word_candidates(verilog, min_wires=1, min_width=4)
-    )
     use_omp_eps = (
         not legal
         and 25 <= total_pi_bits <= OMP_EPS_MAX_BITS
         and cec_left >= 8.0
+    )
+    use_wfront = (
+        not legal
+        and not use_omp_eps
+        and len(original.gates) >= 1000
+        and cec_left >= 15.0
+        and has_multi_word_candidates(verilog, min_wires=1, min_width=4)
     )
 
     def _format_omp_result(omp_res: dict) -> dict:
@@ -180,8 +202,8 @@ def _run_cec_portfolio(
         )
 
     def _run_omp_eps():
-        # Give fast ABC CEC a 2s head start before launching multi-threaded OpenMP exhaustive miter.
-        if cancel_ev.wait(2.0):
+        # Give fast ABC CEC a brief head start before launching multi-threaded OpenMP exhaustive miter.
+        if cancel_ev.wait(0.5):
             return {"status": "unknown", "method": "omp-simd-exhaustive-aig-miter", "reason": "cancelled"}
         rem_omp = work_deadline - time.monotonic()
         if rem_omp < 5.0:
@@ -842,7 +864,16 @@ def check_artifact(
 
             def _run_unified_kernel(*, use_strategy=None):
                 nonlocal candidate, diag_cex_records, sca_diag
-                if candidate is None:
+                skip_cand_aig = (
+                    isinstance(use_strategy, dict)
+                    and isinstance(use_strategy.get("bridge"), dict)
+                    and isinstance(use_strategy["bridge"].get("leg2_strategy"), dict)
+                    and (
+                        "contract" in use_strategy["bridge"]["leg2_strategy"]
+                        or "proof" in use_strategy["bridge"]["leg2_strategy"]
+                    )
+                )
+                if candidate is None and not skip_cand_aig:
                     try:
                         candidate = lower_text(
                             verilog, cand_aig_path, remaining(max(abc_timeout, 30.0))
@@ -856,7 +887,7 @@ def check_artifact(
                             "reason": f"artifact synthesis: {exc}",
                             "outputs": [{"po": w.name, "width": w.width, "status": "unknown"} for w in original.out_words],
                         }
-                if _port_interface(candidate) != _port_interface(original):
+                if candidate is not None and _port_interface(candidate) != _port_interface(original):
                     return {
                         "status": "refuted",
                         "method": "unified-combinational-kernel",
@@ -865,25 +896,26 @@ def check_artifact(
                         "outputs": [{"po": w.name, "width": w.width, "status": "refuted"} for w in original.out_words],
                     }
                 # L0: Millisecond CEX bank replay + multi-density simulation filter
-                cex_bank = store.load_cex_bank(source_sha, session.legal)
-                sim = multi_density_sim_refute(
-                    original, candidate, legal=session.legal, cex_bank=cex_bank, n_random=256, max_cexs=4
-                )
-                if sim["status"] == "cex":
-                    for rec in sim["cexs"]:
-                        store.add_cex(source_sha, rec["inputs"], session.legal)
-                    failing_set = set(sim["cexs"][0]["failing_outputs"])
-                    diag_cex_records = sim["cexs"]
-                    return {
-                        "status": "refuted",
-                        "method": "cex-bank-replay" if sim["cexs"][0].get("from_cex_bank") else "multi-density-simulation",
-                        "artifact_sha256": artifact_sha,
-                        "counterexample": sim["cexs"][0]["inputs"],
-                        "outputs": [
-                            {"po": w.name, "width": w.width, "status": "refuted" if w.name in failing_set else "unknown"}
-                            for w in original.out_words
-                        ],
-                    }
+                if candidate is not None:
+                    cex_bank = store.load_cex_bank(source_sha, session.legal)
+                    sim = multi_density_sim_refute(
+                        original, candidate, legal=session.legal, cex_bank=cex_bank, n_random=256, max_cexs=4
+                    )
+                    if sim["status"] == "cex":
+                        for rec in sim["cexs"]:
+                            store.add_cex(source_sha, rec["inputs"], session.legal)
+                        failing_set = set(sim["cexs"][0]["failing_outputs"])
+                        diag_cex_records = sim["cexs"]
+                        return {
+                            "status": "refuted",
+                            "method": "cex-bank-replay" if sim["cexs"][0].get("from_cex_bank") else "multi-density-simulation",
+                            "artifact_sha256": artifact_sha,
+                            "counterexample": sim["cexs"][0]["inputs"],
+                            "outputs": [
+                                {"po": w.name, "width": w.width, "status": "refuted" if w.name in failing_set else "unknown"}
+                                for w in original.out_words
+                            ],
+                        }
                 if use_strategy is not None:
                     from netx.circuit.netlist import Netlist
                     from netx.verify.cec import _abc_cec
@@ -1035,9 +1067,14 @@ def check_artifact(
                     }
 
                 if not session.legal and (work_deadline - time.monotonic()) > 1.0:
-                    # On huge (>25k gate) structural pure-polynomial targets, cap Arisca at 20s so
-                    # certified-adder-boolean-polynomial (`sparse`) gets ample budget if Arisca stalls.
-                    sca_cap = 20.0 if base_n_gates > 25000 else max(15.0, abc_timeout * 0.80)
+                    # On huge (>25k gate) structural pure-polynomial targets (e.g. wide multipliers),
+                    # give Arisca enough budget to finish `&dc2` + algebraic extraction before falling
+                    # back to certified-adder-boolean-polynomial (`sparse`) or flat CEC.
+                    sca_cap = (
+                        min(max(45.0, abc_timeout * 0.55), 90.0)
+                        if base_n_gates > 25000
+                        else max(15.0, abc_timeout * 0.80)
+                    )
                     sca_budget = min((work_deadline - time.monotonic()) * 0.80, sca_cap)
                     auto_sca = auto_poly_sca_prove(original, verilog, sca_budget, cand=candidate)
                     if auto_sca is not None:
@@ -1213,49 +1250,210 @@ def _bound_rewrite(session, baseline):
     return path, source_sha
 
 
-def check_rewrite(session, baseline, verilog, abc_timeout=30., *, deadline_monotonic):
-    """Verify an exact revised artifact starting from a host-validated proof."""
+def check_rewrite(session, baseline, verilog=None, abc_timeout=30., strategy=None, *, proof_script=None, refactor_control=False, deadline_monotonic):
+    """Verify an exact revised artifact starting from a host-validated proof.
+
+    Engine hierarchy (word-level BEFORE bit-blasting, plus full strategy & LCF support):
+      - `proof_script`: process-isolated LCF Python tactic script driving NetX's trusted
+        word-level kernel (`bv`/`eval`/`math`) over real Yosys RTLIL; emits pure static
+        `strategy.proof` trace for `witnesses.json` replay (ZERO AIG bit-blasting).
+      - `strategy.proof` / `strategy.contract`: declarative word-level proof over Yosys
+        RTLIL + Z3 (`QF_BV`/`QF_NRA`), ZERO AIG bit-blasting.
+      - Default (no strategy) & word-level precheck:
+          1. Word-level `PolynomialRTL` (`matching_outputs`, NO bit-blasting)
+          2. Word-level multi-solver BV-SMT (`bitwuzla`/`boolector`/`z3`/`cvc5`, NO bit-blasting)
+          3. Automatic word-level frontier sweeping (`word_frontier_rtl_equiv`, NO bit-blasting)
+          4. Bit-level L0 sim -> L1 EPS -> L2 `auto_poly_sca_prove` -> L3 full `_run_cec_portfolio`
+      - `strategy` (`cuts` / `split` / `bridge`): fast word-level frontier precheck then full `execute_strategy` engine!
+    """
     from netx.verify.bridge import bitwuzla_rtl_equiv
     from netx.verify.cache import VerifyStore
-    from netx.verify.kernel import adaptive_cec_prove, eps_prove_pair, multi_density_sim_refute
+    from netx.verify.kernel import auto_poly_sca_prove, eps_prove_pair, multi_density_sim_refute
+    from netx.verify.lcf_runner import execute_lcf_proof_script
+    from netx.verify.polynomial_pair import matching_outputs
+    from netx.verify.lemma_kernel import execute_lemma_proof
+    from netx.verify.strategy import execute_strategy
+    from netx.verify.word_frontier_smt import word_frontier_rtl_equiv
+    from netx.verify.word_smt import execute_contract_strategy
 
     abc_timeout = _budget(abc_timeout)
     path, source_sha = _bound_rewrite(session, baseline)
+    refactor_meta = None
+    if refactor_control:
+        if strategy is not None or proof_script is not None:
+            raise ValueError("refactor_control=True cannot be combined with strategy or proof_script")
+        from netx.verify.control_refactor import try_refactor_control_rtl
+
+        source_rtl = baseline['verilog'] if verilog is None else verilog
+        validate_text(source_rtl)
+        ref_res = try_refactor_control_rtl(source_rtl, top='top')
+        if ref_res is None:
+            return {
+                'status': 'unknown',
+                'artifact_status': 'unverified',
+                'reason': 'control-flow refactoring produced no operator-cost reduction on this RTL',
+            }
+        verilog, before_cost, after_cost = ref_res
+        refactor_meta = {'before_cost': before_cost, 'after_cost': after_cost}
+    if not isinstance(verilog, str) or not verilog:
+        raise ValueError("verilog is required unless refactor_control=True")
     validate_text(verilog)
+    if strategy is not None and proof_script is not None:
+        raise ValueError("pass either strategy or proof_script, not both")
+    if strategy is not None:
+        validate_strategy(strategy)
     artifact_sha = hashlib.sha256(verilog.encode()).hexdigest()
     left = min(abc_timeout, deadline_monotonic - time.monotonic())
     if left <= 0:
         raise TimeoutError('rewrite operation deadline')
+
     store = VerifyStore()
     fault_loc = None
     timeout_tel = None
+    reference = None
     candidate = None
     diag_cex_records = None
-    with tempfile.TemporaryDirectory(prefix='netx-rewrite-') as directory:
-        ref_aig = Path(directory) / 'baseline.aig'
-        cand_aig = Path(directory) / 'candidate.aig'
-        reference = lower_text(baseline['verilog'], ref_aig, left)
-        left = min(abc_timeout, deadline_monotonic - time.monotonic())
-        if left <= 0:
-            raise TimeoutError('rewrite lowering consumed the deadline')
-        # Fast-path polynomial-pair equivalence on compact RTLs (skip on large gate-level netlists)
-        from netx.verify.polynomial_pair import matching_outputs
-        can_poly_pair = not session.legal and len(baseline['verilog']) <= 64_000 and len(verilog) <= 64_000
-        matched = matching_outputs(baseline['verilog'], verilog, reference.in_words, reference.out_words, min(left / 4, 5.0)) if can_poly_pair else {}
-        if len(matched) == len(reference.out_words):
-            equivalence = {
-                'status': 'proved',
-                'method': 'public-hybrid-output-certificates',
-                'artifact_sha256': artifact_sha,
-                'outputs': [{'po': w.name, 'width': w.width, 'status': 'proved', 'method': 'typed-rtl-polynomial-computed-bits', **matched[w.name]} for w in reference.out_words],
-            }
-        else:
-            candidate = lower_text(verilog, cand_aig, max(0.5, min(left, deadline_monotonic - time.monotonic())))
-            if _port_interface(candidate) != _port_interface(reference):
-                equivalence = {'status': 'refuted', 'artifact_sha256': artifact_sha, 'reason': 'emitted artifact interface mismatch',
-                               'outputs': [{'po': w.name, 'width': w.width, 'status': 'refuted'} for w in reference.out_words]}
-            else:
-                sim = multi_density_sim_refute(reference, candidate, legal=session.legal, cex_bank=store.load_cex_bank(source_sha, session.legal), n_random=256, max_cexs=4)
+    in_words = session.base.in_words
+    out_words = session.base.out_words
+    equivalence = None
+
+    # Route A: Explicit word-level proof (isolated LCF Python `proof_script`, `strategy.proof`, or `strategy.contract`) — ZERO AIG bit-blasting!
+    if proof_script is not None:
+        equivalence = execute_lcf_proof_script(
+            baseline['verilog'], verilog, proof_script, left, legal=session.legal
+        )
+        equivalence['artifact_sha256'] = artifact_sha
+    elif strategy is not None and "proof" in strategy:
+        equivalence = execute_lemma_proof(
+            baseline['verilog'], verilog, strategy["proof"], left, legal=session.legal
+        )
+        equivalence['artifact_sha256'] = artifact_sha
+    elif strategy is not None and "contract" in strategy:
+        equivalence = execute_contract_strategy(
+            baseline['verilog'], verilog, strategy["contract"], left, legal=session.legal
+        )
+        equivalence['artifact_sha256'] = artifact_sha
+
+    # Route B: Default word-level fast tiers BEFORE any AIG bit-blasting!
+    from netx.verify.omp_eps import OMP_EPS_MAX_BITS as _RW_OMP_MAX_BITS
+
+    can_word_fast = len(baseline['verilog']) <= 128_000 and len(verilog) <= 128_000
+    total_pi_bits_rw = sum(w.width for w in in_words)
+    fast_omp_eligible = not session.legal and 25 <= total_pi_bits_rw <= _RW_OMP_MAX_BITS
+    if equivalence is None and strategy is None:
+        if can_word_fast and not session.legal:
+            matched = matching_outputs(
+                baseline['verilog'], verilog, in_words, out_words, min(left * 0.25, 5.0)
+            )
+            if len(matched) == len(out_words):
+                equivalence = {
+                    'status': 'proved',
+                    'method': 'public-hybrid-output-certificates',
+                    'artifact_sha256': artifact_sha,
+                    'outputs': [
+                        {'po': w.name, 'width': w.width, 'status': 'proved',
+                         'method': 'typed-rtl-polynomial-computed-bits', **matched[w.name]}
+                        for w in out_words
+                    ],
+                }
+        if equivalence is None and can_word_fast:
+            rem_smt = min(abc_timeout, deadline_monotonic - time.monotonic())
+            if rem_smt > 1.0:
+                bw_cap = min(rem_smt * 0.15, 3.0) if fast_omp_eligible else min(rem_smt * 0.35, 15.0)
+                bw = bitwuzla_rtl_equiv(
+                    baseline['verilog'], verilog, in_words, out_words,
+                    bw_cap, legal=session.legal,
+                )
+                if bw['status'] == 'proved':
+                    equivalence = {
+                        'status': 'proved', 'method': bw['method'], 'artifact_sha256': artifact_sha,
+                        'outputs': [{'po': w.name, 'width': w.width, 'status': 'proved', 'method': bw['method']} for w in out_words],
+                    }
+                elif bw['status'] == 'refuted':
+                    equivalence = {
+                        'status': 'refuted', 'method': bw.get('method', 'word-smt'),
+                        'artifact_sha256': artifact_sha,
+                        'reason': bw.get('reason'),
+                        'outputs': [{'po': w.name, 'width': w.width, 'status': 'refuted'} for w in out_words],
+                    }
+        if equivalence is None and can_word_fast and not fast_omp_eligible:
+            rem_wf = min(abc_timeout, deadline_monotonic - time.monotonic())
+            if rem_wf > 2.0:
+                wf = word_frontier_rtl_equiv(
+                    baseline['verilog'], verilog, min(rem_wf * 0.35, 18.0), legal=session.legal,
+                )
+                if wf['status'] == 'proved':
+                    equivalence = dict(wf, artifact_sha256=artifact_sha)
+                elif wf['status'] == 'refuted':
+                    if wf.get('counterexample'):
+                        store.add_cex(source_sha, wf['counterexample'], session.legal)
+                    equivalence = dict(wf, artifact_sha256=artifact_sha)
+    elif equivalence is None and strategy is not None and can_word_fast and "bridge" not in strategy:
+        # Even when caller provided cut/split hints, try a quick word-level frontier precheck
+        # BEFORE spending minutes lowering two huge behavioral RTLs to gate-level AIGs!
+        rem_wf = min(abc_timeout, deadline_monotonic - time.monotonic())
+        if rem_wf > 4.0:
+            wf = word_frontier_rtl_equiv(
+                baseline['verilog'], verilog, min(rem_wf * 0.20, 12.0), legal=session.legal,
+            )
+            if wf['status'] == 'proved':
+                equivalence = dict(wf, artifact_sha256=artifact_sha)
+            elif wf['status'] == 'refuted':
+                if wf.get('counterexample'):
+                    store.add_cex(source_sha, wf['counterexample'], session.legal)
+                equivalence = dict(wf, artifact_sha256=artifact_sha)
+
+    # Route C: Bit-level lowering + strategy (`cuts`/`split`/`bridge`) or full CEC/SCA/frontier portfolio
+    if equivalence is None:
+        skip_cand_aig = (
+            isinstance(strategy, dict)
+            and isinstance(strategy.get("bridge"), dict)
+            and isinstance(strategy["bridge"].get("leg2_strategy"), dict)
+            and (
+                "contract" in strategy["bridge"]["leg2_strategy"]
+                or "proof" in strategy["bridge"]["leg2_strategy"]
+            )
+        )
+        with tempfile.TemporaryDirectory(prefix='netx-rewrite-') as directory:
+            ref_aig = Path(directory) / 'baseline.aig'
+            cand_aig = Path(directory) / 'candidate.aig'
+            rem_lo = min(abc_timeout, deadline_monotonic - time.monotonic())
+            if rem_lo <= 0.1:
+                raise TimeoutError('rewrite lowering consumed the deadline')
+            try:
+                reference = lower_text(baseline['verilog'], ref_aig, rem_lo)
+            except (OSError, ValueError, TimeoutError, subprocess.SubprocessError) as exc:
+                equivalence = {
+                    'status': 'unknown', 'method': 'rewrite-lowering', 'artifact_sha256': artifact_sha,
+                    'reason': f'baseline lowering failed: {exc}'[:400],
+                    'outputs': [{'po': w.name, 'width': w.width, 'status': 'unknown'} for w in out_words],
+                }
+            if equivalence is None and not skip_cand_aig:
+                rem_lo = min(abc_timeout, deadline_monotonic - time.monotonic())
+                if rem_lo <= 0.1:
+                    raise TimeoutError('rewrite lowering consumed the deadline')
+                try:
+                    candidate = lower_text(verilog, cand_aig, rem_lo)
+                except (OSError, ValueError, TimeoutError, subprocess.SubprocessError) as exc:
+                    equivalence = {
+                        'status': 'unknown', 'method': 'rewrite-lowering', 'artifact_sha256': artifact_sha,
+                        'reason': (
+                            f'candidate lowering failed ({exc}); for wide dividers/multipliers or '
+                            'cross-algorithmic rewrites use strategy.proof (word-level bv/eval/math lemma kernel)'
+                        )[:500],
+                        'outputs': [{'po': w.name, 'width': w.width, 'status': 'unknown'} for w in out_words],
+                    }
+            if equivalence is None and candidate is not None and _port_interface(candidate) != _port_interface(reference):
+                equivalence = {
+                    'status': 'refuted', 'artifact_sha256': artifact_sha,
+                    'reason': 'emitted artifact interface mismatch',
+                    'outputs': [{'po': w.name, 'width': w.width, 'status': 'refuted'} for w in reference.out_words],
+                }
+            if equivalence is None and candidate is not None:
+                sim = multi_density_sim_refute(
+                    reference, candidate, legal=session.legal,
+                    cex_bank=store.load_cex_bank(source_sha, session.legal), n_random=256, max_cexs=4,
+                )
                 if sim['status'] == 'cex':
                     for rec in sim['cexs']:
                         store.add_cex(source_sha, rec['inputs'], session.legal)
@@ -1263,62 +1461,72 @@ def check_rewrite(session, baseline, verilog, abc_timeout=30., *, deadline_monot
                     equivalence = {
                         'status': 'refuted', 'method': 'rewrite-simulation', 'artifact_sha256': artifact_sha,
                         'counterexample': sim['cexs'][0]['inputs'],
-                        'outputs': [{'po': w.name, 'width': w.width, 'status': 'refuted' if w.name in fset else 'unknown'} for w in reference.out_words],
+                        'outputs': [
+                            {'po': w.name, 'width': w.width, 'status': 'refuted' if w.name in fset else 'unknown'}
+                            for w in reference.out_words
+                        ],
                     }
                     diag_cex_records = sim['cexs']
-                else:
-                    equivalence = None
-                    rem_now = min(abc_timeout, deadline_monotonic - time.monotonic())
-                    if rem_now > 0.5:
-                        eps_rw = eps_prove_pair(
-                            reference, candidate, min(rem_now * 0.45, 15.0), legal=session.legal,
-                        )
-                        if eps_rw["status"] == "proved":
-                            equivalence = {
-                                'status': 'proved', 'method': eps_rw['method'], 'artifact_sha256': artifact_sha,
-                                'coverage_digest': eps_rw.get('coverage_digest'),
-                                'covered_patterns': eps_rw['covered_patterns'],
-                                'outputs': [{'po': w.name, 'width': w.width, 'status': 'proved', 'method': eps_rw['method']} for w in reference.out_words],
-                            }
-                        elif eps_rw["status"] == "refuted":
-                            store.add_cex(source_sha, eps_rw['counterexample'], session.legal)
-                            fset = set(eps_rw.get('failing_outputs') or [])
-                            equivalence = {
-                                'status': 'refuted', 'method': eps_rw['method'], 'artifact_sha256': artifact_sha,
-                                'counterexample': eps_rw['counterexample'],
-                                'outputs': [{'po': w.name, 'width': w.width, 'status': 'refuted' if w.name in fset else 'unknown'} for w in reference.out_words],
-                            }
-                    rem_now = min(abc_timeout, deadline_monotonic - time.monotonic())
-                    if (
-                        equivalence is None
-                        and not session.legal
-                        and rem_now > 2.0
-                        and len(reference.gates) <= 50000
-                        and len(baseline['verilog']) <= 128_000
-                        and len(verilog) <= 128_000
-                    ):
-                        bw = bitwuzla_rtl_equiv(
-                            baseline['verilog'], verilog, reference.in_words, reference.out_words,
-                            min(rem_now * 0.35, 10.0),
-                        )
-                        if bw['status'] == 'proved':
-                            equivalence = {
-                                'status': 'proved', 'method': bw['method'], 'artifact_sha256': artifact_sha,
-                                'outputs': [{'po': w.name, 'width': w.width, 'status': 'proved', 'method': bw['method']} for w in reference.out_words],
-                            }
-                    if equivalence is None:
-                        rem_now = max(0.2, min(abc_timeout, deadline_monotonic - time.monotonic()) - (2.0 if (deadline_monotonic - time.monotonic()) > 6.0 else 0.0))
-                        equivalence = adaptive_cec_prove(reference, candidate, ref_aig, cand_aig, rem_now, legal=session.legal, store=store, deadline_monotonic=deadline_monotonic, cand_verilog=verilog)
-                        equivalence['artifact_sha256'] = artifact_sha
-                        if equivalence['status'] == 'refuted' and equivalence.get('counterexample'):
-                            store.add_cex(source_sha, equivalence['counterexample'], session.legal)
+
+            if equivalence is None and strategy is not None:
+                rem_st = max(0.2, min(abc_timeout, deadline_monotonic - time.monotonic()) - (2.0 if (deadline_monotonic - time.monotonic()) > 6.0 else 0.0))
+                equivalence = execute_strategy(
+                    reference, candidate, verilog, ref_aig, cand_aig if candidate is not None else None,
+                    strategy, rem_st, legal=session.legal, store=store,
+                )
+                equivalence['artifact_sha256'] = artifact_sha
+                if equivalence['status'] == 'refuted' and equivalence.get('counterexample'):
+                    store.add_cex(source_sha, equivalence['counterexample'], session.legal)
+
+            if equivalence is None:
+                rem_now = min(abc_timeout, deadline_monotonic - time.monotonic())
+                if rem_now > 0.5:
+                    eps_rw = eps_prove_pair(
+                        reference, candidate, min(rem_now * 0.45, 15.0), legal=session.legal,
+                    )
+                    if eps_rw["status"] == "proved":
+                        equivalence = {
+                            'status': 'proved', 'method': eps_rw['method'], 'artifact_sha256': artifact_sha,
+                            'coverage_digest': eps_rw.get('coverage_digest'),
+                            'covered_patterns': eps_rw['covered_patterns'],
+                            'outputs': [{'po': w.name, 'width': w.width, 'status': 'proved', 'method': eps_rw['method']} for w in reference.out_words],
+                        }
+                    elif eps_rw["status"] == "refuted":
+                        store.add_cex(source_sha, eps_rw['counterexample'], session.legal)
+                        fset = set(eps_rw.get('failing_outputs') or [])
+                        equivalence = {
+                            'status': 'refuted', 'method': eps_rw['method'], 'artifact_sha256': artifact_sha,
+                            'counterexample': eps_rw['counterexample'],
+                            'outputs': [{'po': w.name, 'width': w.width, 'status': 'refuted' if w.name in fset else 'unknown'} for w in reference.out_words],
+                        }
+                if equivalence is None and not session.legal:
+                    rem_sca = min(abc_timeout, deadline_monotonic - time.monotonic())
+                    if rem_sca > 2.0:
+                        auto_sca = auto_poly_sca_prove(reference, verilog, min(rem_sca * 0.35, 20.0), cand=candidate)
+                        if auto_sca is not None and auto_sca.get('status') == 'proved':
+                            equivalence = dict(
+                                auto_sca,
+                                method=auto_sca.get('method', 'auto-polynomial-sca'),
+                                artifact_sha256=artifact_sha,
+                            )
+                if equivalence is None:
+                    rem_tail = deadline_monotonic - time.monotonic()
+                    work_dl = time.monotonic() + max(0.2, min(abc_timeout, rem_tail) - (2.0 if rem_tail > 6.0 else 0.0))
+                    cec_left = max(0.2, work_dl - time.monotonic())
+                    equivalence = _run_cec_portfolio(
+                        reference, candidate, verilog, ref_aig, cand_aig,
+                        cec_left, work_dl, session.legal, store,
+                    )
+                    equivalence['artifact_sha256'] = artifact_sha
+                    if equivalence['status'] == 'refuted' and equivalence.get('counterexample'):
+                        store.add_cex(source_sha, equivalence['counterexample'], session.legal)
 
     status = equivalence['status']
     if (equivalence['artifact_sha256'] != artifact_sha
             or hashlib.sha256(path.read_bytes()).hexdigest() != source_sha
             or (status == 'proved' and time.monotonic() >= deadline_monotonic)):
         status = 'unknown'
-    if candidate is not None and status in ('refuted', 'unknown'):
+    if reference is not None and candidate is not None and status in ('refuted', 'unknown'):
         fault_loc, timeout_tel = _collect_optional_diagnostics(
             equivalence, reference, candidate, verilog,
             cex_records=diag_cex_records,
@@ -1332,13 +1540,15 @@ def check_rewrite(session, baseline, verilog, abc_timeout=30., *, deadline_monot
     payload = {
         'status':status,'artifact_status':status,'artifact_proof':proof,'candidate_verilog':verilog,
         'scope':'combinational-all-original-outputs','original_source_sha256':source_sha,
-        'legal_domain':dict(session.legal),'outputs_total':len(reference.out_words),
+        'legal_domain':dict(session.legal),'outputs_total':len(out_words),
         'proved_outputs':sum(o['status']=='proved' for o in proof['outputs']),
     }
     if fault_loc is not None:
         payload['fault_localization'] = fault_loc
     if timeout_tel is not None:
         payload['timeout_telemetry'] = timeout_tel
+    if refactor_meta is not None:
+        payload['refactor_control'] = refactor_meta
     return audit_result(session, payload)
 
 

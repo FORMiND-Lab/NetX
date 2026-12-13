@@ -76,7 +76,7 @@ class NetxFlow:
         self.stats["sim_batches"] += 1
         ins = {nm: [e[nm] for e in envs] for nm in self.widths}
         mask = (1 << po.width) - 1
-        return [v & mask for v in sim_words(self.nl, ins)[po.name]]
+        return [v & mask for v in sim_words(self.nl, ins, out_names=(po.name,))[po.name]]
 
     def _support_words(self, po: Word) -> list[Word]:
         sup = self.nl.support_pis(po.bits)
@@ -354,8 +354,9 @@ class NetxFlow:
             all(w.width == 1 for w in self.nl.in_words)
             and all(w.width == 1 for w in self.nl.out_words)
         )
-        if all_single_bit and (len(self.nl.in_words) > 32 or len(self.nl.out_words) > 32):
-            bit_cap = t0_mono + 20.0
+        large_single_bit = all_single_bit and (len(self.nl.in_words) > 32 or len(self.nl.out_words) > 32)
+        if large_single_bit:
+            bit_cap = t0_mono + 8.0
             self.deadline_monotonic = bit_cap if prev_deadline is None else min(prev_deadline, bit_cap)
         try:
             modular = self._modular_outputs(t0)
@@ -363,10 +364,11 @@ class NetxFlow:
                 return modular
             self._po_reports_signed = {}
             out = FlowResult(self.nl.name)
+            unsolved_single_bit = 0
             for po in self._po_order():
                 t = time.time()
                 r = POResult(po.name)
-                if self._expired():
+                if self._expired() or (large_single_bit and len(self.nl.out_words) > 32 and unsolved_single_bit >= 8):
                     r.seconds = time.time() - t
                     out.pos.append(r)
                     continue
@@ -437,6 +439,7 @@ class NetxFlow:
                     self.log(f"{po.name} <- {to_string(e)} cost={cost(e)} "
                              f"{r.seconds:.1f}s")
                 else:
+                    unsolved_single_bit += 1
                     self.log(f"{po.name}: UNSOLVED {r.seconds:.1f}s")
                 out.pos.append(r)
             # second pass: with the full solved pool, 1-bit POs may get cheaper

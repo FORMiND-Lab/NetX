@@ -145,7 +145,7 @@ class PolynomialRTL(affine._RTL):
     def word_before_shift(self, bits, shift):
         """Read the low polynomial of one cell whose exact slice is observed."""
         precision = len(bits) + shift
-        if not bits or not 0 < shift <= 64 or precision > 128:
+        if not bits or not 0 < shift <= 64 or precision > 512:
             return None
         driver = self.drivers.get(bits[0])
         if driver is None or driver[1] != shift:

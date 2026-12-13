@@ -9,6 +9,8 @@ from .partitioning import COMPOSITION_RESERVE_SECONDS, partition_jobs, prove_par
 WEIGHTED_FALLBACK_SECONDS = 95.
 LARGE_WEIGHTED_FALLBACK_SECONDS = 360.
 LARGE_WEIGHTED_SOURCE_BYTES = 8 * 1024 * 1024
+HUGE_BOUNDED_PROBE_SOURCE_BYTES = 4 * 1024 * 1024
+HUGE_BOUNDED_PROBE_SECONDS = 25.
 WEIGHTED_REFINEMENT_MIN_COST = 32
 SPECIALIZED_WEIGHTED_REFINEMENT_SECONDS = 20.
 SHIFTED_PROOF_SECONDS = 300.
@@ -57,10 +59,23 @@ def run_portfolio(app, sid, *, deadline, remaining, proof_timeout, source_size):
                     if source_size is not None and source_size >= LARGE_WEIGHTED_SOURCE_BYTES
                     else WEIGHTED_FALLBACK_SECONDS)
     bounded = remaining <= 120.0
-    frac = 5.0 if bounded else 4.0
-    reserved = min(weighted_cap, remaining / frac)
-    idiom_reserved = (min(IDIOM_SECONDS, remaining / frac) if remaining >= 12.0 else 0.0) if bounded else 0.0
-    initial_budget = max(0.5, remaining - reserved - idiom_reserved)
+    huge_bounded_probe = (
+        bounded
+        and source_size is not None
+        and source_size >= HUGE_BOUNDED_PROBE_SOURCE_BYTES
+    )
+    if huge_bounded_probe:
+        # On interactive bounded probes over huge (>~50k gate / >=4 MiB) gate-level netlists,
+        # keep a fast bounded initial recovery probe and avoid redundant full-file Python
+        # re-parses in `weighted` / `idioms` fallback stages when initial recovery is unknown.
+        reserved = 0.0
+        idiom_reserved = 0.0
+        initial_budget = min(max(0.5, remaining), HUGE_BOUNDED_PROBE_SECONDS)
+    else:
+        frac = 5.0 if bounded else 4.0
+        reserved = min(weighted_cap, remaining / frac)
+        idiom_reserved = (min(IDIOM_SECONDS, remaining / frac) if remaining >= 12.0 else 0.0) if bounded else 0.0
+        initial_budget = max(0.5, remaining - reserved - idiom_reserved)
     div = 2.5 if bounded else 4.0
     effective = min(proof_timeout, initial_budget / div)
     shifted = min(
@@ -134,7 +149,7 @@ def run_portfolio(app, sid, *, deadline, remaining, proof_timeout, source_size):
             cheaper = type(old_cost) is int and type(new_cost) is int and new_cost < old_cost
             if result['status'] != 'proved' or cheaper:
                 selected, result = 'weighted', candidate
-    if result['status'] != 'proved' and source_size is not None and hierarchy is None:
+    if result['status'] != 'proved' and not huge_bounded_probe and source_size is not None and hierarchy is None:
         hier_dl = deadline - idiom_reserved
         if hier_dl - time.monotonic() > COMPOSITION_RESERVE_SECONDS:
             verified, hierarchy = shifted_hierarchy_trial(app, sid, hier_dl)
@@ -143,7 +158,7 @@ def run_portfolio(app, sid, *, deadline, remaining, proof_timeout, source_size):
             if verified is not None:
                 selected, result = 'shifted-hierarchy', verified
     left = min(IDIOM_SECONDS, deadline - time.monotonic())
-    if result['status'] != 'proved' and left >= 1.:
+    if result['status'] != 'proved' and not huge_bounded_probe and left >= 1.:
         # Last stage: general control/datapath idioms with the same complete
         # artifact proof. Earlier strategies and their budgets are unchanged.
         idioms = app.call(dict(session_id=sid, operation='recover_idioms',

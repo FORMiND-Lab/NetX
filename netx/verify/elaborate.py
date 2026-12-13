@@ -18,6 +18,7 @@ import re
 import signal
 import subprocess
 import tempfile
+import threading
 import time
 from pathlib import Path
 
@@ -40,7 +41,7 @@ COMB_PROC = (
 )
 
 _SAFE_WIRE_SEL_RE = re.compile(r"^[A-Za-z_][A-Za-z0-9_$.]*(?:\[\d+\][A-Za-z0-9_$.]*)*$")
-_CUT_AIG_CACHE_VER = "cut-aig-v5"
+_CUT_AIG_CACHE_VER = "cut-aig-v6"
 STAGE1_TERMINAL_STAGES = frozenset({"stage1-validate", "stage1-yosys", "stage1-top", "stage1-json"})
 
 
@@ -87,7 +88,15 @@ def run_cancellable_cmd(
     if timeout <= 0:
         return "timeout", None, "", ""
 
+    from .resource_guard import check_memory_guard, make_child_preexec
+    import sys
+
+    mem_err = check_memory_guard()
+    if mem_err:
+        return "cancelled", None, "", mem_err
+
     deadline = time.monotonic() + timeout
+    preexec = make_child_preexec(oom_score_adj=500) if sys.platform == "linux" else None
     proc = subprocess.Popen(
         cmd,
         cwd=cwd,
@@ -95,26 +104,28 @@ def run_cancellable_cmd(
         stderr=subprocess.PIPE,
         text=True,
         start_new_session=True,
+        preexec_fn=preexec,
     )
     try:
-        if cancel_event is None:
-            try:
-                out, err = proc.communicate(timeout=timeout)
-                return "ok", proc.returncode, out, err
-            except subprocess.TimeoutExpired:
-                _terminate_process_group(proc)
-                return "timeout", None, "", ""
-
+        last_guard = time.monotonic()
+        poll_step = 0.05 if cancel_event is not None else 0.5
         while True:
-            if cancel_event.is_set():
+            if cancel_event is not None and cancel_event.is_set():
                 _terminate_process_group(proc)
                 return "cancelled", None, "", ""
-            rem = deadline - time.monotonic()
+            now = time.monotonic()
+            rem = deadline - now
             if rem <= 0:
                 _terminate_process_group(proc)
                 return "timeout", None, "", ""
+            if now - last_guard >= 0.5:
+                last_guard = now
+                mem_err = check_memory_guard(proc.pid)
+                if mem_err:
+                    _terminate_process_group(proc)
+                    return "cancelled", None, "", mem_err
             try:
-                out, err = proc.communicate(timeout=min(0.05, rem))
+                out, err = proc.communicate(timeout=min(poll_step, rem))
                 return "ok", proc.returncode, out, err
             except subprocess.TimeoutExpired:
                 continue
@@ -392,7 +403,10 @@ def _elaborate_sanitized_stage1(
     Never uses `setundef`; real `'x'`/`'z'`, latches, state cells, and driver conflicts fail
     closed and populate `diag` when provided.
     """
-    from .rtl_text import _COMB_PROC, _COMBINATIONAL, _PRIMITIVES, _binary, _check_connectivity
+    from .rtl_text import (
+        _COMB_PROC, _COMB_PROC_MUXTREE, _COMBINATIONAL, _PRIMITIVES, _binary, _check_connectivity,
+        rewrite_const_table_shifts,
+    )
 
     if timeout <= 0.2 or (cancel_event is not None and cancel_event.is_set()):
         if diag is not None:
@@ -433,11 +447,47 @@ def _elaborate_sanitized_stage1(
             sanitize_dead_pmux_a=True,
         )
         _check_connectivity(design, stage="elaborated")
+        if rewrite_const_table_shifts(design):
+            mutated = True
     except ValueError as exc:
-        if diag is not None:
-            diag["stage"] = "stage1-validate"
-            diag["error"] = str(exc)
-        return None
+        if "four-state or undefined RTL values are unsupported" in str(exc) and "$procmux$" in str(exc):
+            flag_hit, rc, out, err = run_yosys_verilog_with_fallback(
+                lambda fl: (
+                    f"read_verilog {fl} candidate.v; hierarchy -check -top {top}; "
+                    f"{_COMB_PROC_MUXTREE}; flatten -noscopeinfo; {unset_src}write_json stage1.json"
+                ),
+                root,
+                timeout,
+                flags=flags,
+                cancel_event=cancel_event,
+            )
+            if flag_hit is None or not stage1_json.is_file():
+                if diag is not None:
+                    diag["stage"] = "stage1-validate"
+                    diag["error"] = str(exc)
+                return None
+            try:
+                design = json.loads(stage1_json.read_bytes())
+                mutated = _binary(
+                    design,
+                    _COMBINATIONAL | _PRIMITIVES,
+                    stage="elaborated",
+                    check_netnames=True,
+                    sanitize_dead_pmux_a=True,
+                )
+                _check_connectivity(design, stage="elaborated")
+                if rewrite_const_table_shifts(design):
+                    mutated = True
+            except (OSError, ValueError) as exc2:
+                if diag is not None:
+                    diag["stage"] = "stage1-validate"
+                    diag["error"] = str(exc2)
+                return None
+        else:
+            if diag is not None:
+                diag["stage"] = "stage1-validate"
+                diag["error"] = str(exc)
+            return None
     mod = design.get("modules", {}).get(top)
     if mod is None:
         if diag is not None:
@@ -490,6 +540,37 @@ def _run_yosys_stage2(
     return True
 
 
+_STAGE1_WMOD_CACHE_LOCK = threading.Lock()
+_STAGE1_WMOD_CACHE: dict[tuple[str, str], dict] = {}
+_STAGE1_DESIGN_CACHE: dict[tuple[str, str], dict] = {}
+
+
+def _cache_stage1_wmod(rtl_sha256: str, top: str, mod: dict, design: dict | None = None) -> None:
+    with _STAGE1_WMOD_CACHE_LOCK:
+        key = (rtl_sha256, top)
+        if key in _STAGE1_WMOD_CACHE:
+            _STAGE1_WMOD_CACHE.pop(key)
+        _STAGE1_WMOD_CACHE[key] = mod
+        while len(_STAGE1_WMOD_CACHE) > 4:
+            _STAGE1_WMOD_CACHE.pop(next(iter(_STAGE1_WMOD_CACHE)))
+        if design is not None:
+            if key in _STAGE1_DESIGN_CACHE:
+                _STAGE1_DESIGN_CACHE.pop(key)
+            _STAGE1_DESIGN_CACHE[key] = design
+            while len(_STAGE1_DESIGN_CACHE) > 2:
+                _STAGE1_DESIGN_CACHE.pop(next(iter(_STAGE1_DESIGN_CACHE)))
+
+
+def _get_cached_stage1_wmod(rtl_sha256: str, top: str) -> dict | None:
+    with _STAGE1_WMOD_CACHE_LOCK:
+        return _STAGE1_WMOD_CACHE.get((rtl_sha256, top))
+
+
+def _get_cached_stage1_design(rtl_sha256: str, top: str) -> dict | None:
+    with _STAGE1_WMOD_CACHE_LOCK:
+        return _STAGE1_DESIGN_CACHE.get((rtl_sha256, top))
+
+
 def elaborate_cut_aiger(
     cand_verilog: str,
     timeout: float,
@@ -497,6 +578,7 @@ def elaborate_cut_aiger(
     orig_out_names: set[str],
     top: str = "top",
     keep_wires: list[str] | None = None,
+    include_auto_wires: bool = False,
     min_width: int = 4,
     preserve_boundary: bool = False,
     cancel_event=None,
@@ -521,7 +603,12 @@ def elaborate_cut_aiger(
         if len(safe_req) != len(dict.fromkeys(keep_wires)) or not safe_req:
             return None
 
-    sig_key = ",".join(sorted(safe_req)) if keep_wires is not None else f"AUTO:{min_width}"
+    if keep_wires is None:
+        sig_key = f"AUTO:{min_width}"
+    elif include_auto_wires:
+        sig_key = ",".join(sorted(safe_req)) + f"+AUTO:{min_width}"
+    else:
+        sig_key = ",".join(sorted(safe_req))
     cache_payload = {
         "ver": _CUT_AIG_CACHE_VER,
         "top": top,
@@ -547,27 +634,56 @@ def elaborate_cut_aiger(
         (root / "candidate.v").write_text(cand_verilog)
         write_yosys_maps(root)
 
-        rem = deadline - time.monotonic()
-        stage1 = _elaborate_sanitized_stage1(
-            root, top, rem, keep_src=False, cancel_event=cancel_event, diag=diag,
-        )
-        if stage1 is None:
-            return None
-        _chosen_flag, wmod, _stage1_path = stage1
+        cached_design = _get_cached_stage1_design(cache_payload["rtl_sha256"], top)
+        if cached_design is not None and top in (cached_design.get("modules") or {}):
+            wmod = cached_design["modules"][top]
+            (root / "stage1.json").write_text(json.dumps(cached_design))
+        else:
+            rem = deadline - time.monotonic()
+            stage1 = _elaborate_sanitized_stage1(
+                root, top, rem, keep_src=False, cancel_event=cancel_event, diag=diag,
+            )
+            if stage1 is None:
+                return None
+            _chosen_flag, wmod, _stage1_path = stage1
+            _cache_stage1_wmod(cache_payload["rtl_sha256"], top, wmod)
 
         target_names: list[str] = list(safe_req)
-        if keep_wires is None:
+        if keep_wires is None or include_auto_wires:
             ports = set(wmod.get("ports", {}))
-            target_names = [
-                nm for nm, info in wmod.get("netnames", {}).items()
-                if not info.get("hide_name")
-                and not nm.startswith("$")
-                and nm not in ports
-                and min_width <= len(info.get("bits", [])) <= 512
-                and _SAFE_WIRE_SEL_RE.fullmatch(nm)
-            ]
-            if len(target_names) < 2:
-                return None
+            seen_t = set(target_names)
+            seen_bits: set[tuple] = set()
+            for nm in target_names:
+                info = wmod.get("netnames", {}).get(nm)
+                if info:
+                    seen_bits.add(tuple(info.get("bits", [])))
+            auto_candidates: list[tuple[int, str, tuple]] = []
+            for nm, info in wmod.get("netnames", {}).items():
+                if (
+                    nm not in seen_t
+                    and not info.get("hide_name")
+                    and not nm.startswith("$")
+                    and nm not in ports
+                    and min_width <= len(info.get("bits", [])) <= 512
+                    and _SAFE_WIRE_SEL_RE.fullmatch(nm)
+                ):
+                    bt = tuple(info.get("bits", []))
+                    if bt in seen_bits:
+                        continue
+                    seen_bits.add(bt)
+                    # Prioritize top-level scalar/bus names (no generate/array hierarchy) before
+                    # deep generate-array instances so key top-level cuts are never evicted.
+                    prio = 1 if ("[" in nm or "." in nm) else 0
+                    auto_candidates.append((prio, nm, bt))
+            auto_candidates.sort(key=lambda item: (item[0], item[1]))
+            cap = max(0, 1024 - len(target_names))
+            auto_names = [nm for _, nm, _ in auto_candidates[:cap]]
+            if keep_wires is None:
+                target_names = auto_names
+                if len(target_names) < 2:
+                    return None
+            else:
+                target_names.extend(auto_names)
 
         if not target_names:
             return None
@@ -645,6 +761,7 @@ def elaborate_word_frontier_gates(
         if stage1 is None:
             return None
         _chosen_flag, wmod, _stage1_path = stage1
+        _cache_stage1_wmod(hashlib.sha256(cand_verilog.encode()).hexdigest(), top, wmod)
 
         multi_names: list[str] = []
         if keep_wires:
@@ -758,6 +875,10 @@ def elaborate_word_json(
     """Fast word-level Yosys JSON elaboration (no techmap/aigmap) for PolynomialRTL cut checks."""
     if timeout <= 0.2 or (cancel_event is not None and cancel_event.is_set()):
         return None
+    rtl_sha = hashlib.sha256(cand_verilog.encode()).hexdigest()
+    cached_wmod = _get_cached_stage1_wmod(rtl_sha, top)
+    if cached_wmod is not None:
+        return cached_wmod
     deadline = time.monotonic() + timeout
     with tempfile.TemporaryDirectory(prefix="netx-word-cut-") as td:
         root = Path(td)
@@ -768,12 +889,10 @@ def elaborate_word_json(
         )
         if stage1 is None:
             return None
+        _cache_stage1_wmod(rtl_sha, top, stage1[1])
         rem = deadline - time.monotonic()
         if rem <= 0.15:
-            if diag is not None:
-                diag["stage"] = "stage2-yosys"
-                diag["error"] = "timeout"
-            return None
+            return stage1[1]
         keep_cmds = ""
         if keep_wires:
             safe_wires = [w for w in dict.fromkeys(keep_wires) if re.fullmatch(r"[A-Za-z_][A-Za-z0-9_$]*", str(w))]
@@ -790,10 +909,11 @@ def elaborate_word_json(
         )
         if ok2 and (root / "word.json").is_file():
             try:
-                return json.loads((root / "word.json").read_bytes()).get("modules", {}).get(top)
+                wmod_opt = json.loads((root / "word.json").read_bytes()).get("modules", {}).get(top)
+                if wmod_opt is not None:
+                    return wmod_opt
             except (OSError, ValueError) as exc:
                 if diag is not None:
                     diag["stage"] = "stage2-json"
                     diag["error"] = str(exc)
-                return None
-    return None
+        return stage1[1]

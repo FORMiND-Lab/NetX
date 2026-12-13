@@ -294,24 +294,23 @@ def prove_aig(aig, spec, signed, work, timeout, backend="auto"):
                         and dc2_aag.stat().st_size < aig_path.stat().st_size
                     )
                     if dc2_aag is not None:
-                        # Stage 2: Fast &dc2 + -m dfs probe (breaks obfuscated squarers/popcounts in <1s)
-                        followups.append((dc2_aag, f"{name}+dc2", ["-m", "dfs"], 0.25))
-                    if dc2_aag is not None and (dc2_smaller or size_limited):
-                        # Stage 3a: &dc2 shrank AIG -> give normalized -m heuristic primary deep share
-                        followups.append((dc2_aag, f"{name}+dc2", ["-m", "heuristic", "--cone-expansion", "low"], 0.75))
+                        # Stage 2: Fast &dc2 + -m dfs probe (breaks obfuscated squarers/popcounts in 1-10s)
+                        followups.append((dc2_aag, f"{name}+dc2", ["-m", "dfs"], 0.30))
+                        # Stage 3: Always try &dc2-normalized -m heuristic BEFORE re-running raw
+                        # `aig_path` (which already stalled in Stage 1), while preserving a deep
+                        # raw fallback share when `dc2` did not shrink the AIG.
+                        dc2_share = 0.75 if (dc2_smaller or size_limited) else 0.55
+                        followups.append((dc2_aag, f"{name}+dc2", ["-m", "heuristic", "--cone-expansion", "low"], dc2_share))
                         if not size_limited:
                             followups.append((aig_path, name, ["-m", "heuristic", "--cone-expansion", "low"], 1.0))
-                    else:
-                        if not size_limited:
-                            followups.append((aig_path, name, ["-m", "heuristic", "--cone-expansion", "low"], 0.70))
-                        if dc2_aag is not None:
-                            followups.append((dc2_aag, f"{name}+dc2", ["-m", "heuristic", "--cone-expansion", "low"], 1.0))
+                    elif not size_limited:
+                        followups.append((aig_path, name, ["-m", "heuristic", "--cone-expansion", "low"], 1.0))
                 for idx, (target_aag, bname, opts, frac) in enumerate(followups):
                     left = arisca_deadline - time.monotonic()
                     if left < 0.3:
                         break
                     attempt_started = time.monotonic()
-                    budget = left if idx == len(followups) - 1 else min(left * frac, 6.0 if opts == ["-m", "dfs"] else left * frac)
+                    budget = left if idx == len(followups) - 1 else min(left * frac, 12.0 if opts == ["-m", "dfs"] else left * frac)
                     argv2 = [str(tool), str(target_aag), *opts, "--spec", spec] + (["--signed"] if signed else [])
                     out2, reason2 = run_backend(argv2, work, budget, f"arisca_s{idx+2}.log",
                                                 env=dict(os.environ, RUST_LOG="info"))

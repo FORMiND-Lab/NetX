@@ -312,7 +312,14 @@ def cost_hotspots(audit: dict, *, text: str | None = None, top_n: int = 10) -> l
 
 
 def _quality_warning(audit):
-    """Build an explicit warning when a candidate exceeds the 30% cost cap (fails >=70% reduction)."""
+    """Build an explicit warning when a candidate is unscorable or exceeds the 30% cost cap."""
+    if audit.get("status") == "unavailable":
+        reason = audit.get("reason") or "AST cost audit failed"
+        return (
+            f"COST AUDIT UNAVAILABLE ({reason}): this RTL cannot be scored by the official AST "
+            f"operator-cost grader (e.g., recursive module instantiation / unsupported syntax). "
+            f"Rewrite into standard non-recursive synthesizable Verilog before exporting."
+        )
     cand_cost = audit.get("candidate_cost")
     max_allowed = audit.get("max_allowed_cost")
     orig_gates = audit.get("original_gate_count")
@@ -393,6 +400,70 @@ def _measure_source_cost(original_path, verilog, *, top="top", top_n_hotspots=8)
         reduction_pct=round(red["reduction"] * 100.0, 2),
         **red,
     )
+    top_lines = audit.get("top_cost_lines") or []
+    cand_cost = candidate["cost"]
+    op_counts = candidate.get("cost_by_operator") or {}
+    if isinstance(cand_cost, int) and cand_cost >= 200:
+        _ITERATIVE_LOOP_OPS = {
+            "-", "*", "/", "%", "?:", "if", ">=", "<=", ">", "<", "==", "!=",
+            "<<", ">>", "<<<", ">>>", "&", "|", "^", "~^", "~", "!",
+        }
+        top0 = top_lines[0] if top_lines else {}
+        top0_ops = top0.get("cost_by_operator") or {}
+        bw_cost = sum(int(op_counts.get(op, 0)) for op in ("&", "|", "^", "~^", "~"))
+        ctrl_cost = sum(int(op_counts.get(op, 0)) for op in ("?:", "&&", "||", "!", "concat"))
+        structured_ctrl = int(op_counts.get("if", 0)) + int(op_counts.get("case_item", 0))
+        if cand_cost >= 500 and bw_cost * 100 >= cand_cost * 40:
+            bw_pct = round(100.0 * bw_cost / cand_cost, 1)
+            audit["optimization_hint"] = (
+                f"Operator cost ({cand_cost}) is dominated by width-charged bitwise operators "
+                f"({bw_cost} ops, {bw_pct}%). Replace wide bitwise masks/gates with 1-bit logical "
+                "operators (`&&`/`||`/`!`), word-level comparisons/arithmetic, or shared `always @(*)` "
+                "`if`/`case` control blocks before committing a rewrite."
+            )
+        elif (
+            isinstance(top0.get("cost"), int)
+            and top0["cost"] >= 100
+            and float(top0.get("share_pct") or 0.0) >= 20.0
+            and any(k in _ITERATIVE_LOOP_OPS for k in top0_ops)
+        ):
+            audit["optimization_hint"] = (
+                f"Absolute operator cost ({cand_cost}) is dominated by an unrolled iterative loop or repeated "
+                f"expression (L{top0['line']} expands to {top0['cost']} ops). Before spending a refinement attempt "
+                "on constant-factor tweaks to an O(W) loop, check whether a closed-form or O(log W) / "
+                "faster-converging word-level reformulation drops cost by 10x+, and certify algorithmic rewrites "
+                "directly via check_rtl_rewrite(proof_script_path=...)."
+            )
+        else:
+            # Check whether deterministic AST control-flow refactoring (`refactor_control=True`)
+            # yields a meaningful operator-cost drop on flat combinational control RTL.
+            ref_hint = None
+            if ctrl_cost * 100 >= cand_cost * 40 and len(verilog) <= 2_000_000:
+                from netx.verify.control_refactor import try_refactor_control_rtl
+
+                ref_res = try_refactor_control_rtl(verilog, top=top)
+                if ref_res is not None:
+                    _, b_cost, a_cost = ref_res
+                    saved = b_cost - a_cost
+                    if saved >= 20 or (saved >= 5 and saved * 100 >= b_cost * 10):
+                        pct = round(100.0 * saved / b_cost, 1)
+                        ref_hint = (
+                            f"Deterministic control-flow refactoring (de-linearizing concatenated muxes and "
+                            f"merging shared-guard `?:`/`&&`/`||` into `always @*` `if`/`case` control blocks) reduces "
+                            f"this RTL from {b_cost} to {a_cost} ops (-{pct}%) with identical semantics. "
+                            "Call `check_rtl_rewrite(session_id, evidence_id, artifact_sha256, "
+                            "refactor_control=True)` to apply and formally certify it in one step."
+                        )
+            if ref_hint is not None:
+                audit["optimization_hint"] = ref_hint
+            elif cand_cost >= 500 and ctrl_cost * 100 >= cand_cost * 60 and structured_ctrl == 0:
+                ctrl_pct = round(100.0 * ctrl_cost / cand_cost, 1)
+                audit["optimization_hint"] = (
+                    f"Operator cost ({cand_cost}) is dominated by flat per-assignment ternary/logical/concat "
+                    f"expressions ({ctrl_cost} ops, {ctrl_pct}%) with zero `if`/`case` blocks. Cluster outputs "
+                    "sharing common control inputs into shared `always @(*)` `if`/`case` control trees so "
+                    "multiple outputs reuse one guard instead of repeating `?:`/`&&`/`concat` per assignment."
+                )
     return audit
 
 
@@ -426,6 +497,8 @@ def audit_source_cost(original_path, verilog, *, top="top"):
     warn = _quality_warning(audit)
     if warn is not None:
         out["quality_warning"] = warn
+    if audit.get("optimization_hint"):
+        out["optimization_hint"] = audit["optimization_hint"]
     return out
 
 
@@ -451,17 +524,19 @@ def audit_result_for_path(original_path, result):
     result["rtl_cost_audit"] = audit
     proved = result.get("status") == "proved" and result.get("artifact_status") == "proved"
     result["quality_accepted"] = None if proved else False
+    should_warn = proved or (result.get("sim_only") is True and result.get("status") == "candidate")
     try:
         measured = _measure_source_cost(original_path, text, top="top", top_n_hotspots=8)
         audit.update(measured)
         result["quality_accepted"] = proved and bool(audit.get("passes_reduction_threshold"))
-        should_warn = proved or (result.get("sim_only") is True and result.get("status") == "candidate")
-        if should_warn and audit.get("passes_reduction_threshold") is False:
-            warn = _quality_warning(audit)
-            if warn is not None:
-                result["quality_warning"] = warn
     except (ImportError, OSError, UnicodeError, ValueError, TypeError, RuntimeError) as exc:
         audit["reason"] = f"{type(exc).__name__}: {exc}"[:1000]
+        if proved:
+            result["quality_accepted"] = False
+    if should_warn and (audit.get("passes_reduction_threshold") is False or audit.get("status") == "unavailable"):
+        warn = _quality_warning(audit)
+        if warn is not None:
+            result["quality_warning"] = warn
     return result
 
 

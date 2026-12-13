@@ -31,7 +31,7 @@ PAGED_PATHS = (
 )
 OPERATION_TRACE_PATHS = {
     'check_artifact': (('artifact_proof', 'outputs'),),
-    'check_rewrite': (('artifact_proof', 'outputs'),),
+    'check_rewrite': (('artifact_proof', 'outputs'), ('artifact_proof', 'rewrite_equivalence', 'recorded_proof_strategy')),
     'prove_component_chunk': (('leaves',),),
     'recover_portfolio': (('outputs',), ('artifact_proof','outputs'), ('artifact_proof','components'),
                           ('portfolio','strategy_trials')),
@@ -107,7 +107,7 @@ def focused_view(record, read_tool='inspect_evidence'):
         if not isinstance(parent, dict) or path[-1] not in parent:
             continue
         value = parent[path[-1]]
-        if not isinstance(value, (str, list)):
+        if not isinstance(value, (str, list, dict)):
             continue
         text = field_text(value)
         if len(text) <= 4096:

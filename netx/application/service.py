@@ -53,10 +53,12 @@ class Investigation:
         ensure_tool_path()
         self.ledger=Ledger(root or os.environ.get('NETX_WORKSPACE','.netx'))
         self._cancel_event=None
+        self._shared_verify_cache=None
 
     def _materialize_target(self, target):
         """Materialize immutable target snapshot files once under ledger cache."""
-        dest = self.ledger.root / '_cache' / 'targets' / target['target_digest']
+        cache_base = self._shared_verify_cache.parent if self._shared_verify_cache is not None else (self.ledger.root / '_cache')
+        dest = cache_base / 'targets' / target['target_digest']
         marker = dest / '.manifest.json'
         expected = {name: hashlib.sha256(base64.b64decode(b64)).hexdigest()
                     for name, b64 in target['files'].items()}
@@ -127,6 +129,118 @@ class Investigation:
         _,target,_=self.ledger.get(session_id)
         return describe_operations(operations(target['task']), operation, summary, include_legacy=include_legacy)
 
+    def _find_reusable_artifact_proof(self, session_id, target, state, arguments):
+        """Return a sound same-session proved artifact result for an identical full `check_artifact`."""
+        if (
+            target.get('task') != 'reverse'
+            or state.get('focus')
+            or arguments.get('sim_only')
+            or arguments.get('strategy') is not None
+            or arguments.get('witnesses')
+            or arguments.get('decomposition') is not None
+            or arguments.get('component_proofs')
+        ):
+            return None
+        verilog = arguments.get('verilog')
+        if not isinstance(verilog, str) or not verilog:
+            return None
+        artifact_sha = hashlib.sha256(verilog.encode()).hexdigest()
+        source_sha = hashlib.sha256(base64.b64decode(target['files'][target['primary']])).hexdigest()
+        expected_legal = {}
+        if 'contract.json' in target['files']:
+            try:
+                contract = json.loads(base64.b64decode(target['files']['contract.json']).decode())
+                expected_legal = {
+                    c['port']: c['values']
+                    for c in (contract.get('input_constraints') or [])
+                }
+            except (OSError, ValueError, KeyError, TypeError):
+                return None
+        expected_provider = {
+            'id': 'netx-reverse',
+            'implementation': target['implementation'],
+            'tools': target['tools'],
+        }
+        eligible_ops = {
+            'check_artifact', 'check_rewrite', 'pack_weighted_sum',
+            'recover_arithmetic', 'recover_idioms', 'recover_portfolio', 'recover',
+        }
+        # Scan same-session immutable evidence newest-first; each record is re-hashed by `ledger.evidence`.
+        with self.ledger.connect() as c:
+            ids = [
+                row[0]
+                for row in c.execute(
+                    'SELECT id FROM evidence WHERE session_id=? ORDER BY revision DESC LIMIT 256',
+                    (session_id,),
+                ).fetchall()
+            ]
+        for ev_id in ids:
+            rec = self.ledger.evidence(ev_id)
+            if (
+                rec.get('session_id') != session_id
+                or rec.get('target_digest') != target['target_digest']
+                or rec.get('scope', {}).get('task') != 'reverse'
+                or rec.get('provider') != expected_provider
+                or rec.get('operation') not in eligible_ops
+                or rec.get('status') != 'proved'
+            ):
+                continue
+            res = rec.get('result') or {}
+            proof = res.get('artifact_proof') or {}
+            total = res.get('outputs_total')
+            if (
+                res.get('artifact_status') != 'proved'
+                or res.get('scope') != 'combinational-all-original-outputs'
+                or res.get('original_source_sha256') != source_sha
+                or res.get('legal_domain') != expected_legal
+                or type(total) is not int
+                or total <= 0
+                or res.get('proved_outputs') != total
+                or proof.get('status') != 'proved'
+                or proof.get('artifact_sha256') != artifact_sha
+                or res.get('candidate_verilog') != verilog
+            ):
+                continue
+            reused_proof = dict(
+                proof,
+                proof_reuse={
+                    'evidence_id': ev_id,
+                    'operation': rec['operation'],
+                    'artifact_sha256': artifact_sha,
+                    'scope': 'identical target/provider/legal_domain/artifact_sha256',
+                },
+            )
+            reused = {
+                'status': 'proved',
+                'artifact_status': 'proved',
+                'candidate_verilog': verilog,
+                'original_source_sha256': source_sha,
+                'scope': 'combinational-all-original-outputs',
+                'legal_domain': expected_legal,
+                'outputs_total': total,
+                'proved_outputs': total,
+                'artifact_proof': reused_proof,
+                'proof_reuse': reused_proof['proof_reuse'],
+            }
+            for keep_key in ('rtl_cost_audit', 'proof_input_view', 'quality_accepted', 'quality_warning'):
+                if keep_key in res:
+                    reused[keep_key] = res[keep_key]
+            # Preserve exportable verification hints (including rewrite bridge chain when reusing check_rewrite)
+            if 'verification_hints' in res and res['verification_hints'] is not None:
+                reused['verification_hints'] = res['verification_hints']
+            elif rec['operation'] == 'check_rewrite':
+                from .artifacts import _rewrite_bridge_strategy
+
+                bridge = _rewrite_bridge_strategy(self.ledger, rec)
+                if bridge is not None:
+                    reused['verification_hints'] = {
+                        'artifact_sha256': artifact_sha,
+                        'outputs': {},
+                        'strategy': bridge,
+                    }
+            return reused
+        return None
+
     def call(self,request,*,cancel_event=None):
         call=Call.model_validate(request)
         effective_cancel=cancel_event if cancel_event is not None else self._cancel_event
@@ -151,6 +265,11 @@ class Investigation:
                 call.arguments['evidence_id'],call.arguments['artifact_sha256'])
             if selected_revision!=rev:raise Conflict('session changed while selecting the baseline artifact')
         started=time.monotonic()
+        reused_artifact = (
+            self._find_reusable_artifact_proof(call.session_id, target, state, call.arguments)
+            if call.operation == 'check_artifact' and call.timeout >= 0.05
+            else None
+        )
         check_proofs=[]
         if target['task']=='reverse' and call.operation=='commit':
             for proof in self.ledger.proved_checks(call.session_id):
@@ -162,31 +281,35 @@ class Investigation:
                                      'evidence_id':proof['evidence_id'],
                                      'method':proof['result'].get('method')})
         assembled_at=None
-        with tempfile.TemporaryDirectory(prefix='call-',dir=self.ledger.root) as directory:
-            if call.operation=='recover_portfolio':
-                from .reverse_portfolio import result_for_session
+        if reused_artifact is not None:
+            answer = {'result': reused_artifact}
+        else:
+            with tempfile.TemporaryDirectory(prefix='call-',dir=self.ledger.root) as directory:
+                if call.operation=='recover_portfolio':
+                    from .reverse_portfolio import result_for_session
 
-                isolated = Investigation(directory)
-                isolated._cancel_event = effective_cancel
-                session_id = uuid.uuid4().hex
-                isolated.ledger.create(session_id, target)
-                original = base64.b64decode(target['files'][target['primary']])
-                margin = min(1.5, max(0.05, call.timeout * 0.04))
-                result = result_for_session(isolated, session_id, target, hashlib.sha256(original).hexdigest(),
-                    deadline=started+call.timeout-margin, proof_timeout=call.arguments.get('abc_timeout',60.),
-                    source_size=len(original))
-                assembled_at = time.monotonic()
-                answer = {'cancelled': True, 'reason': 'request cancelled by client; state not applied'} if (effective_cancel is not None and effective_cancel.is_set()) else {'result':result}
-            else:
-                target_dir = self._materialize_target(target)
-                verify_cache = self.ledger.root / '_cache' / 'verify'
-                verify_cache.mkdir(parents=True, exist_ok=True)
-                light_target = {k: v for k, v in target.items() if k != 'files'}
-                light_target['file_names'] = sorted(target['files'])
-                answer=run({'target':light_target,'target_dir':str(target_dir),'verify_cache_dir':str(verify_cache),
-                            'state':state,'operation':call.operation,'arguments':call.arguments,
-                            'check_proofs':check_proofs,'selected_artifact':selected_artifact,
-                            'component_proofs':component_proofs},directory,call.timeout,cancel_event=effective_cancel)
+                    isolated = Investigation(directory)
+                    isolated._cancel_event = effective_cancel
+                    isolated._shared_verify_cache = self._shared_verify_cache or (self.ledger.root / '_cache' / 'verify')
+                    session_id = uuid.uuid4().hex
+                    isolated.ledger.create(session_id, target)
+                    original = base64.b64decode(target['files'][target['primary']])
+                    margin = min(1.5, max(0.05, call.timeout * 0.04))
+                    result = result_for_session(isolated, session_id, target, hashlib.sha256(original).hexdigest(),
+                        deadline=started+call.timeout-margin, proof_timeout=call.arguments.get('abc_timeout',60.),
+                        source_size=len(original))
+                    assembled_at = time.monotonic()
+                    answer = {'cancelled': True, 'reason': 'request cancelled by client; state not applied'} if (effective_cancel is not None and effective_cancel.is_set()) else {'result':result}
+                else:
+                    target_dir = self._materialize_target(target)
+                    verify_cache = self._shared_verify_cache or (self.ledger.root / '_cache' / 'verify')
+                    verify_cache.mkdir(parents=True, exist_ok=True)
+                    light_target = {k: v for k, v in target.items() if k != 'files'}
+                    light_target['file_names'] = sorted(target['files'])
+                    answer=run({'target':light_target,'target_dir':str(target_dir),'verify_cache_dir':str(verify_cache),
+                                'state':state,'operation':call.operation,'arguments':call.arguments,
+                                'check_proofs':check_proofs,'selected_artifact':selected_artifact,
+                                'component_proofs':component_proofs},directory,call.timeout,cancel_event=effective_cancel)
         if answer.get('cancelled'):
             raise RuntimeError(answer.get('reason') or 'request cancelled by client')
         if call.operation=='recover_portfolio' and (assembled_at if assembled_at is not None else time.monotonic())-started>=call.timeout:
@@ -304,6 +427,7 @@ class Investigation:
                 'max_allowed_cost',
                 'reduction_pct',
                 'passes_reduction_threshold',
+                'optimization_hint',
             ):
                 if audit.get(k) is not None:
                     omitted[k] = audit[k]
@@ -319,7 +443,7 @@ class Investigation:
                 for key in ('artifact_status', 'sim_only', 'proof_admission', 'sim_patterns_tested',
                             'outputs_total', 'proved_outputs', 'original_source_sha256',
                             'rtl_cost_audit', 'quality_accepted', 'quality_warning', 'budget_warning',
-                            'note', 'fault_localization', 'timeout_telemetry'):
+                            'note', 'fault_localization', 'timeout_telemetry', 'refactor_control'):
                     if key in source and len(json.dumps(source[key])) <= 16384:
                         omitted[key] = source[key]
                 Investigation._compact_warnings_and_cost(source, omitted)
@@ -329,7 +453,7 @@ class Investigation:
             if record.get('operation')=='recover_portfolio':
                 source=record['result']
                 omitted.update({k:source[k] for k in ('artifact_status','proof_input_view','original_source_sha256',
-                                                      'outputs_total','proved_outputs','abstraction')
+                                                      'outputs_total','proved_outputs','abstraction','control_profile')
                                 if k in source})
                 if isinstance(source.get('reason'), str) and source['reason']:
                     omitted['reason'] = source['reason'][:4096]

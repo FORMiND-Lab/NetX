@@ -73,8 +73,11 @@ def main():
                     result=propose_shifted_hierarchy(s,deadline_monotonic=request['worker_deadline_monotonic'],**args)
                 elif op=='check_rewrite':
                     from netx.providers.rtl_artifact import check_rewrite
-                    result=check_rewrite(s,request['selected_artifact'],args['verilog'],
+                    result=check_rewrite(s,request['selected_artifact'],args.get('verilog'),
                                          abc_timeout=args.get('abc_timeout',30.),
+                                         strategy=args.get('strategy'),
+                                         proof_script=args.get('proof_script'),
+                                         refactor_control=bool(args.get('refactor_control',False)),
                                          deadline_monotonic=request['worker_deadline_monotonic'])
                 elif op=='pack_weighted_sum':
                     from netx.providers.rtl_artifact import pack_weighted_sum

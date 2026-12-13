@@ -3,7 +3,7 @@ from jsonschema import Draft202012Validator
 from netx.api.ops import op_schemas
 from netx.api.session import MAX_PROOF_TIMEOUT
 from netx.contracts.decomposition import MAX_COMPONENT_CONTEXTS, SCHEMA as DECOMPOSITION_SCHEMA
-from netx.contracts.strategy import STRATEGY_SCHEMA
+from netx.contracts.strategy import MAX_RTL_SOURCE_BYTES, STRATEGY_SCHEMA
 
 
 def operations(task):
@@ -33,14 +33,14 @@ def operations(task):
         'schema': {
             'type': 'object',
             'properties': {
-                'verilog': {'type': 'string', 'minLength': 1, 'maxLength': 2000000},
+                'verilog': {'type': 'string', 'minLength': 1, 'maxLength': MAX_RTL_SOURCE_BYTES},
             },
             'required': ['verilog'],
             'additionalProperties': False,
         },
     }
     specs['check_artifact']={'description':'Check independent closed combinational RTL text at every original public output with built-in fast multi-density simulation, automatic exact complete-domain SIMD evaluation (for <=24 total input bits, with no custom simulator needed), automatic polynomial SCA, incremental per-output caching, fast multi-CEX fault localization on refutation, and bounded white-box timeout telemetry on unknown/timeout. Set sim_only=True for fast synthesis-legality, port-interface, CEX-bank, multi-density simulation, fault-localization, and source-RTL operator cost screening without running heavy formal proof engines (returns status=candidate, never proved, or refuted; note Yosys lowering of huge multi-ten-thousand-line candidates still takes Yosys time). For formal proof (sim_only=False), consult overview.recommended_timeouts for size-derived abc_timeout, arithmetic_timeout, and outer invoke timeout; unknown with under-budgeted timeouts returns budget_warning and does NOT mean the candidate is unprovable. Optional untrusted `strategy` supports three orthogonal, independently certified tactics: (1) `cuts`: ordered list of internal candidate wire cuts `{candidate_signal, original_nets?, inputs?, spec?, invariant?, signed?}` (omitting `original_nets` auto-locates simulation-equivalent original nets; `spec` accepts PI/cut arithmetic expressions or `popcount(word)` proved via &dc2-normalized SCA; optional `invariant` specifies a Boolean Verilog Assume-Guarantee predicate formally proved on the cut and used to guard downstream stages/residual against unreachable free-cut counterexamples; timed-out cuts run Assume-and-Continue and report counterfactual Proof Quality Q_P priority); (2) `split`: batched single-process exhaustive control-word/bit cofactor partition `{controls, max_cases?}`; (3) `bridge`: transitive intermediate RTL `{verilog, strategy?}` proved via unified kernel + word-level Bitwuzla SMT. PI-only `witnesses` and legacy `decomposition` remain supported. Immutable original lowering and proved output/cut certificates are cached across calls. On refutation, `fault_localization` reports single-bit sensitivity hints and selector-guarded UNSAT-core MCS suspect RTL lines. On timeout/unknown, `timeout_telemetry` reports proved output counts, cross-AIG matched cut frontier, bit cliff, XOR density, lookahead splitters, and concrete next-step recommendations.',
-                             'schema':{'type':'object','properties':{'verilog':{'type':'string','minLength':1,'maxLength':2000000},
+                             'schema':{'type':'object','properties':{'verilog':{'type':'string','minLength':1,'maxLength':MAX_RTL_SOURCE_BYTES},
                                        'sim_only':{'type':'boolean','default':False,
                                           'description':'Screen candidate synthesis legality, port interface, CEX bank, multi-density simulation, fault localization, and source-RTL operator cost without formal proof engines. Returns candidate (never proved) or refuted.'},
                                        'witnesses':{'type':'object','maxProperties':256,'additionalProperties':{'type':'string','minLength':1,'maxLength':65536}},
@@ -55,7 +55,7 @@ def operations(task):
                                           'description':'Backend/strategy proof budget; in actual hierarchy modes this is the shared budget.'}},'required':['verilog'],'additionalProperties':False}}
     specs['prove_component_chunk']={'description':'Prove an explicit raw-control interval of one actual component versus the original independent free-cut graph. Identical residual graphs may reuse a proof from an earlier assignment in this interval, while every raw assignment is recorded. Large intervals can return unknown at the time or trace size limit. Fresh source/candidate elaboration and physical bindings; every remaining input is universal. Local fact only: host status observed, no whole-artifact or expression/IR admission. Supply returned immutable evidence IDs through check_artifact.component_proofs with an explicit actual backend; full raw coverage, original bridge and universal component-input/public-output wiring remain mandatory.',
         'schema':{'type':'object','properties':{
-            'verilog':{'type':'string','minLength':1,'maxLength':2000000},
+            'verilog':{'type':'string','minLength':1,'maxLength':MAX_RTL_SOURCE_BYTES},
             'decomposition':DECOMPOSITION_SCHEMA,
             'word':{'type':'string','minLength':1,'maxLength':4096},
             'controls':{'type':'array','minItems':1,'maxItems':14,'uniqueItems':True,'items':{'type':'string','minLength':1,'maxLength':4096}},
@@ -69,13 +69,16 @@ def operations(task):
         'description':'Read-only search for a word-level shifted multiply-add hierarchy in the original gate-level target. Returns sampled candidate Verilog, a physical decomposition, and an artifact-bound schedule for prove_component_chunk. The schedule can group identical actual component pairs. Complete admission requires check_artifact with the actual_refined backend and all scheduled chunks, and independently checks any proposed sharing.',
         'schema':{'type':'object','properties':{},'additionalProperties':False}}
     specs['check_rewrite'] = {
-        'description':'Verify revised RTL against exact same-session evidence from check_artifact, check_rewrite, recover_arithmetic or recover_portfolio. The baseline must already have a complete original-source proof. Check every named output in the same input domain and link the original-source proof by transitivity. The result includes the new source RTL cost.',
+        'description':'Verify revised RTL against exact same-session evidence from check_artifact, check_rewrite, recover_arithmetic or recover_portfolio. Runs word-level PolynomialRTL, multi-solver BV-SMT (bitwuzla/boolector/z3/cvc5), and word-level frontier sweeping BEFORE AIG bit-blasting, plus full strategy support (`cuts`, `split`, `bridge`, `proof`, `contract`) and isolated LCF Python `proof_script` certification for cross-algorithmic rewrites. Checks every named output in the same input domain and links the original-source proof by transitivity. The result includes the new source RTL cost.',
         'schema':{'type':'object','properties':{
             'evidence_id':{'type':'string','pattern':'^[0-9a-f]{64}$'},
             'artifact_sha256':{'type':'string','pattern':'^[0-9a-f]{64}$','description':'SHA-256 of the already proved baseline RTL.'},
-            'verilog':{'type':'string','minLength':1,'maxLength':2000000},
+            'verilog':{'type':'string','minLength':1,'maxLength':MAX_RTL_SOURCE_BYTES},
+            'refactor_control':{'type':'boolean','description':'When true, deterministically lift flat concatenated muxes and shared-guard `?:`/`&&`/`||` chains in the baseline (or supplied) RTL into structured latch-free `always @* if/else` blocks and formally verify equivalence by transitivity.'},
+            'strategy':STRATEGY_SCHEMA,
+            'proof_script':{'type':'string','minLength':1,'maxLength':262144,'description':'Untrusted Python tactic script executed in an isolated child process against NetX trusted LCF kernel (`k.bv`, `k.eval`, `k.math`, `k.signals`, `k.ports`).'},
             'abc_timeout':{'type':'number','minimum':0.001,'maximum':MAX_PROOF_TIMEOUT}},
-            'required':['evidence_id','artifact_sha256','verilog'],'additionalProperties':False}}
+            'required':['evidence_id','artifact_sha256'],'additionalProperties':False}}
     specs['pack_weighted_sum'] = {
         'description': (
             'Pack constant products of unsigned input words in an initialized module wire. '
@@ -108,7 +111,7 @@ def operations(task):
                 'type':'object','properties':{'expr':{'type':'string','minLength':1,'maxLength':65536},
                     'signed':{'type':'array','maxItems':256,'uniqueItems':True,'items':{'type':'string','minLength':1,'maxLength':4096}}},
                 'required':['expr'],'additionalProperties':False}},
-            'verilog':{'type':'string','minLength':1,'maxLength':2000000},
+            'verilog':{'type':'string','minLength':1,'maxLength':MAX_RTL_SOURCE_BYTES},
             'budget_s':{'type':'number','minimum':0.001,'maximum':1800},
             'max_terms':{'type':'integer','minimum':1,'maximum':1000000},
             'polynomial_backend':{'enum':['sparse','weighted']},

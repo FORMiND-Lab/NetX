@@ -348,6 +348,7 @@ def recover(session, flow='netx', abc_timeout=10.0, egraph=False, *,
     res = engine.run()
     rows = []
     solved = {p.po:p.expr for p in res.pos if p.expr is not None}
+    incomplete_many_pos = len(solved) < len(session.nl.out_words) and len(session.nl.out_words) > 32
     outputs = {}
     # Flow views also include signed, recovered PO words used for sharing.
     # After PO expansion only primary-input signedness belongs to the checker
@@ -357,6 +358,14 @@ def recover(session, flow='netx', abc_timeout=10.0, egraph=False, *,
         row = {'po':p.po,'status':p.status,'method':p.method,'cost':p.cost,
                'expr':to_string(p.expr) if p.expr is not None else None}
         if p.expr is not None:
+            if incomplete_many_pos:
+                row.update(status='unknown', reason='incomplete recovery')
+                rows.append(row)
+                continue
+            if deadline_monotonic is not None and time.monotonic() >= deadline_monotonic - 0.05:
+                row.update(status='unknown', reason='deadline')
+                rows.append(row)
+                continue
             w = next(w for w in session.nl.out_words if w.name==p.po)
             expanded = _substitute_po_vars(p.expr, solved)
             unresolved=variables(expanded)-{v.name for v in session.nl.in_words}
@@ -365,7 +374,10 @@ def recover(session, flow='netx', abc_timeout=10.0, egraph=False, *,
                 rows.append(row)
                 continue
             # Recheck expanded semantics; a presumed operand cannot promote a dependent PO.
-            proof = check_expr(session.nl,w,expanded,signed_out=p.signed,signed_inputs=signed,abc_timeout=abc_timeout,legal=session.legal)
+            check_budget = abc_timeout
+            if deadline_monotonic is not None:
+                check_budget = max(0.05, min(abc_timeout, deadline_monotonic - time.monotonic()))
+            proof = check_expr(session.nl,w,expanded,signed_out=p.signed,signed_inputs=signed,abc_timeout=check_budget,legal=session.legal)
             row['status'] = {'equiv':'proved','cex':'refuted','presumed':'unknown'}.get(proof.status,proof.status)
             row['proof'] = proof.detail
             if proof.cex is not None: row['cex'] = proof.cex
@@ -414,6 +426,18 @@ def recover(session, flow='netx', abc_timeout=10.0, egraph=False, *,
                                             signed, artifact.get('artifact_sha256'))
                 if hints is not None:
                     out['verification_hints'] = hints
+    if out.get('status') != 'proved' and not session.focus_spec and not session.states:
+        if len(session.base.out_words) >= 8 and len(session.base.pos) >= 16:
+            rem_prof = 1.5 if deadline_monotonic is None else min(1.5, max(0.0, deadline_monotonic - time.monotonic() - 0.1))
+            if rem_prof >= 0.2:
+                try:
+                    from netx.verify.control_profile import summarize_control_structure
+
+                    profile = summarize_control_structure(session.base, max_seconds=rem_prof)
+                    if profile is not None:
+                        out['control_profile'] = profile
+                except Exception:
+                    pass
     return audit_result(session,out)
 
 

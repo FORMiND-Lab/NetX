@@ -131,39 +131,99 @@ def pack_word_values(word: Word, values: list[int], n_lanes: int) -> dict[int, n
 
     values has up to n_lanes*64 entries; pattern p goes to lane p//64 bit p%64.
     """
-    out = {b: np.zeros(n_lanes, dtype=np.uint64) for b in word.bits}
-    for p, v in enumerate(values):
-        lane, bit = divmod(p, 64)
-        mask = np.uint64(1 << bit)
-        for i, b in enumerate(word.bits):
-            if (v >> i) & 1:
-                out[b][lane] |= mask
+    n_vals = len(values)
+    bits = word.bits
+    width = len(bits)
+    out = {b: np.zeros(n_lanes, dtype=np.uint64) for b in bits}
+    if n_vals == 0 or n_lanes == 0 or width == 0:
+        return out
+    total_bits = n_lanes * 64
+    if width == 1:
+        buf = np.zeros(total_bits, dtype=np.uint8)
+        try:
+            arr = np.asarray(values, dtype=np.int64)
+            buf[:n_vals] = (arr & 1).astype(np.uint8, copy=False)
+        except OverflowError:
+            buf[:n_vals] = np.fromiter((v & 1 for v in values), dtype=np.uint8, count=n_vals)
+        packed = np.packbits(buf, bitorder="little").view("<u8").astype(np.uint64, copy=True)
+        out[bits[0]] |= packed
+        return out
+
+    padded = np.zeros(total_bits, dtype=np.uint64)
+    if width <= 64:
+        try:
+            padded[:n_vals] = np.asarray(values, dtype=np.uint64)
+            for i, b in enumerate(bits):
+                bit_plane = ((padded >> np.uint64(i)) & np.uint64(1)).astype(np.uint8, copy=False)
+                out[b] |= np.packbits(bit_plane, bitorder="little").view("<u8").astype(np.uint64, copy=False)
+            return out
+        except OverflowError:
+            pass
+
+    mask64 = 0xFFFFFFFFFFFFFFFF
+    for chunk_start in range(0, width, 64):
+        chunk_end = min(width, chunk_start + 64)
+        padded[:n_vals] = np.fromiter(
+            ((v >> chunk_start) & mask64 for v in values), dtype=np.uint64, count=n_vals
+        )
+        for j, b in enumerate(bits[chunk_start:chunk_end]):
+            bit_plane = ((padded >> np.uint64(j)) & np.uint64(1)).astype(np.uint8, copy=False)
+            out[b] |= np.packbits(bit_plane, bitorder="little").view("<u8").astype(np.uint64, copy=False)
     return out
 
 
 def unpack_word_values(word: Word, vals: dict[int, np.ndarray], n_patterns: int) -> list[int]:
-    out = []
-    for p in range(n_patterns):
-        lane, bit = divmod(p, 64)
-        v = 0
-        for i, b in enumerate(word.bits):
-            v |= ((int(vals[b][lane]) >> bit) & 1) << i
-        out.append(v)
+    if n_patterns <= 0:
+        return []
+    bits = word.bits
+    width = len(bits)
+    if width == 0:
+        return [0] * n_patterns
+    if width == 1:
+        raw = np.ascontiguousarray(vals[bits[0]], dtype="<u8").view(np.uint8)
+        return np.unpackbits(raw, bitorder="little")[:n_patterns].tolist()
+    if width <= 64:
+        acc = np.zeros(n_patterns, dtype=np.uint64)
+        for i, b in enumerate(bits):
+            raw = np.ascontiguousarray(vals[b], dtype="<u8").view(np.uint8)
+            acc |= np.unpackbits(raw, bitorder="little")[:n_patterns].astype(np.uint64) << np.uint64(i)
+        return acc.tolist()
+    chunks: list[list[int]] = []
+    for chunk_start in range(0, width, 64):
+        chunk_end = min(width, chunk_start + 64)
+        acc = np.zeros(n_patterns, dtype=np.uint64)
+        for j, b in enumerate(bits[chunk_start:chunk_end]):
+            raw = np.ascontiguousarray(vals[b], dtype="<u8").view(np.uint8)
+            acc |= np.unpackbits(raw, bitorder="little")[:n_patterns].astype(np.uint64) << np.uint64(j)
+        chunks.append(acc.tolist())
+    out = chunks[0]
+    for c_idx in range(1, len(chunks)):
+        shift = c_idx * 64
+        ch = chunks[c_idx]
+        out = [a | (b << shift) for a, b in zip(out, ch)]
     return out
 
 
-def sim_words(nl: Netlist, in_values: dict[str, list[int]]) -> dict[str, list[int]]:
+def sim_words(
+    nl: Netlist,
+    in_values: dict[str, list[int]],
+    *,
+    out_names: set[str] | tuple[str, ...] | list[str] | None = None,
+) -> dict[str, list[int]]:
     """Simulate with per-word integer inputs; returns per-word integer outputs.
 
     All input words must be given with equal-length value lists.
     """
-    n_pat = len(next(iter(in_values.values())))
+    n_pat = len(next(iter(in_values.values()))) if in_values else 1
     n_lanes = (n_pat + 63) // 64
     pi_vals: dict[int, np.ndarray] = {}
     for w in nl.in_words:
         pi_vals.update(pack_word_values(w, in_values[w.name], n_lanes))
     vals = simulate(nl, pi_vals, n_lanes)
-    return {w.name: unpack_word_values(w, vals, n_pat) for w in nl.out_words}
+    if out_names is None:
+        return {w.name: unpack_word_values(w, vals, n_pat) for w in nl.out_words}
+    wanted = set(out_names)
+    return {w.name: unpack_word_values(w, vals, n_pat) for w in nl.out_words if w.name in wanted}
 
 
 def to_signed(v: int, width: int) -> int:

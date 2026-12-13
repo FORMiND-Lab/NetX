@@ -20,6 +20,86 @@ _HEAVY_OPERATIONS = frozenset({
     'recover_idioms', 'recover', 'prove_component_chunk',
     'propose_shifted_hierarchy', 'pack_weighted_sum', 'verify_ir', 'finalize',
 })
+_PREWARM_LOCK = threading.Lock()
+_PREWARM_INFLIGHT: set[tuple[str, str]] = set()
+_PREWARM_MIN_GATES = 10_000
+
+
+def _maybe_prewarm_original_aig(app: Investigation, record: dict, logger: logging.Logger | None) -> None:
+    """Opportunistically pre-warm `_cache/verify/orig_aig` in a low-priority daemon thread after `open_target`.
+
+    Soundness & host safety:
+    - Uses `lower_primitive_original_text` (exact same Yosys check + stat -json validation as
+      `_load_original_netlist`) and atomic `store_cached_original_aig` (`os.replace`).
+    - Deduplicated per `(verify_cache_dir, source_sha256)`, gated on `check_memory_guard()`,
+      and skipped whenever the circuit is small (<10k gates) or already cached.
+    """
+    if not isinstance(record, dict) or record.get('status') != 'observed':
+        return
+    session_id = record.get('session_id')
+    result = record.get('result') or {}
+    gates = result.get('gates')
+    top_name = result.get('case') or 'top'
+    if not isinstance(session_id, str) or not isinstance(gates, int) or gates < _PREWARM_MIN_GATES:
+        return
+    try:
+        _, target, _ = app.ledger.get(session_id)
+    except Exception:
+        return
+    primary = target.get('primary', '')
+    if not isinstance(primary, str) or not primary.endswith('.v'):
+        return
+    b64 = (target.get('files') or {}).get(primary)
+    if not isinstance(b64, str):
+        return
+    verify_cache = app.ledger.root / '_cache' / 'verify'
+    verify_cache.mkdir(parents=True, exist_ok=True)
+    tdigest = str(target.get('target_digest') or session_id)
+    key = (str(verify_cache), tdigest)
+    with _PREWARM_LOCK:
+        if key in _PREWARM_INFLIGHT:
+            return
+        _PREWARM_INFLIGHT.add(key)
+
+    def _bg_warm():
+        import base64
+        import hashlib
+        import tempfile
+        from netx.verify.cache import load_cached_original_aig, store_cached_original_aig
+        from netx.verify.resource_guard import check_memory_guard
+        from netx.verify.rtl_text import _primitive_keywords, lower_primitive_original_text
+
+        t0 = time.monotonic()
+        source_sha = tdigest
+        try:
+            if check_memory_guard():
+                return
+            raw = base64.b64decode(b64)
+            source_sha = hashlib.sha256(raw).hexdigest()
+            text, _ = _primitive_keywords(raw.decode())
+            norm_sha = hashlib.sha256(text.encode()).hexdigest()
+            with tempfile.TemporaryDirectory(prefix='netx-prewarm-') as td:
+                tmp_aig = Path(td) / 'original.aig'
+                if load_cached_original_aig(source_sha, top_name, norm_sha, tmp_aig, cache_dir=verify_cache):
+                    return
+                nl = lower_primitive_original_text(
+                    text, tmp_aig, timeout=120.0, top=top_name, max_source_bytes=128 * 1024 * 1024,
+                )
+                if nl is not None and tmp_aig.is_file():
+                    store_cached_original_aig(source_sha, top_name, norm_sha, tmp_aig, cache_dir=verify_cache)
+                    if logger is not None:
+                        logger.info(
+                            'orig_aig_prewarm_done sha=%s gates=%d elapsed=%.2fs',
+                            source_sha[:12], gates, time.monotonic() - t0,
+                        )
+        except Exception as exc:
+            if logger is not None:
+                logger.info('orig_aig_prewarm_skipped sha=%s err=%r', source_sha[:12], exc)
+        finally:
+            with _PREWARM_LOCK:
+                _PREWARM_INFLIGHT.discard(key)
+
+    threading.Thread(target=_bg_warm, name=f'netx-prewarm-{tdigest[:8]}', daemon=True).start()
 
 
 def _parse_max_concurrent_proofs(override: int | None = None) -> int:
@@ -434,8 +514,15 @@ _CORE_INSTRUCTIONS = (
     'audit_rtl_cost -> sim_only -> full 3-call sequence; keep background=False by default, only poll_job(wait_seconds=45) on '
     'status="pending", and combine your semantic understanding with timeout_telemetry if unknown.\n'
     '4. Always deliver proved RTL via export_artifact BEFORE optimizing (protected against overwriting a lower-cost proved file). '
-    'After saving your first proved passing baseline (<=30% cost), inspect rtl_cost_audit and run at most 3 check_rtl_rewrite '
-    'optimization attempts (exporting each strictly cheaper proved artifact immediately); stop after <=3 attempts or when near-minimal.'
+    'After saving your first proved passing baseline (<=30% cost), you may freely explore cheaper algorithms locally using audit_rtl_cost '
+    'and your own simulation/SMT scripts without certifying intermediate dead ends, then certify your winning lower-cost candidate(s) via '
+    'check_rtl_rewrite (at most 3 optimization certification attempts; a proved check_rtl_rewrite is already a full transitive certificate '
+    'ready for export_artifact—do not redundantly re-run check_rtl on the same file). '
+    'check_rtl_rewrite automatically runs word-level PolynomialRTL, multi-solver BV-SMT (bitwuzla/z3/cvc5), and word-level frontier sweeping '
+    'before AIG bit-blasting; for cross-algorithmic rewrites, pass proof_script_path (an isolated Python LCF tactic script calling NetX '
+    'trusted kernel `k.bv`/`k.eval`/`k.math`/`k.signals`) or declarative strategy ({cuts, split, bridge, proof}). '
+    'Enforce a 2-strike circuit-breaker: if check_rtl or check_rtl_rewrite returns unknown twice on the same candidate architecture/route, '
+    'switch proof paradigm or stop cleanly and deliver the best already-proved artifact.'
 )
 
 _SERVER_INSTRUCTIONS = (
@@ -445,7 +532,25 @@ _SERVER_INSTRUCTIONS = (
 )
 
 
+def _read_optional_proof_script(proof_script: str | None, proof_script_path: str | None) -> str | None:
+    if proof_script is not None and proof_script_path is not None:
+        raise ValueError('provide at most one of proof_script or proof_script_path')
+    if proof_script is not None:
+        return proof_script
+    if proof_script_path is None:
+        return None
+    p = Path(proof_script_path).expanduser()
+    if not p.is_file():
+        raise ValueError(f'proof_script_path does not exist or is not a file: {proof_script_path!r}')
+    raw = p.read_bytes()
+    if len(raw) > 262144:
+        raise ValueError(f'proof_script_path exceeds 256 KiB limit ({len(raw)} bytes)')
+    return raw.decode('utf-8')
+
+
 def _read_verilog_arg(verilog: str | None, verilog_path: str | None) -> str:
+    from netx.contracts.strategy import MAX_RTL_SOURCE_BYTES
+
     if (verilog is None) == (verilog_path is None):
         raise ValueError('provide exactly one of verilog or verilog_path')
     if verilog is not None:
@@ -454,8 +559,8 @@ def _read_verilog_arg(verilog: str | None, verilog_path: str | None) -> str:
     if not p.is_file():
         raise ValueError(f'verilog_path does not exist or is not a regular file: {verilog_path}')
     data = p.read_bytes()
-    if len(data) > 2_000_000:
-        raise ValueError('verilog_path exceeds 2 MB limit')
+    if len(data) > MAX_RTL_SOURCE_BYTES:
+        raise ValueError(f'verilog_path exceeds {MAX_RTL_SOURCE_BYTES // 1_000_000} MB limit')
     return data.decode('utf-8')
 
 
@@ -512,10 +617,13 @@ def create_server(workspace=None,response_view='compact',artifact_directory=None
             return diag
 
     @server.tool()
-    async def open_target(path:str,task:str='reverse',seed:int=0,structural_view:bool=False,ctx:Context|None=None)->dict:
-        """Snapshot a combinational gate-level netlist target (.v or .aig) and bind a reverse-engineering session. Returns session_id, overview (ports, gate_histogram, max_depth, recommended_timeouts), and next-step guidance. structural_view=true analyzes an AIGER target through a primitive-gate Verilog view proved equivalent to it."""
+    async def open_target(path:str,task:str='reverse',seed:int=0,structural_view:bool=False,timeout:float|None=None,ctx:Context|None=None)->dict:
+        """Snapshot a combinational gate-level netlist target (.v or .aig) and bind a reverse-engineering session. Returns session_id, overview (ports, gate_histogram, max_depth, recommended_timeouts), and next-step guidance. structural_view=true analyzes an AIGER target through a primitive-gate Verilog view proved equivalent to it (defaults to 300s timeout)."""
         req=dict(path=path,task=task,seed=seed,structural_view=structural_view)
-        return await _dispatch(ctx,'open_target',None,60.0,lambda _ce: app.open(req),heavy=False,view_fn=lambda r: r)
+        eff_timeout=min(600.0,max(10.0,float(timeout if timeout is not None else (300.0 if structural_view else 120.0))))
+        rec=await _dispatch(ctx,'open_target',None,eff_timeout,lambda _ce: app.open(req,timeout=eff_timeout),heavy=False,view_fn=lambda r: r)
+        _maybe_prewarm_original_aig(app,rec,mcp_log)
+        return rec
 
     @server.tool()
     async def audit_rtl_cost(session_id:str,verilog:str|None=None,verilog_path:str|None=None,ctx:Context|None=None)->dict:
@@ -552,13 +660,22 @@ def create_server(workspace=None,response_view='compact',artifact_directory=None
         )
 
     @server.tool()
-    async def check_rtl_rewrite(session_id:str,evidence_id:str,artifact_sha256:str,verilog:str|None=None,verilog_path:str|None=None,abc_timeout:float=60.0,timeout:float=180.0,expected_revision:int|None=None,background:bool=False,ctx:Context|None=None)->dict:
-        """Verify simplified candidate RTL against an already-proved same-session baseline (evidence_id + artifact_sha256) by transitivity. Pass verilog_path (preferred) or inline verilog. Keep background=False by default so fast rewrites return immediately."""
-        text=_read_verilog_arg(verilog,verilog_path)
+    async def check_rtl_rewrite(session_id:str,evidence_id:str,artifact_sha256:str,verilog:str|None=None,verilog_path:str|None=None,refactor_control:bool=False,strategy:dict|None=None,proof_script:str|None=None,proof_script_path:str|None=None,abc_timeout:float=60.0,timeout:float=180.0,expected_revision:int|None=None,background:bool=False,ctx:Context|None=None)->dict:
+        """Verify simplified candidate RTL against an already-proved same-session baseline (evidence_id + artifact_sha256) by transitivity. A proved result is already a complete certificate ready for export_artifact (no redundant check_rtl needed). Automatically runs word-level PolynomialRTL, multi-solver BV-SMT (bitwuzla/z3/cvc5), and word-level frontier sweeping BEFORE AIG bit-blasting. Set refactor_control=True (verilog optional) to deterministically lift flat concatenated muxes and shared-guard `?:`/`&&`/`||` chains into certified latch-free `always @* if/else` blocks in one step. For cross-algorithmic rewrites, pass proof_script_path or declarative strategy ({cuts, split, bridge, proof}). Pass verilog_path (preferred) or inline verilog."""
+        args={'evidence_id':evidence_id,'artifact_sha256':artifact_sha256,'abc_timeout':abc_timeout}
+        if refactor_control:
+            args['refactor_control']=True
+            if verilog is not None or verilog_path is not None:
+                args['verilog']=_read_verilog_arg(verilog,verilog_path)
+        else:
+            args['verilog']=_read_verilog_arg(verilog,verilog_path)
+        script_text=_read_optional_proof_script(proof_script,proof_script_path)
         enqueued=time.monotonic()
+        if strategy is not None:args['strategy']=strategy
+        if script_text is not None:args['proof_script']=script_text
         return await _dispatch(
             ctx,'check_rtl_rewrite',session_id,float(timeout),
-            lambda ce: app.call(dict(session_id=session_id,operation='check_rewrite',arguments={'evidence_id':evidence_id,'artifact_sha256':artifact_sha256,'verilog':text,'abc_timeout':abc_timeout},timeout=max(1.0,float(timeout)-(time.monotonic()-enqueued)),expected_revision=expected_revision),cancel_event=ce),
+            lambda ce: app.call(dict(session_id=session_id,operation='check_rewrite',arguments=args,timeout=max(1.0,float(timeout)-(time.monotonic()-enqueued)),expected_revision=expected_revision),cancel_event=ce),
             heavy=True,background=background,
         )
 

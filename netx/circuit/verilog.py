@@ -89,6 +89,12 @@ def parse_verilog_netlist(text: str, *, allow_undriven: bool = False) -> Netlist
         if ref.startswith("\\"):
             return ref[1:].strip()
         if not re.fullmatch(r"[A-Za-z_$][\w$]*",ref):
+            if any(ch in ref for ch in "[]+-*/?:"):
+                raise ValueError(
+                    f"unsupported behavioral/parameterized declaration {ref!r} "
+                    "(structural netlist parser accepts primitive-gate Verilog only; "
+                    "to verify a behavioral RTL rewrite against a proved baseline use check_rtl_rewrite)"
+                )
             raise ValueError(f"unsupported identifier: {ref}")
         return ref
     # Collect widths before resolving any connection; Verilog declarations need

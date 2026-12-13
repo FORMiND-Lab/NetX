@@ -7,6 +7,11 @@ import sys
 import time
 from pathlib import Path
 import psutil
+from netx.verify.resource_guard import (
+    check_memory_guard,
+    check_storage_guard,
+    make_child_preexec,
+)
 
 
 def kill_tree(process,*,own_group=True):
@@ -38,6 +43,12 @@ def kill_tree(process,*,own_group=True):
 def run(request,directory,timeout,*,own_group=True,cancel_event=None):
     started=time.monotonic()
     directory=Path(directory)
+    mem_err = check_memory_guard()
+    if mem_err:
+        return {'error':'MemoryGuard','reason':f'{mem_err}; state not applied'}
+    disk_err = check_storage_guard(directory)
+    if disk_err:
+        return {'error':'StorageGuard','reason':f'{disk_err}; state not applied'}
     inp,out,log=directory/'request.json',directory/'response.json',directory/'worker.log'
     inp.write_text(json.dumps(dict(request,worker_deadline_monotonic=started+timeout)))
     env=dict(os.environ)
@@ -50,19 +61,33 @@ def run(request,directory,timeout,*,own_group=True,cancel_event=None):
     def stop(p):
         if own_group:kill_tree(p)
         else:kill_tree(p,own_group=False)
+    preexec = make_child_preexec(oom_score_adj=500) if sys.platform == 'linux' else None
     with log.open('wb') as stream:
         p=subprocess.Popen([sys.executable,'-m','netx.application.worker',str(inp),str(out)],
-                           cwd=directory,env=env,stdin=subprocess.DEVNULL,stdout=stream,stderr=stream,start_new_session=own_group)
+                           cwd=directory,env=env,stdin=subprocess.DEVNULL,stdout=stream,stderr=stream,
+                           start_new_session=own_group,preexec_fn=preexec)
+        last_guard_check = started
         while p.poll() is None:
             if cancel_event is not None and cancel_event.is_set():
                 stop(p)
                 return {'cancelled':True,'reason':'request cancelled by client; state not applied'}
-            if time.monotonic()-started>=timeout:
+            now = time.monotonic()
+            if now-started>=timeout:
                 stop(p)
                 return {'timeout':True,'reason':'wall-clock deadline exceeded; state not applied'}
             if log.stat().st_size>4*1024*1024:
                 stop(p)
                 return {'error':'OutputLimit','reason':'provider log limit exceeded; state not applied'}
+            if now - last_guard_check >= 0.5:
+                last_guard_check = now
+                mem_err = check_memory_guard(p.pid)
+                if mem_err:
+                    stop(p)
+                    return {'error':'MemoryGuard','reason':f'{mem_err}; state not applied'}
+                disk_err = check_storage_guard(directory, call_dir=directory)
+                if disk_err:
+                    stop(p)
+                    return {'error':'StorageGuard','reason':f'{disk_err}; state not applied'}
             time.sleep(.02)
     stop(p)  # reap any provider descendants after normal completion too
     if not out.is_file():

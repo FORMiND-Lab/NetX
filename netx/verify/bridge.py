@@ -126,90 +126,26 @@ def decode_reverse_delta_chain(
 
 
 def bitwuzla_rtl_equiv(
-    rtl_a: str, rtl_b: str, in_words: list[Word], out_words: list[Word], timeout: float, *, top: str = "top"
+    rtl_a: str,
+    rtl_b: str,
+    in_words: list[Word] | None,
+    out_words: list[Word] | None,
+    timeout: float,
+    *,
+    top: str = "top",
+    legal: dict[str, list[int]] | None = None,
 ) -> dict:
-    """Optional word-level Bitwuzla SMT equivalence check for compact closed RTL-to-RTL bridges."""
-    from netx.application.toolchain import toolchain_dir
-    bw = os.environ.get("NETX_BITWUZLA") or shutil.which("bitwuzla")
-    if not bw:
-        for cand_bw in (
-            toolchain_dir() / "bin" / "bitwuzla",
-            Path.home() / ".local" / "bin" / "bitwuzla",
-            Path.home() / ".local" / "opt" / "oss-cad-suite" / "bin" / "bitwuzla",
-            Path("/opt/oss-cad-suite/bin/bitwuzla"),
-        ):
-            if cand_bw.is_file():
-                bw = str(cand_bw)
-                break
-    if bw is None or timeout <= 0.5:
-        return {"status": "unknown", "reason": "bitwuzla unavailable"}
-    started = time.monotonic()
-    deadline = started + timeout
-    with tempfile.TemporaryDirectory(prefix="netx-bw-bridge-") as td:
-        root = Path(td)
-        (root / "left.v").write_text(rtl_a)
-        (root / "right.v").write_text(rtl_b)
-        span = lambda n: f"[{n-1}:0] " if n > 1 else ""
-        esc = lambda n: "\\" + n + " "
-        decls = [f"  input {span(w.width)}{esc(w.name)};" for w in in_words]
-        out_wires = []
-        diffs = []
-        l_outs = []
-        r_outs = []
-        for idx, w in enumerate(out_words):
-            lw, rw = f"__l_{idx}", f"__r_{idx}"
-            out_wires.append(f"  wire {span(w.width)}{lw}; wire {span(w.width)}{rw};")
-            diffs.append(f"({lw} !== {rw})")
-            l_outs.append(f".{esc(w.name)}({lw})")
-            r_outs.append(f".{esc(w.name)}({rw})")
-        in_conn = ", ".join(f".{esc(w.name)}({esc(w.name)})" for w in in_words)
-        l_conn = ", ".join(([in_conn] if in_conn else []) + l_outs)
-        r_conn = ", ".join(([in_conn] if in_conn else []) + r_outs)
-        miter = "\n".join([
-            f"module __miter({', '.join(esc(w.name) for w in in_words)});",
-            *decls, *out_wires,
-            f"  m_left u_l({l_conn});",
-            f"  m_right u_r({r_conn});",
-            f"  wire diff = {' | '.join(diffs)};",
-            "  always @* assert(!diff);",
-            "endmodule",
-        ])
-        (root / "miter.v").write_text(miter)
-        try:
-            flag_hit, _rc, _out, _err = run_yosys_verilog_with_fallback(
-                lambda fl: (
-                    f"read_verilog {fl} left.v; hierarchy -check -top {top}; {COMB_PROC}; flatten; rename {top} m_left; "
-                    "design -stash left; "
-                    f"read_verilog {fl} right.v; hierarchy -check -top {top}; {COMB_PROC}; flatten; rename {top} m_right; "
-                    "design -stash right; "
-                    "design -copy-from left -as m_left m_left; design -copy-from right -as m_right m_right; "
-                    "read_verilog -sv -formal miter.v; hierarchy -check -top __miter; proc; flatten; opt_clean; "
-                    "write_smt2 -wires miter.smt2"
-                ),
-                root,
-                min(timeout * 0.4, 8.0),
-                flags=("-sv", ""),
-            )
-            if flag_hit is None or not (root / "miter.smt2").is_file():
-                return {"status": "unknown", "reason": "yosys smt2 export failed"}
-            smt_txt = (root / "miter.smt2").read_text()
-            query = smt_txt + "\n(declare-const s0 |__miter_s|)\n(assert (not (|__miter_a| s0)))\n(check-sat)\n"
-            (root / "query.smt2").write_text(query)
-            left = deadline - time.monotonic()
-            if left <= 0.1:
-                return {"status": "unknown", "reason": "bitwuzla deadline"}
-            outcome, _rc_b, stdout_b, _stderr_b = run_cancellable_cmd([bw, str(root / "query.smt2")], timeout=left)
-            if outcome != "ok":
-                return {"status": "unknown", "reason": "bitwuzla deadline", "seconds": round(time.monotonic() - started, 4)}
-            ans = (stdout_b or "").strip().splitlines()
-            verdict = ans[0].strip() if ans else ""
-            if verdict == "unsat" and time.monotonic() < deadline:
-                return {"status": "proved", "method": "bitwuzla-word-smt2", "seconds": round(time.monotonic() - started, 4)}
-            if verdict == "sat":
-                return {"status": "refuted", "method": "bitwuzla-word-smt2", "seconds": round(time.monotonic() - started, 4)}
-        except (OSError, subprocess.SubprocessError):
-            pass
-    return {"status": "unknown", "reason": "bitwuzla undecided", "seconds": round(time.monotonic() - started, 4)}
+    """Word-level SMT-LIB2 equivalence check racing installed BV solvers (`bitwuzla`/`boolector`/`z3`/`cvc5`).
+
+    Preserves the `bitwuzla_rtl_equiv` entrypoint name for backward compatibility while
+    upgrading to multi-solver word-level SMT with Stage-1 2-state closure checks and
+    `legal` domain support.
+    """
+    from .word_smt import smt_rtl_equiv_multi
+
+    return smt_rtl_equiv_multi(
+        rtl_a, rtl_b, in_words, out_words, timeout, top=top, legal=legal, validate_closure=True
+    )
 
 
 def bridge_leg_count(strategy: dict | None, _depth: int = 0) -> int:
@@ -309,20 +245,37 @@ def execute_bridge_chain(
                 leg_budget = max(0.2, rem)
 
             t_leg = time.monotonic()
+            leg2_strat = bridge.get("leg2_strategy") if is_final else None
             if step_idx == 0 and bridge.get("strategy"):
                 res = execute_strategy_fn(
                     orig, cur_nl, cur_rtl, orig_aig, cur_aig, bridge["strategy"],
                     leg_budget, legal=legal, store=store,
                 )
+            elif is_final and isinstance(leg2_strat, dict) and "proof" in leg2_strat and prev_rtl is not None:
+                from .lemma_kernel import execute_lemma_proof
+                res = execute_lemma_proof(
+                    prev_rtl, cur_rtl, leg2_strat["proof"], leg_budget, legal=legal,
+                )
+            elif is_final and isinstance(leg2_strat, dict) and "contract" in leg2_strat and prev_rtl is not None:
+                from .word_smt import execute_contract_strategy
+                res = execute_contract_strategy(
+                    prev_rtl, cur_rtl, leg2_strat["contract"], leg_budget, legal=legal,
+                )
+            elif is_final and isinstance(leg2_strat, dict) and cur_nl is not None:
+                res = execute_strategy_fn(
+                    prev_nl, cur_nl, cur_rtl, prev_aig, cur_aig, leg2_strat,
+                    leg_budget, legal=legal, store=store,
+                )
             else:
                 res = {}
-                eps_leg = eps_prove_pair(
-                    prev_nl, cur_nl,
-                    max(0.1, min(leg_budget * 0.45, 15.0, deadline - time.monotonic())),
-                    legal=legal,
-                )
-                if eps_leg.get("status") in ("proved", "refuted"):
-                    res = eps_leg
+                if cur_nl is not None:
+                    eps_leg = eps_prove_pair(
+                        prev_nl, cur_nl,
+                        max(0.1, min(leg_budget * 0.45, 15.0, deadline - time.monotonic())),
+                        legal=legal,
+                    )
+                    if eps_leg.get("status") in ("proved", "refuted"):
+                        res = eps_leg
                 if res.get("status") not in ("proved", "refuted"):
                     if step_idx == 0 and len(cur_rtl) <= 32_000:
                         res = auto_poly_sca_prove(orig, cur_rtl, min(leg_budget * 0.25, 10.0)) or {}
@@ -331,7 +284,21 @@ def execute_bridge_chain(
                         matched = matching_outputs(prev_rtl, cur_rtl, orig.in_words, orig.out_words, min(leg_budget * 0.25, 5.0))
                         if len(matched) == len(orig.out_words):
                             res = {"status": "proved", "method": "bridge-polynomial-pair"}
-                if res.get("status") not in ("proved", "refuted"):
+                if res.get("status") not in ("proved", "refuted") and prev_rtl is not None and len(prev_rtl) <= 128_000 and len(cur_rtl) <= 128_000:
+                    bw = bitwuzla_rtl_equiv(
+                        prev_rtl, cur_rtl, orig.in_words, orig.out_words,
+                        min(leg_budget * 0.35, 15.0), legal=legal,
+                    )
+                    if bw["status"] in ("proved", "refuted"):
+                        res = bw
+                    elif (deadline - time.monotonic()) > 2.0:
+                        from .word_frontier_smt import word_frontier_rtl_equiv
+                        wf = word_frontier_rtl_equiv(
+                            prev_rtl, cur_rtl, min(leg_budget * 0.35, 18.0), legal=legal,
+                        )
+                        if wf["status"] in ("proved", "refuted"):
+                            res = wf
+                if res.get("status") not in ("proved", "refuted") and cur_nl is not None:
                     res = adaptive_cec_prove(
                         prev_nl, cur_nl, prev_aig, cur_aig,
                         max(0.2, min(leg_budget, deadline - time.monotonic())),
@@ -441,25 +408,50 @@ def execute_single_bridge(
         if leg1.get("status") != "proved":
             left2 = min(left2, 15.0)
         leg2 = {"status": "unknown", "reason": "deadline"}
+        leg2_strat = bridge.get("leg2_strategy")
         if left2 > 0.4:
             leg2_deadline = time.monotonic() + left2
-            from .polynomial_pair import matching_outputs
-            matched = matching_outputs(bridge_rtl, cand_verilog, orig.in_words, orig.out_words, min(left2 * 0.25, 5.0)) if not legal else {}
-            if len(matched) == len(orig.out_words):
-                leg2 = {"status": "proved", "method": "bridge-polynomial-pair"}
+            if isinstance(leg2_strat, dict) and "proof" in leg2_strat:
+                from .lemma_kernel import execute_lemma_proof
+                leg2 = execute_lemma_proof(
+                    bridge_rtl, cand_verilog, leg2_strat["proof"], left2, legal=legal
+                )
+            elif isinstance(leg2_strat, dict) and "contract" in leg2_strat:
+                from .word_smt import execute_contract_strategy
+                leg2 = execute_contract_strategy(
+                    bridge_rtl, cand_verilog, leg2_strat["contract"], left2, legal=legal
+                )
+            elif isinstance(leg2_strat, dict):
+                leg2 = execute_strategy_fn(
+                    br_nl, cand, cand_verilog, br_aig, cand_aig, leg2_strat,
+                    left2, legal=legal, store=store,
+                )
             else:
-                eps2 = eps_prove_pair(br_nl, cand, max(0.1, min(left2 * 0.45, 15.0)), legal=legal)
-                if eps2.get("status") in ("proved", "refuted"):
-                    leg2 = eps2
-                if leg2.get("status") not in ("proved", "refuted") and not legal and len(bridge_rtl) <= 32_000 and len(cand_verilog) <= 32_000:
-                    bw = bitwuzla_rtl_equiv(
-                        bridge_rtl, cand_verilog, orig.in_words, orig.out_words,
-                        min(left2 * 0.35, 10.0),
-                    )
-                    if bw["status"] in ("proved", "refuted"):
-                        leg2 = bw
-                if leg2.get("status") not in ("proved", "refuted") and (leg2_deadline - time.monotonic()) > 0.2:
-                    leg2 = adaptive_cec_prove(br_nl, cand, br_aig, cand_aig, leg2_deadline - time.monotonic(), legal=legal, store=store, cand_verilog=cand_verilog)
+                from .polynomial_pair import matching_outputs
+                matched = matching_outputs(bridge_rtl, cand_verilog, orig.in_words, orig.out_words, min(left2 * 0.25, 5.0)) if not legal else {}
+                if len(matched) == len(orig.out_words):
+                    leg2 = {"status": "proved", "method": "bridge-polynomial-pair"}
+                else:
+                    if len(bridge_rtl) <= 128_000 and len(cand_verilog) <= 128_000:
+                        bw = bitwuzla_rtl_equiv(
+                            bridge_rtl, cand_verilog, orig.in_words, orig.out_words,
+                            min(left2 * 0.35, 15.0), legal=legal,
+                        )
+                        if bw["status"] in ("proved", "refuted"):
+                            leg2 = bw
+                        elif (leg2_deadline - time.monotonic()) > 2.0:
+                            from .word_frontier_smt import word_frontier_rtl_equiv
+                            wf = word_frontier_rtl_equiv(
+                                bridge_rtl, cand_verilog, min(left2 * 0.35, 18.0), legal=legal,
+                            )
+                            if wf["status"] in ("proved", "refuted"):
+                                leg2 = wf
+                    if leg2.get("status") not in ("proved", "refuted") and cand is not None:
+                        eps2 = eps_prove_pair(br_nl, cand, max(0.1, min((leg2_deadline - time.monotonic()) * 0.45, 15.0)), legal=legal)
+                        if eps2.get("status") in ("proved", "refuted"):
+                            leg2 = eps2
+                    if leg2.get("status") not in ("proved", "refuted") and cand is not None and (leg2_deadline - time.monotonic()) > 0.2:
+                        leg2 = adaptive_cec_prove(br_nl, cand, br_aig, cand_aig, leg2_deadline - time.monotonic(), legal=legal, store=store, cand_verilog=cand_verilog)
 
         if leg1.get("status") == "proved" and leg2.get("status") == "proved" and time.monotonic() < deadline:
             return {

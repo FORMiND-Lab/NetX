@@ -122,13 +122,30 @@ def _rewrite_bridge_strategy(ledger, record, *, max_depth=64, max_raw_bytes=850_
         if isinstance(cand_strat, dict) and cand_strat:
             root_strat = cand_strat
 
+    def _hop_strategy(rec):
+        arg_strat = (rec.get('arguments') or {}).get('strategy')
+        if isinstance(arg_strat, dict) and arg_strat:
+            return arg_strat
+        rw_eq = ((rec.get('result') or {}).get('artifact_proof') or {}).get('rewrite_equivalence') or {}
+        rec_strat = rw_eq.get('recorded_proof_strategy')
+        if isinstance(rec_strat, dict) and rec_strat:
+            return rec_strat
+        return None
+
     # Single small hop: plain human-readable `bridge.verilog`
+    final_strat = _hop_strategy(record)
+    final_leg2 = {'leg2_strategy': final_strat} if isinstance(final_strat, dict) and final_strat else {}
     if len(ordered) == 1 and total_raw <= 300_000:
-        return {'bridge': {'verilog': root_rtl, **({'strategy': root_strat} if root_strat else {})}}
+        return {'bridge': {'verilog': root_rtl, **({'strategy': root_strat} if root_strat else {}), **final_leg2}}
     if len(ordered) <= 3 and total_raw <= max_raw_bytes:
         strat = {'bridge': {'verilog': root_rtl, **({'strategy': root_strat} if root_strat else {})}}
-        for rtl, _ in ordered[1:]:
+        for hop_idx, (rtl, hop_rec) in enumerate(ordered[1:]):
+            hop_strat = _hop_strategy(hop_rec)
+            if isinstance(hop_strat, dict) and hop_strat:
+                strat['bridge']['leg2_strategy'] = hop_strat
             strat = {'bridge': {'verilog': rtl, 'strategy': strat}}
+        if final_leg2:
+            strat['bridge']['leg2_strategy'] = final_strat
         return strat
 
     # Multi-step or large rewrite chain: compact lossless reverse-delta chain from final candidate.v
@@ -145,6 +162,8 @@ def _rewrite_bridge_strategy(ledger, record, *, max_depth=64, max_raw_bytes=850_
     bridge_obj = dict(encoded)
     if root_strat is not None:
         bridge_obj['strategy'] = root_strat
+    if final_leg2:
+        bridge_obj['leg2_strategy'] = final_strat
     return {'bridge': bridge_obj}
 
 
@@ -230,7 +249,8 @@ def select_artifact(ledger,session_id,evidence_id,artifact_sha256):
     text=record['result'].get('candidate_verilog')
     if not isinstance(text,str) or not text:raise ValueError('selected evidence has no task RTL artifact')
     data=text.encode()
-    if len(data)>2_000_000:raise ValueError('artifact exceeds2MB')
+    from netx.contracts.strategy import MAX_RTL_SOURCE_BYTES
+    if len(data)>MAX_RTL_SOURCE_BYTES:raise ValueError(f'artifact exceeds {MAX_RTL_SOURCE_BYTES} bytes')
     if hashlib.sha256(data).hexdigest()!=artifact_sha256:raise ValueError('selected artifact SHA mismatch')
     return revision,target,record,text
 
@@ -333,16 +353,29 @@ def export_artifact(
     if protect_proved and not force:
         dest_file = Path(directory).absolute() / name
         existing_proved, existing_cost = _existing_proved_slot_cost(ledger, session_id, task, dest_file)
+        new_audit = (record.get('result') or {}).get('rtl_cost_audit') or {}
+        if new_audit.get('status') == 'unavailable':
+            cost_err = new_audit.get('reason') or 'RTL cost audit unavailable'
+            raise ValueError(
+                f'refusing to export unscorable RTL to {name} ({cost_err}); '
+                f'rewrite without unsupported/recursive syntax so the AST cost scorer accepts it, or pass force=True'
+            )
         if existing_proved:
             if record.get('status') != 'proved':
                 raise ValueError(
                     f'refusing to overwrite proved {name} with unproved evidence ({record.get("status")}); pass force=True to override'
                 )
             new_cost = _record_cost_key(task, record.get('result') or {})
-            if existing_cost is not None and new_cost is not None and new_cost > existing_cost:
-                raise ValueError(
-                    f'refusing to overwrite lower-cost proved {name} (existing cost={existing_cost}, new cost={new_cost}); pass force=True to override'
-                )
+            if existing_cost is not None:
+                if new_cost is None:
+                    raise ValueError(
+                        f'refusing to overwrite cost-measured proved {name} (existing cost={existing_cost}) '
+                        f'with unmeasured artifact; pass force=True to override'
+                    )
+                if new_cost > existing_cost:
+                    raise ValueError(
+                        f'refusing to overwrite lower-cost proved {name} (existing cost={existing_cost}, new cost={new_cost}); pass force=True to override'
+                    )
     files={name:data}
     if task=='reverse':
         hints=_hints(record,artifact_sha256,include_decomposition,ledger=ledger)

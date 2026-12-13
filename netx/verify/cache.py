@@ -10,6 +10,7 @@ Soundness invariants:
 """
 from __future__ import annotations
 
+import gzip
 import hashlib
 import json
 import os
@@ -79,9 +80,9 @@ def _aig_cache_key(namespace: str, key_payload: dict) -> str:
     })
 
 
-def load_cached_aig(namespace: str, key_payload: dict, dest: Path) -> bool:
+def load_cached_aig(namespace: str, key_payload: dict, dest: Path, *, cache_dir: Path | None = None) -> bool:
     """Copy a tool-stamped, SHA-256-verified cached binary AIG into `dest`."""
-    root = cache_root()
+    root = Path(cache_dir) if cache_dir is not None else cache_root()
     if root is None:
         return False
     key = _aig_cache_key(namespace, key_payload)
@@ -100,9 +101,16 @@ def load_cached_aig(namespace: str, key_payload: dict, dest: Path) -> bool:
         return False
 
 
-def store_cached_aig(namespace: str, key_payload: dict, data: bytes, extra_meta: dict | None = None) -> None:
+def store_cached_aig(
+    namespace: str,
+    key_payload: dict,
+    data: bytes,
+    extra_meta: dict | None = None,
+    *,
+    cache_dir: Path | None = None,
+) -> None:
     """Atomically store a tool-stamped binary AIG and its SHA-256 metadata sidecar."""
-    root = cache_root()
+    root = Path(cache_dir) if cache_dir is not None else cache_root()
     if root is None or not data:
         return
     try:
@@ -129,12 +137,31 @@ def _orig_aig_payload(source_sha256: str, top: str, normalized_sha: str) -> dict
     }
 
 
-def load_cached_original_aig(source_sha256: str, top: str, normalized_sha: str, dest: Path) -> bool:
+def load_cached_original_aig(
+    source_sha256: str,
+    top: str,
+    normalized_sha: str,
+    dest: Path,
+    *,
+    cache_dir: Path | None = None,
+) -> bool:
     """Copy a previously validated lowered original AIG into `dest` if hash-intact."""
-    return load_cached_aig("orig_aig", _orig_aig_payload(source_sha256, top, normalized_sha), dest)
+    return load_cached_aig(
+        "orig_aig",
+        _orig_aig_payload(source_sha256, top, normalized_sha),
+        dest,
+        cache_dir=cache_dir,
+    )
 
 
-def store_cached_original_aig(source_sha256: str, top: str, normalized_sha: str, src: Path) -> None:
+def store_cached_original_aig(
+    source_sha256: str,
+    top: str,
+    normalized_sha: str,
+    src: Path,
+    *,
+    cache_dir: Path | None = None,
+) -> None:
     if not src.is_file():
         return
     try:
@@ -146,7 +173,74 @@ def store_cached_original_aig(source_sha256: str, top: str, normalized_sha: str,
         _orig_aig_payload(source_sha256, top, normalized_sha),
         data,
         {"source_sha256": source_sha256, "top": top},
+        cache_dir=cache_dir,
     )
+
+
+def load_cached_word_json(
+    rtl_sha256: str,
+    top: str,
+    *,
+    cache_dir: Path | None = None,
+) -> dict | None:
+    """Load a tool-stamped, SHA-256-verified validated Stage-1 word-level module JSON."""
+    root = Path(cache_dir) if cache_dir is not None else cache_root()
+    if root is None or not rtl_sha256:
+        return None
+    key = digest({
+        "kind": "closed-word-json.v1",
+        "rtl_sha256": rtl_sha256,
+        "top": top,
+        "stamp": _tool_stamp(),
+    })
+    gz_file = root / "word_json" / f"{key}.json.gz"
+    meta_file = root / "word_json" / f"{key}.meta.json"
+    if not (gz_file.is_file() and meta_file.is_file()):
+        return None
+    try:
+        meta = json.loads(meta_file.read_text())
+        if meta.get("rtl_sha256") != rtl_sha256 or meta.get("top") != top:
+            return None
+        raw_gz = gz_file.read_bytes()
+        if hashlib.sha256(raw_gz).hexdigest() != meta.get("gz_sha256"):
+            return None
+        mod = json.loads(gzip.decompress(raw_gz))
+        return mod if isinstance(mod, dict) else None
+    except (OSError, ValueError, KeyError, EOFError):
+        return None
+
+
+def store_cached_word_json(
+    rtl_sha256: str,
+    top: str,
+    mod: dict,
+    *,
+    cache_dir: Path | None = None,
+) -> None:
+    """Atomically store a validated Stage-1 word-level module JSON with SHA-256 metadata."""
+    root = Path(cache_dir) if cache_dir is not None else cache_root()
+    if root is None or not rtl_sha256 or not isinstance(mod, dict):
+        return
+    try:
+        key = digest({
+            "kind": "closed-word-json.v1",
+            "rtl_sha256": rtl_sha256,
+            "top": top,
+            "stamp": _tool_stamp(),
+        })
+        raw_gz = gzip.compress(json.dumps(mod, separators=(",", ":")).encode("utf-8"), compresslevel=1)
+        meta = {
+            "rtl_sha256": rtl_sha256,
+            "top": top,
+            "gz_sha256": hashlib.sha256(raw_gz).hexdigest(),
+        }
+        _atomic_write(root / "word_json" / f"{key}.json.gz", raw_gz)
+        _atomic_write(
+            root / "word_json" / f"{key}.meta.json",
+            json.dumps(meta, sort_keys=True).encode("utf-8"),
+        )
+    except (OSError, TypeError, ValueError):
+        pass
 
 
 def load_cached_source_cost(source_sha256: str, parser_version: str) -> dict | None:
@@ -336,6 +430,25 @@ class VerifyStore:
             "orig": orig_cone_sha,
             "cand": cand_cone_sha,
             "legal": legal or {},
+            "stamp": self.stamp,
+        })
+
+    def sca_cert_key(
+        self,
+        cone_sha: str,
+        expr_repr: str,
+        out_width: int,
+        in_widths: dict[str, int],
+        signed: list[str] | set[str],
+    ) -> str:
+        """Content-addressed key for a proved single-side SCA theorem `cone == expr (mod 2^W)`."""
+        return digest({
+            "kind": "proved-sca-cert.v1",
+            "cone": cone_sha,
+            "expr": expr_repr,
+            "out_width": int(out_width),
+            "in_widths": {str(k): int(v) for k, v in sorted(in_widths.items())},
+            "signed": sorted({str(s) for s in signed}),
             "stamp": self.stamp,
         })
 

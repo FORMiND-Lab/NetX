@@ -108,12 +108,14 @@ def build_multi_cut_view(
     exact_subs: dict[int, tuple] | None = None,
     *,
     drv: dict[int, Gate] | None = None,
+    extra_drv: dict[int, Gate] | None = None,
+    n_nets_override: int | None = None,
     pi_words_ordered: list[Word] | None = None,
 ) -> Netlist:
     """Build an abstract miter view substituting proved cut equivalence classes and exact const/PIs."""
     if drv is None:
         drv = nl.driver_map()
-    next_nid = nl.n_nets
+    next_nid = max(nl.n_nets, int(n_nets_override or 0))
     c0 = nl.const0 if nl.const0 is not None else next_nid
     if nl.const0 is None:
         next_nid += 1
@@ -138,6 +140,7 @@ def build_multi_cut_view(
     local_gates: list[Gate] = []
     cut_needed: set[int] = set()
     exact_needed: set[int] = set()
+    get_drv = (lambda u: extra_drv.get(u) or drv.get(u)) if extra_drv else drv.get
     for w in target_words:
         for b in w.bits:
             if b in node_to_cut:
@@ -146,7 +149,7 @@ def build_multi_cut_view(
             if b in exact_subs:
                 exact_needed.add(b)
                 continue
-            if state.get(b, 0) == 2 or b not in drv:
+            if state.get(b, 0) == 2 or get_drv(b) is None:
                 continue
             stack = [b]
             while stack:
@@ -155,19 +158,24 @@ def build_multi_cut_view(
                 if st == 2:
                     stack.pop()
                     continue
+                gu = get_drv(u)
+                if gu is None:
+                    stack.pop()
+                    state[u] = 2
+                    continue
                 if st == 0:
                     state[u] = 1
-                    for inp in drv[u].ins:
+                    for inp in gu.ins:
                         if inp in node_to_cut:
                             cut_needed.add(inp)
                         elif inp in exact_subs:
                             exact_needed.add(inp)
-                        elif state.get(inp, 0) == 0 and inp in drv:
+                        elif state.get(inp, 0) == 0 and get_drv(inp) is not None:
                             stack.append(inp)
                 else:
                     stack.pop()
                     state[u] = 2
-                    local_gates.append(drv[u])
+                    local_gates.append(gu)
     extra_gates: list[Gate] = [
         Gate("not" if node_to_cut[n][1] else "buf", n, (node_to_cut[n][0],))
         for n in sorted(cut_needed)
@@ -181,7 +189,197 @@ def build_multi_cut_view(
     pis = [b for w in in_words for b in w.bits]
     pos = [b for w in target_words for b in w.bits]
     return Netlist(
-        "mcut", next_nid, dict(nl.net_names), extra_gates + local_gates,
+        "mcut", next_nid, {}, extra_gates + local_gates,
+        pis, pos, in_words, target_words, c0, c1,
+    )
+
+
+def build_rewired_orig_view(
+    orig: Netlist,
+    target_words: list[Word],
+    base_o_groups: list[tuple[str, list[list[tuple[int, bool]]]]],
+    base_c_groups: list[tuple[str, list[list[tuple[int, bool]]]]],
+    cand: Netlist,
+    rewire_map: dict[int, tuple[int, bool]],
+    base_o_exact: dict[int, tuple] | None = None,
+    base_c_exact: dict[int, tuple] | None = None,
+    *,
+    orig_drv: dict[int, Gate] | None = None,
+    cand_drv: dict[int, Gate] | None = None,
+    cand_in_ordered: list[Word] | None = None,
+    extra_orig_drv: dict[int, Gate] | None = None,
+    n_nets_override: int | None = None,
+) -> Netlist:
+    """Build an abstract `orig` view over `base_o_groups`, congruently rewiring proved `orig`
+    nodes in `rewire_map` (`orig_nid -> (cand_nid, inv)`) to their equivalent `cand` cones
+    evaluated over the exact same `(PIs, base_c_groups)` free-cut space.
+
+    Soundness & acyclicity invariant:
+    - Caller guarantees every `(orig_nid, cand_nid, inv)` in `rewire_map` (and every entry in
+      `base_o_exact`/`base_c_exact`) is inductively proved valid for ALL valuations of
+      `(PIs, base_o_groups)`.
+    - Copied `cand` gates receive fresh IDs `>= next_nid_start` and never reference `orig`
+      internal gates; `orig` internal nodes retain their original net IDs `< next_nid_start`.
+      Hence the rewired graph is strictly acyclic and topologically ordered.
+    """
+    if orig_drv is None:
+        orig_drv = orig.driver_map()
+    if cand_drv is None:
+        cand_drv = cand.driver_map()
+    c_in_words = cand_in_ordered if cand_in_ordered is not None else cand.in_words
+    c_in_map = {w.name: w for w in c_in_words}
+
+    next_nid = max(orig.n_nets, int(n_nets_override or 0))
+    c0 = orig.const0 if orig.const0 is not None else next_nid
+    if orig.const0 is None:
+        next_nid += 1
+    c1 = orig.const1 if orig.const1 is not None else next_nid
+    if orig.const1 is None:
+        next_nid += 1
+
+    in_words = [Word(w.name, list(w.bits), True) for w in orig.in_words]
+    c_to_u: dict[int, int] = {}
+    for wo in orig.in_words:
+        wc = c_in_map[wo.name]
+        for ob, cb in zip(wo.bits, wc.bits):
+            c_to_u[cb] = ob
+    if cand.const0 is not None:
+        c_to_u[cand.const0] = c0
+    if cand.const1 is not None:
+        c_to_u[cand.const1] = c1
+
+    o_node_to_cut: dict[int, tuple[int, bool]] = {}
+    c_node_to_cut: dict[int, tuple[int, bool]] = {}
+    for (nm, o_bt), (_, c_bt) in zip(base_o_groups, base_c_groups):
+        cut_pis: list[int] = []
+        for o_targets, c_targets in zip(o_bt, c_bt):
+            fpi = next_nid
+            next_nid += 1
+            cut_pis.append(fpi)
+            for nid, inv in o_targets:
+                if nid not in o_node_to_cut:
+                    o_node_to_cut[nid] = (fpi, inv)
+            for nid, inv in c_targets:
+                if nid not in c_node_to_cut:
+                    c_node_to_cut[nid] = (fpi, inv)
+        in_words.append(Word(f"__cut_{nm}", cut_pis, True))
+
+    o_ex = base_o_exact or {}
+    c_ex = base_c_exact or {}
+    gates: list[Gate] = []
+
+    def _copy_cand(cn: int) -> int:
+        nonlocal next_nid
+        if cn in c_to_u:
+            return c_to_u[cn]
+        stk = [cn]
+        vis: dict[int, int] = {}
+        while stk:
+            u = stk[-1]
+            if u in c_to_u:
+                stk.pop()
+                continue
+            if u in c_node_to_cut:
+                fpi, inv = c_node_to_cut[u]
+                if inv:
+                    nid = next_nid
+                    next_nid += 1
+                    gates.append(Gate("not", nid, (fpi,)))
+                    c_to_u[u] = nid
+                else:
+                    c_to_u[u] = fpi
+                stk.pop()
+                continue
+            if u in c_ex:
+                sub = c_ex[u]
+                if sub[0] == "const":
+                    c_to_u[u] = c1 if sub[1] else c0
+                else:
+                    base_pi = c_to_u[sub[1]]
+                    if sub[2]:
+                        nid = next_nid
+                        next_nid += 1
+                        gates.append(Gate("not", nid, (base_pi,)))
+                        c_to_u[u] = nid
+                    else:
+                        c_to_u[u] = base_pi
+                stk.pop()
+                continue
+            gu = cand_drv.get(u)
+            if gu is None:
+                c_to_u[u] = c0
+                stk.pop()
+                continue
+            if vis.get(u, 0) == 0:
+                vis[u] = 1
+                for inp in gu.ins:
+                    if inp not in c_to_u:
+                        stk.append(inp)
+            else:
+                stk.pop()
+                nid = next_nid
+                next_nid += 1
+                gates.append(Gate(gu.kind, nid, tuple(c_to_u[inp] for inp in gu.ins)))
+                c_to_u[u] = nid
+        return c_to_u[cn]
+
+    get_odrv = (lambda u: extra_orig_drv.get(u) or orig_drv.get(u)) if extra_orig_drv else orig_drv.get
+    o_pis_consts = {b for w in orig.in_words for b in w.bits} | {c0, c1}
+    o_state: dict[int, int] = {}
+
+    for w in target_words:
+        for b in w.bits:
+            if b in o_pis_consts or o_state.get(b, 0) == 2:
+                continue
+            stk = [b]
+            while stk:
+                u = stk[-1]
+                st = o_state.get(u, 0)
+                if st == 2 or u in o_pis_consts:
+                    stk.pop()
+                    o_state[u] = 2
+                    continue
+                if u in o_node_to_cut:
+                    fpi, inv = o_node_to_cut[u]
+                    gates.append(Gate("not" if inv else "buf", u, (fpi,)))
+                    o_state[u] = 2
+                    stk.pop()
+                    continue
+                if u in o_ex:
+                    sub = o_ex[u]
+                    if sub[0] == "const":
+                        gates.append(Gate("buf", u, (c1 if sub[1] else c0,)))
+                    else:
+                        gates.append(Gate("not" if sub[2] else "buf", u, (sub[1],)))
+                    o_state[u] = 2
+                    stk.pop()
+                    continue
+                if u in rewire_map:
+                    cn, inv = rewire_map[u]
+                    cu = _copy_cand(cn)
+                    gates.append(Gate("not" if inv else "buf", u, (cu,)))
+                    o_state[u] = 2
+                    stk.pop()
+                    continue
+                gu = get_odrv(u)
+                if gu is None:
+                    o_state[u] = 2
+                    stk.pop()
+                    continue
+                if st == 0:
+                    o_state[u] = 1
+                    for inp in gu.ins:
+                        if inp not in o_pis_consts and o_state.get(inp, 0) == 0:
+                            stk.append(inp)
+                else:
+                    stk.pop()
+                    o_state[u] = 2
+                    gates.append(gu)
+
+    pis = [b for w in in_words for b in w.bits]
+    pos = [b for w in target_words for b in w.bits]
+    return Netlist(
+        "mcut_rw", next_nid, {}, gates,
         pis, pos, in_words, target_words, c0, c1,
     )
 

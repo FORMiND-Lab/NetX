@@ -4,7 +4,7 @@
 
 [![License](https://img.shields.io/badge/license-Apache--2.0-blue.svg)](https://github.com/FORMiND-Lab/NetX/blob/main/LICENSE)
 [![PyPI](https://img.shields.io/pypi/v/netx-eda.svg)](https://pypi.org/project/netx-eda/)
-[![Release](https://img.shields.io/badge/release-v1.1.1-brightgreen.svg)](https://github.com/FORMiND-Lab/NetX/releases/latest)
+[![Release](https://img.shields.io/badge/release-v1.2.0-brightgreen.svg)](https://github.com/FORMiND-Lab/NetX/releases/latest)
 [![Python](https://img.shields.io/badge/python-3.10%2B-blue.svg)](https://github.com/FORMiND-Lab/NetX/blob/main/pyproject.toml)
 [![Protocol](https://img.shields.io/badge/protocol-MCP%20%2B%20Skill%20%2B%20CLI-green.svg)](https://github.com/FORMiND-Lab/NetX/blob/main/skills/netx/SKILL.md)
 [![Platforms](https://img.shields.io/badge/platform-Linux%20%7C%20macOS-lightgrey.svg)](https://github.com/FORMiND-Lab/NetX/releases/latest)
@@ -51,11 +51,21 @@ Logic synthesis flattens human-readable RTL into opaque graphs of primitive gate
 
 1. **Agent calls NetX over MCP**: Your coding agent opens a structural netlist into an isolated local workspace. NetX hashes the untouched netlist snapshot (`original_source_sha256`) into a transactional SQLite evidence ledger.
 2. **White-box structural probing**: Instead of reading raw gate text, the agent queries fan-in cones, frontiers, simulations, algebraic fits, and structural idioms to recover word boundaries and datapath semantics.
-3. **Closed-loop formal verification**: The agent submits candidate RTL (and, when monolithic CEC times out, a declarative proof strategy: `cuts`, `split`, or `bridge`). Isolated solver workers (`Yosys`, `ABC`, `Arisca`, cut-stitching) return one of three outcomes:
+3. **Closed-loop formal verification**: The agent submits candidate RTL (and, when monolithic CEC times out, a declarative proof strategy: `cuts`, `split`, `bridge`, word-level SMT/contracts, or an isolated LCF Python proof script compiled to a replayable static trace). Isolated solver workers (`Yosys`, `ABC`, `Arisca`, `Bitwuzla`, `Z3`, cut-stitching) return one of three outcomes:
    - `refuted` — minimal care-bit counterexample + UNSAT-core line localization to repair the RTL;
    - `unknown (timeout)` — structured solver telemetry (`proved outputs`, `cut frontier`, `bit cliff`, `XOR density`) to adjust the proof strategy;
    - `proved` — formal equivalence certification with source-RTL operator cost hotspots (`pyslang`) to guide further refinement or finalize.
 4. **Immutable proof receipt**: Only whole-artifact formal equivalence checking yields `status = "proved"`, binding `original_source_sha256` to `artifact_sha256` in SQLite. Simulation and heuristic observations (`observed`, `sim_only`, `unknown`) are never treated as proofs.
+
+### LCF-style proof kernel
+
+LLMs naturally adapt their search, simplification, and verification strategies to the structure of each circuit. However, without formal certificates, agent-driven exploration and custom verification scripts cannot be trusted.
+
+NetX enforces end-to-end soundness with an **LCF-style proof kernel**:
+
+- **Untrusted tactics, trusted kernel**: Agents can freely explore and write Python proof scripts (`proof_script_path`) in an isolated process, while every proof step must be discharged through NetX's small trusted kernel over elaborated RTLIL and SMT/CEC solvers.
+- **Static, replayable certificates**: Accepted proofs compile into self-contained witness traces (`witnesses.json`) bound to source and artifact hashes in SQLite, enabling independent re-verification without executing any LLM-authored code.
+- **Unified certification boundary**: Word-level SMT checks, structural cut proofs, and certified RTL transformations (`refactor_control=True`) all verify through the same kernel, giving the agent full strategic flexibility without relaxing soundness.
 
 ---
 
@@ -75,7 +85,7 @@ Open the [**live interactive showcase**](https://formind-lab.github.io/NetX/demo
 
 ### 300-run controlled evaluation (`ICCAD'22` + `EPFL`)
 
-Across 50 combinational circuits (30 ICCAD'22 + 20 anonymized EPFL × 2 models × 3 arms — **NetX**, [**RTLREX**](https://github.com/wuqian-tang/RTLREX) [[arXiv:2611.10798](https://arxiv.org/abs/2611.10798)], and **Bare** raw EDA — under identical single-shot runs, 1-hour (`3,600s`) per-circuit wall-clock caps, at most 3 post-pass optimization rounds, and the ICCAD'22 Problem A operator-cost scoring criterion (`≥ 70%` reduction)), NetX achieves **0/100 false proofs**, **100% native certification on GPT-6.2-Astra** (`50/50`, `−26.2%` total RTL cost vs. Bare and `−42.3%` vs. RTLREX, with `−18.3%` / `−26.0%` fewer output tokens), and **3.2× token efficiency with 9.3× faster median latency on DeepSeek-V4.1-Flash** (`43/50` certified vs. `38/50` RTLREX and `31/50` Bare).
+Across 50 combinational circuits (30 ICCAD'22 + 20 anonymized EPFL × 2 models × 3 arms — **NetX v1.2.0**, [**RTLREX**](https://github.com/wuqian-tang/RTLREX) [[arXiv:2611.10798](https://arxiv.org/abs/2611.10798)], and **Bare** raw EDA — under unified prompts, unified `pyslang` ICCAD'22 Appendix A/B operator-cost scoring, 1-hour (`3,600s`) per-circuit wall-clock caps, and at most 3 post-pass optimization rounds), NetX achieves **0/100 false proofs**, **94/100 native certification** vs. `68/100` RTLREX and `0/100` Bare (**100% native certification `50/50` on GPT-6.2-Astra** vs. `32/50` RTLREX, with the **lowest total RTL cost (`9,284`, −22.6% vs. RTLREX `12,002` and −56.4% vs. Bare `21,316`)**, the **fewest output tokens of all three arms (`403.4k`, −20.3% vs. RTLREX and −2.3% vs. Bare)**, **−13.5% fewer total tokens and +20.6% higher `Red% / Eff·MTok` vs. RTLREX**, and faster median latency `115.1s` vs. `130.1s` RTLREX / `140.1s` Bare), and **2.2× token efficiency per pass with 4.2× faster median latency on DeepSeek-V4.1-Flash** (`44/50` native-certified / `45/50` total pass vs. `36/37` RTLREX and `0/31` Bare, `−31.0%` fallback cost and `−44.0%` total tokens vs. RTLREX).
 
 <p align="center">
   <img src="https://raw.githubusercontent.com/FORMiND-Lab/NetX/main/docs/figures/benchmarks/cost-vs-tokens.png" alt="Total RTL Cost vs Cumulative Output Tokens across 50 circuits" width="900" />
