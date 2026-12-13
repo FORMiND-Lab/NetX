@@ -243,12 +243,20 @@ def _analyze_candidate_ops(text: str, top_k: int = 8, top: str = "dut") -> dict:
         select_c = int(cost_by_op.get("select", 0))
         case_c = int(cost_by_op.get("case_item", 0))
         bw_c = sum(int(cost_by_op.get(k, 0)) for k in ("&", "|", "^", "~^", "~"))
-        if isinstance(top0.get("cost"), int) and top0["cost"] >= 30 and float(top0.get("share_pct") or 0.0) >= 22.0:
+        has_lhs_concat = bool(re.search(r"\{[^{}]+\}\s*<=", clean))
+        has_bit_perm = bool(re.search(r"\{\s*(?:\w+\s*\[\s*\d+\s*\]\s*,\s*){7,}", clean))
+        has_for_loop = bool(re.search(r"\bfor\s*\(", clean))
+        if (
+            isinstance(top0.get("cost"), int)
+            and top0["cost"] >= 30
+            and float(top0.get("share_pct") or 0.0) >= 22.0
+            and (has_for_loop or not has_bit_perm)
+        ):
             hints.append(
                 f"Line {top0['line']} expands to {top0['cost']} AST ops ({top0['share_pct']}% of rtl_cost={rtl_cost}) — "
                 "eliminate unrolled for/generate loops or repeated bit/byte expressions via direct word/array indexing."
             )
-        if concat_c >= 12 and concat_c * 5 >= rtl_cost:
+        if concat_c >= 12 and concat_c * 5 >= rtl_cost and (has_lhs_concat or not has_bit_perm):
             hints.append(
                 f"Concatenation (`concat`={concat_c}) is a major share of rtl_cost={rtl_cost} — "
                 "do NOT pack resets/assignments into `{a,b,c} <= 0;` (plain `a <= 0; b <= 0;` costs 0 in AST cost!)."
@@ -258,7 +266,7 @@ def _analyze_candidate_ops(text: str, top_k: int = 8, top: str = "dut") -> dict:
                 f"Boolean/bitwise ops remain high (bool_ops={n_bool_char}, bitwise_cost={bw_c}) — "
                 "replace wide bitwise masks and flat `&&`/`||`/`?:` chains with structured `if`/`else`/`case` or word comparisons."
             )
-        if select_c >= 35 and rtl_cost >= 80 and select_c * 4 >= rtl_cost:
+        if select_c >= 35 and rtl_cost >= 80 and select_c * 4 >= rtl_cost and not has_bit_perm:
             hints.append(
                 f"Per-bit selects (`select`={select_c}) dominate rtl_cost={rtl_cost} — "
                 "replace bit-by-bit indexing with word slices, shifts, or arithmetic where possible."
@@ -267,12 +275,13 @@ def _analyze_candidate_ops(text: str, top_k: int = 8, top: str = "dut") -> dict:
             hints.append(
                 f"Case items (`case_item`={case_c}, 2 ops each) are large — simplify or merge redundant cases."
             )
-        if hints and (rtl_cost > 55 or n_bool_char >= 12):
+        if hints and (rtl_cost > 45 or n_bool_char >= 12):
             stats["polish_recommended"] = True
             stats["optimization_hint"] = " ".join(hints[:2])
-        if rtl_cost <= 55 and n_bool_char <= 4:
+        if rtl_cost <= 10 or (not hints and (rtl_cost <= 45 and n_bool_char <= 6 or has_bit_perm and bw_c < 16)):
             stats["stop_hint"] = (
-                f"Already compact (rtl_cost={rtl_cost}, bool_ops={n_bool_char}) — stop now unless a >=20% structural leap is clear."
+                f"Already near structural minimum (rtl_cost={rtl_cost}, bool_ops={n_bool_char}, no actionable hotspots) — "
+                "stop now unless a >=15% structural leap is clear."
             )
     else:
         flat_ctrl = n_land + n_lor + n_ternary
@@ -833,7 +842,7 @@ def _cmd_verify(args: argparse.Namespace) -> int:
                 )
             elif status == "unknown":
                 res["cand_stats"]["stop_hint"] = (
-                    "Refinement timed out at 22s while verified baseline exists in `_tmp/best_verified.v` — "
+                    "Refinement formal proof timed out while verified baseline exists in `_tmp/best_verified.v` — "
                     "restore `_tmp/best_verified.v` and finish unless an alignment-preserving simplification is obvious."
                 )
             elif (
@@ -845,7 +854,7 @@ def _cmd_verify(args: argparse.Namespace) -> int:
             ):
                 rc_saved = prev_best_rc - best_rtl_cost
                 bo_saved = prev_best_bo - int(cand_stats["bool_ops"])
-                if rc_saved < 20 and rc_saved * 100 < max(1, prev_best_rc) * 20 and bo_saved < 10:
+                if rc_saved < 10 and rc_saved * 100 < max(1, prev_best_rc) * 10 and bo_saved < 8:
                     res["cand_stats"]["stop_hint"] = (
                         f"Diminishing returns (saved {rc_saved} rtl_cost, {bo_saved} bool_ops on last refinement). "
                         "Stop now and deliver `_tmp/best_verified.v` as `recovered.v`."

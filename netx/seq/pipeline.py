@@ -182,8 +182,8 @@ def _build_netx_seq_prompt(
     dossier_text: str,
     folded_text: str,
     folded_lines: int,
-    max_inline_folded_lines: int = 460,
-    max_inline_folded_bytes: int = 36_000,
+    max_inline_folded_lines: int = 260,
+    max_inline_folded_bytes: int = 28_000,
     max_inline_dossier_bytes: int = 24_000,
 ) -> str:
     top = manifest["top"]
@@ -201,6 +201,19 @@ def _build_netx_seq_prompt(
         folded_lines <= max_inline_folded_lines
         and len(folded_text.encode("utf-8")) <= max_inline_folded_bytes
     )
+    if inline_folded and folded_lines <= 110:
+        turn1_guidance = (
+            "- Do NOT run exploratory `ls`, `pwd`, `cat`, or custom decode scripts — `folded_cones.v` is compact and "
+            "inlined below, so author clean `recovered.v` directly on Turn 1."
+        )
+    else:
+        turn1_guidance = (
+            "- Skip boilerplate `ls`/`pwd`/`cat` (you already have `dossier.md` and `folded_cones.v`). "
+            "However, **do NOT solve dense multi-state FSM or long Boolean SOP equations mentally in chain-of-thought**: "
+            "if next-state transitions or datapath tables are not immediately transparent, run a quick 15–30 line Python "
+            "script in `_tmp/` over `folded_cones.v` / `cones/` (or `python3 netx_seq.py table <cid>`) to extract exact "
+            "per-state behavior in <0.1s."
+        )
 
     parts = [
         f"Recover clean, minimal-operator-cost behavioral Verilog RTL (`recovered.v`) for module `{top}` "
@@ -208,23 +221,27 @@ def _build_netx_seq_prompt(
         "",
         "## Pre-Analyzed Workspace & Fast CLI (`python3 netx_seq.py`)",
         "- Preserve the EXACT module name and port interface shown below.",
-        "- Do NOT run exploratory `ls`, `pwd`, `cat`, or custom decode scripts when `folded_cones.v` is already inlined below — author clean, low-cost `recovered.v` directly on Turn 1.",
+        turn1_guidance,
         "- `python3 netx_seq.py verify recovered.v` — fast parallel check (`iverilog -g2012 -Wall`, exact ports, 2,400-cycle co-sim, unbounded 1-reset-cycle formal SEC with automatic CEX trace on mismatch, elaborated AST `rtl_cost` + `cost_by_operator` + `top_cost_lines` + `bool_ops` + `optimization_hint`/`stop_hint`, auto-saves best verified RTL to `_tmp/best_verified.v`, tracks `refinements_used`/`refinements_remaining`). Pass generous `yield_time_ms: 60000`; never poll `_tmp/` or run concurrent `verify`.",
         "- Optional helpers (only if needed): `cone <rg>`, `check-cone <cid> <cand.v>`, `table <cid>`, `sim-diff recovered.v`, `verify --against-best recovered.v`.",
         "",
-        "## RTL Cost Model & Authoring Discipline (Reference-Free)",
-        "1. **Elaborated AST RTL cost & Boolean cleanliness (minimize BOTH `rtl_cost` and `bool_ops` on Draft 1)**:",
-        "   - Sequential assignments (`<=`, `=`), wires, regs, and constants cost **0**. **NEVER pack resets or unrelated assignments into `{a, b, c} <= 0;`** — concatenation `{e1..ek}` costs **`k`** (replication expands `N` times), whereas plain `a <= 0; b <= 0;` costs **0**!",
-        "   - Bitwise `&`, `|`, `^`, `~^`, `~` cost their **output bit width** (`W`) AND increase `bool_ops` — replace wide bitwise masks and flat `&&`/`||`/`?:` chains with structured `if`/`else`/`case` control blocks, word comparisons (`==`, `!=`, `<`, `>=`), shifts, or arithmetic (`+`, `-`).",
-        "   - Word ops (`+`, `-`, `*`, comparisons, shifts, `!`, `&&`, `||`, reductions), `?:`, `if`, and bit/part-select (`x[i]`, `x[hi:lo]`) each cost **1**; `case` costs **2 per case item**.",
-        "   - **`for`/`generate` loops, Verilog `function` calls, and submodule instances are expanded and charged per occurrence** — avoid unrolled bit/byte `for` loops when direct word/array indexing (`mem[idx] <= ...`) or word shifts/arithmetic express the logic cleanly!",
-        "   - Keep standard synthesizable Verilog-2001/SV (avoid `typedef struct` so AST cost parses cleanly; compile cleanly in Yosys and `iverilog -g2012`). Never transcribe raw gates or hide datapaths in giant lookup tables.",
-        "   - When an internal loop has 0 data-PI inputs (autonomous ROM scan), check if its fixed result/schedule simplifies cleanly; otherwise keep natural counter/divider alignments so formal proofs finish in ~1–2s.",
-        "2. **Anchor baseline first, then up to 3 focused structural refinements (diminishing-returns stop)**:",
-        "   - Write clean Draft 1 `recovered.v` and run `python3 netx_seq.py verify recovered.v` to anchor a verified baseline (`_tmp/best_verified.v`). Fix any mismatch via `cex` / `sim-diff` / `check-cone`.",
-        "   - After first `\"status\": \"equiv\"`, inspect `rtl_cost`, `bool_ops`, `cost_by_operator`, `top_cost_lines`, `optimization_hint`, and `stop_hint`.",
-        "   - **Stop early on diminishing returns**: if `stop_hint` is set (already compact `rtl_cost <= 55 && bool_ops <= 4`, `< 20%` and `< 20` AST ops drop on the previous refinement, or a refinement formal timeout), STOP immediately. Never spend multiple turns trial-and-error tinkering on S-boxes/bit-permutations or `< 15`-op micro-tweaks.",
-        "   - Otherwise perform **at most 3 brisk refinement attempts** (`refinements_remaining` counts every `verify` call after baseline `equiv`, including timeouts), aiming ONLY for clear structural leaps (`>= 20%` and `>= 20` AST ops, or `>= 10` `bool_ops` saved) — e.g., removing `concat` bloat, eliminating unrolled `for` loops, structuring flat `&&`/`||` into `if`/`case`, or replacing per-bit selects with word slices/shifts. Go directly to `python3 netx_seq.py verify --against-best recovered.v` (do NOT loop on local `cost` probes), and ensure your lowest-cost verified RTL is saved at `recovered.v` (restore `_tmp/best_verified.v` if an edit regressed or timed out).",
+        "## RTL Operator Cost Model (Reference-Free)",
+        "- Sequential assignments (`<=`, `=`), wires, regs, and constants cost **0**. **NEVER pack resets or unrelated assignments into `{a, b, c} <= 0;`** — concatenation `{e1..ek}` costs **`k`** (replication expands `N` times), whereas plain `a <= 0; b <= 0;` costs **0**.",
+        "- Bitwise `&`, `|`, `^`, `~^`, `~` cost their **output bit width** (`W`) and raise `bool_ops`; prefer structured `if`/`else`/`case` control blocks, word comparisons (`==`, `!=`, `<`, `>=`), shifts, or arithmetic (`+`, `-`).",
+        "- Word ops (`+`, `-`, `*`, comparisons, shifts, `!`, `&&`, `||`, reductions), `?:`, `if`, and bit/part-select (`x[i]`, `x[hi:lo]`) each cost **1**; `case` costs **2 per case item**.",
+        "- Elaborated `for`/`generate` loops, Verilog `function` calls, and submodule instances are **expanded and charged per occurrence** — avoid unrolled bit/byte `for` loops when direct word/array indexing (`mem[idx] <= ...`) or word shifts/arithmetic express the logic cleanly.",
+        "- Keep standard synthesizable Verilog-2001/SV (avoid `typedef struct` so AST cost parses cleanly; compile cleanly in Yosys and `iverilog -g2012`). Never transcribe raw gates or hide datapaths in giant lookup tables.",
+        "",
+        "## Workflow: Step 1 — Fast Verified Baseline",
+        "- Author clean, idiomatic behavioral RTL (`recovered.v`) and run `python3 netx_seq.py verify recovered.v` right away.",
+        "- **Prioritize semantic correctness and fast formal verification first** — do NOT spend heavy reasoning pre-optimizing operator counts before anchoring a verified baseline (just avoid obvious bloat like `{a, b, c} <= 0;` reset packing or unrolled bit-loops, and preserve original FSM state encodings and counter/divider alignments on Draft 1 so ABC `dprove` finishes in ~1–2s).",
+        "- If `verify` reports `different`, fix the bug via `cex` / `sim-diff` / `check-cone`. As soon as `\"status\": \"equiv\"` returns, `_tmp/best_verified.v` is protected on disk.",
+        "",
+        "## Workflow: Step 2 — Focused Structural Refinement (Max 3 Attempts)",
+        "- After your first `\"status\": \"equiv\"`, inspect `rtl_cost`, `bool_ops`, `cost_by_operator`, `top_cost_lines`, `optimization_hint`, and `stop_hint`.",
+        "- **Stop early on diminishing returns**: skip unnecessary optimization rounds if `stop_hint` is set, if the proved baseline is already at or near its structural minimum (no actionable `optimization_hint` remains), or if the previous refinement saved `< 10%` relative cost and `< 10` AST ops. Never spend heavy reasoning chasing marginal savings (`< 10%` / `< 10` ops) or trying to compress irreducible fixed bit-permutations (e.g. cipher P-boxes/key schedules) or S-boxes.",
+        "- **Aim for structural leaps, not micro-tweaks (at most 3 attempts)**: when substantial absolute operator cost remains (e.g., wide bitwise logic, flat `&&`/`||`/`?:` control forests, `concat` bloat, unrolled `for`/`generate` loops, or an autonomous `0`-PI ROM/loop whose fixed result simplifies cleanly), perform **at most 3** brisk refinement attempts (`refinements_remaining` counts every `verify` call after baseline `equiv`, including timeouts) and certify directly via `python3 netx_seq.py verify --against-best recovered.v` (do NOT loop on local `cost` probes).",
+        "- **2-strike failure circuit-breaker**: if a refinement times out (`unknown`) while `_tmp/best_verified.v` exists, restore `_tmp/best_verified.v` and stop cleanly unless an alignment-preserving fix is obvious (hard stop after 2 timeouts or `3/3` attempts). Ensure your lowest-cost verified RTL is saved at `recovered.v` before finishing.",
     ]
 
     if inline_dossier:

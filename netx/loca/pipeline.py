@@ -343,7 +343,7 @@ def _sby_prove(gold_v: Path, cand_v: Path, meta: dict, tdir: Path, timeout_s: in
     dm += [f"  assign trigger = started && ({diff});", f"  always @(posedge {clk}) started <= 1'b1;", "endmodule"]
     (tdir / "dp_miter.v").write_text("\n".join(dm) + "\n")
     ra = subprocess.run(
-        ["yosys", "-q", "-p", f"read_verilog -formal -sv {tdir/'gold.v'} {tdir/'gate.v'} {tdir/'dp_miter.v'}; prep -top dp_miter -flatten; async2sync; dffunmap; techmap; setundef -anyseq; aigmap; opt_clean; write_aiger -zinit {tdir/'miter.aig'}"],
+        ["yosys", "-q", "-p", f"read_verilog -formal -sv {tdir/'gold.v'} {tdir/'gate.v'} {tdir/'dp_miter.v'}; prep -top dp_miter -flatten; memory_map; async2sync; dffunmap; techmap; setundef -anyseq; aigmap; opt_clean; write_aiger -zinit {tdir/'miter.aig'}"],
         cwd=tdir, capture_output=True, text=True, timeout=45,
     )
     if ra.returncode == 0 and (tdir / "miter.aig").is_file():
