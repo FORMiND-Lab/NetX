@@ -1073,19 +1073,48 @@ def extract_cones(
         ys = (
             " ".join(reads)
             + f" hierarchy -check -top {top}; "
-            "proc; flatten; opt; "
+            "proc; flatten; opt_expr; opt_clean; opt_dff -keepdc; "
             "dfflegalize -cell $_DFF_P_ 01 -cell $_DFF_N_ 01 "
             "-cell $_DFF_PP0_ 01 -cell $_DFF_PP1_ 01 "
             "-cell $_DFF_PN0_ 01 -cell $_DFF_PN1_ 01; "
-            "techmap; opt -nodffe -nosdff; "
+            "techmap; opt_expr; opt_clean; opt_dff -keepdc; "
             "abc -g AND,OR,XOR,ANDNOT,ORNOT; "
-            "opt_clean; "
-            f"write_json {converted_json}; "
-            f"write_verilog -noattr {converted_v}"
+            "opt_clean; opt_dff -keepdc; "
+            f"write_json {converted_json}"
         )
         r = run_safe([yosys, "-q", "-p", ys], cwd=tdir, timeout=180.0, mem_limit_mb=4096.0)
         if r.returncode != 0:
             raise RuntimeError(f"Stage A Yosys conversion failed:\n{r.output[-1500:]}")
+
+        # Propagate explicit FF init bits across alias wires and strip host `src` paths before emitting converted.v
+        c_data = json.loads(converted_json.read_text(encoding="utf-8"))
+        c_mod = c_data["modules"][top]
+        c_mod.get("attributes", {}).pop("src", None)
+        init_bits: dict[int, str] = {}
+        for w in c_mod.get("netnames", {}).values():
+            w.get("attributes", {}).pop("src", None)
+            iv = w.get("attributes", {}).get("init", "")
+            for b, ch in zip(w["bits"], reversed(iv)):
+                if isinstance(b, int) and ch in "01":
+                    init_bits[b] = ch
+        for cell in c_mod.get("cells", {}).values():
+            cell.get("attributes", {}).pop("src", None)
+        if init_bits:
+            for w in c_mod.get("netnames", {}).values():
+                if any(isinstance(b, int) and b in init_bits for b in w["bits"]):
+                    w.setdefault("attributes", {})["init"] = "".join(
+                        init_bits.get(b, "x") for b in reversed(w["bits"])
+                    )
+        converted_json.write_text(json.dumps(c_data), encoding="utf-8")
+        wv_flag = "" if init_bits else "-noattr "
+        r2 = run_safe(
+            [yosys, "-q", "-p", f"read_json {converted_json}; write_verilog {wv_flag}{converted_v}"],
+            cwd=tdir,
+            timeout=90.0,
+            mem_limit_mb=4096.0,
+        )
+        if r2.returncode != 0 or not converted_v.is_file():
+            raise RuntimeError(f"Stage A converted.v emit failed:\n{r2.output[-1500:]}")
 
     data = json.loads(converted_json.read_text(encoding="utf-8"))
     mod = data["modules"][top]

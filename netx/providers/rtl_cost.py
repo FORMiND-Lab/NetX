@@ -199,6 +199,10 @@ class _Counter:
             if kind in {"Port", "Parameter", "TypeParameter", "TypeAlias", "EnumType", "PackedStructType", "StructType", "UnpackedStructType"} and (
                 self.sequential or kind in {"Port", "Parameter", "TypeParameter"}
             ):
+                if self.sequential and kind == "Parameter":
+                    bw = getattr(getattr(node, "type", None), "bitWidth", 0) or 0
+                    if bw >= 128:
+                        self._const_luts[(self.scope, node.name)] = int(bw)
                 return ast.VisitAction.Skip
             allowed_syms = _SEQ_FREE_SYMBOLS if self.sequential else _FREE_SYMBOLS
             if kind not in allowed_syms:
@@ -412,10 +416,16 @@ def source_cost(text, *, top=None, sequential: bool = False):
     if sequential:
         state_vars = int(totals.get("state_var", 0))
         bit_glue = sum(int(totals.get(k, 0)) for k in ("&", "|", "^", "~^", "~", "concat", "select"))
+        scalar_bit_ops = sum(
+            int(op["cost"])
+            for op in counter.operations
+            if (op["operator"] in {"&", "|", "^", "~^", "~", "select"} and (op.get("width") or 0) == 1)
+        )
         res["c_ops"] = total_cost - state_vars
         res["c_state"] = state_vars
         res["state_vars"] = state_vars
         res["bit_glue_pct"] = round(100.0 * bit_glue / max(1, total_cost), 1)
+        res["scalar_bit_op_pct"] = round(100.0 * scalar_bit_ops / max(1, total_cost), 1)
         res["const_lut_bits"] = sum(counter._const_luts.values())
     return res
 

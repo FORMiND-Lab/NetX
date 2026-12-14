@@ -1229,11 +1229,31 @@ def analyze_sequential_netlist(
         header_block.append(f"{decl}{comma}")
     header_block.append(");")
 
+    # Extract explicit FF power-on initializers (preserved by Stage-A converted.json)
+    bit_init: dict[int, str] = {}
+    for winfo in mod.get("netnames", {}).values():
+        iv = winfo.get("attributes", {}).get("init", "")
+        if iv:
+            for b, ch in zip(winfo["bits"], reversed(iv)):
+                if isinstance(b, int) and ch in "01":
+                    bit_init[b] = ch
+    n_init_0 = sum(1 for ff in ffs if bit_init.get(ff.q_bit) == "0")
+    n_init_1 = sum(1 for ff in ffs if bit_init.get(ff.q_bit) == "1")
+    n_init_x = len(ffs) - n_init_0 - n_init_1
+    init_note = (
+        f"**{n_init_0} FFs have explicit `.INIT(1'b0)`"
+        + (f", {n_init_1} have `.INIT(1'b1)`" if n_init_1 else "")
+        + f"** ({n_init_x} unconstrained `INIT=x`) — preserve matching `reg ... = 0;` initializers on unreset registers!"
+        if (n_init_0 or n_init_1)
+        else f"none explicit (`INIT=x` on all {len(ffs)} FFs)"
+    )
+
     d_lines = [
         f"# NetX-Seq Structural Dossier (`{top}`)",
         "",
         f"- **Clock**: `{manifest['clock_port']}` | **Reset**: {rst_desc}",
         f"- **FF Sensitivity**: {ff_sens_summary}",
+        f"- **Power-On Initializers**: {init_note}",
         f"- **Stats**: {len(ffs)} FFs ({len(driver_of)} unique 2-input gates) -> **{len(groups)} register groups** ({decomp.n_cones} cones), **{data_pi_bits} data PI bits**; raw {raw_lines} -> folded **{folded_lines} lines** ({100.0 * (1.0 - folded_lines / max(1, raw_lines)):+.1f}%)",
         "",
         "## Exact Module Interface (copy verbatim)",

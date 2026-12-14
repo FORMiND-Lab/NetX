@@ -200,6 +200,7 @@ def _analyze_candidate_ops(text: str, top_k: int = 8, top: str = "dut") -> dict:
     c_ops: int | None = None
     c_state: int | None = None
     bit_glue_pct: float | None = None
+    scalar_bit_op_pct: float | None = None
     const_lut_bits: int | None = None
     cost_by_op: dict[str, int] = {}
     ast_hotspots: list[dict] = []
@@ -211,6 +212,7 @@ def _analyze_candidate_ops(text: str, top_k: int = 8, top: str = "dut") -> dict:
         c_ops = int(audit.get("c_ops", rtl_cost))
         c_state = int(audit.get("c_state", 0))
         bit_glue_pct = float(audit.get("bit_glue_pct", 0.0))
+        scalar_bit_op_pct = float(audit.get("scalar_bit_op_pct", 0.0))
         const_lut_bits = int(audit.get("const_lut_bits", 0))
         cost_by_op = dict(audit.get("cost_by_operator") or {})
         if top_k > 0:
@@ -224,6 +226,7 @@ def _analyze_candidate_ops(text: str, top_k: int = 8, top: str = "dut") -> dict:
         "c_ops": c_ops,
         "c_state": c_state,
         "bit_glue_pct": bit_glue_pct,
+        "scalar_bit_op_pct": scalar_bit_op_pct,
         "const_lut_bits": const_lut_bits,
         "bool_ops": n_bool_char,
         "bitwise_ops": n_bool_bw,
@@ -250,6 +253,20 @@ def _analyze_candidate_ops(text: str, top_k: int = 8, top: str = "dut") -> dict:
 
     # Candidate-local structural optimization hints (100% reference-free!)
     hints: list[str] = []
+    is_gate_transcription = bool(
+        rtl_cost is not None
+        and rtl_cost >= 250
+        and scalar_bit_op_pct is not None
+        and scalar_bit_op_pct >= 65.0
+    )
+    if is_gate_transcription:
+        stats["gate_transcription_detected"] = True
+        hints.append(
+            f"GATE_TRANSCRIPTION_DETECTED (scalar_bit_op_pct={scalar_bit_op_pct}%, rtl_cost={rtl_cost}): "
+            "candidate is mostly 1-bit gate-level equations copied from folded_cones.v. "
+            "Do NOT patch gate equations bit-by-bit — rewrite cleanly as word-level behavioral RTL "
+            "(grouped vectors/arrays, +, -, *, ==, <, shifts, case/if FSMs, compact LUTs)."
+        )
     if rtl_cost is not None:
         top0 = ast_hotspots[0] if ast_hotspots else {}
         concat_c = int(cost_by_op.get("concat", 0))
@@ -273,7 +290,12 @@ def _analyze_candidate_ops(text: str, top_k: int = 8, top: str = "dut") -> dict:
             hints.append(
                 f"Many separate state variables (`state_var`={state_c}) — cluster related 1-bit flags/slots into word vectors or arrays (1 cost per vector/array)."
             )
-        if concat_c >= 12 and concat_c * 5 >= rtl_cost and not has_bit_perm:
+        if concat_c >= 40 and concat_c * 4 >= rtl_cost:
+            hints.append(
+                f"Wide RHS concatenation (`concat`={concat_c}) is a large share of rtl_cost={rtl_cost} — "
+                "for fixed bit permutations, direct bit/slice assignments avoid per-operand concat cost; for datapaths, use shifts/arithmetic."
+            )
+        elif concat_c >= 12 and concat_c * 5 >= rtl_cost and not has_bit_perm:
             hints.append(
                 f"RHS concatenation (`concat`={concat_c}) is a major share of rtl_cost={rtl_cost} — "
                 "prefer word arithmetic/shifts/slices over bit-by-bit RHS concatenation."
@@ -292,10 +314,12 @@ def _analyze_candidate_ops(text: str, top_k: int = 8, top: str = "dut") -> dict:
             hints.append(
                 f"Case items (`case_item`={case_c}, 2 ops each) are large — simplify or merge redundant cases."
             )
-        if hints and (rtl_cost > 45 or n_bool_char >= 12):
+        if hints and (rtl_cost > 45 or n_bool_char >= 12 or is_gate_transcription):
             stats["polish_recommended"] = True
             stats["optimization_hint"] = " ".join(hints[:2])
-        if rtl_cost <= 12 or (not hints and (rtl_cost <= 45 and n_bool_char <= 6 or has_bit_perm and bw_c < 16)):
+        if not is_gate_transcription and (
+            rtl_cost <= 12 or (not hints and (rtl_cost <= 45 and n_bool_char <= 6 or has_bit_perm and bw_c < 16))
+        ):
             stats["stop_hint"] = (
                 f"Already near structural minimum (rtl_cost={rtl_cost}, bool_ops={n_bool_char}, no actionable hotspots) — "
                 "stop now unless a >=15% structural leap is clear."
@@ -350,25 +374,94 @@ def _cells_read_prefix(formal: bool = False) -> str:
     return f"read_verilog {'-formal ' if formal else ''}-sv {cp}; "
 
 
+def _preserve_init_aliases(mod: dict, *, zero_uninit_ffs: bool = False) -> int:
+    """Propagate explicit FF bit initializers across aliased netnames and strip `src` paths."""
+    mod.get("attributes", {}).pop("src", None)
+    initial: dict[int, str] = {}
+    for w in mod.get("netnames", {}).values():
+        attrs = w.get("attributes")
+        if attrs:
+            attrs.pop("src", None)
+            iv = attrs.get("init", "")
+            for b, ch in zip(w["bits"], reversed(iv)):
+                if isinstance(b, int) and ch in "01":
+                    initial[b] = ch
+    for c in mod.get("cells", {}).values():
+        attrs = c.get("attributes")
+        if attrs:
+            attrs.pop("src", None)
+        if zero_uninit_ffs and "dff" in str(c.get("type", "")).lower():
+            for b in c.get("connections", {}).get("Q", []):
+                if isinstance(b, int):
+                    initial.setdefault(b, "0")
+    if initial:
+        for w in mod.get("netnames", {}).values():
+            bits = w["bits"]
+            if any(isinstance(b, int) and b in initial for b in bits):
+                w.setdefault("attributes", {})["init"] = "".join(initial.get(b, "x") for b in reversed(bits))
+    return len(initial)
+
+
+def _elab_with_init(
+    src_v: Path,
+    *,
+    top: str,
+    new_top: str,
+    out_v: Path,
+    work_dir: Path,
+    use_cells: bool = False,
+    formal: bool = True,
+    zero_uninit_ffs: bool = False,
+    timeout: float = 40.0,
+) -> tuple[bool, str]:
+    cpref = _cells_read_prefix(formal=formal) if use_cells else ""
+    fflag = "-formal " if formal else ""
+    jpath = work_dir / f"{new_top}.json"
+    if formal:
+        cmd = (
+            f"{cpref}read_verilog {fflag}-sv {src_v}; hierarchy -check -top {top}; proc; flatten; "
+            f"memory_map; opt_clean; opt_dff -keepdc; rename {top} {new_top}; write_json {jpath}"
+        )
+    else:
+        cmd = (
+            f"{cpref}read_verilog -sv {src_v}; hierarchy -top {top}; proc; flatten; memory -nomap; "
+            f"opt_clean; setundef -zero -undriven -init -params; rename {top} {new_top}; write_json {jpath}"
+        )
+    rc, out, _ = _run_proc(["yosys", "-q", "-p", cmd], work_dir, timeout)
+    if rc != 0 or not jpath.is_file():
+        return False, out[-600:]
+    data = json.loads(jpath.read_text(encoding="utf-8"))
+    n_init = _preserve_init_aliases(data["modules"][new_top], zero_uninit_ffs=zero_uninit_ffs)
+    jpath.write_text(json.dumps(data), encoding="utf-8")
+    wv_opts = ("" if n_init > 0 else "-noattr ") if formal else "-noattr -siminit "
+    rc2, out2, _ = _run_proc(["yosys", "-q", "-p", f"read_json {jpath}; write_verilog {wv_opts}{out_v}"], work_dir, 30.0)
+    jpath.unlink(missing_ok=True)
+    if rc2 != 0 or not out_v.is_file():
+        return False, out2[-600:]
+    return True, ""
+
+
 def _ensure_cached_gold(gold_v: Path, meta: dict) -> tuple[Path, Path]:
     """Elaborate immutable netlist.v ONCE into `_cache/gold_formal.v` and `_cache/gold_sim.v`."""
-    gf = _CACHE / "gold_formal.v"
-    gs = _CACHE / "gold_sim.v"
+    gf = _CACHE / "gold_formal_v2.v"
+    gs = _CACHE / "gold_sim_v2.v"
     if gold_v.resolve() == (_ROOT / "netlist.v").resolve() and gf.is_file() and gs.is_file():
         return gf, gs
     top = meta["top"]
     if gold_v.resolve() == (_ROOT / "netlist.v").resolve():
-        ys = (
-            f"{_cells_read_prefix(formal=True)}read_verilog -formal -sv {gold_v}; hierarchy -check -top {top}; proc; flatten; opt_clean; "
-            f"setattr -unset init w:*; rename {top} gold; write_verilog -noattr {gf}; "
-            f"design -reset; "
-            f"{_cells_read_prefix(formal=False)}read_verilog -sv {gold_v}; hierarchy -top {top}; proc; flatten; opt_clean; "
-            f"setundef -zero -undriven -init -params; rename {top} __g; write_verilog -noattr {gs}"
+        ok_f, err_f = _elab_with_init(
+            gold_v, top=top, new_top="gold", out_v=gf, work_dir=_CACHE,
+            use_cells=True, formal=True, zero_uninit_ffs=False, timeout=45.0,
         )
-        rc, out, _ = _run_proc(["yosys", "-q", "-p", ys], _CACHE, 45.0)
-        if rc == 0 and gf.is_file() and gs.is_file():
-            return gf, gs
-        raise RuntimeError(out[-600:])
+        if not ok_f:
+            raise RuntimeError(err_f)
+        ok_s, err_s = _elab_with_init(
+            gold_v, top=top, new_top="__g", out_v=gs, work_dir=_CACHE,
+            use_cells=True, formal=False, zero_uninit_ffs=True, timeout=45.0,
+        )
+        if not ok_s:
+            raise RuntimeError(err_s)
+        return gf, gs
     raise RuntimeError("non-default gold")
 
 
@@ -398,32 +491,24 @@ def _cosim(
             return False, str(exc)[-600:]
     else:
         g_sim = tdir / "g_sim.v"
-        rc1, out1, _ = _run_proc(
-            [
-                "yosys", "-q", "-p",
-                f"read_verilog -sv {gold_v}; hierarchy -top {ctop}; proc; flatten; memory -nomap; opt_clean; "
-                f"setundef -zero -undriven -init -params; rename {ctop} __g; write_verilog -noattr {g_sim}",
-            ],
-            tdir, 30.0,
+        ok1, out1 = _elab_with_init(
+            gold_v, top=ctop, new_top="__g", out_v=g_sim, work_dir=tdir,
+            use_cells=False, formal=False, zero_uninit_ffs=True, timeout=30.0,
         )
-        if rc1 != 0:
-            return False, out1[-600:]
+        if not ok1:
+            return False, out1
 
-    rc2, out2, _ = _run_proc(
-        [
-            "yosys", "-q", "-p",
-            f"read_verilog -sv {cand_v}; hierarchy -check -top {ctop}; proc; flatten; memory -nomap; opt_clean; "
-            f"setundef -zero -undriven -init -params; rename {ctop} __c; write_verilog -noattr {c_sim}",
-        ],
-        tdir, 30.0,
+    ok2, out2 = _elab_with_init(
+        cand_v, top=ctop, new_top="__c", out_v=c_sim, work_dir=tdir,
+        use_cells=False, formal=False, zero_uninit_ffs=True, timeout=30.0,
     )
-    if rc2 != 0 or not c_sim.is_file():
+    if not ok2 or not c_sim.is_file():
         cand_txt = cand_v.read_text(encoding="utf-8", errors="replace")
         cand_ren = _rename_top(cand_txt, ctop, "__c")
         if cand_ren is not None:
             c_sim.write_text(cand_ren, encoding="utf-8")
         else:
-            return False, out2[-600:]
+            return False, out2
 
     ins = [p for p in ports if p["direction"] == "input"]
     outs = [p for p in ports if p["direction"] == "output"]
@@ -615,7 +700,15 @@ def _decode_aiger_witness(map_path: Path, ric3_out: str, ports: list[dict], clk:
     return "\n".join(lines)
 
 
-def _formal_prove(gold_v: Path, cand_v: Path, meta: dict, tdir: Path, timeout_s: int = 90) -> tuple[str, str, str | None]:
+def _formal_prove(
+    gold_v: Path,
+    cand_v: Path,
+    meta: dict,
+    tdir: Path,
+    timeout_s: int = 45,
+    state_map: dict | None = None,
+) -> tuple[str, str, str | None]:
+    t0 = time.monotonic()
     top = meta["top"]
     ctop = meta.get("candidate_top") or top
     clk = meta["clock_port"]
@@ -627,7 +720,6 @@ def _formal_prove(gold_v: Path, cand_v: Path, meta: dict, tdir: Path, timeout_s:
     outs = [p for p in ports if p["direction"] == "output"]
     out_idx = {p["name"]: i for i, p in enumerate(outs)}
 
-    # Reuse cached init-stripped gold when verifying against netlist.v
     if gold_v.resolve() == (_ROOT / "netlist.v").resolve():
         try:
             gold_formal, _ = _ensure_cached_gold(gold_v, meta)
@@ -635,30 +727,22 @@ def _formal_prove(gold_v: Path, cand_v: Path, meta: dict, tdir: Path, timeout_s:
             return "error", str(exc)[-600:], None
     else:
         gold_formal = tdir / "gold.v"
-        r1, o1, _ = _run_proc(
-            [
-                "yosys", "-q", "-p",
-                f"read_verilog -formal -sv {gold_v}; hierarchy -check -top {ctop}; proc; flatten; opt_clean; "
-                f"setattr -unset init w:*; rename {ctop} gold; write_verilog -noattr {gold_formal}",
-            ],
-            tdir, 30.0,
+        ok1, o1 = _elab_with_init(
+            gold_v, top=ctop, new_top="gold", out_v=gold_formal, work_dir=tdir,
+            use_cells=False, formal=True, zero_uninit_ffs=False, timeout=30.0,
         )
-        if r1 != 0:
-            return "error", o1[-600:], None
+        if not ok1:
+            return "error", o1, None
 
     gate_formal = tdir / "gate.v"
-    r2, o2, _ = _run_proc(
-        [
-            "yosys", "-q", "-p",
-            f"read_verilog -formal -sv {cand_v}; hierarchy -check -top {ctop}; proc; flatten; opt_clean; "
-            f"setattr -unset init w:*; rename {ctop} gate; write_verilog -noattr {gate_formal}",
-        ],
-        tdir, 30.0,
+    ok2, o2 = _elab_with_init(
+        cand_v, top=ctop, new_top="gate", out_v=gate_formal, work_dir=tdir,
+        use_cells=False, formal=True, zero_uninit_ffs=False, timeout=30.0,
     )
-    if r2 != 0:
-        return "error", o2[-600:], None
+    if not ok2:
+        return "error", o2, None
 
-    # 1. Sound 1-reset-cycle AIGER miter (with memory_map BEFORE aigmap, honoring output_masks!)
+    # 1. Sound 1-reset-cycle miter (preserving explicit FF initializers & output_masks)
     dm = [f"module dp_miter({', '.join(p['name'] for p in ins)}, output trigger);"]
     for p in ins:
         rng = f"[{p['width']-1}:0] " if p["width"] > 1 else ""
@@ -684,12 +768,10 @@ def _formal_prove(gold_v: Path, cand_v: Path, meta: dict, tdir: Path, timeout_s:
         else:
             diff_terms.append(f"(gold_o{i} != gate_o{i})")
     diff = " || ".join(diff_terms) or "1'b0"
-    if rst is not None:
-        dm.append(f"  assign trigger = started && ({diff});")
-    else:
-        dm.append(f"  assign trigger = {diff};")
+    dm.append(f"  assign trigger = started && ({diff});" if rst is not None else f"  assign trigger = {diff};")
     dm += [f"  always @(posedge {clk}) started <= 1'b1;", "endmodule"]
     (tdir / "dp_miter.v").write_text("\n".join(dm) + "\n", encoding="utf-8")
+    (tdir / "dp_miter.sv").write_text("\n".join(dm[:-1] + ["  always @* assert(!trigger);", "endmodule"]) + "\n", encoding="utf-8")
 
     miter_aig = tdir / "miter.aig"
     miter_map = tdir / "miter.map"
@@ -700,21 +782,42 @@ def _formal_prove(gold_v: Path, cand_v: Path, meta: dict, tdir: Path, timeout_s:
             "prep -top dp_miter -flatten; memory_map; async2sync; dffunmap; techmap; setundef -anyseq; "
             f"aigmap; opt_clean; write_aiger -zinit -map {miter_map} {miter_aig}",
         ],
-        tdir, 45.0,
+        tdir, 40.0,
     )
-    if ra == 0 and miter_aig.is_file() and miter_aig.stat().st_size > 0:
-        # Parallel portfolio race: dprove || pdr || rIC3 --ic3-inn bounded <= 26s (stays under Codex 30s yield!)
-        race_budget = min(26.0, max(12.0, float(timeout_s)))
-        cancel = threading.Event()
-        lanes: list[tuple[str, Path | None, list[str], str]] = [
-            ("abc dprove", tdir / "cex_dp.txt", ["yosys-abc", "-c", f"read_aiger {miter_aig}; dprove; write_cex -n {tdir/'cex_dp.txt'}"], "abc"),
-            ("abc pdr", tdir / "cex_pdr.txt", ["yosys-abc", "-c", f"read_aiger {miter_aig}; pdr; write_cex -n {tdir/'cex_pdr.txt'}"], "abc"),
-        ]
-        if shutil.which("rIC3"):
-            lanes.append(("rIC3 ic3-inn", None, ["rIC3", "-e", "ic3", "--ic3-inn", "--witness", str(miter_aig)], "ric3"))
+    aig_ok = ra == 0 and miter_aig.is_file() and miter_aig.stat().st_size > 0
+    total_budget = max(14.0, min(150.0, float(timeout_s)))
 
-        def _lane(name: str, cex_p: Path | None, cmd: list[str], kind: str) -> tuple[str, str, str | None]:
-            rc_l, out_l, to_l = _run_proc(cmd, tdir, race_budget, cancel=cancel)
+    def _race_lanes(aig_p: Path | None, map_p: Path | None, sby_inputs: list[Path], sby_top: str, bud: float, include_pdr: bool = False) -> tuple[str, str, str | None]:
+        if bud < 3.0:
+            return "unknown", "timeout", None
+        cancel = threading.Event()
+        lanes: list[tuple[str, Path | None, list[str], str]] = []
+        if aig_p and aig_p.is_file():
+            if shutil.which("rIC3"):
+                lanes.append(("rIC3 ic3-inn", None, ["rIC3", "-e", "ic3", "--ic3-inn", "--witness", str(aig_p)], "ric3"))
+            if include_pdr:
+                lanes.append(("abc pdr", tdir / "cex_pdr.txt", ["yosys-abc", "-c", f"read_aiger {aig_p}; pdr; write_cex -n {tdir/'cex_pdr.txt'}"], "abc"))
+            else:
+                lanes.append(("abc dprove", tdir / "cex_dp.txt", ["yosys-abc", "-c", f"read_aiger {aig_p}; dprove; write_cex -n {tdir/'cex_dp.txt'}"], "abc"))
+        if shutil.which("sby") and sby_inputs:
+            sby_dir = tdir / f"sby_{int(time.monotonic() * 1000) % 100000}"
+            sby_dir.mkdir(parents=True, exist_ok=True)
+            sf = sby_dir / "chk.sby"
+            sb = max(5, int(bud))
+            reads = " ".join(str(p) for p in sby_inputs)
+            sf.write_text(
+                f"[options]\nmode prove\ndepth 32\ntimeout {sb}\n"
+                "[engines]\nsmtbmc bitwuzla\n"
+                f"[script]\nread_verilog -formal -sv {reads}\n"
+                f"prep -top {sby_top} -flatten\nmemory_map\nasync2sync\ndffunmap\nsetundef -anyseq\n",
+                encoding="utf-8",
+            )
+            lanes.append(("smtbmc bitwuzla", None, ["sby", "-f", str(sf)], "sby"))
+        if not lanes:
+            return "unknown", "no_solver", None
+
+        def _exec(name: str, cex_p: Path | None, cmd: list[str], kind: str) -> tuple[str, str, str | None]:
+            rc_l, out_l, to_l = _run_proc(cmd, tdir, bud, cancel=cancel)
             if not to_l:
                 if kind == "ric3":
                     if rc_l == 20 or re.search(r"(?m)^UNSAT\b", out_l):
@@ -722,67 +825,99 @@ def _formal_prove(gold_v: Path, cand_v: Path, meta: dict, tdir: Path, timeout_s:
                         return "equiv", name, None
                     if rc_l == 10 or re.search(r"(?m)^SAT\b", out_l):
                         cancel.set()
-                        cex_txt = _decode_aiger_witness(miter_map, out_l, ports, clk, rst)
+                        cex_txt = _decode_aiger_witness(map_p, out_l, ports, clk, rst) if map_p else None
                         return "different", f"{name} counterexample", cex_txt
-                else:
+                elif kind == "abc":
                     if any(k in out_l for k in ("Networks are equivalent", "Property proved", "UNSATISFIABLE")):
                         cancel.set()
                         return "equiv", name, None
                     if any(k in out_l for k in ("Networks are not equivalent", "was asserted in frame", "SATISFIABLE")):
                         cancel.set()
-                        cex_txt = _decode_abc_cex(miter_map, cex_p, ports, clk, rst) if cex_p else None
+                        cex_txt = _decode_abc_cex(map_p, cex_p, ports, clk, rst) if (map_p and cex_p) else None
                         return "different", f"{name} counterexample", cex_txt
+                elif kind == "sby":
+                    if "DONE (PASS" in out_l:
+                        cancel.set()
+                        return "equiv", name, None
+                    if "DONE (FAIL" in out_l:
+                        cancel.set()
+                        return "different", f"{name} counterexample", None
             return "unknown", name, None
 
         with concurrent.futures.ThreadPoolExecutor(max_workers=len(lanes)) as pool:
-            futs = [pool.submit(_lane, n, cp, c, k) for n, cp, c, k in lanes]
+            futs = [pool.submit(_exec, n, cp, c, k) for n, cp, c, k in lanes]
             for f in concurrent.futures.as_completed(futs):
                 st, eng, cex_txt = f.result()
                 if st in ("equiv", "different"):
                     cancel.set()
                     return st, eng, cex_txt
-        return "unknown", "formal proof exceeded 26s interactive budget — check state/counter alignment or debug with sim-diff/check-cone", None
+        return "unknown", "undecided", None
 
-    # 2. Fast bounded SBY fallback only if AIGER export failed (strictly capped <= 22s)
-    if gold_formal != (tdir / "gold.v"):
-        (tdir / "gold.v").write_text(gold_formal.read_text(encoding="utf-8"), encoding="utf-8")
-    miter = [f"module miter({', '.join(p['name'] for p in ins)});"]
-    for p in ins:
-        rng = f"[{p['width']-1}:0] " if p["width"] > 1 else ""
-        miter.append(f"  input {rng}{p['name']};")
-    for side in ("gold", "gate"):
-        for i, p in enumerate(outs):
-            rng = f"[{p['width']-1}:0] " if p["width"] > 1 else ""
-            miter.append(f"  wire {rng}{side}_o{i};")
-        conns = [f".{p['name']}({p['name']})" for p in ins] + [f".{p['name']}({side}_o{i})" for i, p in enumerate(outs)]
-        miter.append(f"  {side} u_{side}({', '.join(conns)});")
-    eq = " && ".join(f"(gold_o{i} == gate_o{i})" for i in range(len(outs))) or "1'b1"
-    miter += ["  reg started = 0;", f"  always @(posedge {clk}) begin"]
-    if rst is not None:
-        miter.append(f"    if (!started) assume({rst} == 1'b{rst_act});")
-        miter.append(f"    if (started) assert({eq});")
-    else:
-        miter.append(f"    assert({eq});")
-    miter += ["    started <= 1;", "  end", "endmodule"]
-    (tdir / "miter.sv").write_text("\n".join(miter) + "\n", encoding="utf-8")
+    sby_inputs = [gold_formal, gate_formal, tdir / "dp_miter.sv"]
+    rem = lambda: max(0.0, total_budget - (time.monotonic() - t0))
 
-    sby_bud = min(22, max(10, int(timeout_s)))
-    sby_cfg = (
-        f"[options]\nmode prove\ndepth 32\ntimeout {sby_bud}\n"
-        "[engines]\nsmtbmc bitwuzla\n"
-        "[script]\nread_verilog -formal -sv gold.v gate.v miter.sv\n"
-        "prep -top miter -flatten\nasync2sync\ndffunmap\n"
-        "[files]\ngold.v\ngate.v\nmiter.sv\n"
-    )
-    sby_f = tdir / "chk_bitwuzla.sby"
-    sby_f.write_text(sby_cfg, encoding="utf-8")
-    _, out_s, to_s = _run_proc(["sby", "-f", str(sby_f)], tdir, sby_bud + 3.0)
-    if not to_s:
-        if "DONE (PASS" in out_s:
-            return "equiv", "smtbmc bitwuzla", None
-        if "DONE (FAIL" in out_s:
-            return "different", "smtbmc bitwuzla counterexample", None
-    return "unknown", "formal proof timed out", None
+    # 2a. Fast Wave-1 probe first (unless explicit state_map was supplied) so small designs finish in <1s
+    if state_map is None:
+        quick_b = min(10.0, rem()) if (rst is not None and rem() >= 18.0) else rem()
+        st, eng, cex = _race_lanes(miter_aig if aig_ok else None, miter_map if aig_ok else None, sby_inputs, "dp_miter", quick_b)
+        if st in ("equiv", "different"):
+            return st, eng, cex
+
+    # 2b. Sound LCF State-Bijection / Dual-Rail NI / Word-Level k-Induction (`_bijection`)
+    strengthened_v: str | None = None
+    if rst is not None and rst_act is not None and rem() >= 8.0:
+        try:
+            import _bijection  # deployed hermetically into opaque sandbox `_lib/`
+            bij = _bijection.try_bijection_inductive_proof(
+                gold_formal_v=gold_formal,
+                gate_formal_v=gate_formal,
+                gold_top="gold",
+                gate_top="gate",
+                clock_port=clk,
+                reset_port=rst,
+                reset_active=rst_act,
+                output_masks=masks or None,
+                state_map=state_map,
+                timeout=min(75.0, rem() * (0.65 if state_map else 0.52)),
+            )
+            if bij.status == "equiv":
+                return "equiv", bij.engine, None
+            if bij.strengthened_miter_v:
+                strengthened_v = bij.strengthened_miter_v
+        except Exception:
+            pass
+
+    # 2c. Remaining budget race (on invariant-strengthened miter if available, else original + abc pdr)
+    if rem() >= 4.0:
+        if strengthened_v:
+            inv_v = tdir / "inv_miter.v"
+            inv_sv = tdir / "inv_miter.sv"
+            inv_aig = tdir / "inv_miter.aig"
+            inv_map = tdir / "inv_miter.map"
+            inv_v.write_text(strengthened_v, encoding="utf-8")
+            inv_sv.write_text(
+                "\n".join(strengthened_v.splitlines()[:-1] + ["  always @* assert(!trigger);", "endmodule"]) + "\n",
+                encoding="utf-8",
+            )
+            ri, _, _ = _run_proc(
+                [
+                    "yosys", "-q", "-p",
+                    f"read_verilog -formal -sv {inv_v}; prep -top __dp_miter -flatten; "
+                    "async2sync; dffunmap; techmap; setundef -anyseq; aigmap; opt_clean; "
+                    f"write_aiger -zinit -map {inv_map} {inv_aig}",
+                ],
+                tdir, min(25.0, rem() * 0.40),
+            )
+            ia_ok = ri == 0 and inv_aig.is_file() and inv_aig.stat().st_size > 0
+            st, eng, cex = _race_lanes(inv_aig if ia_ok else (miter_aig if aig_ok else None), inv_map if ia_ok else miter_map, [inv_sv], "__dp_miter", rem())
+            if st in ("equiv", "different"):
+                return st, f"inv+{eng}", cex
+        else:
+            st, eng, cex = _race_lanes(miter_aig if aig_ok else None, miter_map if aig_ok else None, sby_inputs, "dp_miter", rem(), include_pdr=True)
+            if st in ("equiv", "different"):
+                return st, eng, cex
+
+    return "unknown", f"formal proof exceeded {int(total_budget)}s interactive budget — pass --state-map state_map.json or --timeout 120, or debug with sim-diff/check-cone", None
 
 
 def _cmd_verify(args: argparse.Namespace) -> int:
@@ -857,21 +992,38 @@ def _cmd_verify(args: argparse.Namespace) -> int:
             }))
             return 1
 
-        # 4. Unbounded 1-reset-cycle formal equivalence (optionally fast-chained against _tmp/best_verified.v)
-        timeout_s = int(args.timeout or meta.get("check_timeout_s", 90))
+        # 4. Unbounded 1-reset-cycle formal equivalence (with optional state_map & fast LCF transitivity)
+        n_ffs_m = int(meta.get("n_ffs", 0))
+        default_t = 95 if n_ffs_m >= 300 else (75 if n_ffs_m >= 80 else 30)
+        timeout_s = int(args.timeout or default_t)
+        state_map_obj = None
+        sm_arg = getattr(args, "state_map", None)
+        sm_path = Path(sm_arg).resolve() if sm_arg else (_ROOT / "state_map.json")
+        if sm_path.is_file():
+            try:
+                state_map_obj = json.loads(sm_path.read_text(encoding="utf-8"))
+            except Exception:
+                state_map_obj = None
         best_path = _TMP / "best_verified.v"
         prove_ref = best_path if (getattr(args, "against_best", False) and best_path.is_file()) else ref
-        status, eng, formal_cex = _formal_prove(prove_ref, cand, meta, tdir, timeout_s=timeout_s)
+        status, eng, formal_cex = _formal_prove(
+            prove_ref, cand, meta, tdir, timeout_s=timeout_s,
+            state_map=state_map_obj if prove_ref == ref else None,
+        )
         if prove_ref == best_path and status == "unknown":
-            status, eng, formal_cex = _formal_prove(ref, cand, meta, tdir, timeout_s=timeout_s)
+            status, eng, formal_cex = _formal_prove(
+                ref, cand, meta, tdir, timeout_s=timeout_s, state_map=state_map_obj,
+            )
+            prove_ref = ref
         elif prove_ref == best_path and status == "equiv":
             eng = f"lcf_trans:{eng}"
 
-        # 5. Track best verified snapshot, 3-refinement budget (counting ALL attempts after baseline!), & 2-strike breaker
+        # 5. Track best verified snapshot, LCF chain persistence, 3-refinement budget (ignoring gate transcriptions!), & 2-strike breaker
         is_new_best = False
         best_rtl_cost = None
         best_ops = None
         best_lines = None
+        is_transcribed = bool(cand_stats.get("gate_transcription_detected"))
         state_path = _TMP / "verify_state.json"
         max_refinements = 3
         state = {"has_baseline": False, "ref_attempts": 0, "unknown_after_base": 0}
@@ -881,7 +1033,7 @@ def _cmd_verify(args: argparse.Namespace) -> int:
             except Exception:
                 state = {"has_baseline": False, "ref_attempts": 0, "unknown_after_base": 0}
         had_baseline = bool(state.get("has_baseline"))
-        if had_baseline:
+        if had_baseline and not is_transcribed:
             state["ref_attempts"] = int(state.get("ref_attempts", 0)) + 1
             if status == "unknown":
                 state["unknown_after_base"] = int(state.get("unknown_after_base", 0)) + 1
@@ -889,7 +1041,8 @@ def _cmd_verify(args: argparse.Namespace) -> int:
         prev_best_rc = None
         prev_best_bo = None
         if status == "equiv":
-            state["has_baseline"] = True
+            if not is_transcribed:
+                state["has_baseline"] = True
             if best_path.is_file():
                 prev_stats = _analyze_candidate_ops(best_path.read_text(encoding="utf-8", errors="replace"), top_k=0, top=top)
                 prev_best_rc = prev_stats.get("rtl_cost")
@@ -910,6 +1063,22 @@ def _cmd_verify(args: argparse.Namespace) -> int:
                 best_rtl_cost = cand_stats.get("rtl_cost")
                 best_ops = cand_stats["total_ops"]
                 best_lines = cand_stats["lines"]
+
+            # Persist LCF transitivity chain so host kernel can independently replay `gold -> step_1 -> ... -> best`
+            if is_new_best:
+                chain_dir = _TMP / "lcf_chain"
+                chain_dir.mkdir(parents=True, exist_ok=True)
+                chain_meta_p = chain_dir / "chain.json"
+                steps_list: list[str] = []
+                if prove_ref == best_path and chain_meta_p.is_file():
+                    try:
+                        steps_list = list(json.loads(chain_meta_p.read_text(encoding="utf-8")).get("steps", []))
+                    except Exception:
+                        steps_list = []
+                step_name = f"step_{len(steps_list) + 1:03d}.v"
+                (chain_dir / step_name).write_text(cand_text, encoding="utf-8")
+                steps_list.append(step_name)
+                chain_meta_p.write_text(json.dumps({"steps": steps_list}, indent=2) + "\n", encoding="utf-8")
         state_path.write_text(json.dumps(state), encoding="utf-8")
 
         res = {
@@ -997,29 +1166,52 @@ def _cmd_cone(args: argparse.Namespace) -> int:
     return 0
 
 
-def _parse_sat_cex(path: Path) -> dict | None:
-    if not path.is_file():
-        return None
-    try:
-        raw = json.loads(path.read_text(encoding="utf-8"))
-        models = raw.get("models") or []
-        if not models:
-            return None
-        sigs = models[0].get("signals") or {}
-        ins, gold, gate = {}, {}, {}
-        for k, v in sorted(sigs.items()):
-            c = k.lstrip("\\")
-            bits = v.get("bits") if isinstance(v, dict) else str(v)
-            bstr = "".join(str(b) for b in reversed(bits)) if isinstance(bits, list) else str(bits)
-            if c.startswith("in_"):
-                ins[c[3:]] = bstr
-            elif c.startswith("gold_"):
-                gold[c[5:]] = bstr
-            elif c.startswith("gate_"):
-                gate[c[5:]] = bstr
+def _parse_sat_cex(path: Path, sat_stdout: str = "") -> dict | None:
+    ins, gold, gate = {}, {}, {}
+
+    def _bucket(name: str, bstr: str) -> None:
+        c = name.lstrip("\\")
+        if c.startswith("in_"):
+            ins[c[3:]] = bstr
+        elif c.startswith("gold_"):
+            gold[c[5:]] = bstr
+        elif c.startswith("gate_"):
+            gate[c[5:]] = bstr
+
+    if path.is_file():
+        try:
+            raw = json.loads(path.read_text(encoding="utf-8"))
+            # Yosys WaveDrom JSON: {"signal": [{"name": "in_a", "wave": "=4", "data": ["0001", ""]}, ...]}
+            if isinstance(raw.get("signal"), list):
+                for entry in raw["signal"]:
+                    if not isinstance(entry, dict) or "name" not in entry:
+                        continue
+                    data = entry.get("data")
+                    wave = str(entry.get("wave") or "")
+                    if isinstance(data, list) and data:
+                        bstr = str(data[0])
+                    elif wave and wave[0] in "01xz":
+                        bstr = wave[0]
+                    else:
+                        continue
+                    _bucket(str(entry["name"]), bstr)
+            # Legacy schema fallback
+            elif isinstance(raw.get("models"), list) and raw["models"]:
+                sigs = raw["models"][0].get("signals") or {}
+                for k, v in sorted(sigs.items()):
+                    bits = v.get("bits") if isinstance(v, dict) else str(v)
+                    bstr = "".join(str(b) for b in reversed(bits)) if isinstance(bits, list) else str(bits)
+                    _bucket(k, bstr)
+        except Exception:
+            pass
+    if sat_stdout:
+        for ln in sat_stdout.splitlines():
+            m = re.match(r"^\s*\\?((?:in|gold|gate)_\S+)\s+\d+\s+\S+\s+([01xz]+)\b", ln)
+            if m:
+                _bucket(m.group(1), m.group(2))
+    if ins or gold or gate:
         return {"inputs": ins, "expected": gold, "got": gate}
-    except Exception:
-        return None
+    return None
 
 
 def _cmd_check_cone(args: argparse.Namespace) -> int:
@@ -1082,7 +1274,7 @@ def _cmd_check_cone(args: argparse.Namespace) -> int:
 
         _, out_sat, _ = _run_proc(
             [
-                "yosys", "-q", "-p",
+                "yosys", "-p",
                 f"read_verilog -sv {orig}; hierarchy -check -top {cid}; rename {cid} gold; proc; flatten; opt_clean; design -stash gold; "
                 f"read_verilog -sv {cand}; hierarchy -check -top {cid}; rename {cid} gate; proc; flatten; opt_clean; design -copy-from gold -as gold gold; "
                 "miter -equiv -flatten gold gate miter; hierarchy -top miter; flatten; opt_clean; "
@@ -1103,7 +1295,7 @@ def _cmd_check_cone(args: argparse.Namespace) -> int:
                 "status": "different",
                 "engine": "yosys_sat",
                 "elapsed_s": round(time.monotonic() - t0, 3),
-                "cex": _parse_sat_cex(tdir / "cex.json"),
+                "cex": _parse_sat_cex(tdir / "cex.json", out_sat),
                 "cand_stats": cand_stats,
             }, indent=2))
             return 1
@@ -1123,10 +1315,10 @@ def _cmd_table(args: argparse.Namespace) -> int:
     tot_in = sum(w for _, w in ins)
     out_w = int(c["out_width"])
     if tot_in > args.max_inputs:
-        print(f"Cone `{cid}` has {tot_in} input bits (> --max-inputs {args.max_inputs}). Pass --max-inputs {tot_in} if <= 10.")
+        print(f"Cone `{cid}` has {tot_in} input bits (> --max-inputs {args.max_inputs}). Pass --max-inputs {tot_in} if <= 14.")
         return 1
-    if tot_in > 10:
-        print(f"Refusing to enumerate > 10 input bits ({tot_in} bits).")
+    if tot_in > 14:
+        print(f"Refusing to enumerate > 14 input bits ({tot_in} bits).")
         return 1
 
     with tempfile.TemporaryDirectory(dir=_TMP) as td:
@@ -1216,10 +1408,11 @@ def main() -> int:
     ap = argparse.ArgumentParser(prog="netx_seq.py")
     sub = ap.add_subparsers(dest="cmd", required=True)
 
-    p_v = sub.add_parser("verify", help="Full syntax, port, co-sim, formal SEC, and AST RTL cost audit")
+    p_v = sub.add_parser("verify", help="Full syntax, port, co-sim, formal SEC (auto-bijection + rIC3/ABC/Bitwuzla), and AST RTL cost audit")
     p_v.add_argument("candidate")
     p_v.add_argument("--timeout", type=int, default=0)
     p_v.add_argument("--against-best", action="store_true", help="Fast LCF transitivity proof against _tmp/best_verified.v")
+    p_v.add_argument("--state-map", type=str, default=None, help="Optional JSON mapping gold FF/bus names to candidate reg names")
 
     p_cost = sub.add_parser("cost", help="Instant (<0.05s) elaborated AST rtl_cost & bool_ops audit")
     p_cost.add_argument("candidate")
@@ -1279,3 +1472,48 @@ def render_ast_cost_module() -> str:
     idx_hotspots = src.index("\ndef cost_hotspots(")
     cut_warn = src.index("\ndef _quality_warning(")
     return src[:cut_gate].rstrip() + "\n\n" + src[idx_hotspots:cut_warn].lstrip()
+
+
+def render_bijection_module() -> str:
+    """Render standalone hermetic `_bijection.py` from `netx/seq/bijection.py`.
+
+    Single source of truth with ZERO NetX imports and ZERO host paths.
+    """
+    from pathlib import Path as _Path
+
+    src = (_Path(__file__).resolve().parent / "bijection.py").read_text(encoding="utf-8")
+    shim = '''import os as _os, shutil as _shutil, signal as _signal, subprocess as _subprocess
+from dataclasses import dataclass as _dc
+
+@_dc
+class _RunRes:
+    returncode: int
+    output: str
+    timed_out: bool
+
+def resolve_tool(name: str) -> str:
+    p = _shutil.which(name)
+    if not p:
+        raise FileNotFoundError(name)
+    return p
+
+def run_safe(cmd: list[str], *, cwd: Path, timeout: float = 60.0, mem_limit_mb: float = 4096.0, cancel=None) -> _RunRes:
+    def _pre() -> None:
+        try: _os.setsid()
+        except OSError: pass
+        try: Path("/proc/self/oom_score_adj").write_text("500")
+        except OSError: pass
+    proc = _subprocess.Popen(cmd, cwd=str(cwd), stdout=_subprocess.PIPE, stderr=_subprocess.STDOUT, text=True, preexec_fn=_pre)
+    try:
+        out, _ = proc.communicate(timeout=max(0.5, float(timeout)))
+        return _RunRes(int(proc.returncode or 0), out or "", False)
+    except _subprocess.TimeoutExpired:
+        try: _os.killpg(proc.pid, _signal.SIGKILL)
+        except OSError: pass
+        try: proc.wait(timeout=1.5)
+        except Exception: pass
+        return _RunRes(124, "", True)
+'''
+    needle = "from netx.loca.resources import resolve_tool, run_safe"
+    assert needle in src, "bijection.py import line changed"
+    return src.replace(needle, shim, 1)
