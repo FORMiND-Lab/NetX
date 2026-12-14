@@ -282,60 +282,78 @@ def _fanin_cone(
     leaves: set[int] = set()
     topo: list[int] = []
 
-    def _dfs(bit: int) -> None:
-        if bit in visited:
-            return
-        visited.add(bit)
-        cell = driver_of.get(bit)
-        if cell is None:
-            leaves.add(bit)
-            return
-        for inp in _gate_inputs(cell):
-            if isinstance(inp, int):
-                _dfs(inp)
-        topo.append(bit)
-
     for r in roots:
-        if isinstance(r, int):
-            _dfs(r)
+        if not isinstance(r, int) or r in visited:
+            continue
+        stack: list[tuple[int, bool]] = [(r, False)]
+        while stack:
+            bit, expanded = stack.pop()
+            if expanded:
+                topo.append(bit)
+                continue
+            if bit in visited:
+                continue
+            visited.add(bit)
+            cell = driver_of.get(bit)
+            if cell is None:
+                leaves.add(bit)
+                continue
+            stack.append((bit, True))
+            for inp in reversed(_gate_inputs(cell)):
+                if isinstance(inp, int) and inp not in visited:
+                    stack.append((inp, False))
     return topo, leaves
 
 
 def _strongly_connected_components(nodes: list[int], adj: dict[int, set[int]]) -> list[list[int]]:
-    """Tarjan's SCC algorithm on directed graph `adj`."""
+    """Iterative Tarjan's SCC algorithm on directed graph `adj` (safe for >10k FFs)."""
     index = 0
-    stack: list[int] = []
+    tarjan_stack: list[int] = []
     on_stack: set[int] = set()
     indices: dict[int, int] = {}
     lowlink: dict[int, int] = {}
     sccs: list[list[int]] = []
 
-    def strongconnect(v: int) -> None:
-        nonlocal index
-        indices[v] = index
-        lowlink[v] = index
+    for start in nodes:
+        if start in indices:
+            continue
+        call_stack: list[tuple[int, list[int], int]] = [(start, list(adj.get(start, ())), 0)]
+        indices[start] = index
+        lowlink[start] = index
         index += 1
-        stack.append(v)
-        on_stack.add(v)
-        for w in adj.get(v, ()):
-            if w not in indices:
-                strongconnect(w)
-                lowlink[v] = min(lowlink[v], lowlink[w])
-            elif w in on_stack:
-                lowlink[v] = min(lowlink[v], indices[w])
-        if lowlink[v] == indices[v]:
-            comp: list[int] = []
-            while True:
-                w = stack.pop()
-                on_stack.remove(w)
-                comp.append(w)
-                if w == v:
-                    break
-            sccs.append(comp)
+        tarjan_stack.append(start)
+        on_stack.add(start)
 
-    for n in nodes:
-        if n not in indices:
-            strongconnect(n)
+        while call_stack:
+            v, nbrs, pos = call_stack[-1]
+            if pos < len(nbrs):
+                call_stack[-1] = (v, nbrs, pos + 1)
+                w = nbrs[pos]
+                if w not in indices:
+                    indices[w] = index
+                    lowlink[w] = index
+                    index += 1
+                    tarjan_stack.append(w)
+                    on_stack.add(w)
+                    call_stack.append((w, list(adj.get(w, ())), 0))
+                elif w in on_stack:
+                    if indices[w] < lowlink[v]:
+                        lowlink[v] = indices[w]
+            else:
+                call_stack.pop()
+                if lowlink[v] == indices[v]:
+                    comp: list[int] = []
+                    while True:
+                        w = tarjan_stack.pop()
+                        on_stack.remove(w)
+                        comp.append(w)
+                        if w == v:
+                            break
+                    sccs.append(comp)
+                if call_stack:
+                    parent = call_stack[-1][0]
+                    if lowlink[v] < lowlink[parent]:
+                        lowlink[parent] = lowlink[v]
     return sccs
 
 

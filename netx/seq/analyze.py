@@ -772,7 +772,7 @@ def _build_folded_exprs(
             return f"{_negate_expr(se)} | {_wrap(he)}"
         return f"{_wrap(se)} ? {_wrap(he)} : {_wrap(le)}"
 
-    def _get(b: int | str, is_root: bool = False) -> tuple[str, int]:
+    def _resolve_leaf(b: int | str, is_root: bool = False) -> tuple[str, int] | None:
         if b == "0":
             return "1'b0", 0
         if b == "1":
@@ -786,66 +786,88 @@ def _build_folded_exprs(
             return shared_ctrl_name[b], 0
         if b in expr_cache:
             return expr_cache[b]
-        # Compute recursively
-        m = mux_cache.get(b)
-        if m is not None:
-            sel_b, hi_b, hi_inv, lo_b, lo_inv, inv_o = m
-            se, sd = _get(sel_b)
-            he, hd = _get(hi_b)
-            le, ld = _get(lo_b)
-            if hi_inv:
-                he = _negate_expr(he)
-            if lo_inv:
-                le = _negate_expr(le)
-            if inv_o:
-                he = _negate_expr(he)
-                le = _negate_expr(le)
-            e = _simplify_mux(se, he, le)
-            d = 1 + max(sd, hd, ld)
-        else:
-            cell = driver_of[b]
-            ct = cell["type"]
-            inps = _gate_inputs(cell)
-            es = [_get(x) for x in inps]
-            d = 1 + max(x[1] for x in es)
-            a_e = es[0][0]
-            if ct == "$_BUF_":
-                e = a_e
-            elif ct == "$_NOT_":
-                e = _negate_expr(a_e)
-            elif ct == "$_AND_":
-                e = f"{_wrap(a_e)} & {_wrap(es[1][0])}"
-            elif ct == "$_NAND_":
-                e = f"~({_wrap(a_e)} & {_wrap(es[1][0])})"
-            elif ct == "$_OR_":
-                e = f"{_wrap(a_e)} | {_wrap(es[1][0])}"
-            elif ct == "$_NOR_":
-                e = f"~({_wrap(a_e)} | {_wrap(es[1][0])})"
-            elif ct == "$_XOR_":
-                e = f"{_wrap(a_e)} ^ {_wrap(es[1][0])}"
-            elif ct == "$_XNOR_":
-                e = f"~({_wrap(a_e)} ^ {_wrap(es[1][0])})"
-            elif ct == "$_ANDNOT_":
-                e = f"{_wrap(a_e)} & {_negate_expr(es[1][0])}"
-            elif ct == "$_ORNOT_":
-                e = f"{_wrap(a_e)} | {_negate_expr(es[1][0])}"
-            else:
-                e = f"{ct}({', '.join(x[0] for x in es)})"
+        return None
 
-        # Materialize as local temporary if multi-fanout (and non-trivial) or too deep/long
+    def _compute_bottom_up(root_bit: int | str) -> tuple[str, int]:
         nonlocal local_idx
-        if not is_root and b not in root_set and (
-            (fanout[b] >= 2 and (len(e) > 22 or d >= 2)) or len(e) > max_inline_len or d > max_inline_depth
-        ):
-            tname = f"{prefix}t{local_idx}"
-            local_idx += 1
-            local_defs.append((tname, e))
-            expr_cache[b] = (tname, 0)
-            return tname, 0
-        expr_cache[b] = (e, d)
-        return e, d
+        res = _resolve_leaf(root_bit, is_root=True)
+        if res is not None:
+            return res
+        assert isinstance(root_bit, int)
+        stack: list[tuple[int, bool, bool]] = [(root_bit, True, False)]
+        while stack:
+            b, is_root, ready = stack.pop()
+            if not is_root and b in expr_cache:
+                continue
+            if not ready:
+                stack.append((b, is_root, True))
+                m = mux_cache.get(b)
+                if m is not None:
+                    deps = [m[0], m[1], m[3]]
+                else:
+                    deps = _gate_inputs(driver_of[b])
+                for x in reversed(deps):
+                    if isinstance(x, int) and _resolve_leaf(x, is_root=False) is None:
+                        stack.append((x, False, False))
+                continue
 
-    root_exprs = [_get(r, is_root=True)[0] for r in roots]
+            m = mux_cache.get(b)
+            if m is not None:
+                sel_b, hi_b, hi_inv, lo_b, lo_inv, inv_o = m
+                se, sd = _resolve_leaf(sel_b, is_root=False)  # type: ignore[misc]
+                he, hd = _resolve_leaf(hi_b, is_root=False)   # type: ignore[misc]
+                le, ld = _resolve_leaf(lo_b, is_root=False)   # type: ignore[misc]
+                if hi_inv:
+                    he = _negate_expr(he)
+                if lo_inv:
+                    le = _negate_expr(le)
+                if inv_o:
+                    he = _negate_expr(he)
+                    le = _negate_expr(le)
+                e = _simplify_mux(se, he, le)
+                d = 1 + max(sd, hd, ld)
+            else:
+                cell = driver_of[b]
+                ct = cell["type"]
+                inps = _gate_inputs(cell)
+                es = [_resolve_leaf(x, is_root=False) for x in inps]
+                d = 1 + max(x[1] for x in es)  # type: ignore[index]
+                a_e = es[0][0]  # type: ignore[index]
+                if ct == "$_BUF_":
+                    e = a_e
+                elif ct == "$_NOT_":
+                    e = _negate_expr(a_e)
+                elif ct == "$_AND_":
+                    e = f"{_wrap(a_e)} & {_wrap(es[1][0])}"  # type: ignore[index]
+                elif ct == "$_NAND_":
+                    e = f"~({_wrap(a_e)} & {_wrap(es[1][0])})"  # type: ignore[index]
+                elif ct == "$_OR_":
+                    e = f"{_wrap(a_e)} | {_wrap(es[1][0])}"  # type: ignore[index]
+                elif ct == "$_NOR_":
+                    e = f"~({_wrap(a_e)} | {_wrap(es[1][0])})"  # type: ignore[index]
+                elif ct == "$_XOR_":
+                    e = f"{_wrap(a_e)} ^ {_wrap(es[1][0])}"  # type: ignore[index]
+                elif ct == "$_XNOR_":
+                    e = f"~({_wrap(a_e)} ^ {_wrap(es[1][0])})"  # type: ignore[index]
+                elif ct == "$_ANDNOT_":
+                    e = f"{_wrap(a_e)} & {_negate_expr(es[1][0])}"  # type: ignore[index]
+                elif ct == "$_ORNOT_":
+                    e = f"{_wrap(a_e)} | {_negate_expr(es[1][0])}"  # type: ignore[index]
+                else:
+                    e = f"{ct}({', '.join(x[0] for x in es)})"  # type: ignore[index]
+
+            if not is_root and b not in root_set and (
+                (fanout[b] >= 2 and (len(e) > 22 or d >= 2)) or len(e) > max_inline_len or d > max_inline_depth
+            ):
+                tname = f"{prefix}t{local_idx}"
+                local_idx += 1
+                local_defs.append((tname, e))
+                expr_cache[b] = (tname, 0)
+            else:
+                expr_cache[b] = (e, d)
+        return expr_cache[root_bit]
+
+    root_exprs = [_compute_bottom_up(r)[0] for r in roots]
     return local_defs, root_exprs
 
 
@@ -854,6 +876,7 @@ def analyze_sequential_netlist(
     *,
     out_dir: str | Path,
     top: str = "dut",
+    cand_top: str | None = None,
     cells_path: str | Path | None = None,
     clock_port: str | None = None,
     reset_port: str | None = None,
@@ -1200,7 +1223,7 @@ def analyze_sequential_netlist(
     for p in manifest["ports"]:
         rng = f"[{p['width']-1}:0] " if p["width"] > 1 else ""
         port_decls.append(f"    {p['direction']:<6} {rng}{p['name']}")
-    header_block = [f"module {top} ("]
+    header_block = [f"module {cand_top or top} ("]
     for idx_p, decl in enumerate(port_decls):
         comma = "," if idx_p < len(port_decls) - 1 else ""
         header_block.append(f"{decl}{comma}")

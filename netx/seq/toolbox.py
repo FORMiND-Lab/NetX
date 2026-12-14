@@ -28,6 +28,7 @@ import json
 import os
 from pathlib import Path
 import re
+import shutil
 import signal
 import subprocess
 import sys
@@ -194,15 +195,23 @@ def _analyze_candidate_ops(text: str, top_k: int = 8, top: str = "dut") -> dict:
     n_always = len(re.findall(r"\balways\b", clean))
     n_modules = len(re.findall(r"^\s*module\b", clean, re.MULTILINE))
 
-    # Elaborated ICCAD'22 AST operator cost via standalone `_ast_cost` (pyslang)
+    # Unified NetX Sequential RTL Cost (`SeqRTLCost = C_ops + C_state`) via standalone `_ast_cost` (pyslang)
     rtl_cost: int | None = None
+    c_ops: int | None = None
+    c_state: int | None = None
+    bit_glue_pct: float | None = None
+    const_lut_bits: int | None = None
     cost_by_op: dict[str, int] = {}
     ast_hotspots: list[dict] = []
     ast_error: str | None = None
     try:
         import _ast_cost  # deployed hermetically into opaque sandbox `_lib/`
-        audit = _ast_cost.source_cost(text, top=top)
+        audit = _ast_cost.sequential_source_cost(text, top=top)
         rtl_cost = int(audit["cost"])
+        c_ops = int(audit.get("c_ops", rtl_cost))
+        c_state = int(audit.get("c_state", 0))
+        bit_glue_pct = float(audit.get("bit_glue_pct", 0.0))
+        const_lut_bits = int(audit.get("const_lut_bits", 0))
         cost_by_op = dict(audit.get("cost_by_operator") or {})
         if top_k > 0:
             ast_hotspots = _ast_cost.cost_hotspots(audit, text=text, top_n=top_k)
@@ -212,6 +221,10 @@ def _analyze_candidate_ops(text: str, top_k: int = 8, top: str = "dut") -> dict:
     lex_hotspots.sort(key=lambda x: (-x[0], -x[1], x[2]))
     stats: dict = {
         "rtl_cost": rtl_cost,
+        "c_ops": c_ops,
+        "c_state": c_state,
+        "bit_glue_pct": bit_glue_pct,
+        "const_lut_bits": const_lut_bits,
         "bool_ops": n_bool_char,
         "bitwise_ops": n_bool_bw,
         "logical_and_or": n_land + n_lor,
@@ -233,7 +246,7 @@ def _analyze_candidate_ops(text: str, top_k: int = 8, top: str = "dut") -> dict:
             for ops, bops, ln_no, code in lex_hotspots[:top_k]
         ]
     if ast_error and rtl_cost is None:
-        stats["rtl_cost_warning"] = f"AST cost parser unavailable/unsupported syntax ({ast_error}); avoid SV typedef struct."
+        stats["rtl_cost_warning"] = f"AST cost parser unavailable/unsupported syntax ({ast_error}); stick to standard synthesizable SV/Verilog."
 
     # Candidate-local structural optimization hints (100% reference-free!)
     hints: list[str] = []
@@ -242,8 +255,8 @@ def _analyze_candidate_ops(text: str, top_k: int = 8, top: str = "dut") -> dict:
         concat_c = int(cost_by_op.get("concat", 0))
         select_c = int(cost_by_op.get("select", 0))
         case_c = int(cost_by_op.get("case_item", 0))
+        state_c = int(cost_by_op.get("state_var", 0))
         bw_c = sum(int(cost_by_op.get(k, 0)) for k in ("&", "|", "^", "~^", "~"))
-        has_lhs_concat = bool(re.search(r"\{[^{}]+\}\s*<=", clean))
         has_bit_perm = bool(re.search(r"\{\s*(?:\w+\s*\[\s*\d+\s*\]\s*,\s*){7,}", clean))
         has_for_loop = bool(re.search(r"\bfor\s*\(", clean))
         if (
@@ -254,12 +267,16 @@ def _analyze_candidate_ops(text: str, top_k: int = 8, top: str = "dut") -> dict:
         ):
             hints.append(
                 f"Line {top0['line']} expands to {top0['cost']} AST ops ({top0['share_pct']}% of rtl_cost={rtl_cost}) — "
-                "eliminate unrolled for/generate loops or repeated bit/byte expressions via direct word/array indexing."
+                "eliminate unrolled datapath for/generate loops or repeated bit/byte expressions via direct word/array indexing."
             )
-        if concat_c >= 12 and concat_c * 5 >= rtl_cost and (has_lhs_concat or not has_bit_perm):
+        if state_c >= 24 and state_c * 4 >= rtl_cost:
             hints.append(
-                f"Concatenation (`concat`={concat_c}) is a major share of rtl_cost={rtl_cost} — "
-                "do NOT pack resets/assignments into `{a,b,c} <= 0;` (plain `a <= 0; b <= 0;` costs 0 in AST cost!)."
+                f"Many separate state variables (`state_var`={state_c}) — cluster related 1-bit flags/slots into word vectors or arrays (1 cost per vector/array)."
+            )
+        if concat_c >= 12 and concat_c * 5 >= rtl_cost and not has_bit_perm:
+            hints.append(
+                f"RHS concatenation (`concat`={concat_c}) is a major share of rtl_cost={rtl_cost} — "
+                "prefer word arithmetic/shifts/slices over bit-by-bit RHS concatenation."
             )
         if bw_c >= 16 or n_bool_char >= 16:
             hints.append(
@@ -278,7 +295,7 @@ def _analyze_candidate_ops(text: str, top_k: int = 8, top: str = "dut") -> dict:
         if hints and (rtl_cost > 45 or n_bool_char >= 12):
             stats["polish_recommended"] = True
             stats["optimization_hint"] = " ".join(hints[:2])
-        if rtl_cost <= 10 or (not hints and (rtl_cost <= 45 and n_bool_char <= 6 or has_bit_perm and bw_c < 16)):
+        if rtl_cost <= 12 or (not hints and (rtl_cost <= 45 and n_bool_char <= 6 or has_bit_perm and bw_c < 16)):
             stats["stop_hint"] = (
                 f"Already near structural minimum (rtl_cost={rtl_cost}, bool_ops={n_bool_char}, no actionable hotspots) — "
                 "stop now unless a >=15% structural leap is clear."
@@ -326,6 +343,13 @@ def _resolve_cone(name: str) -> dict | None:
     return None
 
 
+def _cells_read_prefix(formal: bool = False) -> str:
+    cp = _ROOT / "cells.v"
+    if not cp.is_file():
+        return ""
+    return f"read_verilog {'-formal ' if formal else ''}-sv {cp}; "
+
+
 def _ensure_cached_gold(gold_v: Path, meta: dict) -> tuple[Path, Path]:
     """Elaborate immutable netlist.v ONCE into `_cache/gold_formal.v` and `_cache/gold_sim.v`."""
     gf = _CACHE / "gold_formal.v"
@@ -335,13 +359,13 @@ def _ensure_cached_gold(gold_v: Path, meta: dict) -> tuple[Path, Path]:
     top = meta["top"]
     if gold_v.resolve() == (_ROOT / "netlist.v").resolve():
         ys = (
-            f"read_verilog -formal -sv {gold_v}; hierarchy -check -top {top}; proc; flatten; opt_clean; "
+            f"{_cells_read_prefix(formal=True)}read_verilog -formal -sv {gold_v}; hierarchy -check -top {top}; proc; flatten; opt_clean; "
             f"setattr -unset init w:*; rename {top} gold; write_verilog -noattr {gf}; "
             f"design -reset; "
-            f"read_verilog -sv {gold_v}; hierarchy -top {top}; proc; flatten; opt_clean; "
-            f"rename {top} __g; write_verilog -noattr {gs}"
+            f"{_cells_read_prefix(formal=False)}read_verilog -sv {gold_v}; hierarchy -top {top}; proc; flatten; opt_clean; "
+            f"setundef -zero -undriven -init -params; rename {top} __g; write_verilog -noattr {gs}"
         )
-        rc, out, _ = _run_proc(["yosys", "-q", "-p", ys], _CACHE, 35.0)
+        rc, out, _ = _run_proc(["yosys", "-q", "-p", ys], _CACHE, 45.0)
         if rc == 0 and gf.is_file() and gs.is_file():
             return gf, gs
         raise RuntimeError(out[-600:])
@@ -359,10 +383,12 @@ def _cosim(
     trace_history: int = 0,
 ) -> tuple[bool, str]:
     top = meta["top"]
+    ctop = meta.get("candidate_top") or top
     clk = meta["clock_port"]
     rst = meta.get("reset_port")
     rst_act = meta.get("reset_active")
     ports = meta["ports"]
+    masks = meta.get("output_masks") or {}
 
     c_sim = tdir / "c_sim.v"
     if gold_v.resolve() == (_ROOT / "netlist.v").resolve():
@@ -375,28 +401,28 @@ def _cosim(
         rc1, out1, _ = _run_proc(
             [
                 "yosys", "-q", "-p",
-                f"read_verilog -sv {gold_v}; hierarchy -top {top}; proc; flatten; opt_clean; "
-                f"rename {top} __g; write_verilog -noattr {g_sim}",
+                f"read_verilog -sv {gold_v}; hierarchy -top {ctop}; proc; flatten; memory -nomap; opt_clean; "
+                f"setundef -zero -undriven -init -params; rename {ctop} __g; write_verilog -noattr {g_sim}",
             ],
             tdir, 30.0,
         )
         if rc1 != 0:
             return False, out1[-600:]
 
-    cand_txt = cand_v.read_text(encoding="utf-8", errors="replace")
-    cand_ren = _rename_top(cand_txt, top, "__c")
-    if cand_ren is not None:
-        c_sim.write_text(cand_ren, encoding="utf-8")
-    else:
-        rc2, out2, _ = _run_proc(
-            [
-                "yosys", "-q", "-p",
-                f"read_verilog -sv {cand_v}; hierarchy -top {top}; proc; flatten; opt_clean; "
-                f"rename {top} __c; write_verilog -noattr {c_sim}",
-            ],
-            tdir, 30.0,
-        )
-        if rc2 != 0:
+    rc2, out2, _ = _run_proc(
+        [
+            "yosys", "-q", "-p",
+            f"read_verilog -sv {cand_v}; hierarchy -check -top {ctop}; proc; flatten; memory -nomap; opt_clean; "
+            f"setundef -zero -undriven -init -params; rename {ctop} __c; write_verilog -noattr {c_sim}",
+        ],
+        tdir, 30.0,
+    )
+    if rc2 != 0 or not c_sim.is_file():
+        cand_txt = cand_v.read_text(encoding="utf-8", errors="replace")
+        cand_ren = _rename_top(cand_txt, ctop, "__c")
+        if cand_ren is not None:
+            c_sim.write_text(cand_ren, encoding="utf-8")
+        else:
             return False, out2[-600:]
 
     ins = [p for p in ports if p["direction"] == "input"]
@@ -452,15 +478,17 @@ def _cosim(
 
     for p in outs:
         pn = p["name"]
+        guard = masks.get(pn)
+        cond = f"(g_{guard} === 1'b1) && (g_{pn} !== c_{pn})" if guard else f"(g_{pn} !== c_{pn})"
         if in_args:
             tb.append(
-                f'      if (g_{pn} !== c_{pn}) begin '
+                f'      if ({cond}) begin '
                 f'if (mm < 4) $display("MISMATCH cyc=%0d port={pn} gold=%h cand=%h ({in_fmt})", cyc, g_{pn}, c_{pn}, {in_args}); '
                 f'mm = mm + 1; end'
             )
         else:
             tb.append(
-                f'      if (g_{pn} !== c_{pn}) begin '
+                f'      if ({cond}) begin '
                 f'if (mm < 4) $display("MISMATCH cyc=%0d port={pn} gold=%h cand=%h", cyc, g_{pn}, c_{pn}); '
                 f'mm = mm + 1; end'
             )
@@ -537,14 +565,67 @@ def _decode_abc_cex(map_path: Path, cex_path: Path, ports: list[dict], clk: str,
     return "\n".join(lines)
 
 
+def _decode_aiger_witness(map_path: Path, ric3_out: str, ports: list[dict], clk: str, rst: str | None) -> str | None:
+    """Decode standard AIGER witness from `rIC3 --witness` + Yosys `write_aiger -map`."""
+    if not map_path.is_file():
+        return None
+    pi_map: dict[int, tuple[str, int]] = {}
+    for ln in map_path.read_text(encoding="utf-8", errors="replace").splitlines():
+        parts = ln.strip().split()
+        if len(parts) >= 4 and parts[0] == "input":
+            try:
+                pi_map[int(parts[1])] = (parts[3].lstrip("\\"), int(parts[2]))
+            except ValueError:
+                pass
+    if not pi_map:
+        return None
+    # Locate `1` / `b0` / init_latch_line, then PI frame bitstrings until `.`
+    wlines = [ln.strip() for ln in ric3_out.splitlines() if ln.strip()]
+    start = -1
+    for i, ln in enumerate(wlines):
+        if re.fullmatch(r"b\d+", ln):
+            start = i + 2  # skip `b0` and initial latch-state line
+            break
+    if start < 0:
+        return None
+    pi_frames: list[str] = []
+    for ln in wlines[start:]:
+        if ln == ".":
+            break
+        if all(c in "01xX" for c in ln):
+            pi_frames.append(ln)
+    if not pi_frames:
+        return None
+    in_names = [p["name"] for p in ports if p["direction"] == "input" and p["name"] != clk]
+    max_f = len(pi_frames) - 1
+    show_frames = list(range(max(0, max_f - 11), max_f + 1))
+    lines = [f"Formal SEC counterexample (asserted at frame {max_f}, showing frames {show_frames[0]}..{max_f}):"]
+    for fr in show_frames:
+        bits = pi_frames[fr]
+        fd: dict[str, int] = {}
+        for pidx, (pname, bit_pos) in pi_map.items():
+            if pname == clk:
+                continue
+            if pidx < len(bits) and bits[pidx] == "1":
+                fd[pname] = fd.get(pname, 0) | (1 << bit_pos)
+            else:
+                fd.setdefault(pname, 0)
+        vals = " ".join(f"{pn}=0x{fd.get(pn, 0):x}" for pn in in_names[:12])
+        lines.append(f"  frame {fr:3d}: {vals}")
+    return "\n".join(lines)
+
+
 def _formal_prove(gold_v: Path, cand_v: Path, meta: dict, tdir: Path, timeout_s: int = 90) -> tuple[str, str, str | None]:
     top = meta["top"]
+    ctop = meta.get("candidate_top") or top
     clk = meta["clock_port"]
     rst = meta.get("reset_port")
     rst_act = int(meta["reset_active"]) if rst is not None else None
     ports = meta["ports"]
+    masks = meta.get("output_masks") or {}
     ins = [p for p in ports if p["direction"] == "input"]
     outs = [p for p in ports if p["direction"] == "output"]
+    out_idx = {p["name"]: i for i, p in enumerate(outs)}
 
     # Reuse cached init-stripped gold when verifying against netlist.v
     if gold_v.resolve() == (_ROOT / "netlist.v").resolve():
@@ -557,8 +638,8 @@ def _formal_prove(gold_v: Path, cand_v: Path, meta: dict, tdir: Path, timeout_s:
         r1, o1, _ = _run_proc(
             [
                 "yosys", "-q", "-p",
-                f"read_verilog -formal -sv {gold_v}; hierarchy -check -top {top}; proc; flatten; opt_clean; "
-                f"setattr -unset init w:*; rename {top} gold; write_verilog -noattr {gold_formal}",
+                f"read_verilog -formal -sv {gold_v}; hierarchy -check -top {ctop}; proc; flatten; opt_clean; "
+                f"setattr -unset init w:*; rename {ctop} gold; write_verilog -noattr {gold_formal}",
             ],
             tdir, 30.0,
         )
@@ -569,15 +650,15 @@ def _formal_prove(gold_v: Path, cand_v: Path, meta: dict, tdir: Path, timeout_s:
     r2, o2, _ = _run_proc(
         [
             "yosys", "-q", "-p",
-            f"read_verilog -formal -sv {cand_v}; hierarchy -check -top {top}; proc; flatten; opt_clean; "
-            f"setattr -unset init w:*; rename {top} gate; write_verilog -noattr {gate_formal}",
+            f"read_verilog -formal -sv {cand_v}; hierarchy -check -top {ctop}; proc; flatten; opt_clean; "
+            f"setattr -unset init w:*; rename {ctop} gate; write_verilog -noattr {gate_formal}",
         ],
         tdir, 30.0,
     )
     if r2 != 0:
         return "error", o2[-600:], None
 
-    # 1. Sound 1-reset-cycle AIGER miter (with memory_map BEFORE aigmap!)
+    # 1. Sound 1-reset-cycle AIGER miter (with memory_map BEFORE aigmap, honoring output_masks!)
     dm = [f"module dp_miter({', '.join(p['name'] for p in ins)}, output trigger);"]
     for p in ins:
         rng = f"[{p['width']-1}:0] " if p["width"] > 1 else ""
@@ -594,7 +675,15 @@ def _formal_prove(gold_v: Path, cand_v: Path, meta: dict, tdir: Path, timeout_s:
             for p in ins
         ] + [f".{p['name']}({side}_o{i})" for i, p in enumerate(outs)]
         dm.append(f"  {side} u_{side}({', '.join(conns)});")
-    diff = " || ".join(f"(gold_o{i} != gate_o{i})" for i in range(len(outs))) or "1'b0"
+    diff_terms = []
+    for i, p in enumerate(outs):
+        g_name = masks.get(p["name"])
+        if g_name and g_name in out_idx:
+            gi = out_idx[g_name]
+            diff_terms.append(f"(gold_o{gi} && (gold_o{i} != gate_o{i}))")
+        else:
+            diff_terms.append(f"(gold_o{i} != gate_o{i})")
+    diff = " || ".join(diff_terms) or "1'b0"
     if rst is not None:
         dm.append(f"  assign trigger = started && ({diff});")
     else:
@@ -614,34 +703,45 @@ def _formal_prove(gold_v: Path, cand_v: Path, meta: dict, tdir: Path, timeout_s:
         tdir, 45.0,
     )
     if ra == 0 and miter_aig.is_file() and miter_aig.stat().st_size > 0:
-        # Parallel portfolio race: dprove || pdr bounded <= 26s (stays under Codex 30s yield!)
+        # Parallel portfolio race: dprove || pdr || rIC3 --ic3-inn bounded <= 26s (stays under Codex 30s yield!)
         race_budget = min(26.0, max(12.0, float(timeout_s)))
         cancel = threading.Event()
-        lanes = [
-            ("abc dprove", tdir / "cex_dp.txt", ["yosys-abc", "-c", f"read_aiger {miter_aig}; dprove; write_cex -n {tdir/'cex_dp.txt'}"]),
-            ("abc pdr", tdir / "cex_pdr.txt", ["yosys-abc", "-c", f"read_aiger {miter_aig}; pdr; write_cex -n {tdir/'cex_pdr.txt'}"]),
+        lanes: list[tuple[str, Path | None, list[str], str]] = [
+            ("abc dprove", tdir / "cex_dp.txt", ["yosys-abc", "-c", f"read_aiger {miter_aig}; dprove; write_cex -n {tdir/'cex_dp.txt'}"], "abc"),
+            ("abc pdr", tdir / "cex_pdr.txt", ["yosys-abc", "-c", f"read_aiger {miter_aig}; pdr; write_cex -n {tdir/'cex_pdr.txt'}"], "abc"),
         ]
+        if shutil.which("rIC3"):
+            lanes.append(("rIC3 ic3-inn", None, ["rIC3", "-e", "ic3", "--ic3-inn", "--witness", str(miter_aig)], "ric3"))
 
-        def _lane(name: str, cex_p: Path, cmd: list[str]) -> tuple[str, str, str | None]:
-            _, out_l, to_l = _run_proc(cmd, tdir, race_budget, cancel=cancel)
+        def _lane(name: str, cex_p: Path | None, cmd: list[str], kind: str) -> tuple[str, str, str | None]:
+            rc_l, out_l, to_l = _run_proc(cmd, tdir, race_budget, cancel=cancel)
             if not to_l:
-                if any(k in out_l for k in ("Networks are equivalent", "Property proved", "UNSATISFIABLE")):
-                    cancel.set()
-                    return "equiv", name, None
-                if any(k in out_l for k in ("Networks are not equivalent", "was asserted in frame", "SATISFIABLE")):
-                    cancel.set()
-                    cex_txt = _decode_abc_cex(miter_map, cex_p, ports, clk, rst)
-                    return "different", f"{name} counterexample", cex_txt
+                if kind == "ric3":
+                    if rc_l == 20 or re.search(r"(?m)^UNSAT\b", out_l):
+                        cancel.set()
+                        return "equiv", name, None
+                    if rc_l == 10 or re.search(r"(?m)^SAT\b", out_l):
+                        cancel.set()
+                        cex_txt = _decode_aiger_witness(miter_map, out_l, ports, clk, rst)
+                        return "different", f"{name} counterexample", cex_txt
+                else:
+                    if any(k in out_l for k in ("Networks are equivalent", "Property proved", "UNSATISFIABLE")):
+                        cancel.set()
+                        return "equiv", name, None
+                    if any(k in out_l for k in ("Networks are not equivalent", "was asserted in frame", "SATISFIABLE")):
+                        cancel.set()
+                        cex_txt = _decode_abc_cex(miter_map, cex_p, ports, clk, rst) if cex_p else None
+                        return "different", f"{name} counterexample", cex_txt
             return "unknown", name, None
 
-        with concurrent.futures.ThreadPoolExecutor(max_workers=2) as pool:
-            futs = [pool.submit(_lane, n, cp, c) for n, cp, c in lanes]
+        with concurrent.futures.ThreadPoolExecutor(max_workers=len(lanes)) as pool:
+            futs = [pool.submit(_lane, n, cp, c, k) for n, cp, c, k in lanes]
             for f in concurrent.futures.as_completed(futs):
                 st, eng, cex_txt = f.result()
                 if st in ("equiv", "different"):
                     cancel.set()
                     return st, eng, cex_txt
-        return "unknown", "formal proof exceeded 22s interactive budget — check state/counter alignment or debug with sim-diff/check-cone", None
+        return "unknown", "formal proof exceeded 26s interactive budget — check state/counter alignment or debug with sim-diff/check-cone", None
 
     # 2. Fast bounded SBY fallback only if AIGER export failed (strictly capped <= 22s)
     if gold_formal != (tdir / "gold.v"):
@@ -689,7 +789,7 @@ def _cmd_verify(args: argparse.Namespace) -> int:
     cand = Path(args.candidate).resolve()
     ref = (_ROOT / "netlist.v").resolve()
     meta = _load_meta()
-    top = meta["top"]
+    top = meta.get("candidate_top") or meta["top"]
     if not cand.is_file():
         print(json.dumps({"status": "error", "stage": "io", "detail": f"missing file: {cand}"}))
         return 1
@@ -1087,7 +1187,8 @@ def _cmd_cost(args: argparse.Namespace) -> int:
         print(json.dumps({"status": "error", "detail": f"missing file: {cand}"}))
         return 1
     meta = _load_meta()
-    stats = _analyze_candidate_ops(cand.read_text(encoding="utf-8", errors="replace"), top_k=8, top=meta["top"])
+    ctop = meta.get("candidate_top") or meta["top"]
+    stats = _analyze_candidate_ops(cand.read_text(encoding="utf-8", errors="replace"), top_k=8, top=ctop)
     print(json.dumps(stats, indent=2))
     return 0
 

@@ -36,6 +36,21 @@ _FREE_SYMBOLS = {
     "ContinuousAssign", "ProceduralBlock", "StatementBlock", "Genvar",
     "GenerateBlock", "GenerateBlockArray",
 }
+_SEQ_FREE_EXPRESSIONS = _FREE_EXPRESSIONS | {
+    "LValueReference", "MemberAccess", "SimpleAssignmentPattern",
+    "StructuredAssignmentPattern", "ReplicatedAssignmentPattern",
+    "StreamingConcatenation", "RealLiteral", "StringLiteral", "TypeReference",
+    "ValueRange", "OpenRange",
+}
+_SEQ_FREE_STATEMENTS = _FREE_STATEMENTS | {"VariableDecl"}
+_SEQ_FREE_SYMBOLS = _FREE_SYMBOLS | {
+    "TypeAlias", "TransparentMember", "EnumType", "EnumValue",
+    "PackedStructType", "StructType", "UnpackedStructType",
+    "ForwardingTypedef", "Field", "Modport", "EmptyMember",
+}
+_SEQ_ALLOWED_SYSCALLS = {
+    "$signed", "$unsigned", "$clog2", "$bits", "$size", "$left", "$right", "$low", "$high",
+}
 
 
 def _import_pyslang():
@@ -44,15 +59,101 @@ def _import_pyslang():
     return pyslang, ast, syntax
 
 
+def _is_clocked_timing(timing, ast) -> bool:
+    if timing is None:
+        return False
+    if isinstance(timing, ast.SignalEventControl):
+        return timing.edge in (ast.EdgeKind.PosEdge, ast.EdgeKind.NegEdge)
+    if isinstance(timing, ast.EventListControl):
+        return any(_is_clocked_timing(ev, ast) for ev in timing.events)
+    return False
+
+
+def _is_const_expr(expr, ast) -> bool:
+    if expr is None:
+        return True
+    if isinstance(expr, (ast.IntegerLiteral, ast.UnbasedUnsizedIntegerLiteral)):
+        return True
+    if isinstance(expr, ast.ConversionExpression):
+        return _is_const_expr(expr.operand, ast)
+    if isinstance(expr, ast.NamedValueExpression):
+        sym = getattr(expr, "symbol", None)
+        return sym is not None and sym.kind.name in {"Parameter", "EnumValue", "Genvar"}
+    if isinstance(expr, ast.ConcatenationExpression):
+        return all(_is_const_expr(op, ast) for op in expr.operands)
+    if isinstance(expr, ast.ReplicationExpression):
+        return _is_const_expr(expr.concat, ast)
+    if expr.kind.name in {"SimpleAssignmentPattern", "StructuredAssignmentPattern", "ReplicatedAssignmentPattern"}:
+        elems = getattr(expr, "elements", None)
+        if elems is not None:
+            return all(_is_const_expr(e, ast) for e in elems)
+        return True
+    return False
+
+
+def _is_const_clear_stmt(stmt, ast) -> bool:
+    if stmt is None:
+        return True
+    if isinstance(stmt, ast.BlockStatement):
+        return _is_const_clear_stmt(stmt.body, ast)
+    if isinstance(stmt, ast.StatementList):
+        return all(_is_const_clear_stmt(s, ast) for s in stmt.list)
+    if isinstance(stmt, ast.ExpressionStatement):
+        expr = stmt.expr
+        return isinstance(expr, ast.AssignmentExpression) and _is_const_expr(expr.right, ast)
+    return stmt.kind.name == "Empty"
+
+
+def _collect_target_vars(expr, ast, out: list) -> None:
+    if expr is None:
+        return
+    if isinstance(expr, ast.NamedValueExpression):
+        sym = getattr(expr, "symbol", None)
+        if sym is not None and sym.kind.name == "Variable":
+            out.append(sym)
+    elif isinstance(expr, ast.ConcatenationExpression):
+        for op in expr.operands:
+            _collect_target_vars(op, ast, out)
+    elif isinstance(expr, (ast.ElementSelectExpression, ast.RangeSelectExpression)):
+        _collect_target_vars(expr.value, ast, out)
+    elif expr.kind.name == "MemberAccess":
+        _collect_target_vars(getattr(expr, "value", None), ast, out)
+
+
 class _Counter:
-    def __init__(self, source_manager, ast):
+    def __init__(self, source_manager, ast, *, sequential: bool = False):
         self.sm = source_manager
         self.ast = ast
+        self.sequential = sequential
         self.operations = []
         self.modules = []
         self.scope = ""
         self.calls = []
         self.context = None
+        self._clocked_depth = 0
+        self._in_lhs = 0
+        self._loop_vars: set[tuple[str, str]] = set()
+        self._state_vars: set[tuple[str, str]] = set()
+        self._const_luts: dict[tuple[str, str], int] = {}
+
+    def _record_state_vars(self, lhs_expr):
+        syms: list = []
+        _collect_target_vars(lhs_expr, self.ast, syms)
+        for sym in syms:
+            key = (self.scope, sym.name)
+            if key in self._loop_vars or key in self._state_vars:
+                continue
+            self._state_vars.add(key)
+            self.add(sym, "state_var", 1)
+
+    def _record_const_lut(self, node):
+        val = getattr(node, "value", None)
+        if isinstance(val, self.ast.NamedValueExpression):
+            sym = getattr(val, "symbol", None)
+            if sym is not None and sym.kind.name == "Parameter":
+                bw = getattr(sym.type, "bitWidth", 0) or 0
+                if bw > 64:
+                    self._const_luts[(self.scope, sym.name)] = int(bw)
 
     def add(self, node, operator, cost):
         ast = self.ast
@@ -95,9 +196,12 @@ class _Counter:
         if isinstance(node, ast.PrimitiveInstanceSymbol):
             self.add(node, "primitive", 1)
         elif isinstance(node, ast.Symbol):
-            if kind in {"Port", "Parameter", "TypeParameter"}:
+            if kind in {"Port", "Parameter", "TypeParameter", "TypeAlias", "EnumType", "PackedStructType", "StructType", "UnpackedStructType"} and (
+                self.sequential or kind in {"Port", "Parameter", "TypeParameter"}
+            ):
                 return ast.VisitAction.Skip
-            if kind not in _FREE_SYMBOLS:
+            allowed_syms = _SEQ_FREE_SYMBOLS if self.sequential else _FREE_SYMBOLS
+            if kind not in allowed_syms:
                 raise ValueError(f"unsupported RTL symbol: {kind}")
         elif isinstance(node, ast.BinaryExpression):
             operator = _BINARY.get(node.op.name)
@@ -110,7 +214,8 @@ class _Counter:
                 raise ValueError(f"unsupported unary operator: {node.op}")
             self.add(node, operator, node.type.bitWidth if operator == "~" else 1)
         elif isinstance(node, ast.ConcatenationExpression):
-            self.add(node, "concat", len(node.operands))
+            if not (self.sequential and self._in_lhs > 0):
+                self.add(node, "concat", len(node.operands))
         elif isinstance(node, ast.ReplicationExpression):
             count = int(node.count.eval(self.context).value)
             if not 0 <= count <= 65536:
@@ -119,17 +224,36 @@ class _Counter:
                 node.concat.visit(self.visit)
             return ast.VisitAction.Skip
         elif isinstance(node, (ast.ElementSelectExpression, ast.RangeSelectExpression)):
+            if self.sequential:
+                self._record_const_lut(node)
             self.add(node, "select", 1)
         elif isinstance(node, ast.ConditionalExpression):
             self.add(node, "?:", 1)
         elif isinstance(node, ast.AssignmentExpression):
-            if node.op is not None:
-                raise ValueError("compound assignments require an explicit pricing rule")
+            if not self.sequential:
+                if node.op is not None:
+                    raise ValueError("compound assignments require an explicit pricing rule")
+            else:
+                if self._clocked_depth > 0 and node.isNonBlocking:
+                    self._record_state_vars(node.left)
+                self._in_lhs += 1
+                try:
+                    node.left.visit(self.visit)
+                finally:
+                    self._in_lhs -= 1
+                prev_lhs = self._in_lhs
+                self._in_lhs = 0
+                try:
+                    node.right.visit(self.visit)
+                finally:
+                    self._in_lhs = prev_lhs
+                return ast.VisitAction.Skip
         elif isinstance(node, ast.CallExpression):
             for argument in node.arguments:
                 argument.visit(self.visit)
             if node.isSystemCall:
-                if node.subroutineName not in {"$signed", "$unsigned"}:
+                allowed_sys = _SEQ_ALLOWED_SYSCALLS if self.sequential else {"$signed", "$unsigned"}
+                if node.subroutineName not in allowed_sys:
                     raise ValueError(f"unsupported system call: {node.subroutineName}")
             else:
                 name = node.subroutine.hierarchicalPath
@@ -139,24 +263,48 @@ class _Counter:
                 node.subroutine.body.visit(self.visit)
                 self.calls.pop()
             return ast.VisitAction.Skip
+        elif self.sequential and kind == "Inside":
+            rlist = getattr(node, "rangeList", None)
+            self.add(node, "inside", max(1, len(rlist) if rlist is not None else 1))
         elif isinstance(node, ast.Expression):
-            if kind not in _FREE_EXPRESSIONS:
+            allowed_exprs = _SEQ_FREE_EXPRESSIONS if self.sequential else _FREE_EXPRESSIONS
+            if kind not in allowed_exprs:
                 raise ValueError(f"unsupported RTL expression: {kind}")
         elif isinstance(node, ast.ConditionalStatement):
             self.add(node, "if", 1)
         elif isinstance(node, ast.CaseStatement):
             self.add(node, "case_item", 2 * len(node.items))
         elif isinstance(node, ast.TimedStatement):
-            node.stmt.visit(self.visit)
+            clocked = self.sequential and _is_clocked_timing(getattr(node, "timing", None), ast)
+            if clocked:
+                self._clocked_depth += 1
+            try:
+                node.stmt.visit(self.visit)
+            finally:
+                if clocked:
+                    self._clocked_depth -= 1
             return ast.VisitAction.Skip
         elif isinstance(node, ast.ForLoopStatement):
             for variable in node.loopVars:
+                self._loop_vars.add((self.scope, variable.name))
                 self.context.createLocal(variable, variable.initializer.eval(self.context))
             for expression in node.initializers:
                 if isinstance(expression, ast.AssignmentExpression):
                     variable = expression.left.getSymbolReference()
+                    if variable is not None:
+                        self._loop_vars.add((self.scope, variable.name))
                     self.context.createLocal(variable, expression.right.eval(self.context))
                 expression.eval(self.context)
+            # Sequential reset/bulk constant-clear loop (`for (...) mem[i] <= 0;`): charge 1x, not N*x.
+            if self.sequential and self._clocked_depth > 0 and _is_const_clear_stmt(node.body, ast):
+                if node.stopExpr is None:
+                    raise ValueError("unbounded loop in source cost")
+                value = node.stopExpr.eval(self.context)
+                if value.value is None:
+                    raise ValueError("runtime-dependent loop in source cost")
+                if int(value.value):
+                    node.body.visit(self.visit)
+                return ast.VisitAction.Skip
             for _ in range(65536):
                 if node.stopExpr is None:
                     raise ValueError("unbounded loop in source cost")
@@ -180,7 +328,8 @@ class _Counter:
                 node.body.visit(self.visit)
             return ast.VisitAction.Skip
         elif isinstance(node, ast.Statement):
-            if kind not in _FREE_STATEMENTS:
+            allowed_stmts = _SEQ_FREE_STATEMENTS if self.sequential else _FREE_STATEMENTS
+            if kind not in allowed_stmts:
                 raise ValueError(f"unsupported RTL statement: {kind}")
         else:
             raise ValueError(f"unsupported RTL node: {type(node).__name__}")
@@ -213,8 +362,17 @@ def _compile_text(text, *, top=None, language_version=None):
     return compilation, tree
 
 
-def source_cost(text, *, top=None):
-    """Price one reachable hierarchy, retaining source operations and typed widths."""
+def source_cost(text, *, top=None, sequential: bool = False):
+    """Price one reachable hierarchy, retaining source operations and typed widths.
+
+    When `sequential=True`, applies the unified NetX Sequential RTL Cost (`C_ops + C_state`):
+      - ICCAD'22 operator pricing (`C_ops`, strictly reducing to combinational when FFs=0)
+      - `+1` per distinct sequential state variable (`state_var`), rewarding register/array clustering
+      - Free LHS assignment-target concatenation (`{carry, sum} <= ...`)
+      - 1x pricing for constant-RHS bulk reset/clear `for` loops inside clocked blocks
+      - Support for synthesizable SV sequential constructs (`typedef enum`, `struct packed`, `+=`/`-=`)
+      - Read-only diagnostics (`bit_glue_pct`, `state_vars`, `const_lut_bits`).
+    """
     pyslang, ast, _ = _import_pyslang()
     normalized = re.sub(r"~~([A-Za-z_$][A-Za-z0-9_$]*(?:\[[^\[\]\n]+\])*)", r"~(~\1)", text)
     compilation, tree = _compile_text(normalized, top=top)
@@ -235,20 +393,58 @@ def source_cost(text, *, top=None):
         )
     if len(roots) != 1:
         raise ValueError(f"expected one RTL top; found {[r.name for r in roots]}")
-    counter = _Counter(tree.sourceManager, ast)
+    counter = _Counter(tree.sourceManager, ast, sequential=sequential)
     counter.instance(roots[0])
     totals = Counter()
     for operation in counter.operations:
         totals[operation["operator"]] += operation["cost"]
-    return {
-        "schema": "netx.source-rtl-cost.v1",
+    total_cost = sum(totals.values())
+    res = {
+        "schema": "netx.seq-rtl-cost.v1" if sequential else "netx.source-rtl-cost.v1",
         "parser": f"pyslang {pyslang.__version__}",
         "top": roots[0].name,
-        "cost": sum(totals.values()),
+        "cost": total_cost,
         "cost_by_operator": dict(sorted(totals.items())),
         "modules": counter.modules,
         "operations": counter.operations,
         "diagnostics": pyslang.DiagnosticEngine.reportAll(tree.sourceManager, diagnostics),
+    }
+    if sequential:
+        state_vars = int(totals.get("state_var", 0))
+        bit_glue = sum(int(totals.get(k, 0)) for k in ("&", "|", "^", "~^", "~", "concat", "select"))
+        res["c_ops"] = total_cost - state_vars
+        res["c_state"] = state_vars
+        res["state_vars"] = state_vars
+        res["bit_glue_pct"] = round(100.0 * bit_glue / max(1, total_cost), 1)
+        res["const_lut_bits"] = sum(counter._const_luts.values())
+    return res
+
+
+def sequential_source_cost(text, *, top=None):
+    """Unified NetX Sequential RTL Cost (`SeqRTLCost = C_ops + C_state`)."""
+    return source_cost(text, top=top, sequential=True)
+
+
+def sequential_cost_reduction(candidate_cost: int, *, orig_gates: int, orig_ffs: int) -> dict:
+    """Unified denominator reduction: `1 - SeqRTLCost / (N_comb_gates + N_ffs)`.
+
+    Strictly reduces to combinational `1 - cost / N_gates` when `orig_ffs == 0`.
+    """
+    orig_cost = int(orig_gates) + int(orig_ffs)
+    if orig_cost <= 0:
+        raise ValueError("original cost (orig_gates + orig_ffs) must be positive")
+    if type(candidate_cost) is not int or candidate_cost < 0:
+        raise ValueError("candidate cost must be a nonnegative integer")
+    red = 1.0 - candidate_cost / orig_cost
+    return {
+        "original_gate_count": int(orig_gates),
+        "original_ff_count": int(orig_ffs),
+        "original_total_cost": orig_cost,
+        "candidate_cost": candidate_cost,
+        "reduction_denominator": "input-comb-gates-plus-ffs",
+        "reduction": red,
+        "reduction_pct": round(red * 100.0, 2),
+        "passes_reduction_threshold": 10 * candidate_cost <= 3 * orig_cost,
     }
 
 

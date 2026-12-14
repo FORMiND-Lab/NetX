@@ -45,6 +45,7 @@ from netx.loca.codex_runner import publish_codex_sessions, run_codex_worker
 from netx.loca.metrics import compute_compression, count_all_operators
 from netx.loca.pipeline import run_loca_pipeline
 from netx.loca.resources import check_host_health
+from netx.providers.rtl_cost import sequential_cost_reduction, sequential_source_cost
 
 from .analyze import SequentialDossier, analyze_sequential_netlist
 from .kernel import (
@@ -97,6 +98,9 @@ class NetxSeqResult:
     lcf_cert_id: str | None = None
     lcf_rule: str | None = None
     lcf_cert_path: str | None = None
+    seq_rtl_cost: int | None = None
+    seq_cost_reduction_pct: float | None = None
+    seq_cost_detail: dict | None = None
 
     def to_dict(self) -> dict:
         return asdict(self)
@@ -182,18 +186,34 @@ def _build_netx_seq_prompt(
     dossier_text: str,
     folded_text: str,
     folded_lines: int,
+    cand_top: str | None = None,
+    output_masks: dict[str, str] | None = None,
+    reset_kind: str | None = None,
+    has_cells: bool = False,
     max_inline_folded_lines: int = 260,
     max_inline_folded_bytes: int = 28_000,
     max_inline_dossier_bytes: int = 24_000,
 ) -> str:
-    top = manifest["top"]
+    top = cand_top or manifest["top"]
     clk = manifest["clock_port"]
     rst = manifest.get("reset_port")
     rst_act = manifest.get("reset_active")
+    rk_tag = f", {reset_kind}" if reset_kind else ""
     rst_desc = (
-        f"reset `{rst}` (active-{'high' if rst_act == 1 else 'low'})"
+        f"reset `{rst}` (active-{'high' if rst_act == 1 else 'low'}{rk_tag})"
         if rst
         else "no explicit reset port"
+    )
+    mask_note = (
+        f"- Output validity masks (`output_masks`): `{json.dumps(output_masks, sort_keys=True)}` "
+        "(masked output ports are compared only when their guard output is 1'b1)."
+        if output_masks
+        else None
+    )
+    cells_note = (
+        "- `cells.v` defines the standard-cell primitives instantiated in `netlist.v`."
+        if has_cells
+        else None
     )
 
     inline_dossier = len(dossier_text.encode("utf-8")) <= max_inline_dossier_bytes
@@ -216,31 +236,31 @@ def _build_netx_seq_prompt(
         )
 
     parts = [
-        f"Recover clean, minimal-operator-cost behavioral Verilog RTL (`recovered.v`) for module `{top}` "
+        f"Recover clean, minimal-operator-cost behavioral Verilog/SystemVerilog RTL (`recovered.v`) for module `{top}` "
         f"(clock `{clk}`, {rst_desc}) from the flattened sequential netlist `netlist.v`.",
         "",
         "## Pre-Analyzed Workspace & Fast CLI (`python3 netx_seq.py`)",
-        "- Preserve the EXACT module name and port interface shown below.",
+        f"- Preserve the EXACT module name `{top}` and EXACT port interface shown below.",
+        *([mask_note] if mask_note else []),
+        *([cells_note] if cells_note else []),
         turn1_guidance,
-        "- `python3 netx_seq.py verify recovered.v` — fast parallel check (`iverilog -g2012 -Wall`, exact ports, 2,400-cycle co-sim, unbounded 1-reset-cycle formal SEC with automatic CEX trace on mismatch, elaborated AST `rtl_cost` + `cost_by_operator` + `top_cost_lines` + `bool_ops` + `optimization_hint`/`stop_hint`, auto-saves best verified RTL to `_tmp/best_verified.v`, tracks `refinements_used`/`refinements_remaining`). Pass generous `yield_time_ms: 60000`; never poll `_tmp/` or run concurrent `verify`.",
+        "- `python3 netx_seq.py verify recovered.v` — fast parallel check (`iverilog -g2012 -Wall`, exact ports, 2,400-cycle co-sim, unbounded 1-reset-cycle formal SEC via `abc dprove || abc pdr || rIC3 --ic3-inn` with automatic CEX trace on mismatch, elaborated `SeqRTLCost` (`rtl_cost` = `c_ops + c_state`, `bit_glue_pct`, `cost_by_operator`, `top_cost_lines`, `optimization_hint`/`stop_hint`), auto-saves best verified RTL to `_tmp/best_verified.v`, tracks `refinements_used`/`refinements_remaining`). Pass generous `yield_time_ms: 60000`; never poll `_tmp/` or run concurrent `verify`.",
         "- Optional helpers (only if needed): `cone <rg>`, `check-cone <cid> <cand.v>`, `table <cid>`, `sim-diff recovered.v`, `verify --against-best recovered.v`.",
         "",
-        "## RTL Operator Cost Model (Reference-Free)",
-        "- Sequential assignments (`<=`, `=`), wires, regs, and constants cost **0**. **NEVER pack resets or unrelated assignments into `{a, b, c} <= 0;`** — concatenation `{e1..ek}` costs **`k`** (replication expands `N` times), whereas plain `a <= 0; b <= 0;` costs **0**.",
-        "- Bitwise `&`, `|`, `^`, `~^`, `~` cost their **output bit width** (`W`) and raise `bool_ops`; prefer structured `if`/`else`/`case` control blocks, word comparisons (`==`, `!=`, `<`, `>=`), shifts, or arithmetic (`+`, `-`).",
-        "- Word ops (`+`, `-`, `*`, comparisons, shifts, `!`, `&&`, `||`, reductions), `?:`, `if`, and bit/part-select (`x[i]`, `x[hi:lo]`) each cost **1**; `case` costs **2 per case item**.",
-        "- Elaborated `for`/`generate` loops, Verilog `function` calls, and submodule instances are **expanded and charged per occurrence** — avoid unrolled bit/byte `for` loops when direct word/array indexing (`mem[idx] <= ...`) or word shifts/arithmetic express the logic cleanly.",
-        "- Keep standard synthesizable Verilog-2001/SV (avoid `typedef struct` so AST cost parses cleanly; compile cleanly in Yosys and `iverilog -g2012`). Never transcribe raw gates or hide datapaths in giant lookup tables.",
+        "## Sequential RTL Cost Model (`SeqRTLCost = C_ops + C_state`, Reference-Free)",
+        "- **State clustering (`C_state`)**: each distinct sequential state variable (`reg`/`logic` driven by `<=`) costs **1** regardless of bit-width or array depth — cluster 1-bit FFs into word registers (`reg [31:0]`) or arrays (`reg [7:0] mem [0:15]`) instead of declaring scalar flip-flops.",
+        "- **Operators (`C_ops`)**: bitwise `&`, `|`, `^`, `~^`, `~` cost their **output bit width** (`W`); word ops (`+`, `-`, `*`, `/`, `%`, comparisons, shifts, `!`, `&&`, `||`, reductions), `?:`, `if`, and bit/part-select (`x[i]`, `x[hi:lo]`) each cost **1**; `case` costs **2 per case item**; RHS concatenation `{e1..ek}` costs **`k`** while LHS binding `{carry, sum} <= ...` is **free (0)**.",
+        "- **Loops & SV**: constant-RHS reset/clear loops (`for (i=0; i<N; i++) mem[i] <= 0;`) cost **1×**; non-reset datapath `for`/`generate` loops, Verilog `function` calls, and submodule instances expand and charge per occurrence — prefer word/array indexing, shifts, and word arithmetic. Standard synthesizable Verilog-2001/SV (`typedef enum`, `struct packed`, `always_ff`, `always_comb`, `+=`/`-=`) is fully supported (must compile cleanly in Yosys and `iverilog -g2012`). Never transcribe raw gates or hide datapaths in giant lookup tables.",
         "",
         "## Workflow: Step 1 — Fast Verified Baseline",
         "- Author clean, idiomatic behavioral RTL (`recovered.v`) and run `python3 netx_seq.py verify recovered.v` right away.",
-        "- **Prioritize semantic correctness and fast formal verification first** — do NOT spend heavy reasoning pre-optimizing operator counts before anchoring a verified baseline (just avoid obvious bloat like `{a, b, c} <= 0;` reset packing or unrolled bit-loops, and preserve original FSM state encodings and counter/divider alignments on Draft 1 so ABC `dprove` finishes in ~1–2s).",
+        "- **Prioritize semantic correctness and fast formal verification first** — do NOT spend heavy reasoning pre-optimizing operator counts before anchoring a verified baseline (just cluster state registers cleanly and preserve natural FSM state encodings and counter/divider alignments on Draft 1 so `dprove`/`rIC3` finishes in ~1–2s).",
         "- If `verify` reports `different`, fix the bug via `cex` / `sim-diff` / `check-cone`. As soon as `\"status\": \"equiv\"` returns, `_tmp/best_verified.v` is protected on disk.",
         "",
         "## Workflow: Step 2 — Focused Structural Refinement (Max 3 Attempts)",
-        "- After your first `\"status\": \"equiv\"`, inspect `rtl_cost`, `bool_ops`, `cost_by_operator`, `top_cost_lines`, `optimization_hint`, and `stop_hint`.",
+        "- After your first `\"status\": \"equiv\"`, inspect `rtl_cost` (`c_ops + c_state`), `bit_glue_pct`, `bool_ops`, `cost_by_operator`, `top_cost_lines`, `optimization_hint`, and `stop_hint`.",
         "- **Stop early on diminishing returns**: skip unnecessary optimization rounds if `stop_hint` is set, if the proved baseline is already at or near its structural minimum (no actionable `optimization_hint` remains), or if the previous refinement saved `< 10%` relative cost and `< 10` AST ops. Never spend heavy reasoning chasing marginal savings (`< 10%` / `< 10` ops) or trying to compress irreducible fixed bit-permutations (e.g. cipher P-boxes/key schedules) or S-boxes.",
-        "- **Aim for structural leaps, not micro-tweaks (at most 3 attempts)**: when substantial absolute operator cost remains (e.g., wide bitwise logic, flat `&&`/`||`/`?:` control forests, `concat` bloat, unrolled `for`/`generate` loops, or an autonomous `0`-PI ROM/loop whose fixed result simplifies cleanly), perform **at most 3** brisk refinement attempts (`refinements_remaining` counts every `verify` call after baseline `equiv`, including timeouts) and certify directly via `python3 netx_seq.py verify --against-best recovered.v` (do NOT loop on local `cost` probes).",
+        "- **Aim for structural leaps, not micro-tweaks (at most 3 attempts)**: when substantial absolute operator cost remains (e.g., wide bitwise logic, flat `&&`/`||`/`?:` control forests, fragmented scalar state vars, unrolled datapath `for`/`generate` loops, or an autonomous `0`-PI ROM/loop whose fixed result simplifies cleanly), perform **at most 3** brisk refinement attempts (`refinements_remaining` counts every `verify` call after baseline `equiv`, including timeouts) and certify directly via `python3 netx_seq.py verify --against-best recovered.v` (do NOT loop on local `cost` probes).",
         "- **2-strike failure circuit-breaker**: if a refinement times out (`unknown`) while `_tmp/best_verified.v` exists, restore `_tmp/best_verified.v` and stop cleanly unless an alignment-preserving fix is obvious (hard stop after 2 timeouts or `3/3` attempts). Ensure your lowest-cost verified RTL is saved at `recovered.v` before finishing.",
     ]
 
@@ -276,21 +296,29 @@ def _grade_candidate_host(
     final_proof_timeout_s: float,
     cert_out_path: Path,
     cache_dir: Path,
+    cand_top: str | None = None,
+    output_masks: dict[str, str] | None = None,
+    orig_gates: int | None = None,
+    orig_ffs: int | None = None,
     try_lcf_refactor: bool = True,
 ) -> dict:
-    """Host TCB grading: dual formal SEC + 10k co-sim + SBY cross-check + LCF certificate."""
+    """Host TCB grading: dual formal SEC + 10k co-sim + SBY cross-check + LCF certificate + SeqRTLCost."""
     top = manifest["top"]
+    ctop = cand_top or top
     clk = manifest["clock_port"]
     rst = manifest.get("reset_port")
     rst_act = manifest.get("reset_active")
+    masks = output_masks or {}
 
     # 1. Certify candidate against Stage-A converted netlist (with bounded SBY cross-check)
     proof_conv = prove_seq_direct(
         gold=conv_gold,
         cand_verilog=cand_path,
+        cand_top=ctop,
         clock_port=clk,
         reset_port=rst,
         reset_active=rst_act,
+        output_masks=masks or None,
         timeout=final_proof_timeout_s,
         cosim_cycles=0,
         run_crosscheck=True,
@@ -307,9 +335,11 @@ def _grade_candidate_host(
         proof_orig = prove_seq_direct(
             gold=orig_gold,
             cand_verilog=cand_path,
+            cand_top=ctop,
             clock_port=clk,
             reset_port=rst,
             reset_active=rst_act,
+            output_masks=masks or None,
             timeout=min(12.0, final_proof_timeout_s),
             cosim_cycles=0,
             run_crosscheck=False,
@@ -322,9 +352,11 @@ def _grade_candidate_host(
             bridge = prove_seq_direct(
                 gold=orig_gold,
                 cand_verilog=Path(conv_gold.netlist_path),
+                cand_top=top,
                 clock_port=clk,
                 reset_port=rst,
                 reset_active=rst_act,
+                output_masks=masks or None,
                 timeout=min(45.0, final_proof_timeout_s),
                 cosim_cycles=0,
                 run_crosscheck=False,
@@ -348,14 +380,18 @@ def _grade_candidate_host(
                     parent_cert_id=bridge.certificate.cert_id,
                     elapsed_s=round(bridge.elapsed_s + proof_conv.elapsed_s, 3),
                     verified_at_utc=proof_conv.certificate.verified_at_utc,
+                    cand_top=ctop,
+                    output_masks=masks or None,
                 )
 
         cosim_ok, _ = _run_cosim_cached(
             orig_gold,
             cand_path,
+            cand_top=ctop,
             clock_port=clk,
             reset_port=rst,
             reset_active=rst_act,
+            output_masks=masks or None,
             cycles=10000,
             seed=987654321,
             timeout=90.0,
@@ -373,13 +409,14 @@ def _grade_candidate_host(
                 timeout=min(60.0, final_proof_timeout_s),
             )
             if ok_ref and ref_path.is_file() and pr_ref is not None and pr_ref.certificate is not None:
-                # Re-verify direct orig SEC + 10k co-sim on refactored RTL so guarantees stay 100% end-to-end
                 po2 = prove_seq_direct(
                     gold=orig_gold,
                     cand_verilog=ref_path,
+                    cand_top=ctop,
                     clock_port=clk,
                     reset_port=rst,
                     reset_active=rst_act,
+                    output_masks=masks or None,
                     timeout=min(90.0, final_proof_timeout_s),
                     cosim_cycles=0,
                     run_crosscheck=False,
@@ -389,9 +426,11 @@ def _grade_candidate_host(
                 cs2, _ = _run_cosim_cached(
                     orig_gold,
                     ref_path,
+                    cand_top=ctop,
                     clock_port=clk,
                     reset_port=rst,
                     reset_active=rst_act,
+                    output_masks=masks or None,
                     cycles=10000,
                     seed=987654321,
                     timeout=90.0,
@@ -402,11 +441,36 @@ def _grade_candidate_host(
 
     cand_text = cand_path.read_text(encoding="utf-8", errors="replace")
     comp = compute_compression(orig_text, cand_text)
-    pyslang_cost = count_all_operators(cand_text, try_pyslang=True, top=top).pyslang_cost
+    pyslang_cost = count_all_operators(cand_text, try_pyslang=True, top=ctop).pyslang_cost
+
+    seq_rtl_cost: int | None = None
+    seq_red_pct: float | None = None
+    seq_cost_detail: dict | None = None
+    seq_passes_red = False
+    try:
+        sa = sequential_source_cost(cand_text, top=ctop)
+        seq_rtl_cost = int(sa["cost"])
+        seq_cost_detail = {
+            "cost": seq_rtl_cost,
+            "c_ops": sa["c_ops"],
+            "c_state": sa["c_state"],
+            "state_vars": sa["state_vars"],
+            "bit_glue_pct": sa["bit_glue_pct"],
+            "const_lut_bits": sa["const_lut_bits"],
+            "cost_by_operator": sa["cost_by_operator"],
+        }
+        g_denom = orig_gates if (orig_gates is not None and orig_gates > 0) else int(manifest.get("n_unique_gates") or comp.netlist_bool or 0)
+        f_denom = orig_ffs if orig_ffs is not None else int(manifest.get("n_ffs") or 0)
+        if g_denom + f_denom > 0:
+            sred = sequential_cost_reduction(seq_rtl_cost, orig_gates=g_denom, orig_ffs=f_denom)
+            seq_red_pct = float(sred["reduction_pct"])
+            seq_passes_red = bool(sred["passes_reduction_threshold"])
+            seq_cost_detail.update(sred)
+    except Exception:
+        pass
 
     cert_saved: str | None = None
     if final_cert is not None and equiv_conv and equiv_orig and cosim_ok:
-        # Persist machine-checkable LCF certificate with full 10k co-sim + crosscheck metadata
         final_cert = SeqCertificate(
             cert_id=final_cert.cert_id,
             rule=final_cert.rule,
@@ -424,10 +488,14 @@ def _grade_candidate_host(
             parent_cert_id=final_cert.parent_cert_id,
             elapsed_s=final_cert.elapsed_s,
             verified_at_utc=final_cert.verified_at_utc,
+            cand_top=ctop,
+            output_masks=masks or None,
         )
         cert_saved = str(final_cert.save(cert_out_path))
 
-    lifted = bool(equiv_conv and equiv_orig and cosim_ok and comp.meets_lift_threshold)
+    # On LOCA inline-gate netlists (netlist_bool > 0) keep LOCA lift check; on standard-cell netlists use SeqRTLCost >=70% reduction.
+    meets_cost_bar = comp.meets_lift_threshold if comp.netlist_bool > 0 else seq_passes_red
+    lifted = bool(equiv_conv and equiv_orig and cosim_ok and meets_cost_bar)
     return {
         "lifted": lifted,
         "equiv_converted": equiv_conv,
@@ -438,6 +506,9 @@ def _grade_candidate_host(
         "verify_detail": proof_conv.detail,
         "compression": comp.to_dict(),
         "pyslang_cost": pyslang_cost,
+        "seq_rtl_cost": seq_rtl_cost,
+        "seq_cost_reduction_pct": seq_red_pct,
+        "seq_cost_detail": seq_cost_detail,
         "lcf_cert_id": final_cert.cert_id if (final_cert and cert_saved) else None,
         "lcf_rule": final_cert.rule if (final_cert and cert_saved) else None,
         "lcf_cert_path": cert_saved,
@@ -450,10 +521,15 @@ def run_netx_seq_pipeline(
     out_dir: str | Path,
     design_id: str = "design",
     top: str = "dut",
+    cand_top: str | None = None,
     cells_path: str | Path | None = None,
     clock_port: str | None = None,
     reset_port: str | None = None,
     reset_active: int | None = None,
+    reset_kind: str | None = None,
+    output_masks: dict[str, str] | None = None,
+    orig_gates: int | None = None,
+    orig_ffs: int | None = None,
     model: str = "gpt-6.2-astra",
     reasoning: str = "high",
     timeout_s: float = 2400.0,
@@ -461,7 +537,7 @@ def run_netx_seq_pipeline(
     final_proof_timeout_s: float = 300.0,
     escalate_gate_threshold: int = 5000,
     allow_loca_fallback: bool = True,
-    max_inline_folded_lines: int = 460,
+    max_inline_folded_lines: int = 260,
     publish_sessions: bool = True,
 ) -> NetxSeqResult:
     """Run the complete adaptive NetX-Seq recovery pipeline on one sequential netlist."""
@@ -469,6 +545,9 @@ def run_netx_seq_pipeline(
     t_all = time.monotonic()
 
     netlist_p = Path(netlist_path).resolve()
+    cells_p = Path(cells_path).resolve() if cells_path else None
+    ctop = cand_top or top
+    masks = dict(output_masks) if output_masks else None
     out_dir = Path(out_dir).resolve()
     out_dir.mkdir(parents=True, exist_ok=True)
     orig_text = netlist_p.read_text(encoding="utf-8")
@@ -479,7 +558,8 @@ def run_netx_seq_pipeline(
         netlist_p,
         out_dir=out_dir / "analysis",
         top=top,
-        cells_path=cells_path,
+        cand_top=ctop,
+        cells_path=cells_p,
         clock_port=clock_port,
         reset_port=reset_port,
         reset_active=reset_active,
@@ -500,11 +580,13 @@ def run_netx_seq_pipeline(
         "raw_lines": dossier.raw_lines,
         "folded_lines": dossier.folded_lines,
     }
+    manifest["n_unique_gates"] = dossier.n_unique_gates
+    manifest["n_ffs"] = dossier.n_ffs
 
     # Build sanitized cone index (ZERO host paths!) and pre-cache elaborated gold artifacts ONCE
     sanitized_cones = build_sanitized_cone_index(manifest)
     gold_cache_dir = Path(tempfile.mkdtemp(prefix=f"netx_gold_{uuid.uuid4().hex[:8]}_"))
-    orig_gold = prepare_gold_cache(netlist_p, top=top, cache_dir=gold_cache_dir, cells_path=cells_path)
+    orig_gold = prepare_gold_cache(netlist_p, top=top, cache_dir=gold_cache_dir, cells_path=cells_p)
     conv_gold = prepare_gold_cache(converted_p, top=top, cache_dir=gold_cache_dir)
 
     # === Phase 1: Warm Single-Session Guided Recovery ===
@@ -534,20 +616,23 @@ def run_netx_seq_pipeline(
             work_dir.mkdir(parents=True, exist_ok=True)
             try:
                 (work_dir / "netlist.v").write_text(orig_text, encoding="utf-8")
+                if cells_p is not None and cells_p.is_file():
+                    shutil.copy2(cells_p, work_dir / "cells.v")
                 (work_dir / "dossier.md").write_text(dossier_text, encoding="utf-8")
                 (work_dir / "folded_cones.v").write_text(folded_text, encoding="utf-8")
+                meta_payload: dict = {
+                    "top": manifest["top"],
+                    "candidate_top": ctop,
+                    "clock_port": manifest["clock_port"],
+                    "reset_port": manifest["reset_port"],
+                    "reset_active": manifest["reset_active"],
+                    "ports": manifest["ports"],
+                    "check_timeout_s": check_timeout_s,
+                }
+                if masks:
+                    meta_payload["output_masks"] = masks
                 (work_dir / "design_meta.json").write_text(
-                    json.dumps(
-                        {
-                            "top": manifest["top"],
-                            "clock_port": manifest["clock_port"],
-                            "reset_port": manifest["reset_port"],
-                            "reset_active": manifest["reset_active"],
-                            "ports": manifest["ports"],
-                            "check_timeout_s": check_timeout_s,
-                        },
-                        indent=2,
-                    ),
+                    json.dumps(meta_payload, indent=2),
                     encoding="utf-8",
                 )
                 # Pre-populate sandbox _cache with elaborated gold so verify skips gold Yosys prep!
@@ -603,6 +688,10 @@ def run_netx_seq_pipeline(
                     dossier_text=dossier_text,
                     folded_text=folded_text,
                     folded_lines=dossier.folded_lines,
+                    cand_top=ctop,
+                    output_masks=masks,
+                    reset_kind=reset_kind,
+                    has_cells=bool(cells_p is not None and cells_p.is_file()),
                     max_inline_folded_lines=max_inline_folded_lines,
                 )
 
@@ -640,7 +729,7 @@ def run_netx_seq_pipeline(
 
             # Pick the lowest-AST-cost candidate that passes full host LCF certification!
             if cand_paths:
-                cand_paths.sort(key=lambda p: rtl_quality_rank(p.read_text(encoding="utf-8", errors="replace"), top=top))
+                cand_paths.sort(key=lambda p: rtl_quality_rank(p.read_text(encoding="utf-8", errors="replace"), top=ctop))
                 for cp in cand_paths:
                     g = _grade_candidate_host(
                         cand_path=cp,
@@ -651,6 +740,10 @@ def run_netx_seq_pipeline(
                         final_proof_timeout_s=final_proof_timeout_s,
                         cert_out_path=cert_path,
                         cache_dir=gold_cache_dir,
+                        cand_top=ctop,
+                        output_masks=masks,
+                        orig_gates=orig_gates,
+                        orig_ffs=orig_ffs,
                     )
                     if g["lifted"]:
                         if cp != cand_saved:
@@ -672,7 +765,7 @@ def run_netx_seq_pipeline(
                 netlist_path=netlist_p,
                 out_dir=out_dir / "loca_fallback",
                 top=top,
-                cells_path=cells_path,
+                cells_path=cells_p,
                 clock_port=manifest["clock_port"],
                 reset_port=manifest["reset_port"],
                 reset_active=manifest["reset_active"],
@@ -693,6 +786,10 @@ def run_netx_seq_pipeline(
                     final_proof_timeout_s=final_proof_timeout_s,
                     cert_out_path=cert_path,
                     cache_dir=gold_cache_dir,
+                    cand_top=ctop,
+                    output_masks=masks,
+                    orig_gates=orig_gates,
+                    orig_ffs=orig_ffs,
                 )
                 agent_elapsed = round(agent_elapsed + loca_res.total_elapsed_s, 3)
     finally:
@@ -709,6 +806,9 @@ def run_netx_seq_pipeline(
             "verify_detail": "no_candidate",
             "compression": compute_compression(orig_text, orig_text).to_dict(),
             "pyslang_cost": None,
+            "seq_rtl_cost": None,
+            "seq_cost_reduction_pct": None,
+            "seq_cost_detail": None,
             "lcf_cert_id": None,
             "lcf_rule": None,
             "lcf_cert_path": None,
@@ -759,6 +859,9 @@ def run_netx_seq_pipeline(
         lcf_cert_id=grade.get("lcf_cert_id"),
         lcf_rule=grade.get("lcf_rule"),
         lcf_cert_path=grade.get("lcf_cert_path"),
+        seq_rtl_cost=grade.get("seq_rtl_cost"),
+        seq_cost_reduction_pct=grade.get("seq_cost_reduction_pct"),
+        seq_cost_detail=grade.get("seq_cost_detail"),
     )
     (out_dir / "netx_seq_result.json").write_text(
         json.dumps(res.to_dict(), indent=2) + "\n", encoding="utf-8"
