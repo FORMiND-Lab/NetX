@@ -899,6 +899,7 @@ def analyze_sequential_netlist(
         reset_port=reset_port,
         reset_active=reset_active,
         max_cone_gates=max_cone_gates,
+        max_emitted_cones=96,
     )
     manifest = json.loads(Path(decomp.manifest_path).read_text(encoding="utf-8"))
     conv_data = json.loads((out_dir / "stage_a/converted.json").read_text(encoding="utf-8"))
@@ -1150,11 +1151,21 @@ def analyze_sequential_netlist(
             f_lines.append(f"wire {cr['name']} = {rhs};  // fanout={cr['fanout']} -> {','.join(cr['used_by_groups'][:6])}{note}")
         f_lines.append("")
 
-    # Emit each register group's folded next-state equations
+    # Emit each register group's folded next-state equations (bounded cleanly on mega-circuits!)
     f_lines.append("// === Register Group Next-State Equations (ordered LSB -> MSB) ===")
+    max_folded_total = 8000
+    omitted_groups = 0
     for g, gs in zip(groups, group_summaries):
         w = g["width"]
         rname = g["name"]
+        hint_s = f" hints=[{', '.join(gs['hints'])}]" if gs["hints"] else ""
+        if len(f_lines) >= max_folded_total or (len(f_lines) >= 2500 and gs["cone_gates"] > 350):
+            omitted_groups += 1
+            if omitted_groups <= 40:
+                f_lines.append(
+                    f"// {rname}[{w-1}:0] ({g['kind_hint']}, rst={gs['rst_lit']}, gates={gs['cone_gates']}){hint_s}  [omitted: inspect netlist.v or cone {rname}]"
+                )
+            continue
         d_bits = [ffs[i].d_bit for i in g["ff_indices"]]
         defs, rexprs = _build_folded_exprs(
             roots=d_bits,
@@ -1165,7 +1176,6 @@ def analyze_sequential_netlist(
             max_inline_len=120,
             max_inline_depth=6,
         )
-        hint_s = f" hints=[{', '.join(gs['hints'])}]" if gs["hints"] else ""
         f_lines.append(
             f"// {rname}[{w-1}:0] ({g['kind_hint']}, rst={gs['rst_lit']}, gates={gs['cone_gates']}){hint_s}"
         )
@@ -1174,6 +1184,13 @@ def analyze_sequential_netlist(
             if w == 1
             else _collapse_vector_runs(f"{rname}_next", list(range(w)), rexprs)
         )
+        if len(defs) + len(collapsed) > 400 and len(groups) > 80:
+            omitted_groups += 1
+            f_lines.append(
+                f"  // ... large folded cone ({len(defs) + len(collapsed)} lines, {gs['cone_gates']} gates) omitted; inspect netlist.v or `cone {rname}`"
+            )
+            f_lines.append("")
+            continue
         fsm_tbl = _extract_small_fsm_table(
             g, ffs, driver_of, leaf_name, folded_stmt_count=len(defs) + len(collapsed)
         )
@@ -1182,6 +1199,9 @@ def analyze_sequential_netlist(
         for tn, te in defs:
             f_lines.append(f"  wire {tn} = {te};")
         f_lines.extend(collapsed)
+        f_lines.append("")
+    if omitted_groups > 40:
+        f_lines.append(f"// ... plus {omitted_groups - 40} more register groups omitted (see dossier.md / netlist.v)")
         f_lines.append("")
 
     # Emit primary output assignments (direct + folded combinational POs)
@@ -1320,11 +1340,20 @@ def analyze_sequential_netlist(
         "| Group | Width | Reset | Archetype | Gates | Detected Behavior Hints | Upstream Groups | Downstream Groups | PIs Read |",
         "|---|---:|---|---|---:|---|---|---|---|",
     ]
-    for gs in group_summaries:
+    show_groups = group_summaries if len(group_summaries) <= 96 else sorted(
+        group_summaries, key=lambda x: (-x["width"], -x["cone_gates"], x["name"])
+    )[:80]
+    for gs in show_groups:
         d_lines.append(
             f"| `{gs['name']}` | {gs['width']} | `{gs['rst_lit']}` | `{gs['kind_hint']}` | {gs['cone_gates']} | "
             f"{', '.join(gs['hints']) or '-'} | {', '.join(gs['in_groups'][:6]) or '-'} | "
             f"{', '.join(gs['out_groups'][:6]) or '-'} | {', '.join(gs['in_pis'][:5]) or '0 (autonomous)'} |"
+        )
+    if len(group_summaries) > len(show_groups):
+        rem_g = len(group_summaries) - len(show_groups)
+        rem_ffs = sum(gs["width"] for gs in group_summaries) - sum(gs["width"] for gs in show_groups)
+        d_lines.append(
+            f"\n*(+ {rem_g} smaller register groups totaling {rem_ffs} FFs omitted for brevity; full list in `dossier_summary.json` / `netlist.v`)*"
         )
 
     if ctrl_records:

@@ -632,7 +632,7 @@ def _group_flip_flops(
 
         # 2c. Merge ripple-carry chains among small FFs (nested FF support, self-feedback)
         for b in small_ffs:
-            if b not in ff_support_ffs[b]:
+            if b not in ff_support_ffs[b] or len(ff_support_ffs[b]) > 64:
                 continue
             best_a = None
             for a in ff_support_ffs[b]:
@@ -657,7 +657,7 @@ def _group_flip_flops(
     # Phase 2d: Re-attach a peeled scalar counter LSB (e.g., bit 0 = q[0] ^ en
     # which lacks the `up/down` input used by bits 1..N-1) to its parent counter
     # group whenever it shares clock/reset/hold and feeds every bit of that group.
-    changed_lsb = True
+    changed_lsb = len(partition) <= 400
     while changed_lsb:
         changed_lsb = False
         for s_idx, sm in enumerate(partition):
@@ -1207,6 +1207,7 @@ def extract_cones(
     reset_port: str | None = None,
     reset_active: int | None = None,
     max_cone_gates: int = 600,
+    max_emitted_cones: int = 0,
 ) -> ConeDecomposition:
     """Run LOCA Stage A: normalize, group registers, extract cones, and emit raw assembly."""
     netlist_path = Path(netlist_path).resolve()
@@ -1269,7 +1270,7 @@ def extract_cones(
         if r2.returncode != 0 or not converted_v.is_file():
             raise RuntimeError(f"Stage A converted.v emit failed:\n{r2.output[-1500:]}")
 
-    data = json.loads(converted_json.read_text(encoding="utf-8"))
+    data = c_data
     mod = data["modules"][top]
 
     # Detect clock / reset if not explicitly provided
@@ -1397,11 +1398,18 @@ def extract_cones(
                     if str(src_b) in bit_name_map:
                         bit_name_map[str(ctrl_b)] = f"~{bit_name_map[str(src_b)]}"
 
-    # Emit register-group cones (splitting > max_cone_gates into bit-slice sub-cones)
+    # Emit register-group cones (splitting > max_cone_gates into bit-slice sub-cones;
+    # when `max_emitted_cones > 0` for NetX-Seq mega-circuits, cap redundant huge-cone emission!)
     cones: list[ConeSpec] = []
     cone_verilogs: dict[str, str] = {}
-    for g in groups:
+    cap_cones = max_emitted_cones > 0 and len(groups) > max_emitted_cones
+    emit_groups = groups[:max_emitted_cones] if cap_cones else groups
+    for g in emit_groups:
         d_bits = [ffs[i].d_bit for i in g.ff_indices]
+        if cap_cones:
+            full_g, _ = _fanin_cone(d_bits, driver_of)
+            if len(full_g) > 2500:
+                continue
         slices = _split_targets_by_gate_budget(d_bits, driver_of, max_cone_gates)
         for sidx, (lo, hi) in enumerate(slices):
             cid = f"cone_{g.name}" if len(slices) == 1 else f"cone_{g.name}_s{sidx}"
@@ -1414,7 +1422,8 @@ def extract_cones(
                 bit_to_source=bit_to_source,
                 out_path=cpath,
             )
-            cone_verilogs[cid] = cpath.read_text(encoding="utf-8")
+            if not cap_cones:
+                cone_verilogs[cid] = cpath.read_text(encoding="utf-8")
             cones.append(
                 ConeSpec(
                     cone_id=cid,
@@ -1484,7 +1493,8 @@ def extract_cones(
                     bit_to_source=bit_to_source,
                     out_path=cpath,
                 )
-                cone_verilogs[cid] = cpath.read_text(encoding="utf-8")
+                if not cap_cones:
+                    cone_verilogs[cid] = cpath.read_text(encoding="utf-8")
                 cones.append(
                     ConeSpec(
                         cone_id=cid,
@@ -1525,7 +1535,8 @@ def extract_cones(
     manifest_path.write_text(json.dumps(manifest, indent=2) + "\n", encoding="utf-8")
 
     assembled_raw = out_dir / "assembled_raw.v"
-    assemble_from_cones(manifest=manifest, cone_verilogs=cone_verilogs, out_path=assembled_raw)
+    if not cap_cones:
+        assemble_from_cones(manifest=manifest, cone_verilogs=cone_verilogs, out_path=assembled_raw)
 
     return ConeDecomposition(
         top=top,
