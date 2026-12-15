@@ -763,14 +763,18 @@ def run_netx_seq_pipeline(
                         harvested_prefer_bij = bool(json.loads(w_eng.read_text(encoding="utf-8")).get("prefer_bijection"))
                     except Exception:
                         harvested_prefer_bij = False
-                w_smap = work_dir / "state_map.json"
-                if not w_smap.is_file():
-                    w_smap = work_dir / "named_state_map.json"
-                if w_smap.is_file():
-                    try:
-                        harvested_state_map = json.loads(w_smap.read_text(encoding="utf-8"))
-                    except Exception:
-                        harvested_state_map = None
+                for sm_cand in (
+                    work_dir / "_tmp" / "best_state_map.json",
+                    work_dir / "_tmp" / "last_state_map.json",
+                    work_dir / "state_map.json",
+                    work_dir / "named_state_map.json",
+                ):
+                    if sm_cand.is_file():
+                        try:
+                            harvested_state_map = json.loads(sm_cand.read_text(encoding="utf-8"))
+                            break
+                        except Exception:
+                            harvested_state_map = None
                 w_chain_dir = work_dir / "_tmp" / "lcf_chain"
                 w_chain_meta = w_chain_dir / "chain.json"
                 if w_chain_meta.is_file():

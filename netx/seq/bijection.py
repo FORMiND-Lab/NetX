@@ -322,13 +322,14 @@ def _extract_step_model(
 def _eval_gates_u64_dense(
     ops: list[tuple[int, int, int, int, int]],
     vals: list[int],
+    mask: int = _MASK64,
 ) -> None:
-    """Fast dense-array 64-lane AIG evaluation (5-8x faster than dict lookups).
+    """Fast dense-array bit-parallel AIG evaluation (supports 64-bit to 2048-bit Python ints).
 
     op codes: 0=BUF, 1=NOT, 2=AND, 3=NAND, 4=OR, 5=NOR, 6=XOR, 7=XNOR,
               8=ANDNOT, 9=ORNOT, 10=MUX, 11=NMUX.
     """
-    m = _MASK64
+    m = mask
     for y, op, a, b, s in ops:
         va = vals[a]
         if op == 1:
@@ -357,6 +358,30 @@ def _eval_gates_u64_dense(
         else:
             vs = vals[s]
             vals[y] = ((vals[b] & vs) | (va & (vs ^ m))) ^ m
+
+
+def _write_binary_aiger(
+    path: Path,
+    *,
+    num_inputs: int,
+    latches_next: list[int],
+    outputs: list[int],
+    ands: list[tuple[int, int, int]],
+) -> None:
+    """Write a binary AIGER 1.0 (`.aig`) file directly from Python (~0.1s vs ~30s via Yosys Verilog)."""
+    m_max = num_inputs + len(latches_next) + len(ands)
+    buf = bytearray(f"aig {m_max} {num_inputs} {len(latches_next)} {len(outputs)} {len(ands)}\n".encode("ascii"))
+    for nxt in latches_next:
+        buf.extend(f"{nxt}\n".encode("ascii"))
+    for out in outputs:
+        buf.extend(f"{out}\n".encode("ascii"))
+    for lhs, r0, r1 in ands:
+        for delta in (lhs - r0, r0 - r1):
+            while delta & ~0x7F:
+                buf.append((delta & 0x7F) | 0x80)
+                delta >>= 7
+            buf.append(delta)
+    path.write_bytes(buf)
 
 
 _OP_CODE = {
@@ -452,24 +477,31 @@ def _discover_candidate_eqs(
     reset_port: str,
     reset_active: int,
     state_map: dict[str, Any] | None = None,
-    n_batches: int = 4,
+    n_batches: int = 2,
     n_cycles: int | None = None,
 ) -> tuple[list[_Eq], list[_Eq]]:
-    """64-bit dense word-parallel multi-bias simulation discovery.
+    """Wide-int bit-parallel multi-bias & per-lane control pin-strap simulation discovery.
+
+    Uses wide Python ints (`width=1024` for large circuits, `width=256` for small/medium)
+    so 1024 parallel lanes execute in a single Python loop (~3x faster than 4x64 batches
+    while discovering 2x more FFs on CPUs/accelerators with 10+ 1-bit control pins).
 
     Returns `(all_cycle_eqs, warmup_unreset_eqs)`:
       - `all_cycle_eqs`: candidates matching from cycle 1 onward (for `R_ind`).
       - `warmup_unreset_eqs`: functional `("G", gi, "C", ci, pol)` pairs matching
-        over post-warmup cycles (`cyc >= n_cycles // 3`), capturing unreset
+        over post-warmup cycles (`cyc >= warmup_start`), capturing unreset
         pipeline/FIFO payload FFs once overwritten.
     """
     rng = random.Random(20261214)
     n_g = len(gold_m.ffs)
     n_c = len(cand_m.ffs)
     max_gates = max(len(gold_m.gates), len(cand_m.gates))
+    large = max_gates >= 2000 or max(n_g, n_c) >= 120
+    width = 1024 if large else 256
+    mask_w = (1 << width) - 1
     if n_cycles is None:
-        n_cycles = 110 if (max_gates > 4000 or max(n_g, n_c) >= 100) else 96
-    warmup_start = 45 if n_cycles >= 100 else max(16, n_cycles // 2)
+        n_cycles = 128 if large else 96
+    warmup_start = 40 if n_cycles >= 100 else max(16, n_cycles // 2)
 
     g_size, g_pi, g_q, g_d, g_any, g_ops = _compile_dense_sim(gold_m)
     c_size, c_pi, c_q, c_d, c_any, c_ops = _compile_dense_sim(cand_m)
@@ -479,62 +511,83 @@ def _discover_candidate_eqs(
     g_late: list[list[int]] = [[] for _ in range(n_g)]
     c_late: list[list[int]] = [[] for _ in range(n_c)]
 
+    in_ports = [p for p in gold_m.ports if p["direction"] == "input" and p["name"] not in (clock_port, reset_port)]
+    one_bit_ports = [p["name"] for p in in_ports if p["width"] == 1]
     input_keys = sorted(
         k for k in set(gold_m.pi_bits) | set(cand_m.pi_bits)
         if k[0] not in (clock_port, reset_port)
     )
-    input_port_names = sorted({k[0] for k in input_keys})
-    # Precompute quiet-port masks across 64 lanes so batch 2 holds each port at 0/1 in dedicated lanes
-    # (prevents IRQ/stall/clear pins from permanently trapping CPUs/controllers during random sim!)
-    port_zero_mask: dict[str, int] = {}
-    if input_port_names:
-        for p_idx, pname in enumerate(input_port_names):
-            # Each port gets a dedicated 8-lane window held at 0 (plus lanes 56..63 ultra-sparse)
-            shift = (p_idx * 8) % 56
-            port_zero_mask[pname] = _MASK64 ^ (0xFF << shift)
+    port_w_map = {p["name"]: int(p["width"]) for p in in_ports}
+    pi_pairs = [(k[0], port_w_map.get(k[0], 1), g_pi.get(k), c_pi.get(k)) for k in input_keys]
 
-    rst_act_word = _MASK64 if reset_active == 1 else 0
-    rst_deact_word = _MASK64 ^ rst_act_word
+    rst_act_word = mask_w if reset_active == 1 else 0
+    rst_deact_word = mask_w ^ rst_act_word
     g_rst_idx = g_pi.get((reset_port, 0))
     c_rst_idx = c_pi.get((reset_port, 0))
 
-    # Pre-pair shared input indices for inner loop speed
-    pi_pairs = [(k[0], g_pi.get(k), c_pi.get(k)) for k in input_keys]
+    # Lane partitions inside each wide pass:
+    #   [0..63]: pure 50/50 random (cleanest general coverage)
+    #   [64..127]: high-1 bias (OR of 3 random words)
+    #   [128..159]: ultra-sparse ~1.5% ones
+    #   [160..width-1]: generic per-lane 1-bit pin-strapping (0 w.p. 50%, 1 w.p. 35%, dynamic 15%)
+    #                   + 50%-zero gating on mid-width (2..20 bit) IRQ/mask ports!
+    m_hi = ((1 << 64) - 1) << 64
+    m_sp = ((1 << 32) - 1) << 128
 
-    for batch_idx in range(n_batches):
+    for batch_idx in range(max(1, n_batches)):
         gv = [0] * g_size
-        gv[1] = _MASK64
+        gv[1] = mask_w
         cv = [0] * c_size
-        cv[1] = _MASK64
+        cv[1] = mask_w
         for i, ff in enumerate(gold_m.ffs):
-            gv[g_q[i]] = 0 if ff.init == "0" else (_MASK64 if ff.init == "1" else rng.getrandbits(64))
+            gv[g_q[i]] = 0 if ff.init == "0" else (mask_w if ff.init == "1" else rng.getrandbits(width))
         for i, ff in enumerate(cand_m.ffs):
-            cv[c_q[i]] = 0 if ff.init == "0" else (_MASK64 if ff.init == "1" else rng.getrandbits(64))
+            cv[c_q[i]] = 0 if ff.init == "0" else (mask_w if ff.init == "1" else rng.getrandbits(width))
+
+        force0: dict[str, int] = {}
+        force1: dict[str, int] = {}
+        for pn in one_bit_ports:
+            m0 = 0
+            m1 = 0
+            for lane in range(160, width):
+                r = rng.random()
+                if r < 0.50:
+                    m0 |= (1 << lane)
+                elif r < 0.85:
+                    m1 |= (1 << lane)
+            force0[pn] = m0
+            force1[pn] = m1
+        med_zero_mask: dict[str, int] = {}
+        for p in in_ports:
+            if 2 <= p["width"] <= 20:
+                mz = 0
+                for lane in range(160, width):
+                    if rng.random() < 0.50:
+                        mz |= (1 << lane)
+                med_zero_mask[p["name"]] = mask_w ^ mz
 
         held_pi: list[int] = [0] * len(pi_pairs)
         for cyc in range(n_cycles):
-            # Keep batch 0 reset-free after cycle 0 (uniform 50/50 PIs) so long dividers/skid-buffers
-            # flush completely in all 64 lanes for `g_late`/`c_late`; test mid-run reset in batch 3.
-            rst_w = rst_act_word if (cyc == 0 or (batch_idx == 3 and cyc == n_cycles - 12)) else rst_deact_word
+            # Batch 0 stays reset-free after cycle 0 for deep HLS/divider/FIFO warmup (`g_late`);
+            # Batch 1 tests mid-run reset and 4-cycle held bursts!
+            rst_w = rst_act_word if (cyc == 0 or (batch_idx == 1 and cyc == n_cycles - 12)) else rst_deact_word
             if g_rst_idx is not None:
                 gv[g_rst_idx] = rst_w
             if c_rst_idx is not None:
                 cv[c_rst_idx] = rst_w
-            refresh_pi = (batch_idx != 3) or (cyc % 4 == 0)
-            for pi_i, (pname, gi_p, ci_p) in enumerate(pi_pairs):
+            refresh_pi = (batch_idx == 0) or (cyc % 4 == 0)
+            for pi_i, (pname, pw, gi_p, ci_p) in enumerate(pi_pairs):
                 if refresh_pi or cyc == 0:
-                    if batch_idx == 1:
-                        w = rng.getrandbits(64) | rng.getrandbits(64) | rng.getrandbits(64)
-                    elif batch_idx == 2:
-                        w = rng.getrandbits(64) & port_zero_mask.get(pname, _MASK64)
-                        # Lanes 56..63: ultra-sparse ~1.5% ones
-                        sparse = (
-                            rng.getrandbits(8) & rng.getrandbits(8) & rng.getrandbits(8)
-                            & rng.getrandbits(8) & rng.getrandbits(8) & rng.getrandbits(8)
-                        )
-                        w = (w & ((1 << 56) - 1)) | (sparse << 56)
-                    else:
-                        w = rng.getrandbits(64)
+                    w = rng.getrandbits(width)
+                    # High-1 bias on lanes [64..127]
+                    w_hi = w | rng.getrandbits(width) | rng.getrandbits(width)
+                    # Sparse ~1.5% ones on lanes [128..159]
+                    w_sp = w & rng.getrandbits(width) & rng.getrandbits(width) & rng.getrandbits(width) & rng.getrandbits(width)
+                    w = (w & ~(m_hi | m_sp)) | (w_hi & m_hi) | (w_sp & m_sp)
+                    if pw == 1 and pname in force0:
+                        w = (w & ~force0[pname]) | force1[pname]
+                    elif pname in med_zero_mask:
+                        w &= med_zero_mask[pname]
                     held_pi[pi_i] = w
                 else:
                     w = held_pi[pi_i]
@@ -543,12 +596,12 @@ def _discover_candidate_eqs(
                 if ci_p is not None:
                     cv[ci_p] = w
             for ab in g_any:
-                gv[ab] = rng.getrandbits(64)
+                gv[ab] = rng.getrandbits(width)
             for ab in c_any:
-                cv[ab] = rng.getrandbits(64)
+                cv[ab] = rng.getrandbits(width)
 
-            _eval_gates_u64_dense(g_ops, gv)
-            _eval_gates_u64_dense(c_ops, cv)
+            _eval_gates_u64_dense(g_ops, gv, mask_w)
+            _eval_gates_u64_dense(c_ops, cv, mask_w)
 
             g_next = [gv[d_i] for d_i in g_d]
             c_next = [cv[d_i] for d_i in c_d]
@@ -569,7 +622,7 @@ def _discover_candidate_eqs(
             return []
         ln = len(gs[0])
         all_zero = (0,) * ln
-        all_one = (_MASK64,) * ln
+        all_one = (mask_w,) * ln
 
         def _canon(sig_list: list[int]) -> tuple[tuple[int, ...], int]:
             t = tuple(sig_list)
@@ -578,12 +631,12 @@ def _discover_candidate_eqs(
             if t == all_one:
                 return all_zero, 1
             for w in t:
-                if w != 0 and w != _MASK64:
+                if w != 0 and w != mask_w:
                     if w & 1:
-                        return tuple(x ^ _MASK64 for x in t), 1
+                        return tuple(x ^ mask_w for x in t), 1
                     return t, 0
             if t[0] & 1:
-                return tuple(x ^ _MASK64 for x in t), 1
+                return tuple(x ^ mask_w for x in t), 1
             return t, 0
 
         cand_buckets: dict[tuple[int, ...], list[tuple[int, int]]] = defaultdict(list)
@@ -630,7 +683,7 @@ def _discover_candidate_eqs(
                         _add(("G", gi, "C", ci, gpol ^ cpol))
                 elif len(g_list) == len(c_list):
                     # Pair by exact signal name if available; leave unresolved multi-way buckets
-                    # for SAT-Guided Witness Discovery (and post-SAT duplicate-replica pairing).
+                    # for SAT-Guided Witness Discovery (and UNSAT duplicate-replica collapse).
                     c_by_name = {nm: (ci, cpol) for ci, cpol in c_list for nm in cand_m.ffs[ci].names}
                     used_c: set[int] = set()
                     for gi, gpol in g_list:
@@ -1028,14 +1081,13 @@ def _emit_step_abc_cec_check(
     timeout: float,
     base_eqs: list[_Eq] | None = None,
 ) -> tuple[bool, str]:
-    """Verify Base (for `base_eqs` or all `eqs`) + 1-Step Transition + Output Equivalence via ABC `cec -n`.
+    """Verify Base (for `base_eqs` or all `eqs`) + 1-Step Transition + Output Equivalence via ABC `cec`.
 
-    Handles wide multipliers / FMAs / ALUs (e.g. T3_02, T3_06, T3_03, T3_08) in seconds where raw
-    single-solver CaDiCaL hits conflict budgets.
+    Writes binary AIGERs directly from Python (~0.1s vs ~32s via Yosys Verilog round-trip) with
+    strictly aligned PI indices `1..I` so `abc cec` performs zero-overhead multi-output FRAIG+SAT.
     """
     if not eqs:
         return False, "empty eqs"
-    # Build canonical equivalence classes over {"K0", "K1", ("G", i), ("C", j)} with polarities
     parent: dict[tuple[str, int], tuple[tuple[str, int], int]] = {}
 
     def _find(node: tuple[str, int]) -> tuple[tuple[str, int], int]:
@@ -1055,7 +1107,6 @@ def _emit_step_abc_cec_check(
         rel = pa ^ pb ^ pol
         if ra == rb:
             return rel == 0
-        # Keep constants ("K", 0) as root if present
         if rb[0] == "K":
             ra, rb = rb, ra
         parent[rb] = (ra, rel)
@@ -1066,113 +1117,205 @@ def _emit_step_abc_cec_check(
         if not _union((sa, ia), (sb_, ib), pol):
             return False, "contradictory eqs"
 
-    # Build a pure combinational Verilog miter for BOTH Step+Output AND Base, check via Yosys+ABC `cec`
-    yosys = resolve_tool("yosys")
     abc = resolve_tool("yosys-abc")
     all_pi_keys = sorted(set(gold_m.pi_bits) | set(cand_m.pi_bits))
 
-    def _emit_comb_circuit(side: str, m: _StepModel, pi_map: dict[tuple[str, int], str], q_map: list[str], prefix: str) -> tuple[list[str], list[str], dict[tuple[str, int], str]]:
-        lines: list[str] = []
-        wname: dict[int, str] = {}
-        for k, b in m.pi_bits.items():
-            wname[b] = pi_map[k]
-        for i, ff in enumerate(m.ffs):
-            wname[ff.q_bit] = q_map[i]
-        for idx_a, ab in enumerate(m.any_bits):
-            an = f"{prefix}_any_{idx_a}"
-            wname[ab] = an
-
-        def _ref(x: int | str) -> str:
-            if isinstance(x, str):
-                return "1'b1" if x == "1" else "1'b0"
-            return wname.get(x, "1'b0")
-
-        for g_idx, (y, ct, inps) in enumerate(m.gates):
-            yn = f"{prefix}_n{g_idx}"
-            wname[y] = yn
-            a = _ref(inps[0])
-            if ct == "$_NOT_":
-                expr = f"~{a}"
-            elif ct == "$_BUF_":
-                expr = a
-            elif ct == "$_AND_":
-                expr = f"({a} & {_ref(inps[1])})"
-            elif ct == "$_NAND_":
-                expr = f"~({a} & {_ref(inps[1])})"
-            elif ct == "$_OR_":
-                expr = f"({a} | {_ref(inps[1])})"
-            elif ct == "$_NOR_":
-                expr = f"~({a} | {_ref(inps[1])})"
-            elif ct == "$_XOR_":
-                expr = f"({a} ^ {_ref(inps[1])})"
-            elif ct == "$_XNOR_":
-                expr = f"~({a} ^ {_ref(inps[1])})"
-            elif ct == "$_ANDNOT_":
-                expr = f"({a} & ~{_ref(inps[1])})"
-            elif ct == "$_ORNOT_":
-                expr = f"({a} | ~{_ref(inps[1])})"
-            elif ct == "$_MUX_":
-                expr = f"({_ref(inps[2])} ? {_ref(inps[1])} : {a})"
-            elif ct == "$_NMUX_":
-                expr = f"~({_ref(inps[2])} ? {_ref(inps[1])} : {a})"
-            else:
-                expr = "1'b0"
-            lines.append(f"  wire {yn} = {expr};")
-
-        d_refs = [_ref(ff.d_bit) for ff in m.ffs]
-        po_refs = {k: _ref(b) for k, b in m.po_bits.items()}
-        return lines, d_refs, po_refs
-
-    # Deduplicate same-order inputs and keep PIs strictly aligned by position (`cec` without `-n`
-    # when both AIGERs share identical declared PI ordering via a dummy XOR parity wire? No: use
-    # `write_aiger -symbols` and ensure every declared input is referenced in BOTH modules so
-    # Yosys never drops an unused input and `cec -n` matches 100% of inputs by name!).
-    def _run_pair_abc_cec(
-        in_list: list[str],
-        g_body: list[str],
-        c_body: list[str],
-        pairs: list[tuple[str, str]],
-        tag: str,
-        t_sec: float,
-    ) -> tuple[bool, str]:
-        """Use ABC's dedicated multi-output `cec -n` (simulation + incremental FRAIG + SAT sweep)."""
-        if not pairs:
+    def _run_direct_aig_cec(tag: str, is_base: bool, check_eqs: list[_Eq], t_sec: float) -> tuple[bool, str]:
+        if not check_eqs and is_base:
             return True, "trivial"
-        n_o = len(pairs)
-        in_str = ", ".join(in_list) if in_list else "_dummy"
-        g_mod = [
-            f"module {tag}_g(input {in_str}, output [{n_o - 1}:0] y);",
-            *g_body,
-            *[f"  assign y[{i}] = {ga};" for i, (ga, _) in enumerate(pairs)],
-            "endmodule",
-        ]
-        c_mod = [
-            f"module {tag}_c(input {in_str}, output [{n_o - 1}:0] y);",
-            *c_body,
-            *[f"  assign y[{i}] = {cb};" for i, (_, cb) in enumerate(pairs)],
-            "endmodule",
-        ]
-        vg = work_dir / f"{tag}_g.v"
-        vc = work_dir / f"{tag}_c.v"
+        nv = 1
+        pi_lit: dict[tuple[str, int], int] = {}
+        for k in all_pi_keys:
+            if is_base and k[0] == reset_port:
+                pi_lit[k] = 1 if reset_active == 1 else 0
+            else:
+                pi_lit[k] = nv * 2
+                nv += 1
+        g_any_lit = [nv * 2 + 2 * i for i in range(len(gold_m.any_bits))]
+        nv += len(gold_m.any_bits)
+        c_any_lit = [nv * 2 + 2 * i for i in range(len(cand_m.any_bits))]
+        nv += len(cand_m.any_bits)
+
+        if is_base:
+            gq_lit: list[int] = []
+            for ff in gold_m.ffs:
+                if ff.init == "0":
+                    gq_lit.append(0)
+                elif ff.init == "1":
+                    gq_lit.append(1)
+                else:
+                    gq_lit.append(nv * 2)
+                    nv += 1
+            cq_lit: list[int] = []
+            for ff in cand_m.ffs:
+                if ff.init == "0":
+                    cq_lit.append(0)
+                elif ff.init == "1":
+                    cq_lit.append(1)
+                else:
+                    cq_lit.append(nv * 2)
+                    nv += 1
+        else:
+            root_lit: dict[tuple[str, int], int] = {("K", 0): 0}
+
+            def _q_lit(node: tuple[str, int]) -> int:
+                nonlocal nv
+                r, pol = _find(node)
+                if r not in root_lit:
+                    root_lit[r] = nv * 2
+                    nv += 1
+                return root_lit[r] ^ pol
+
+            gq_lit = [_q_lit(("G", i)) for i in range(len(gold_m.ffs))]
+            cq_lit = [_q_lit(("C", i)) for i in range(len(cand_m.ffs))]
+
+        num_inputs = nv - 1
+
+        def _build_side(m: _StepModel, q_lits: list[int], any_lits: list[int]):
+            nxt_v = num_inputs + 1
+            ands: list[tuple[int, int, int]] = []
+            cache: dict[tuple[int, int], int] = {}
+
+            def _mk_and(a: int, b: int) -> int:
+                nonlocal nxt_v
+                if a == 0 or b == 0 or a == (b ^ 1):
+                    return 0
+                if a == 1:
+                    return b
+                if b == 1 or a == b:
+                    return a
+                if a < b:
+                    a, b = b, a
+                v = cache.get((a, b))
+                if v is None:
+                    v = nxt_v * 2
+                    nxt_v += 1
+                    ands.append((v, a, b))
+                    cache[(a, b)] = v
+                return v
+
+            def _mk_or(a: int, b: int) -> int:
+                return _mk_and(a ^ 1, b ^ 1) ^ 1
+
+            def _mk_xor(a: int, b: int) -> int:
+                if a == 0:
+                    return b
+                if b == 0:
+                    return a
+                if a == 1:
+                    return b ^ 1
+                if b == 1:
+                    return a ^ 1
+                if a == b:
+                    return 0
+                if a == (b ^ 1):
+                    return 1
+                return _mk_or(_mk_and(a, b ^ 1), _mk_and(a ^ 1, b))
+
+            def _mk_mux(s: int, b: int, a: int) -> int:
+                if s == 0:
+                    return a
+                if s == 1:
+                    return b
+                if a == b:
+                    return a
+                return _mk_or(_mk_and(s, b), _mk_and(s ^ 1, a))
+
+            bmap: dict[int, int] = {}
+            for k, b in m.pi_bits.items():
+                bmap[b] = pi_lit[k]
+            for i, ff in enumerate(m.ffs):
+                bmap[ff.q_bit] = q_lits[i]
+            for i, ab in enumerate(m.any_bits):
+                bmap[ab] = any_lits[i]
+
+            def _ref(x: int | str) -> int:
+                if isinstance(x, str):
+                    return 1 if x == "1" else 0
+                return bmap.get(x, 0)
+
+            for y, ct, inps in m.gates:
+                a = _ref(inps[0])
+                if ct == "$_BUF_":
+                    bmap[y] = a
+                elif ct == "$_NOT_":
+                    bmap[y] = a ^ 1
+                elif ct == "$_AND_":
+                    bmap[y] = _mk_and(a, _ref(inps[1]))
+                elif ct == "$_NAND_":
+                    bmap[y] = _mk_and(a, _ref(inps[1])) ^ 1
+                elif ct == "$_OR_":
+                    bmap[y] = _mk_or(a, _ref(inps[1]))
+                elif ct == "$_NOR_":
+                    bmap[y] = _mk_or(a, _ref(inps[1])) ^ 1
+                elif ct == "$_XOR_":
+                    bmap[y] = _mk_xor(a, _ref(inps[1]))
+                elif ct == "$_XNOR_":
+                    bmap[y] = _mk_xor(a, _ref(inps[1])) ^ 1
+                elif ct == "$_ANDNOT_":
+                    bmap[y] = _mk_and(a, _ref(inps[1]) ^ 1)
+                elif ct == "$_ORNOT_":
+                    bmap[y] = _mk_or(a, _ref(inps[1]) ^ 1)
+                elif ct == "$_MUX_":
+                    bmap[y] = _mk_mux(_ref(inps[2]), _ref(inps[1]), a)
+                elif ct == "$_NMUX_":
+                    bmap[y] = _mk_mux(_ref(inps[2]), _ref(inps[1]), a) ^ 1
+                else:
+                    bmap[y] = 0
+
+            d_lits = [_ref(ff.d_bit) for ff in m.ffs]
+            po_lits = {k: _ref(b) for k, b in m.po_bits.items()}
+            return ands, _mk_and, _mk_xor, d_lits, po_lits
+
+        g_ands, g_and, g_xor, gd, gpo = _build_side(gold_m, gq_lit, g_any_lit)
+        c_ands, c_and, c_xor, cd, cpo = _build_side(cand_m, cq_lit, c_any_lit)
+
+        g_outs: list[int] = []
+        c_outs: list[int] = []
+        for sa, ia, sb_, ib, pol in check_eqs:
+            if sa == "G" and sb_ == "C":
+                g_outs.append(gd[ia])
+                c_outs.append(cd[ib] ^ pol)
+            elif sa == "G" and sb_ == "K":
+                g_outs.append(gd[ia])
+                c_outs.append(ib ^ pol)
+            elif sa == "C" and sb_ == "K":
+                g_outs.append(ib ^ pol)
+                c_outs.append(cd[ia])
+            elif sa == "G" and sb_ == "G":
+                g_outs.append(g_xor(gd[ia], gd[ib] ^ pol))
+                c_outs.append(0)
+            elif sa == "C" and sb_ == "C":
+                g_outs.append(0)
+                c_outs.append(c_xor(cd[ia], cd[ib] ^ pol))
+
+        if not is_base:
+            for p in gold_m.ports:
+                if p["direction"] != "output":
+                    continue
+                pn = p["name"]
+                guard = output_masks.get(pn)
+                gg = gpo.get((guard, 0)) if guard else None
+                cg = cpo.get((guard, 0)) if guard else None
+                for b_idx in range(p["width"]):
+                    gv = gpo[(pn, b_idx)]
+                    cv = cpo[(pn, b_idx)]
+                    if gg is not None and cg is not None:
+                        g_outs.append(g_and(gg, gv))
+                        c_outs.append(c_and(cg, cv))
+                    else:
+                        g_outs.append(gv)
+                        c_outs.append(cv)
+
+        if not g_outs:
+            return True, "trivial"
         ag = work_dir / f"{tag}_g.aig"
         ac = work_dir / f"{tag}_c.aig"
-        vg.write_text("\n".join(g_mod) + "\n", encoding="utf-8")
-        vc.write_text("\n".join(c_mod) + "\n", encoding="utf-8")
-        r1 = run_safe(
-            [
-                yosys, "-q", "-p",
-                f"read_verilog -sv {vg}; prep -top {tag}_g -flatten; aigmap; opt_clean; write_aiger -symbols {ag}; "
-                f"design -reset; "
-                f"read_verilog -sv {vc}; prep -top {tag}_c -flatten; aigmap; opt_clean; write_aiger -symbols {ac}",
-            ],
-            cwd=work_dir,
-            timeout=min(40.0, t_sec),
-            mem_limit_mb=4096.0,
-        )
-        if r1.returncode != 0 or not ag.is_file() or not ac.is_file():
-            return False, f"yosys aiger fail: {r1.output[-200:]}"
+        _write_binary_aiger(ag, num_inputs=num_inputs, latches_next=[], outputs=g_outs, ands=g_ands)
+        _write_binary_aiger(ac, num_inputs=num_inputs, latches_next=[], outputs=c_outs, ands=c_ands)
+
         r2 = run_safe(
-            [abc, "-c", f"cec -n {ag} {ac}"],
+            [abc, "-c", f"cec {ag} {ac}"],
             cwd=work_dir,
             timeout=max(5.0, t_sec),
             mem_limit_mb=6144.0,
@@ -1185,144 +1328,15 @@ def _emit_step_abc_cec_check(
         return False, "undecided"
 
     t0 = time.monotonic()
-    # 1. Build & prove STEP + OUTPUT via multi-output ABC `cec -n`
-    in_decls: list[str] = []
-    pi_names: dict[tuple[str, int], str] = {}
-    for idx_p, k in enumerate(all_pi_keys):
-        pn = f"pi_{idx_p}"
-        pi_names[k] = pn
-        in_decls.append(pn)
-    for idx_a in range(len(gold_m.any_bits)):
-        in_decls.append(f"g_any_{idx_a}")
-    for idx_a in range(len(cand_m.any_bits)):
-        in_decls.append(f"c_any_{idx_a}")
-
-    root_wires: dict[tuple[str, int], str] = {("K", 0): "1'b0"}
-    def _q_expr(node: tuple[str, int]) -> str:
-        r, pol = _find(node)
-        if r not in root_wires:
-            wn = f"st_{len(root_wires)}"
-            root_wires[r] = wn
-            in_decls.append(wn)
-        base = root_wires[r]
-        if base == "1'b0":
-            return "1'b1" if pol else "1'b0"
-        return f"~{base}" if pol else base
-
-    gq_exprs = [_q_expr(("G", i)) for i in range(len(gold_m.ffs))]
-    cq_exprs = [_q_expr(("C", i)) for i in range(len(cand_m.ffs))]
-    g_lines, gd_refs, gpo_refs = _emit_comb_circuit("G", gold_m, pi_names, gq_exprs, "g")
-    c_lines, cd_refs, cpo_refs = _emit_comb_circuit("C", cand_m, pi_names, cq_exprs, "c")
-
-    def _inv(expr: str) -> str:
-        if expr == "1'b0":
-            return "1'b1"
-        if expr == "1'b1":
-            return "1'b0"
-        return f"~({expr})"
-
-    # Split cross-circuit pairs (`G` vs `C`/`K`) cleanly into `step_g` vs `step_c`!
-    step_pairs: list[tuple[str, str]] = []
-    same_side_extra_g: list[str] = []
-    same_side_extra_c: list[str] = []
-    for sa, ia, sb_, ib, pol in eqs:
-        if sa == "G" and sb_ == "C":
-            step_pairs.append((gd_refs[ia], _inv(cd_refs[ib]) if pol else cd_refs[ib]))
-        elif sa == "G" and sb_ == "K":
-            step_pairs.append((gd_refs[ia], "1'b1" if (ib ^ pol) else "1'b0"))
-        elif sa == "C" and sb_ == "K":
-            step_pairs.append(("1'b1" if (ib ^ pol) else "1'b0", cd_refs[ia]))
-        elif sa == "G" and sb_ == "G":
-            rb = _inv(gd_refs[ib]) if pol else gd_refs[ib]
-            step_pairs.append((f"({gd_refs[ia]} ^ {rb})", "1'b0"))
-        elif sa == "C" and sb_ == "C":
-            rb = _inv(cd_refs[ib]) if pol else cd_refs[ib]
-            step_pairs.append(("1'b0", f"({cd_refs[ia]} ^ {rb})"))
-
-    # Output equivalence (honoring output_masks — if masked, compare `g_guard & g_po` vs `c_guard & c_po`
-    # since `g_guard == c_guard` is already checked as an unmasked output pair!)
-    for p in gold_m.ports:
-        if p["direction"] != "output":
-            continue
-        pn = p["name"]
-        guard = output_masks.get(pn)
-        gg = gpo_refs.get((guard, 0)) if guard else None
-        cg = cpo_refs.get((guard, 0)) if guard else None
-        for b_idx in range(p["width"]):
-            gv = gpo_refs[(pn, b_idx)]
-            cv = cpo_refs[(pn, b_idx)]
-            if gg and cg:
-                step_pairs.append((f"({gg} & {gv})", f"({cg} & {cv})"))
-            else:
-                step_pairs.append((gv, cv))
-
-    ok_step, msg_step = _run_pair_abc_cec(
-        in_decls, g_lines + same_side_extra_g, c_lines + same_side_extra_c,
-        step_pairs, "step_miter", max(10.0, timeout * 0.7),
-    )
+    ok_step, msg_step = _run_direct_aig_cec("step_miter", False, eqs, max(10.0, timeout * 0.72))
     if not ok_step:
         return False, f"step:{msg_step}"
-
-    # 2. Build & prove BASE via multi-output ABC `cec -n` (rst = reset_active, explicit .INIT honored, INIT=x free!)
-    b_in_decls: list[str] = []
-    b_pi_names: dict[tuple[str, int], str] = {}
-    for idx_p, k in enumerate(all_pi_keys):
-        if k[0] == reset_port:
-            b_pi_names[k] = "1'b1" if reset_active == 1 else "1'b0"
-        else:
-            pn = f"pi_{idx_p}"
-            b_pi_names[k] = pn
-            b_in_decls.append(pn)
-    for idx_a in range(len(gold_m.any_bits)):
-        b_in_decls.append(f"g_any_{idx_a}")
-    for idx_a in range(len(cand_m.any_bits)):
-        b_in_decls.append(f"c_any_{idx_a}")
-    bgq: list[str] = []
-    for i, ff in enumerate(gold_m.ffs):
-        if ff.init == "0":
-            bgq.append("1'b0")
-        elif ff.init == "1":
-            bgq.append("1'b1")
-        else:
-            wn = f"gq0_{i}"
-            b_in_decls.append(wn)
-            bgq.append(wn)
-    bcq: list[str] = []
-    for i, ff in enumerate(cand_m.ffs):
-        if ff.init == "0":
-            bcq.append("1'b0")
-        elif ff.init == "1":
-            bcq.append("1'b1")
-        else:
-            wn = f"cq0_{i}"
-            b_in_decls.append(wn)
-            bcq.append(wn)
-
-    bg_lines, bgd_refs, _ = _emit_comb_circuit("G", gold_m, b_pi_names, bgq, "g")
-    bc_lines, bcd_refs, _ = _emit_comb_circuit("C", cand_m, b_pi_names, bcq, "c")
 
     base_check_eqs = eqs if base_eqs is None else base_eqs
     if not base_check_eqs:
         return True, "abc_cec_step_only"
-    base_pairs: list[tuple[str, str]] = []
-    for sa, ia, sb_, ib, pol in base_check_eqs:
-        if sa == "G" and sb_ == "C":
-            base_pairs.append((bgd_refs[ia], _inv(bcd_refs[ib]) if pol else bcd_refs[ib]))
-        elif sa == "G" and sb_ == "K":
-            base_pairs.append((bgd_refs[ia], "1'b1" if (ib ^ pol) else "1'b0"))
-        elif sa == "C" and sb_ == "K":
-            base_pairs.append(("1'b1" if (ib ^ pol) else "1'b0", bcd_refs[ia]))
-        elif sa == "G" and sb_ == "G":
-            rb = _inv(bgd_refs[ib]) if pol else bgd_refs[ib]
-            base_pairs.append((f"({bgd_refs[ia]} ^ {rb})", "1'b0"))
-        elif sa == "C" and sb_ == "C":
-            rb = _inv(bcd_refs[ib]) if pol else bcd_refs[ib]
-            base_pairs.append(("1'b0", f"({bcd_refs[ia]} ^ {rb})"))
-
     rem_t = max(8.0, timeout - (time.monotonic() - t0))
-    ok_base, msg_base = _run_pair_abc_cec(
-        b_in_decls, bg_lines, bc_lines, base_pairs, "base_miter", rem_t,
-    )
+    ok_base, msg_base = _run_direct_aig_cec("base_miter", True, base_check_eqs, rem_t)
     if not ok_base:
         return False, f"base:{msg_base}"
     return True, "abc_cec_bijection"
@@ -1635,98 +1649,100 @@ def _sat_guided_witness_discovery(
     clock_port: str,
     reset_port: str,
     reset_active: int,
-    budget_s: float = 3.5,
-) -> dict[int, tuple[int, int]]:
-    """Pair remaining dormant / rare-enable FFs via quick random warm-injection + SAT toggle witnesses.
+    budget_s: float = 6.0,
+) -> tuple[dict[int, tuple[int, int]], list[_Eq]]:
+    """Pair remaining dormant / rare-enable / replica FFs via warm-injection + incremental SAT witnesses.
 
-    Given `known` matched pairs `{gold_ff_idx: (cand_ff_idx, pol)}`, excites remaining
-    unmatched FFs (`<= 128`) by:
-      1. Brief warm-state injection (`burst=4,16`) setting matched FFs identically to random 64-bit words.
-      2. CaDiCaL 1-step toggle-witness queries (`D[gi]=1` with `unm=0`, `D[gi]=0` with `unm=1`)
-         packed into 64-lane `u64` evaluations across gold and cand.
-    Strictly untrusted proposal: every returned pair is formally checked downstream.
+    Given `known` matched pairs `{gold_ff_idx: (cand_ff_idx, pol)}`:
+      1. Brief warm-state random injection (`burst=4,16`) setting matched FFs identically to random 64-bit words.
+      2. Incremental CaDiCaL 1-step toggle-witness discovery (skipping FFs already toggled by earlier witnesses,
+         splitting colliding buckets in 64-vector chunks, collapsing UNSAT-identical duplicate-replica classes
+         with SAT equality clauses `g_q[g0] == g_q[gi]` so downstream register banks unlock immediately).
+    Strictly untrusted proposal: every returned equation is formally checked downstream.
     """
     n_g = len(gold_m.ffs)
     n_c = len(cand_m.ffs)
-    if not known or len(known) >= n_g or (n_g - len(known)) > 128:
-        return known
+    known = dict(known)
+    extra_c_eqs: list[_Eq] = []
+    if not known or len(known) >= n_g:
+        return known, extra_c_eqs
 
     deadline = time.monotonic() + max(0.5, float(budget_s))
     rng = random.Random(20261214)
     g_nxt, g_pi, g_ffq, g_ffd, _, g_ops = _compile_dense_sim(gold_m)
     c_nxt, c_pi, c_ffq, c_ffd, _, c_ops = _compile_dense_sim(cand_m)
     in_ports = [p for p in gold_m.ports if p["direction"] == "input" and p["name"] != clock_port]
-    known = dict(known)
 
     # Phase A: quick warm-state random injection (catches multi-cycle opcodes in ~0.2s)
-    for burst in (4, 16):
-        if time.monotonic() >= deadline:
-            return known
-        unm_g = [i for i in range(n_g) if i not in known]
-        used_c = {ci for ci, _ in known.values()}
-        unm_c = [i for i in range(n_c) if i not in used_c]
-        if not unm_g or not unm_c:
-            return known
-        g_vals = [0] * g_nxt
-        g_vals[1] = _MASK64
-        c_vals = [0] * c_nxt
-        c_vals[1] = _MASK64
-        g_sigs: list[list[int]] = [[] for _ in unm_g]
-        c_sigs: list[list[int]] = [[] for _ in unm_c]
-        for cyc in range(64):
-            if cyc % burst == 0:
-                for gi, (ci, pol) in known.items():
-                    rv = rng.getrandbits(64)
-                    g_vals[g_ffq[gi]] = rv
-                    c_vals[c_ffq[ci]] = (rv ^ _MASK64) if pol else rv
-                for gi in unm_g:
-                    g_vals[g_ffq[gi]] = 0
-                for ci in unm_c:
-                    c_vals[c_ffq[ci]] = 0
-            for p in in_ports:
-                pn = p["name"]
-                for bi in range(p["width"]):
-                    v = (0 if reset_active == 1 else _MASK64) if pn == reset_port else rng.getrandbits(64)
-                    if (pn, bi) in g_pi:
-                        g_vals[g_pi[(pn, bi)]] = v
-                    if (pn, bi) in c_pi:
-                        c_vals[c_pi[(pn, bi)]] = v
-            _eval_gates_u64_dense(g_ops, g_vals)
-            _eval_gates_u64_dense(c_ops, c_vals)
-            gn = [g_vals[s] for s in g_ffd]
-            cn = [c_vals[s] for s in c_ffd]
-            for gi, nv in enumerate(gn):
-                g_vals[g_ffq[gi]] = nv
-            for ci, nv in enumerate(cn):
-                c_vals[c_ffq[ci]] = nv
+    if (n_g - len(known)) <= 512:
+        for burst in (4, 16):
+            if time.monotonic() >= deadline:
+                return known, extra_c_eqs
+            unm_g = [i for i in range(n_g) if i not in known]
+            used_c = {ci for ci, _ in known.values()}
+            unm_c = [i for i in range(n_c) if i not in used_c]
+            if not unm_g or not unm_c:
+                return known, extra_c_eqs
+            g_vals = [0] * g_nxt
+            g_vals[1] = _MASK64
+            c_vals = [0] * c_nxt
+            c_vals[1] = _MASK64
+            g_sigs: list[list[int]] = [[] for _ in unm_g]
+            c_sigs: list[list[int]] = [[] for _ in unm_c]
+            for cyc in range(48):
+                if cyc % burst == 0:
+                    for gi, (ci, pol) in known.items():
+                        rv = rng.getrandbits(64)
+                        g_vals[g_ffq[gi]] = rv
+                        c_vals[c_ffq[ci]] = (rv ^ _MASK64) if pol else rv
+                    for gi in unm_g:
+                        g_vals[g_ffq[gi]] = 0
+                    for ci in unm_c:
+                        c_vals[c_ffq[ci]] = 0
+                for p in in_ports:
+                    pn = p["name"]
+                    for bi in range(p["width"]):
+                        v = (0 if reset_active == 1 else _MASK64) if pn == reset_port else rng.getrandbits(64)
+                        if (pn, bi) in g_pi:
+                            g_vals[g_pi[(pn, bi)]] = v
+                        if (pn, bi) in c_pi:
+                            c_vals[c_pi[(pn, bi)]] = v
+                _eval_gates_u64_dense(g_ops, g_vals)
+                _eval_gates_u64_dense(c_ops, c_vals)
+                gn = [g_vals[s] for s in g_ffd]
+                cn = [c_vals[s] for s in c_ffd]
+                for gi, nv in enumerate(gn):
+                    g_vals[g_ffq[gi]] = nv
+                for ci, nv in enumerate(cn):
+                    c_vals[c_ffq[ci]] = nv
+                for k_i, gi in enumerate(unm_g):
+                    g_sigs[k_i].append(g_vals[g_ffq[gi]])
+                for k_i, ci in enumerate(unm_c):
+                    c_sigs[k_i].append(c_vals[c_ffq[ci]])
+            gb_w: dict[tuple[int, ...], list[int]] = defaultdict(list)
+            cb_w: dict[tuple[int, ...], list[int]] = defaultdict(list)
             for k_i, gi in enumerate(unm_g):
-                g_sigs[k_i].append(g_vals[g_ffq[gi]])
+                s = tuple(g_sigs[k_i])
+                if any(x != 0 for x in s) and any(x != _MASK64 for x in s):
+                    gb_w[s].append(gi)
             for k_i, ci in enumerate(unm_c):
-                c_sigs[k_i].append(c_vals[c_ffq[ci]])
-        gb: dict[tuple[int, ...], list[int]] = defaultdict(list)
-        cb: dict[tuple[int, ...], list[int]] = defaultdict(list)
-        for k_i, gi in enumerate(unm_g):
-            s = tuple(g_sigs[k_i])
-            if any(x != 0 for x in s) and any(x != _MASK64 for x in s):
-                gb[s].append(gi)
-        for k_i, ci in enumerate(unm_c):
-            s = tuple(c_sigs[k_i])
-            if any(x != 0 for x in s) and any(x != _MASK64 for x in s):
-                cb[s].append(ci)
-        for s, gl in gb.items():
-            if len(gl) == 1:
-                cl = cb.get(s)
-                if cl and len(cl) == 1:
-                    known[gl[0]] = (cl[0], 0)
-                else:
-                    cl2 = cb.get(tuple(x ^ _MASK64 for x in s))
-                    if cl2 and len(cl2) == 1:
-                        known[gl[0]] = (cl2[0], 1)
+                s = tuple(c_sigs[k_i])
+                if any(x != 0 for x in s) and any(x != _MASK64 for x in s):
+                    cb_w[s].append(ci)
+            for s, gl in gb_w.items():
+                if len(gl) == 1:
+                    cl = cb_w.get(s)
+                    if cl and len(cl) == 1:
+                        known[gl[0]] = (cl[0], 0)
+                    else:
+                        cl2 = cb_w.get(tuple(x ^ _MASK64 for x in s))
+                        if cl2 and len(cl2) == 1:
+                            known[gl[0]] = (cl2[0], 1)
 
     if len(known) >= n_g or time.monotonic() >= deadline:
-        return known
+        return known, extra_c_eqs
 
-    # Phase B: SAT-Guided Witness Discovery (wakes up 1-in-16k opcodes & wide carry chains in <0.6s!)
+    # Phase B: Incremental SAT-Guided Witness Discovery + Chunked Splitting + Replica Collapse
     sat = _SatBuilder()
     try:
         pi_lits = {k: sat.fresh() for k in gold_m.pi_bits}
@@ -1735,45 +1751,180 @@ def _sat_guided_witness_discovery(
         rst_lit = pi_lits.get((reset_port, 0))
         rst_deact_a = [-rst_lit if reset_active == 1 else rst_lit] if rst_lit else []
 
-        for _rnd in range(64):
+        # Enforce any pre-existing many-gold-to-one-cand replica equalities in SAT
+        c_to_g_rep: dict[int, tuple[int, int]] = {}
+        for gi, (ci, pol) in known.items():
+            prev = c_to_g_rep.get(ci)
+            if prev is None:
+                c_to_g_rep[ci] = (gi, pol)
+            else:
+                g0, p0 = prev
+                lit_a = g_q_lits[g0]
+                lit_b = -g_q_lits[gi] if (pol ^ p0) else g_q_lits[gi]
+                sat.solver.add_clause([-lit_a, lit_b])
+                sat.solver.add_clause([lit_a, -lit_b])
+
+        # Compute each FF's natural post-reset value (`rst = reset_active` at cycle 0) via 64-lane sim (~0.01s).
+        # Using `base_rst` (holding unmatched FFs at their natural post-reset values instead of uniform 0/1)
+        # unlocks registers gated by reset-high control bits (e.g. RISC-V `priv_mode=2'b11`, HLS `flags[3]=1`)!
+        g_rv = [0] * g_nxt
+        g_rv[1] = _MASK64
+        c_rv = [0] * c_nxt
+        c_rv[1] = _MASK64
+        for i, ff in enumerate(gold_m.ffs):
+            g_rv[g_ffq[i]] = 0 if ff.init == "0" else (_MASK64 if ff.init == "1" else rng.getrandbits(64))
+        for i, ff in enumerate(cand_m.ffs):
+            c_rv[c_ffq[i]] = 0 if ff.init == "0" else (_MASK64 if ff.init == "1" else rng.getrandbits(64))
+        for p in in_ports:
+            pn = p["name"]
+            for bi in range(p["width"]):
+                v = (_MASK64 if reset_active == 1 else 0) if pn == reset_port else rng.getrandbits(64)
+                if (pn, bi) in g_pi:
+                    g_rv[g_pi[(pn, bi)]] = v
+                if (pn, bi) in c_pi:
+                    c_rv[c_pi[(pn, bi)]] = v
+        _eval_gates_u64_dense(g_ops, g_rv)
+        _eval_gates_u64_dense(c_ops, c_rv)
+        rst_g = [1 if g_rv[g_ffd[i]] == _MASK64 else 0 for i in range(n_g)]
+        rst_c = [1 if c_rv[c_ffd[i]] == _MASK64 else 0 for i in range(n_c)]
+
+        const_g: dict[int, int] = {}
+        tried_const_scan = False
+        for _rnd in range(24):
             if time.monotonic() >= deadline:
                 break
-            unm_g = [i for i in range(n_g) if i not in known]
-            used_c = {ci for ci, _ in known.values()}
+            unm_g = [i for i in range(n_g) if i not in known and i not in const_g]
+            used_c = {ci for ci, _ in known.values()} | {e[1] for e in extra_c_eqs if e[0] == "C"}
             unm_c = [i for i in range(n_c) if i not in used_c]
-            if not unm_g or not unm_c or len(unm_g) > 96:
+            if not unm_g or not unm_c:
                 break
-            all_vecs: list[tuple[dict[tuple[str, int], int], dict[int, int], int]] = []
-            base_a0 = rst_deact_a + [-g_q_lits[gi] for gi in unm_g]
-            base_a1 = rst_deact_a + [g_q_lits[gi] for gi in unm_g]
+
+            const_a = [(g_q_lits[gi] if kv else -g_q_lits[gi]) for gi, kv in const_g.items()]
+            # Polarity-preserving reset-consistent baselines:
+            #   uv=0 (`base_rst`):     Q_G[i] = rst_g[i],     Q_C[j] = rst_c[j]
+            #   uv=1 (`base_inv_rst`): Q_G[i] = 1 - rst_g[i], Q_C[j] = 1 - rst_c[j]
+            # Whenever `G_i == C_j ^ pol` and reset sets `rst_g[i] == rst_c[j] ^ pol`, BOTH baselines
+            # satisfy `Q_G[i] == Q_C[j] ^ pol` identically (unlike uniform 0/1 which breaks `pol=1`)!
+            base_rst = rst_deact_a + [(g_q_lits[gi] if rst_g[gi] else -g_q_lits[gi]) for gi in unm_g] + const_a
+            base_inv = rst_deact_a + [(-g_q_lits[gi] if rst_g[gi] else g_q_lits[gi]) for gi in unm_g] + const_a
             known_keys = list(known.keys())
+            all_vecs: list[tuple[dict[tuple[str, int], int], dict[int, int], int]] = []
+            seen_dr: set[int] = set()
+            seen_di: set[int] = set()
+
+            def _eval_mark_gold(batch: list[tuple[dict[tuple[str, int], int], dict[int, int], int]]) -> None:
+                lm = (1 << len(batch)) - 1
+                gv = [0] * g_nxt
+                gv[1] = _MASK64
+                m0 = sum((1 << li) for li, (_, _, uv) in enumerate(batch) if uv == 0)
+                m1 = sum((1 << li) for li, (_, _, uv) in enumerate(batch) if uv == 1)
+                for gi_u in unm_g:
+                    gv[g_ffq[gi_u]] = m0 if rst_g[gi_u] else m1
+                for gi_c, kv in const_g.items():
+                    gv[g_ffq[gi_c]] = lm if kv else 0
+                for gi_k in known_keys:
+                    w = sum((1 << li) for li, (_, kqv, _) in enumerate(batch) if kqv.get(gi_k, 0))
+                    gv[g_ffq[gi_k]] = w
+                for kp in pi_lits:
+                    w = sum((1 << li) for li, (piv, _, _) in enumerate(batch) if piv.get(kp, 0))
+                    if kp in g_pi:
+                        gv[g_pi[kp]] = w
+                _eval_gates_u64_dense(g_ops, gv)
+                for gi_u in unm_g:
+                    dv = gv[g_ffd[gi_u]]
+                    if m0 and (((~dv) if rst_g[gi_u] else dv) & m0):
+                        seen_dr.add(gi_u)
+                    if m1 and ((dv if rst_g[gi_u] else (~dv)) & m1):
+                        seen_di.add(gi_u)
+
+            cbud = 12_000 if len(unm_g) <= 96 else 2_000
+            pending_b: list[tuple[dict[tuple[str, int], int], dict[int, int], int]] = []
             for gi in unm_g:
-                if time.monotonic() >= deadline:
+                if time.monotonic() >= deadline or len(all_vecs) >= 512:
                     break
-                for unm_val, b_a, want_d in ((0, base_a0, g_d_lits[gi]), (1, base_a1, -g_d_lits[gi])):
-                    sat.solver.conf_budget(5_000)
+                want_r = -g_d_lits[gi] if rst_g[gi] else g_d_lits[gi]
+                want_i = g_d_lits[gi] if rst_g[gi] else -g_d_lits[gi]
+                for unm_val, b_a, want_d, seen_s in (
+                    (0, base_rst, want_r, seen_dr),
+                    (1, base_inv, want_i, seen_di),
+                ):
+                    if gi in seen_s or time.monotonic() >= deadline:
+                        continue
+                    sat.solver.conf_budget(cbud)
                     if sat.solver.solve_limited(assumptions=b_a + [want_d]) is True:
                         mod = set(sat.solver.get_model() or [])
-                        all_vecs.append((
+                        vi = (
                             {k: (1 if v in mod else 0) for k, v in pi_lits.items()},
                             {k: (1 if g_q_lits[k] in mod else 0) for k in known_keys},
                             unm_val,
-                        ))
-                        for _rep in range(2):
-                            sample_k = rng.sample(known_keys, min(4, len(known_keys)))
-                            nudges = [g_q_lits[k] if rng.getrandbits(1) else -g_q_lits[k] for k in sample_k]
-                            sat.solver.conf_budget(5_000)
-                            if sat.solver.solve_limited(assumptions=b_a + [want_d] + nudges) is True:
-                                mod2 = set(sat.solver.get_model() or [])
-                                all_vecs.append((
-                                    {k: (1 if v in mod2 else 0) for k, v in pi_lits.items()},
-                                    {k: (1 if g_q_lits[k] in mod2 else 0) for k in known_keys},
-                                    unm_val,
-                                ))
-            # Also collect deterministic SAT distinguishing witnesses (`D[gi] != D[gj]`) to split
-            # colliding buckets (e.g. parallel-load + carry-chain FFs like `vector_addr[10..15]`)!
+                        )
+                        all_vecs.append(vi)
+                        pending_b.append(vi)
+                        seen_s.add(gi)
+                        if len(pending_b) >= 32:
+                            _eval_mark_gold(pending_b)
+                            pending_b.clear()
+            if pending_b:
+                _eval_mark_gold(pending_b)
+                pending_b.clear()
+
+            def _scan_dead_consts() -> int:
+                nonlocal tried_const_scan
+                if tried_const_scan or len(unm_g) > 96 or time.monotonic() >= deadline:
+                    return 0
+                tried_const_scan = True
+                found_c = 0
+                # First detect unconditionally dead-constant FFs (`D[gi] != k` UNSAT under `!rst` alone)
+                for gi in unm_g:
+                    if time.monotonic() >= deadline:
+                        break
+                    sat.solver.conf_budget(4_000)
+                    if sat.solver.solve_limited(assumptions=rst_deact_a + [g_d_lits[gi]]) is False:
+                        const_g[gi] = 0
+                        sat.solver.add_clause([-g_q_lits[gi]])
+                        extra_c_eqs.append(("G", gi, "K", 0, 0))
+                        found_c += 1
+                        continue
+                    sat.solver.conf_budget(4_000)
+                    if sat.solver.solve_limited(assumptions=rst_deact_a + [-g_d_lits[gi]]) is False:
+                        const_g[gi] = 1
+                        sat.solver.add_clause([g_q_lits[gi]])
+                        extra_c_eqs.append(("G", gi, "K", 1, 0))
+                        found_c += 1
+                if found_c > 0:
+                    return found_c
+                # If ALL remaining `<= 32` `unm_g` FFs are mutually self-inductive constants at `rst_g`
+                # (e.g. M-mode-only RISC-V `priv_mode=2'b11`, `mstack_q=2'b11`), prove via `base_rst`!
+                if len(unm_g) <= 32:
+                    all_hold = True
+                    for gi in unm_g:
+                        if time.monotonic() >= deadline:
+                            all_hold = False
+                            break
+                        want_flip = -g_d_lits[gi] if rst_g[gi] else g_d_lits[gi]
+                        sat.solver.conf_budget(6_000)
+                        if sat.solver.solve_limited(assumptions=base_rst + [want_flip]) is not False:
+                            all_hold = False
+                            break
+                    if all_hold:
+                        for gi in unm_g:
+                            kv = rst_g[gi]
+                            const_g[gi] = kv
+                            sat.solver.add_clause([g_q_lits[gi] if kv else -g_q_lits[gi]])
+                            extra_c_eqs.append(("G", gi, "K", kv, 0))
+                            found_c += 1
+                        if len(unm_c) <= 32:
+                            for ci in unm_c:
+                                extra_c_eqs.append(("C", ci, "K", rst_c[ci], 0))
+                return found_c
+
             if not all_vecs:
+                if _scan_dead_consts() > 0:
+                    continue
                 break
+
+            c_rep_map = {e[1]: (e[3], e[4]) for e in extra_c_eqs if e[0] == "C" and e[2] == "C"}
+
             def _eval_and_bucket(vecs: list[tuple[dict[tuple[str, int], int], dict[int, int], int]]):
                 gs_l: list[list[int]] = [[] for _ in unm_g]
                 cs_l: list[list[int]] = [[] for _ in unm_c]
@@ -1786,15 +1937,20 @@ def _sat_guided_witness_discovery(
                     g_vals[1] = _MASK64
                     c_vals = [0] * c_nxt
                     c_vals[1] = _MASK64
-                    unm_mask = sum((1 << ln_i) for ln_i, (_, _, uv) in enumerate(chunk) if uv)
+                    m0_c = sum((1 << ln_i) for ln_i, (_, _, uv) in enumerate(chunk) if uv == 0)
+                    m1_c = sum((1 << ln_i) for ln_i, (_, _, uv) in enumerate(chunk) if uv == 1)
                     for gi_u in unm_g:
-                        g_vals[g_ffq[gi_u]] = unm_mask
+                        g_vals[g_ffq[gi_u]] = m0_c if rst_g[gi_u] else m1_c
+                    for gi_c, kv in const_g.items():
+                        g_vals[g_ffq[gi_c]] = lmask if kv else 0
                     for ci_u in unm_c:
-                        c_vals[c_ffq[ci_u]] = unm_mask
+                        c_vals[c_ffq[ci_u]] = m0_c if rst_c[ci_u] else m1_c
                     for gi_k, (ci_k, pol_k) in known.items():
                         w = sum((1 << ln_i) for ln_i, (_, kqv, _) in enumerate(chunk) if kqv.get(gi_k, 0))
                         g_vals[g_ffq[gi_k]] = w
                         c_vals[c_ffq[ci_k]] = (w ^ lmask) if pol_k else w
+                    for ci_d, (ci_r, pol_r) in c_rep_map.items():
+                        c_vals[c_ffq[ci_d]] = (c_vals[c_ffq[ci_r]] ^ lmask) if pol_r else c_vals[c_ffq[ci_r]]
                     for k_pi in pi_lits:
                         w = sum((1 << ln_i) for ln_i, (piv, _, _) in enumerate(chunk) if piv.get(k_pi, 0))
                         if k_pi in g_pi:
@@ -1816,49 +1972,221 @@ def _sat_guided_witness_discovery(
                 return gb_l, cb_l, clens
 
             gb, cb, chunk_lens = _eval_and_bucket(all_vecs)
-            # If any multi-FF gold bucket still collides, ask CaDiCaL directly for `D[ga] != D[gb]`!
-            split_vecs: list[tuple[dict[tuple[str, int], int], dict[int, int], int]] = []
-            for gl in gb.values():
-                if len(gl) < 2 or time.monotonic() >= deadline:
-                    continue
-                g0 = gl[0]
-                for g_other in gl[1:]:
-                    if time.monotonic() >= deadline or len(split_vecs) >= 64:
-                        break
-                    diff_lit = sat.mk_xor(g_d_lits[g0], g_d_lits[g_other])
-                    if diff_lit == -1:
+            # Chunked bucket splitting (64 witnesses per chunk, up to 5 rounds) + mutual replica detection!
+            cand_dup_buckets: dict[tuple[int, ...], list[int]] = {}
+            for _sp_rnd in range(5):
+                if time.monotonic() >= deadline:
+                    break
+                split_vecs: list[tuple[dict[tuple[str, int], int], dict[int, int], int]] = []
+                cand_dup_buckets.clear()
+                for s_k, gl in gb.items():
+                    if len(gl) < 2 or len(gl) > 400 or time.monotonic() >= deadline:
                         continue
-                    for unm_val, b_a in ((0, base_a0), (1, base_a1)):
-                        sat.solver.conf_budget(5_000)
-                        if sat.solver.solve_limited(assumptions=b_a + [diff_lit]) is True:
-                            mod_s = set(sat.solver.get_model() or [])
-                            split_vecs.append((
-                                {k: (1 if v in mod_s else 0) for k, v in pi_lits.items()},
-                                {k: (1 if g_q_lits[k] in mod_s else 0) for k in known_keys},
-                                unm_val,
-                            ))
+                    if all(x == 0 for x in s_k) or all(x == ((1 << clen) - 1) for x, clen in zip(s_k, chunk_lens)):
+                        continue
+                    g0 = gl[0]
+                    all_unsat = True
+                    for g_other in gl[1:]:
+                        if time.monotonic() >= deadline or len(split_vecs) >= 64:
+                            all_unsat = False
                             break
-            if split_vecs:
+                        diff_lit = sat.mk_xor(g_d_lits[g0], g_d_lits[g_other])
+                        if diff_lit == -1:
+                            continue
+                        found_diff = False
+                        for unm_val, b_a in ((0, base_rst), (1, base_inv)):
+                            sat.solver.conf_budget(2_000)
+                            res_d = sat.solver.solve_limited(assumptions=b_a + [diff_lit])
+                            if res_d is True:
+                                mod_s = set(sat.solver.get_model() or [])
+                                split_vecs.append((
+                                    {k: (1 if v in mod_s else 0) for k, v in pi_lits.items()},
+                                    {k: (1 if g_q_lits[k] in mod_s else 0) for k in known_keys},
+                                    unm_val,
+                                ))
+                                found_diff = True
+                                all_unsat = False
+                                break
+                            elif res_d is None:
+                                all_unsat = False
+                        if found_diff:
+                            all_unsat = False
+                            break
+                    if all_unsat and len(gl) <= 32:
+                        cand_dup_buckets[s_k] = gl
+                    if len(split_vecs) >= 64:
+                        break
+                if not split_vecs:
+                    break
                 all_vecs.extend(split_vecs)
                 gb, cb, chunk_lens = _eval_and_bucket(all_vecs)
+
+            # Confirm true mutual-inductive duplicate-replica clusters (e.g. instr_rdata_id/alu_id
+            # OR Ibex 2-bit privilege-mode cluster priv_lvl_q/mpp/priv_mode_id/mstack_q where
+            # bit[0]==bit[1] mutually!) with ALL OTHER FFs completely FREE!
+            unsat_dup_sigs: set[tuple[int, ...]] = set()
+            if cand_dup_buckets and time.monotonic() < deadline:
+                active_dups = dict(cand_dup_buckets)
+                for _fix_it in range(4):
+                    if not active_dups or time.monotonic() >= deadline:
+                        break
+                    eq_all_a: list[int] = []
+                    for gl_d in active_dups.values():
+                        g0_d = gl_d[0]
+                        for go_d in gl_d[1:]:
+                            eq_all_a.append(-sat.mk_xor(g_q_lits[g0_d], g_q_lits[go_d]))
+                    bad_keys: list[tuple[int, ...]] = []
+                    for s_k, gl_d in active_dups.items():
+                        if time.monotonic() >= deadline:
+                            bad_keys.append(s_k)
+                            continue
+                        g0_d = gl_d[0]
+                        ok_cls = True
+                        for go_d in gl_d[1:]:
+                            diff_lit = sat.mk_xor(g_d_lits[g0_d], g_d_lits[go_d])
+                            if diff_lit == -1:
+                                continue
+                            sat.solver.conf_budget(4_000)
+                            if sat.solver.solve_limited(assumptions=rst_deact_a + eq_all_a + [diff_lit]) is not False:
+                                ok_cls = False
+                                break
+                        if not ok_cls:
+                            bad_keys.append(s_k)
+                    if not bad_keys:
+                        unsat_dup_sigs.update(active_dups.keys())
+                        break
+                    for bk in bad_keys:
+                        active_dups.pop(bk, None)
+
             added = 0
             for s, gl in gb.items():
-                if len(gl) == 1:
-                    cl = cb.get(s)
-                    if cl and len(cl) == 1:
-                        known[gl[0]] = (cl[0], 0)
+                if all(x == 0 for x in s) or all(x == ((1 << clen) - 1) for x, clen in zip(s, chunk_lens)):
+                    continue
+                cl = cb.get(s)
+                pol_m = 0
+                if not cl:
+                    ns = tuple(x ^ ((1 << clen) - 1) for x, clen in zip(s, chunk_lens))
+                    cl = cb.get(ns)
+                    pol_m = 1
+                if not cl:
+                    continue
+                if len(gl) == 1 and len(cl) == 1:
+                    known[gl[0]] = (cl[0], pol_m)
+                    added += 1
+                elif len(gl) == len(cl) and len(gl) <= 32 and s in unsat_dup_sigs:
+                    # UNSAT-verified mutual-inductive duplicate-replica class
+                    c0 = cl[0]
+                    g0_r = gl[0]
+                    for gi_d in gl:
+                        known[gi_d] = (c0, pol_m)
                         added += 1
-                    else:
-                        ns = tuple(x ^ ((1 << clen) - 1) for x, clen in zip(s, chunk_lens))
-                        cl2 = cb.get(ns)
-                        if cl2 and len(cl2) == 1:
-                            known[gl[0]] = (cl2[0], 1)
-                            added += 1
+                        if gi_d != g0_r:
+                            sat.solver.add_clause([-g_q_lits[g0_r], g_q_lits[gi_d]])
+                            sat.solver.add_clause([g_q_lits[g0_r], -g_q_lits[gi_d]])
+                    for ci_d in cl[1:]:
+                        extra_c_eqs.append(("C", ci_d, "C", c0, 0))
+
+            # Multi-cycle witness rollout (24 cycles from SAT witness states) when 1-step buckets collide
+            # (e.g. carry/borrow chains `r - 1` / `r + 1` where upper bits flip together on cycle 0 and
+            # unzip 1 bit per cycle on cycles 1..23!).
+            if added == 0 and all_vecs and time.monotonic() < deadline:
+                roll_vecs = [v for v in all_vecs if v[2] == 0][:64] or all_vecs[:64]
+                lmask_r = (1 << len(roll_vecs)) - 1
+                g_vals = [0] * g_nxt
+                g_vals[1] = _MASK64
+                c_vals = [0] * c_nxt
+                c_vals[1] = _MASK64
+                m0_r = sum((1 << ln_i) for ln_i, (_, _, uv) in enumerate(roll_vecs) if uv == 0)
+                m1_r = sum((1 << ln_i) for ln_i, (_, _, uv) in enumerate(roll_vecs) if uv == 1)
+                for gi_u in unm_g:
+                    g_vals[g_ffq[gi_u]] = m0_r if rst_g[gi_u] else m1_r
+                for gi_c, kv in const_g.items():
+                    g_vals[g_ffq[gi_c]] = lmask_r if kv else 0
+                for ci_u in unm_c:
+                    c_vals[c_ffq[ci_u]] = m0_r if rst_c[ci_u] else m1_r
+                for gi_k, (ci_k, pol_k) in known.items():
+                    w = sum((1 << ln_i) for ln_i, (_, kqv, _) in enumerate(roll_vecs) if kqv.get(gi_k, 0))
+                    g_vals[g_ffq[gi_k]] = w
+                    c_vals[c_ffq[ci_k]] = (w ^ lmask_r) if pol_k else w
+                for ci_d, (ci_r, pol_r) in c_rep_map.items():
+                    c_vals[c_ffq[ci_d]] = (c_vals[c_ffq[ci_r]] ^ lmask_r) if pol_r else c_vals[c_ffq[ci_r]]
+
+                init_kq_w = {
+                    gi_k: sum((1 << ln_i) for ln_i, (_, kqv, _) in enumerate(roll_vecs) if kqv.get(gi_k, 0))
+                    for gi_k in known
+                }
+                init_pi_w = {
+                    k_pi: sum((1 << ln_i) for ln_i, (piv, _, _) in enumerate(roll_vecs) if piv.get(k_pi, 0))
+                    for k_pi in pi_lits
+                }
+                port_w_lookup = {p["name"]: int(p["width"]) for p in in_ports}
+                hold_lanes = (1 << (len(roll_vecs) // 2)) - 1
+                free_lanes = lmask_r ^ hold_lanes
+                gs_r: list[list[int]] = [[] for _ in unm_g]
+                cs_r: list[list[int]] = [[] for _ in unm_c]
+                for cyc_r in range(24):
+                    if cyc_r > 0 and hold_lanes:
+                        # On `hold_lanes`, re-inject exact SAT `known` state so carry/borrow chains fire every cycle!
+                        for gi_k, (ci_k, pol_k) in known.items():
+                            w_h = init_kq_w[gi_k] & hold_lanes
+                            g_vals[g_ffq[gi_k]] = (g_vals[g_ffq[gi_k]] & free_lanes) | w_h
+                            c_h = (w_h ^ hold_lanes) if pol_k else w_h
+                            c_vals[c_ffq[ci_k]] = (c_vals[c_ffq[ci_k]] & free_lanes) | c_h
+                        for ci_d, (ci_r, pol_r) in c_rep_map.items():
+                            c_vals[c_ffq[ci_d]] = (c_vals[c_ffq[ci_r]] ^ lmask_r) if pol_r else c_vals[c_ffq[ci_r]]
+                    for k_pi in pi_lits:
+                        pn_r = k_pi[0]
+                        if cyc_r == 0:
+                            w = init_pi_w[k_pi]
+                        elif pn_r == reset_port:
+                            w = 0 if reset_active == 1 else lmask_r
+                        else:
+                            w = (init_pi_w[k_pi] & hold_lanes) | (rng.getrandbits(64) & free_lanes)
+                        if k_pi in g_pi:
+                            g_vals[g_pi[k_pi]] = w
+                        if k_pi in c_pi:
+                            c_vals[c_pi[k_pi]] = w
+                    _eval_gates_u64_dense(g_ops, g_vals)
+                    _eval_gates_u64_dense(c_ops, c_vals)
+                    gn_r = [g_vals[s] & lmask_r for s in g_ffd]
+                    cn_r = [c_vals[s] & lmask_r for s in c_ffd]
+                    for gi_f, nv in enumerate(gn_r):
+                        g_vals[g_ffq[gi_f]] = nv
+                    for ci_f, nv in enumerate(cn_r):
+                        c_vals[c_ffq[ci_f]] = nv
+                    for idx_k, gi_u in enumerate(unm_g):
+                        gs_r[idx_k].append(gn_r[gi_u])
+                    for idx_k, ci_u in enumerate(unm_c):
+                        cs_r[idx_k].append(cn_r[ci_u])
+                gb_r: dict[tuple[int, ...], list[int]] = defaultdict(list)
+                cb_r: dict[tuple[int, ...], list[int]] = defaultdict(list)
+                for idx_k, gi_u in enumerate(unm_g):
+                    t = tuple(gs_r[idx_k])
+                    if any(x != 0 for x in t) and any(x != lmask_r for x in t):
+                        gb_r[t].append(gi_u)
+                for idx_k, ci_u in enumerate(unm_c):
+                    t = tuple(cs_r[idx_k])
+                    if any(x != 0 for x in t) and any(x != lmask_r for x in t):
+                        cb_r[t].append(ci_u)
+                for s_r, gl_r in gb_r.items():
+                    if len(gl_r) != 1:
+                        continue
+                    cl_r = cb_r.get(s_r)
+                    pol_r = 0
+                    if not cl_r:
+                        cl_r = cb_r.get(tuple(x ^ lmask_r for x in s_r))
+                        pol_r = 1
+                    if cl_r and len(cl_r) == 1:
+                        known[gl_r[0]] = (cl_r[0], pol_r)
+                        added += 1
+
             if added == 0:
+                if _scan_dead_consts() > 0:
+                    continue
                 break
     finally:
         sat.close()
-    return known
+    return known, extra_c_eqs
 
 
 def _fast_base_clean_filter(
@@ -1949,14 +2277,6 @@ def _try_kind_aux_smtbmc(
 
     g_pub = {ff.idx: ff.names[0] for ff in gold_m.ffs if ff.names and not ff.names[0].startswith("$")}
     c_pub = {ff.idx: ff.names[0] for ff in cand_m.ffs if ff.names and not ff.names[0].startswith("$")}
-    pairs: list[tuple[str, str, int]] = []
-    seen_g: set[int] = set()
-    for sa, gi, sb_, ci, pol in base_clean_gc:
-        if sa == "G" and sb_ == "C" and gi not in seen_g and gi in g_pub and ci in c_pub:
-            seen_g.add(gi)
-            pairs.append((g_pub[gi], c_pub[ci], pol))
-    if len(pairs) < max(4, int(0.75 * len(gold_m.ffs))):
-        return False, "kind_too_few_pairs"
 
     def _local_ref(n: str) -> str:
         if "[" in n and n.endswith("]"):
@@ -1967,6 +2287,29 @@ def _try_kind_aux_smtbmc(
         if any(not (ch.isalnum() or ch == "_") for ch in base) or (base and base[0].isdigit()):
             return f"\\{base} {idx}"
         return f"{base}{idx}"
+
+    g_refs: list[str] = []
+    c_refs: list[str] = []
+    seen_g: set[int] = set()
+    for sa, ia, sb_, ib, pol in base_clean_gc:
+        if sa == "G" and sb_ == "C" and ia not in seen_g and ia in g_pub and ib in c_pub:
+            seen_g.add(ia)
+            g_refs.append(_local_ref(g_pub[ia]))
+            cr = _local_ref(c_pub[ib])
+            c_refs.append(f"~({cr})" if pol else cr)
+        elif sa == "G" and sb_ == "K" and ia not in seen_g and ia in g_pub:
+            seen_g.add(ia)
+            g_refs.append(_local_ref(g_pub[ia]))
+            c_refs.append(f"1'b{ib ^ pol}")
+        elif sa == "C" and sb_ == "K" and ia in c_pub:
+            g_refs.append(f"1'b{ib ^ pol}")
+            c_refs.append(_local_ref(c_pub[ia]))
+        elif sa == "C" and sb_ == "C" and ia in c_pub and ib in c_pub:
+            g_refs.append("1'b0")
+            ca, cb_r = _local_ref(c_pub[ia]), _local_ref(c_pub[ib])
+            c_refs.append(f"({ca} ^ {'~' if pol else ''}{cb_r})")
+    if len(seen_g) < max(4, int(0.75 * len(gold_m.ffs))):
+        return False, "kind_too_few_pairs"
 
     def _add_aux_port(src_p: Path, dst_p: Path, mod_name: str, refs: list[str]) -> bool:
         txt = src_p.read_text(encoding="utf-8", errors="replace")
@@ -1986,17 +2329,12 @@ def _try_kind_aux_smtbmc(
     kdir.mkdir(parents=True, exist_ok=True)
     g_aux_v = kdir / "gold_aux.v"
     c_aux_v = kdir / "gate_aux.v"
-    if not _add_aux_port(gold_formal_v, g_aux_v, gold_top, [_local_ref(gn) for gn, _, _ in pairs]):
+    if not _add_aux_port(gold_formal_v, g_aux_v, gold_top, g_refs):
         return False, "kind_gold_patch_fail"
-    if not _add_aux_port(
-        gate_formal_v,
-        c_aux_v,
-        gate_top,
-        [(f"~({_local_ref(cn)})" if pol else _local_ref(cn)) for _, cn, pol in pairs],
-    ):
+    if not _add_aux_port(gate_formal_v, c_aux_v, gate_top, c_refs):
         return False, "kind_gate_patch_fail"
 
-    n_aux = len(pairs)
+    n_aux = len(g_refs)
     ins = [p for p in gold_m.ports if p["direction"] == "input"]
     outs = [p for p in gold_m.ports if p["direction"] == "output"]
     out_idx = {p["name"]: i for i, p in enumerate(outs)}
@@ -2066,26 +2404,34 @@ def _prove_dualrail_reset_noninterference(
     reset_active: int,
     output_masks: dict[str, str],
     work_dir: Path,
-    timeout: float = 20.0,
+    timeout: float = 25.0,
 ) -> tuple[bool, str]:
     """Sound Kleene 3-valued dual-rail X-propagation reset noninterference on `cand`.
 
-    Extracts a MUX-preserved step model of `cand` (`preserve_mux=True`), initializes every FF
-    that lacks matching explicit `.INIT(0/1)` on BOTH `gold` and `cand` to `x=1` (ensuring
-    `π^-1(u_G)` is inside `DR(C)`'s initial set -> 100% LCF-sound!), applies conservative sound
-    `$_MUX_` X-propagation (`sx ? 1'b1 : (sv ? bx : ax)`) to decouple pure-PI datapath cones
-    (e.g., 33x33 multipliers), trims by COI from masked outputs, and proves `started => no X on
-    any active output` via `abc dprove` (then `rIC3`).
+    1. Extracts a MUX-preserved step model of `cand` and evaluates exact Kleene 3-valued cycle-0
+       reset (`t=0 -> t=1`), initializing any FF without verified matching explicit `.INIT(0/1)`
+       on BOTH `gold` and `cand` to `X` (`2`) -> 100% LCF-sound over-approximation of `π^-1(u_G)`.
+    2. Runs fast 64-lane dual-rail simulation (`32` cycles from `t=1`) to identify the empirical
+       X-closure (`ever_x` FFs and `ever_x_gate_bits` wires) and reject immediate PO-X leaks early.
+    3. Emits a direct binary AIGER (`~0.1–0.5s`, zero Yosys round-trip) with a **Sound
+       Combinational + Sequential X-Barrier**: every gate/FF outside the empirical X-closure has
+       its `x` bit clamped to `0` AND its pre-clamp `raw_x` OR'd into `bad`. By induction over
+       topological gate order and cycles `t >= 1`, `bad == 0` forever implies exact dual-rail
+       noninterference! If the stronger X-Barrier property is refuted (SAT), automatically falls
+       back to the exact un-cut post-reset direct binary AIGER.
+    4. Proves with `rIC3 -e ic3 --ic3-inn --ic3-ctp` (fallback `abc dprove`).
     """
     t0 = time.monotonic()
     cm_mux = _extract_step_model(
-        gate_formal_v, top=gate_top, work_dir=work_dir, timeout=min(15.0, timeout * 0.4), preserve_mux=True
+        gate_formal_v, top=gate_top, work_dir=work_dir, timeout=min(18.0, timeout * 0.4), preserve_mux=True
     )
     if cm_mux is None or not cm_mux.ffs:
         return False, "dr_extract_fail"
+    for _, ct, _ in cm_mux.gates:
+        if ct not in _OP_CODE:
+            return False, f"dr_unsupported_{ct}"
 
-    # Determine which cand FFs have matching explicit `.INIT(0/1)` on BOTH gold and cand (matched via public name).
-    # For maximum soundness, any FF without verified matching explicit `.INIT` on both sides starts with `xq = 1'b1`.
+    # Determine which cand FFs have matching explicit `.INIT(0/1)` on BOTH gold and cand.
     cand_match_init: set[str] = set()
     g_by_c: dict[int, tuple[int, int]] = {}
     for sa, gi, sb_, ci, pol in full_rel:
@@ -2103,232 +2449,478 @@ def _prove_dualrail_reset_noninterference(
             for nm in ff_c.names:
                 cand_match_init.add(nm)
 
-    ins = [p for p in cm_mux.ports if p["direction"] == "input"]
-    outs = [p for p in cm_mux.ports if p["direction"] == "output"]
-    v_def: dict[str, str] = {}
-    x_def: dict[str, str] = {}
-    v_deps: dict[str, list[str]] = {}
-    x_deps: dict[str, list[str]] = {}
-    vmap: dict[int, str] = {}
-    xmap: dict[int, str] = {}
-
-    for (pn, bi), b in cm_mux.pi_bits.items():
-        if pn == reset_port:
-            vmap[b] = "rst_eff"
-        else:
-            w = next(p["width"] for p in ins if p["name"] == pn)
-            vmap[b] = pn if w == 1 else f"{pn}[{bi}]"
-        xmap[b] = "1'b0"
-
-    ff_known_init: list[bool] = []
-    for i, ff in enumerate(cm_mux.ffs):
-        vmap[ff.q_bit] = f"vq_{i}"
+    # Step 1: Sound Kleene 3-valued cycle-0 reset evaluation (`t=0 -> t=1`, 0/1/2=X)
+    kval: dict[int, int] = {}
+    for (pn, _bi), b in cm_mux.pi_bits.items():
+        kval[b] = int(reset_active) if pn == reset_port else 2
+    for ab in cm_mux.any_bits:
+        kval[ab] = 2
+    for ff in cm_mux.ffs:
         both_init = ff.init in ("0", "1") and any(nm in cand_match_init for nm in ff.names)
-        ff_known_init.append(both_init)
-        xmap[ff.q_bit] = "1'b0" if both_init else f"xq_{i}"
+        kval[ff.q_bit] = int(ff.init) if both_init else 2
 
-    for idx_a, ab in enumerate(cm_mux.any_bits):
-        vmap[ab] = f"anyv_{idx_a}"
-        xmap[ab] = "1'b1"
+    def _kv(x: int | str) -> int:
+        return (1 if x == "1" else 0) if isinstance(x, str) else kval.get(x, 2)
 
-    def _rv(x: int | str) -> str:
-        return ("1'b1" if x == "1" else "1'b0") if isinstance(x, str) else vmap.get(x, "1'b0")
+    def _knot(a: int) -> int:
+        return 2 if a == 2 else (1 - a)
 
-    def _rx(x: int | str) -> str:
-        return "1'b0" if isinstance(x, str) else xmap.get(x, "1'b0")
+    def _kand(a: int, b: int) -> int:
+        return 0 if (a == 0 or b == 0) else (1 if (a == 1 and b == 1) else 2)
 
-    for g_idx, (y, ct, inps) in enumerate(cm_mux.gates):
-        av, ax = _rv(inps[0]), _rx(inps[0])
-        vn = f"v_{g_idx}"
-        vmap[y] = vn
+    def _kor(a: int, b: int) -> int:
+        return 1 if (a == 1 or b == 1) else (0 if (a == 0 and b == 0) else 2)
+
+    def _kxor(a: int, b: int) -> int:
+        return 2 if (a == 2 or b == 2) else (a ^ b)
+
+    def _kmux(s: int, b: int, a: int) -> int:
+        return a if s == 0 else (b if s == 1 else (a if a == b else 2))
+
+    for y, ct, inps in cm_mux.gates:
+        a = _kv(inps[0])
         if ct == "$_BUF_":
-            v_def[vn] = av
-            v_deps[vn] = [av]
-            xmap[y] = ax
-            continue
-        if ct == "$_NOT_":
-            v_def[vn] = f"~{av}"
-            v_deps[vn] = [av]
-            xmap[y] = ax
-            continue
-        bv, bx = _rv(inps[1]), _rx(inps[1])
-        if ct in ("$_AND_", "$_NAND_"):
-            v_def[vn] = f"({av} & {bv})" if ct == "$_AND_" else f"~({av} & {bv})"
-            v_deps[vn] = [av, bv]
-            if ax == "1'b0" and bx == "1'b0":
-                xmap[y] = "1'b0"
-            elif ax == "1'b0":
-                xn = f"x_{g_idx}"; xmap[y] = xn; x_def[xn] = f"({bx} & {av})"; x_deps[xn] = [bx, av]
-            elif bx == "1'b0":
-                xn = f"x_{g_idx}"; xmap[y] = xn; x_def[xn] = f"({ax} & {bv})"; x_deps[xn] = [ax, bv]
-            else:
-                xn = f"x_{g_idx}"; xmap[y] = xn; x_def[xn] = f"(({ax} & ({bx} | {bv})) | ({bx} & {av}))"; x_deps[xn] = [ax, bx, av, bv]
-        elif ct in ("$_OR_", "$_NOR_"):
-            v_def[vn] = f"({av} | {bv})" if ct == "$_OR_" else f"~({av} | {bv})"
-            v_deps[vn] = [av, bv]
-            if ax == "1'b0" and bx == "1'b0":
-                xmap[y] = "1'b0"
-            elif ax == "1'b0":
-                xn = f"x_{g_idx}"; xmap[y] = xn; x_def[xn] = f"({bx} & ~{av})"; x_deps[xn] = [bx, av]
-            elif bx == "1'b0":
-                xn = f"x_{g_idx}"; xmap[y] = xn; x_def[xn] = f"({ax} & ~{bv})"; x_deps[xn] = [ax, bv]
-            else:
-                xn = f"x_{g_idx}"; xmap[y] = xn; x_def[xn] = f"(({ax} & ({bx} | ~{bv})) | ({bx} & ~{av}))"; x_deps[xn] = [ax, bx, av, bv]
-        elif ct in ("$_XOR_", "$_XNOR_"):
-            v_def[vn] = f"({av} ^ {bv})" if ct == "$_XOR_" else f"~({av} ^ {bv})"
-            v_deps[vn] = [av, bv]
-            if ax == "1'b0" and bx == "1'b0":
-                xmap[y] = "1'b0"
-            elif ax == "1'b0":
-                xmap[y] = bx
-            elif bx == "1'b0":
-                xmap[y] = ax
-            else:
-                xn = f"x_{g_idx}"; xmap[y] = xn; x_def[xn] = f"({ax} | {bx})"; x_deps[xn] = [ax, bx]
+            kval[y] = a
+        elif ct == "$_NOT_":
+            kval[y] = _knot(a)
+        elif ct == "$_AND_":
+            kval[y] = _kand(a, _kv(inps[1]))
+        elif ct == "$_NAND_":
+            kval[y] = _knot(_kand(a, _kv(inps[1])))
+        elif ct == "$_OR_":
+            kval[y] = _kor(a, _kv(inps[1]))
+        elif ct == "$_NOR_":
+            kval[y] = _knot(_kor(a, _kv(inps[1])))
+        elif ct == "$_XOR_":
+            kval[y] = _kxor(a, _kv(inps[1]))
+        elif ct == "$_XNOR_":
+            kval[y] = _knot(_kxor(a, _kv(inps[1])))
         elif ct == "$_ANDNOT_":
-            v_def[vn] = f"({av} & ~{bv})"
-            v_deps[vn] = [av, bv]
-            if ax == "1'b0" and bx == "1'b0":
-                xmap[y] = "1'b0"
-            elif ax == "1'b0":
-                xn = f"x_{g_idx}"; xmap[y] = xn; x_def[xn] = f"({bx} & {av})"; x_deps[xn] = [bx, av]
-            elif bx == "1'b0":
-                xn = f"x_{g_idx}"; xmap[y] = xn; x_def[xn] = f"({ax} & ~{bv})"; x_deps[xn] = [ax, bv]
-            else:
-                xn = f"x_{g_idx}"; xmap[y] = xn; x_def[xn] = f"(({ax} & ({bx} | ~{bv})) | ({bx} & {av}))"; x_deps[xn] = [ax, bx, av, bv]
+            kval[y] = _kand(a, _knot(_kv(inps[1])))
         elif ct == "$_ORNOT_":
-            v_def[vn] = f"({av} | ~{bv})"
-            v_deps[vn] = [av, bv]
-            if ax == "1'b0" and bx == "1'b0":
-                xmap[y] = "1'b0"
-            elif ax == "1'b0":
-                xn = f"x_{g_idx}"; xmap[y] = xn; x_def[xn] = f"({bx} & ~{av})"; x_deps[xn] = [bx, av]
-            elif bx == "1'b0":
-                xn = f"x_{g_idx}"; xmap[y] = xn; x_def[xn] = f"({ax} & {bv})"; x_deps[xn] = [ax, bv]
-            else:
-                xn = f"x_{g_idx}"; xmap[y] = xn; x_def[xn] = f"(({ax} & ({bx} | {bv})) | ({bx} & ~{av}))"; x_deps[xn] = [ax, bx, av, bv]
-        elif ct in ("$_MUX_", "$_NMUX_"):
-            sv, sx = _rv(inps[2]), _rx(inps[2])
-            v_def[vn] = f"({sv} ? {bv} : {av})" if ct == "$_MUX_" else f"~({sv} ? {bv} : {av})"
-            v_deps[vn] = [av, bv, sv]
-            if ax == "1'b0" and bx == "1'b0" and sx == "1'b0":
-                xmap[y] = "1'b0"
-            elif sx == "1'b0":
-                if ax == bx:
-                    xmap[y] = ax
-                else:
-                    xn = f"x_{g_idx}"; xmap[y] = xn; x_def[xn] = f"({sv} ? {bx} : {ax})"; x_deps[xn] = [sv, ax, bx]
-            else:
-                xn = f"x_{g_idx}"; xmap[y] = xn; x_def[xn] = f"({sx} ? 1'b1 : ({sv} ? {bx} : {ax}))"; x_deps[xn] = [sx, sv, ax, bx]
-        else:
-            return False, f"dr_unsupported_{ct}"
+            kval[y] = _kor(a, _knot(_kv(inps[1])))
+        elif ct == "$_MUX_":
+            kval[y] = _kmux(_kv(inps[2]), _kv(inps[1]), a)
+        elif ct == "$_NMUX_":
+            kval[y] = _knot(_kmux(_kv(inps[2]), _kv(inps[1]), a))
 
-    bad_terms: list[str] = []
-    coi_roots: list[str] = []
-    for p in outs:
-        pn = p["name"]
-        guard = output_masks.get(pn)
-        gv = _rv(cm_mux.po_bits[(guard, 0)]) if guard and (guard, 0) in cm_mux.po_bits else None
-        gx = _rx(cm_mux.po_bits[(guard, 0)]) if guard and (guard, 0) in cm_mux.po_bits else None
-        for bi in range(p["width"]):
-            ox = _rx(cm_mux.po_bits[(pn, bi)])
-            if ox == "1'b0":
-                continue
-            if gv is not None and gx is not None:
-                bad_terms.append(f"(({gv} | {gx}) & {ox})")
-                coi_roots.extend([gv, gx, ox])
-            else:
-                bad_terms.append(ox)
-                coi_roots.append(ox)
-
-    if not bad_terms:
+    t1_init = [_kv(ff.d_bit) for ff in cm_mux.ffs]
+    if not cm_mux.any_bits and all(iv != 2 for iv in t1_init):
         return True, "dualrail_trivial"
 
-    needed: set[str] = set()
-    stack = list(coi_roots)
-    while stack:
-        w = stack.pop()
-        if w in needed or w in ("1'b0", "1'b1", "rst_eff"):
-            continue
-        needed.add(w)
-        if w in v_deps:
-            stack.extend(v_deps[w])
-        elif w in x_deps:
-            stack.extend(x_deps[w])
-        elif w.startswith("vq_"):
-            stack.append(_rv(cm_mux.ffs[int(w[3:])].d_bit))
-        elif w.startswith("xq_"):
-            stack.append(_rx(cm_mux.ffs[int(w[3:])].d_bit))
+    # Step 2: 64-lane dual-rail X-propagation sim (32 cycles from t=1) for empirical X-closure
+    ins = [p for p in cm_mux.ports if p["direction"] == "input"]
+    outs = [p for p in cm_mux.ports if p["direction"] == "output"]
+    nxt_s, pi_s, ff_q_s, ff_d_s, any_s, g_ops_s = _compile_dense_sim(cm_mux)
+    # Build dense slot map for gates & POs matching `_compile_dense_sim` order
+    po_s: dict[tuple[str, int], int] = {}
+    bit_to_slot: dict[int, int] = {}
+    for k, b in cm_mux.pi_bits.items():
+        bit_to_slot[b] = pi_s[k]
+    for i, ff in enumerate(cm_mux.ffs):
+        bit_to_slot[ff.q_bit] = ff_q_s[i]
+    for i, ab in enumerate(cm_mux.any_bits):
+        bit_to_slot[ab] = any_s[i]
+    for idx_g, (y, _, _) in enumerate(cm_mux.gates):
+        bit_to_slot[y] = g_ops_s[idx_g][0]
+    for k, b in cm_mux.po_bits.items():
+        po_s[k] = (1 if b == "1" else 0) if isinstance(b, str) else bit_to_slot.get(b, 0)
 
-    needed_v_ffs = sorted(int(w[3:]) for w in needed if w.startswith("vq_"))
-    needed_x_ffs = sorted(int(w[3:]) for w in needed if w.startswith("xq_"))
-    edge_kw = "negedge" if (cm_mux.ffs and cm_mux.ffs[0].clk_edge == "N") else "posedge"
+    m = _MASK64
+    rng = random.Random(2026)
+    vv = [0] * nxt_s
+    vv[1] = m
+    xv = [0] * nxt_s
+    for i, iv in enumerate(t1_init):
+        if iv == 0:
+            vv[ff_q_s[i]] = 0
+            xv[ff_q_s[i]] = 0
+        elif iv == 1:
+            vv[ff_q_s[i]] = m
+            xv[ff_q_s[i]] = 0
+        else:
+            vv[ff_q_s[i]] = rng.getrandbits(64)
+            xv[ff_q_s[i]] = m
 
-    lines = [f"module __dr_ni({', '.join(p['name'] for p in ins)}, output trigger);"]
-    for p in ins:
-        rng_s = f"[{p['width'] - 1}:0] " if p["width"] > 1 else ""
-        lines.append(f"  input {rng_s}{p['name']};")
-    lines += ["  reg started = 1'b0;", f"  wire rst_eff = !started ? 1'b{reset_active} : {reset_port};"]
-    for i in needed_v_ffs:
-        ff = cm_mux.ffs[i]
-        lines.append(f"  reg vq_{i} = 1'b{ff.init};" if ff_known_init[i] else f"  reg vq_{i};")
-    for i in needed_x_ffs:
-        lines.append(f"  reg xq_{i} = 1'b1;")
-    for idx_a in range(len(cm_mux.any_bits)):
-        if f"anyv_{idx_a}" in needed:
-            lines.append(f"  (* anyseq *) wire anyv_{idx_a};")
-    for g_idx in range(len(cm_mux.gates)):
-        vn, xn = f"v_{g_idx}", f"x_{g_idx}"
-        if vn in needed and vn in v_def:
-            lines.append(f"  wire {vn} = {v_def[vn]};")
-        if xn in needed and xn in x_def:
-            lines.append(f"  wire {xn} = {x_def[xn]};")
-    lines += [f"  always @({edge_kw} {clock_port}) begin", "    started <= 1'b1;"]
-    for i in needed_v_ffs:
-        lines.append(f"    vq_{i} <= {_rv(cm_mux.ffs[i].d_bit)};")
-    for i in needed_x_ffs:
-        lines.append(f"    xq_{i} <= {_rx(cm_mux.ffs[i].d_bit)};")
-    trig_rhs = " | ".join(bad_terms)
-    lines += ["  end", f"  assign trigger = started && ({trig_rhs});", "endmodule\n"]
+    ever_x: set[int] = {i for i, iv in enumerate(t1_init) if iv == 2}
+    ever_x_slot = [0] * nxt_s
+    for i in ever_x:
+        ever_x_slot[ff_q_s[i]] = 1
+    po_x_hit = False
+    rst_hi_lanes = 0xFFFF_0000_0000_0000  # 48 lanes rst-deasserted, 16 lanes rare random reset
 
-    yosys = resolve_tool("yosys")
-    drv = work_dir / "dr_ni.v"
-    dra = work_dir / "dr_ni.aig"
-    drv.write_text("\n".join(lines), encoding="utf-8")
-    rem_b = max(4.0, timeout - (time.monotonic() - t0))
-    r1 = run_safe(
-        [
-            yosys, "-q", "-p",
-            f"read_verilog -formal -sv {drv}; prep -top __dr_ni -flatten; async2sync; dffunmap; "
-            f"techmap; setundef -anyseq; aigmap; opt_clean; write_aiger -zinit {dra}",
-        ],
-        cwd=work_dir,
-        timeout=min(15.0, rem_b * 0.5),
-        mem_limit_mb=4096.0,
-    )
-    if r1.returncode != 0 or not dra.is_file():
-        return False, "dr_aig_fail"
+    for _cyc in range(32):
+        for p in ins:
+            pn = p["name"]
+            if pn == clock_port:
+                continue
+            for bi in range(p["width"]):
+                s = pi_s.get((pn, bi))
+                if s is None:
+                    continue
+                if pn == reset_port:
+                    r_assert = rng.getrandbits(64) & rng.getrandbits(64) & rng.getrandbits(64) & rst_hi_lanes
+                    vv[s] = r_assert if reset_active == 1 else (m ^ r_assert)
+                else:
+                    vv[s] = rng.getrandbits(64)
+                xv[s] = 0
+        for s in any_s:
+            vv[s] = rng.getrandbits(64)
+            xv[s] = m
+            ever_x_slot[s] = 1
+        for y, op, a, b, s in g_ops_s:
+            av, ax = vv[a], xv[a]
+            if op == 0:
+                vv[y] = av
+                xv[y] = ax
+            elif op == 1:
+                vv[y] = av ^ m
+                xv[y] = ax
+            else:
+                bv, bx = vv[b], xv[b]
+                if op == 2:
+                    vv[y] = av & bv
+                    xv[y] = (ax & (bx | bv)) | (bx & av)
+                elif op == 3:
+                    vv[y] = (av & bv) ^ m
+                    xv[y] = (ax & (bx | bv)) | (bx & av)
+                elif op == 4:
+                    vv[y] = av | bv
+                    xv[y] = (ax & (bx | (bv ^ m))) | (bx & (av ^ m))
+                elif op == 5:
+                    vv[y] = (av | bv) ^ m
+                    xv[y] = (ax & (bx | (bv ^ m))) | (bx & (av ^ m))
+                elif op == 6:
+                    vv[y] = av ^ bv
+                    xv[y] = ax | bx
+                elif op == 7:
+                    vv[y] = (av ^ bv) ^ m
+                    xv[y] = ax | bx
+                elif op == 8:
+                    vv[y] = av & (bv ^ m)
+                    xv[y] = (ax & (bx | (bv ^ m))) | (bx & av)
+                elif op == 9:
+                    vv[y] = av | (bv ^ m)
+                    xv[y] = (ax & (bx | bv)) | (bx & (av ^ m))
+                else:
+                    sv, sx = vv[s], xv[s]
+                    v = (sv & bv) | ((sv ^ m) & av)
+                    vv[y] = v if op == 10 else (v ^ m)
+                    xv[y] = sx | ((sv & bx) | ((sv ^ m) & ax))
+            if xv[y] != 0:
+                ever_x_slot[y] = 1
 
-    rem_s = max(4.0, timeout - (time.monotonic() - t0))
-    abc = resolve_tool("yosys-abc")
-    ra = run_safe(
-        [abc, "-c", f"read_aiger {dra}; dprove"],
-        cwd=work_dir,
-        timeout=min(12.0, rem_s * 0.7),
-        mem_limit_mb=6144.0,
-    )
-    if any(k in ra.output for k in ("Networks are equivalent", "Property proved", "UNSATISFIABLE")):
-        return True, "dualrail_abc_ni"
-    rem_s2 = max(3.0, timeout - (time.monotonic() - t0))
-    if rem_s2 >= 4.0:
+        for p in outs:
+            pn = p["name"]
+            guard = output_masks.get(pn)
+            g_slot = po_s.get((guard, 0)) if guard else None
+            for bi in range(p["width"]):
+                ox = xv[po_s[(pn, bi)]]
+                if ox == 0:
+                    continue
+                if g_slot is not None:
+                    if ((vv[g_slot] | xv[g_slot]) & ox) != 0:
+                        po_x_hit = True
+                        break
+                else:
+                    po_x_hit = True
+                    break
+            if po_x_hit:
+                break
+        if po_x_hit:
+            return False, "dr_sim_po_x"
+
+        nv = [vv[s] for s in ff_d_s]
+        nx = [xv[s] for s in ff_d_s]
+        for i in range(len(cm_mux.ffs)):
+            vv[ff_q_s[i]] = nv[i]
+            xv[ff_q_s[i]] = nx[i]
+            if nx[i] != 0:
+                ever_x.add(i)
+                ever_x_slot[ff_q_s[i]] = 1
+
+    ever_x_gate_bits = {y for idx_g, (y, _, _) in enumerate(cm_mux.gates) if ever_x_slot[g_ops_s[idx_g][0]]}
+
+    # Step 3: Build & solve Direct Binary AIGER (try Sound X-Barrier first, fall back to exact un-cut if SAT)
+    def _build_and_solve(use_xbarrier: bool, tag: str, bud: float) -> tuple[str, str]:
+        kinds: list[str] = ["C"]
+        and_inps: list[tuple[int, int] | None] = [None]
+        and_cache: dict[tuple[int, int], int] = {}
+
+        def _new_pi() -> int:
+            v = len(kinds)
+            kinds.append("I")
+            and_inps.append(None)
+            return v * 2
+
+        def _new_latch() -> int:
+            v = len(kinds)
+            kinds.append("L")
+            and_inps.append(None)
+            return v * 2
+
+        def _mk_and(a: int, b: int) -> int:
+            if a == 0 or b == 0 or a == (b ^ 1):
+                return 0
+            if a == 1:
+                return b
+            if b == 1 or a == b:
+                return a
+            if a < b:
+                a, b = b, a
+            k = (a, b)
+            v = and_cache.get(k)
+            if v is None:
+                v = len(kinds) * 2
+                kinds.append("A")
+                and_inps.append((a, b))
+                and_cache[k] = v
+            return v
+
+        def _mk_or(a: int, b: int) -> int:
+            return _mk_and(a ^ 1, b ^ 1) ^ 1
+
+        def _mk_xor(a: int, b: int) -> int:
+            if a == 0:
+                return b
+            if b == 0:
+                return a
+            if a == 1:
+                return b ^ 1
+            if b == 1:
+                return a ^ 1
+            if a == b:
+                return 0
+            if a == (b ^ 1):
+                return 1
+            return _mk_or(_mk_and(a, b ^ 1), _mk_and(a ^ 1, b))
+
+        def _mk_mux(s: int, b: int, a: int) -> int:
+            if s == 0:
+                return a
+            if s == 1:
+                return b
+            if a == b:
+                return a
+            return _mk_or(_mk_and(s, b), _mk_and(s ^ 1, a))
+
+        pi_lits: dict[tuple[str, int], int] = {}
+        for p in ins:
+            if p["name"] == clock_port:
+                continue
+            for bi in range(p["width"]):
+                if (p["name"], bi) in cm_mux.pi_bits:
+                    pi_lits[(p["name"], bi)] = _new_pi()
+        any_lits = {ab: _new_pi() for ab in cm_mux.any_bits}
+        started_t1 = _new_latch()
+        vq_reg = [_new_latch() for _ in cm_mux.ffs]
+        x_ff_set = ever_x if use_xbarrier else set(range(len(cm_mux.ffs)))
+        xq_reg = {i: _new_latch() for i in x_ff_set}
+        vinit_pi = {i: _new_pi() for i, iv in enumerate(t1_init) if iv == 2}
+
+        vmap: dict[int, int] = {}
+        xmap: dict[int, int] = {}
+        for (pn, bi), b in cm_mux.pi_bits.items():
+            if pn == clock_port:
+                continue
+            vmap[b] = pi_lits[(pn, bi)]
+            xmap[b] = 0
+        for ab, lit in any_lits.items():
+            vmap[ab] = lit
+            xmap[ab] = 1
+        for i, ff in enumerate(cm_mux.ffs):
+            iv = t1_init[i]
+            if iv == 0:
+                vmap[ff.q_bit] = vq_reg[i]
+            elif iv == 1:
+                vmap[ff.q_bit] = vq_reg[i] ^ 1
+            else:
+                vmap[ff.q_bit] = _mk_mux(started_t1, vq_reg[i], vinit_pi[i])
+            if i in x_ff_set:
+                xmap[ff.q_bit] = (xq_reg[i] ^ 1) if iv == 2 else xq_reg[i]
+            else:
+                xmap[ff.q_bit] = 0
+
+        def _rv(x: int | str) -> int:
+            return (1 if x == "1" else 0) if isinstance(x, str) else vmap.get(x, 0)
+
+        def _rx(x: int | str) -> int:
+            return 0 if isinstance(x, str) else xmap.get(x, 0)
+
+        cut_bad_lits: list[int] = []
+        for y, ct, inps in cm_mux.gates:
+            av, ax = _rv(inps[0]), _rx(inps[0])
+            if ct == "$_BUF_":
+                vmap[y] = av
+                raw_x = ax
+            elif ct == "$_NOT_":
+                vmap[y] = av ^ 1
+                raw_x = ax
+            else:
+                bv, bx = _rv(inps[1]), _rx(inps[1])
+                if ct in ("$_AND_", "$_NAND_"):
+                    v = _mk_and(av, bv)
+                    vmap[y] = v if ct == "$_AND_" else (v ^ 1)
+                    raw_x = _mk_or(_mk_and(ax, _mk_or(bx, bv)), _mk_and(bx, av))
+                elif ct in ("$_OR_", "$_NOR_"):
+                    v = _mk_or(av, bv)
+                    vmap[y] = v if ct == "$_OR_" else (v ^ 1)
+                    raw_x = _mk_or(_mk_and(ax, _mk_or(bx, bv ^ 1)), _mk_and(bx, av ^ 1))
+                elif ct in ("$_XOR_", "$_XNOR_"):
+                    v = _mk_xor(av, bv)
+                    vmap[y] = v if ct == "$_XOR_" else (v ^ 1)
+                    raw_x = _mk_or(ax, bx)
+                elif ct == "$_ANDNOT_":
+                    vmap[y] = _mk_and(av, bv ^ 1)
+                    raw_x = _mk_or(_mk_and(ax, _mk_or(bx, bv ^ 1)), _mk_and(bx, av))
+                elif ct == "$_ORNOT_":
+                    vmap[y] = _mk_or(av, bv ^ 1)
+                    raw_x = _mk_or(_mk_and(ax, _mk_or(bx, bv)), _mk_and(bx, av ^ 1))
+                else:
+                    sv, sx = _rv(inps[2]), _rx(inps[2])
+                    v = _mk_mux(sv, bv, av)
+                    vmap[y] = v if ct == "$_MUX_" else (v ^ 1)
+                    raw_x = _mk_or(sx, _mk_mux(sv, bx, ax))
+            if use_xbarrier and raw_x != 0 and y not in ever_x_gate_bits:
+                cut_bad_lits.append(raw_x)
+                xmap[y] = 0
+            else:
+                xmap[y] = raw_x
+
+        latch_next: dict[int, int] = {started_t1 >> 1: 1}
+        for i, ff in enumerate(cm_mux.ffs):
+            vn = _rv(ff.d_bit)
+            if t1_init[i] == 1:
+                vn ^= 1
+            latch_next[vq_reg[i] >> 1] = vn
+            if i in x_ff_set:
+                xn = _rx(ff.d_bit)
+                if t1_init[i] == 2:
+                    xn ^= 1
+                latch_next[xq_reg[i] >> 1] = xn
+
+        bad = 0
+        for bl in cut_bad_lits:
+            bad = _mk_or(bad, bl)
+        for p in outs:
+            pn = p["name"]
+            guard = output_masks.get(pn)
+            gv_l = _rv(cm_mux.po_bits[(guard, 0)]) if (guard and (guard, 0) in cm_mux.po_bits) else None
+            gx_l = _rx(cm_mux.po_bits[(guard, 0)]) if (guard and (guard, 0) in cm_mux.po_bits) else None
+            for bi in range(p["width"]):
+                ox_l = _rx(cm_mux.po_bits[(pn, bi)])
+                if ox_l == 0:
+                    continue
+                if gv_l is not None and gx_l is not None:
+                    bad = _mk_or(bad, _mk_and(_mk_or(gv_l, gx_l), ox_l))
+                else:
+                    bad = _mk_or(bad, ox_l)
+        if use_xbarrier:
+            for i, ff in enumerate(cm_mux.ffs):
+                if i not in x_ff_set:
+                    bad = _mk_or(bad, _rx(ff.d_bit))
+
+        if bad == 0:
+            return "unsat", f"dualrail_{tag}_trivial"
+        if bad == 1:
+            return "sat", f"dualrail_{tag}_const1"
+
+        # COI from `bad` and emit binary AIGER directly
+        vis: set[int] = set()
+        stack = [bad >> 1]
+        while stack:
+            v = stack.pop()
+            if v == 0 or v in vis:
+                continue
+            vis.add(v)
+            k = kinds[v]
+            if k == "A":
+                r0, r1 = and_inps[v]  # type: ignore[misc]
+                stack.append(r0 >> 1)
+                stack.append(r1 >> 1)
+            elif k == "L":
+                stack.append(latch_next[v] >> 1)
+
+        pis_u = sorted(v for v in vis if kinds[v] == "I")
+        lat_u = sorted(v for v in vis if kinds[v] == "L")
+        and_u = sorted(v for v in vis if kinds[v] == "A")
+        remap: dict[int, int] = {0: 0}
+        nv_c = 1
+        for v in pis_u:
+            remap[v] = nv_c
+            nv_c += 1
+        for v in lat_u:
+            remap[v] = nv_c
+            nv_c += 1
+        for v in and_u:
+            remap[v] = nv_c
+            nv_c += 1
+
+        def _rlit(l: int) -> int:
+            return (remap[l >> 1] << 1) | (l & 1)
+
+        out_ands: list[tuple[int, int, int]] = []
+        for v in and_u:
+            lhs = remap[v] << 1
+            inp_pair = and_inps[v]
+            r0, r1 = _rlit(inp_pair[0]), _rlit(inp_pair[1])  # type: ignore[index]
+            if r0 < r1:
+                r0, r1 = r1, r0
+            out_ands.append((lhs, r0, r1))
+
+        dra = work_dir / f"dr_ni_{tag}.aig"
+        _write_binary_aiger(
+            dra,
+            num_inputs=len(pis_u),
+            latches_next=[_rlit(latch_next[v]) for v in lat_u],
+            outputs=[_rlit(bad)],
+            ands=out_ands,
+        )
+
+        ts_s = time.monotonic()
         try:
             ric3 = resolve_tool("rIC3")
-            rr = run_safe([ric3, "-e", "ic3", "--ic3-inn", str(dra)], cwd=work_dir, timeout=rem_s2, mem_limit_mb=6144.0)
+            rr = run_safe(
+                [ric3, "-e", "ic3", "--ic3-inn", "--ic3-ctp", str(dra)],
+                cwd=work_dir,
+                timeout=max(4.0, bud * 0.68),
+                mem_limit_mb=6144.0,
+            )
             if rr.returncode == 20 or "\nUNSAT" in ("\n" + rr.output):
-                return True, "dualrail_ric3_ni"
+                return "unsat", f"dualrail_{tag}_ric3"
+            if rr.returncode == 10 or "\nSAT" in ("\n" + rr.output):
+                return "sat", f"dualrail_{tag}_sat"
         except FileNotFoundError:
             pass
-    return False, "dr_undecided"
+
+        rem_a = bud - (time.monotonic() - ts_s)
+        if rem_a >= 3.5:
+            abc = resolve_tool("yosys-abc")
+            ra = run_safe(
+                [abc, "-c", f"read_aiger {dra}; dprove"],
+                cwd=work_dir,
+                timeout=rem_a,
+                mem_limit_mb=6144.0,
+            )
+            if any(k in ra.output for k in ("Networks are equivalent", "Property proved", "UNSATISFIABLE")):
+                return "unsat", f"dualrail_{tag}_abc"
+            if any(k in ra.output for k in ("was asserted in frame", "Networks are NOT EQUIVALENT")):
+                return "sat", f"dualrail_{tag}_sat"
+        return "unknown", f"dualrail_{tag}_undecided"
+
+    rem_b = max(4.0, timeout - (time.monotonic() - t0))
+    st_xb, eng_xb = _build_and_solve(True, "xbarrier", min(rem_b, max(6.0, rem_b * 0.72)))
+    if st_xb == "unsat":
+        return True, eng_xb
+    # If the stronger X-Barrier was refuted (rare reachable internal X not seen in 32-cyc sim),
+    # fall back to the exact un-cut post-reset direct binary AIGER!
+    rem_fb = timeout - (time.monotonic() - t0)
+    if st_xb == "sat" and rem_fb >= 4.0:
+        st_uc, eng_uc = _build_and_solve(False, "uncut", rem_fb)
+        if st_uc == "unsat":
+            return True, eng_uc
+        return False, eng_uc
+    return False, eng_xb
 
 
 def try_bijection_inductive_proof(
@@ -2396,15 +2988,17 @@ def try_bijection_inductive_proof(
 
         rem_sat_w = deadline - time.monotonic()
         if known_gc and len(known_gc) < len(gold_m.ffs) and rem_sat_w >= 8.0:
-            known_gc = _sat_guided_witness_discovery(
+            sat_bud = min(14.0 if len(gold_m.ffs) >= 400 else 4.0, rem_sat_w * 0.28)
+            known_gc, sat_extra_eqs = _sat_guided_witness_discovery(
                 gold_m,
                 cand_m,
                 known_gc,
                 clock_port=clock_port,
                 reset_port=reset_port,
                 reset_active=reset_active,
-                budget_s=min(3.5, rem_sat_w * 0.25),
+                budget_s=sat_bud,
             )
+            extra_non_gc.extend(sat_extra_eqs)
 
         # Post-SAT canonical duplicate-replica pairing: if SAT witness discovery still left a tiny
         # set (`<= 8`) of functionally identical duplicate FFs (e.g. `final_seen`/`final_block` on SHA-3),
@@ -2476,30 +3070,33 @@ def try_bijection_inductive_proof(
                 seen_e.add(eq)
                 merged_eqs.append(eq)
 
-        # Fast-Path Complete Bijection Discharge (for large >=64 FF designs with >=98% G==C coverage!):
-        # Avoids spending 15s on thousands of scalar CaDiCaL queries before multi-output ABC CEC / Dual-Rail NI / k-ind!
+        # Fast-Path Complete Bijection Discharge (for large >=64 FF designs with >=95% covered gold FFs):
+        # Uses ONLY `all_gc_eqs` (G==C pairs + SAT-verified replicas & dead constants, NEVER unverified dormant K!).
         n_g_ffs = len(gold_m.ffs)
+        covered_g = matched_g | {eq[1] for eq in all_gc_eqs if eq[0] == "G" and eq[2] == "K"}
         rem_now = deadline - time.monotonic()
-        if n_g_ffs >= 64 and len(matched_g) >= int(0.98 * n_g_ffs) and rem_now >= 10.0:
+        if n_g_ffs >= 64 and len(covered_g) >= int(0.95 * n_g_ffs) and rem_now >= 10.0:
+            fast_eqs = list(all_gc_eqs)
             base_clean, base_unreset = _fast_base_clean_filter(
                 gold_m,
                 cand_m,
-                all_gc_eqs,
+                fast_eqs,
                 clock_port=clock_port,
                 reset_port=reset_port,
                 reset_active=reset_active,
             )
             if not base_unreset:
-                # 100% base-clean complete bijection (e.g. 2,245-FF Keccak SHA-3): single ABC CEC proves Base+Step+PO!
+                # 100% base-clean complete bijection (e.g. SHA-3, SpMV): fast direct-AIGER ABC CEC first,
+                # reserving budget for 1-step word-level Bitwuzla if wide multipliers don't close in ABC!
                 ok_abc, eng_abc = _emit_step_abc_cec_check(
                     gold_m,
                     cand_m,
-                    all_gc_eqs,
+                    fast_eqs,
                     reset_port=reset_port,
                     reset_active=reset_active,
                     output_masks=masks,
                     work_dir=tdir,
-                    timeout=min(rem_now * 0.90, 85.0),
+                    timeout=min(rem_now * 0.45, 35.0),
                 )
                 if ok_abc:
                     return BijectionOutcome(
@@ -2509,12 +3106,12 @@ def try_bijection_inductive_proof(
                         elapsed_s=round(time.monotonic() - t0, 3),
                         n_gold_ffs=n_g_ffs,
                         n_cand_ffs=len(cand_m.ffs),
-                        n_proved_eqs=len(all_gc_eqs),
-                        detail=f"complete base + 1-step induction + outputs via ABC CEC ({len(all_gc_eqs)} eqs)",
+                        n_proved_eqs=len(fast_eqs),
+                        detail=f"complete base + 1-step induction + outputs via ABC CEC ({len(fast_eqs)} eqs)",
                     )
             else:
-                # Complete bijection WITH unreset data FFs (e.g. 21.5k-gate Vortex MD or 8-bit CPU Open8):
-                # 1) Try ultra-fast (<2s) Kleene Dual-Rail X-Prop NI on `cand` -> if PASS, verify Lemma 1 ABC CEC!
+                # Complete bijection WITH unreset data FFs (e.g. Vortex MD, Open8, Ibex RISC-V):
+                # 1) Try ultra-fast X-Barrier Kleene Dual-Rail NI on `cand` -> if PASS, verify Lemma 1 ABC CEC!
                 rem_ni = deadline - time.monotonic()
                 if rem_ni >= 10.0:
                     ok_dr, eng_dr = _prove_dualrail_reset_noninterference(
@@ -2522,13 +3119,13 @@ def try_bijection_inductive_proof(
                         gate_top=gate_top,
                         gold_m=gold_m,
                         cand_m=cand_m,
-                        full_rel=all_gc_eqs,
+                        full_rel=fast_eqs,
                         clock_port=clock_port,
                         reset_port=reset_port,
                         reset_active=reset_active,
                         output_masks=masks,
                         work_dir=tdir,
-                        timeout=min(15.0, rem_ni * 0.35),
+                        timeout=min(25.0, rem_ni * 0.45),
                     )
                     if ok_dr:
                         rem_l1 = deadline - time.monotonic()
@@ -2536,12 +3133,12 @@ def try_bijection_inductive_proof(
                             ok_l1, eng_l1 = _emit_step_abc_cec_check(
                                 gold_m,
                                 cand_m,
-                                all_gc_eqs,
+                                fast_eqs,
                                 reset_port=reset_port,
                                 reset_active=reset_active,
                                 output_masks=masks,
                                 work_dir=tdir,
-                                timeout=min(rem_l1 * 0.92, 85.0),
+                                timeout=min(rem_l1 * 0.90, 65.0),
                                 base_eqs=base_clean,
                             )
                             if ok_l1:
@@ -2552,14 +3149,16 @@ def try_bijection_inductive_proof(
                                     elapsed_s=round(time.monotonic() - t0, 3),
                                     n_gold_ffs=n_g_ffs,
                                     n_cand_ffs=len(cand_m.ffs),
-                                    n_proved_eqs=len(all_gc_eqs),
+                                    n_proved_eqs=len(fast_eqs),
                                     detail=f"dual-rail reset NI + 1-step ABC CEC ({len(base_clean)} ctrl + {len(base_unreset)} unreset FFs)",
                                 )
 
-            # 2) If ABC CEC didn't close (e.g. word-level multiplier + unreset product reg -> k=2 induction),
-            # try sound Word-Level Auxiliary k-Induction (`sby smtbmc bitwuzla`, depth=4)!
+            # 2) If ABC CEC didn't close (e.g. 48x word-level multipliers in SpMV or unreset product reg),
+            # try sound Word-Level Auxiliary k-Induction (`sby smtbmc bitwuzla`): depth=1 when 100% base-clean!
             rem_k = deadline - time.monotonic()
             if len(base_clean) >= int(0.75 * n_g_ffs) and rem_k >= 10.0:
+                kind_depth = 1 if not base_unreset else 3
+                kind_cap = 55.0 if not base_unreset else 30.0
                 ok_k, eng_k = _try_kind_aux_smtbmc(
                     gold_formal_v=gold_formal_v,
                     gate_formal_v=gate_formal_v,
@@ -2573,8 +3172,8 @@ def try_bijection_inductive_proof(
                     reset_active=reset_active,
                     output_masks=masks,
                     work_dir=tdir,
-                    timeout=min(rem_k * 0.80, 30.0),
-                    depth=3,
+                    timeout=min(rem_k * 0.85, kind_cap),
+                    depth=kind_depth,
                 )
                 if ok_k:
                     return BijectionOutcome(
@@ -2585,7 +3184,7 @@ def try_bijection_inductive_proof(
                         n_gold_ffs=n_g_ffs,
                         n_cand_ffs=len(cand_m.ffs),
                         n_proved_eqs=len(base_clean),
-                        detail=f"word-level k-induction with {len(base_clean)}/{n_g_ffs} base-clean state assertions",
+                        detail=f"word-level k={kind_depth} induction with {len(base_clean)}/{n_g_ffs} base-clean state assertions",
                     )
 
         # General Chockler fixed-point inductive pruning (compute `sat_deadline` from NOW, never from t0!)
@@ -2673,7 +3272,7 @@ def try_bijection_inductive_proof(
                     reset_active=reset_active,
                     output_masks=masks,
                     work_dir=tdir,
-                    timeout=min(14.0, rem * 0.35),
+                    timeout=min(25.0, rem * 0.45),
                 )
                 rem2 = deadline - time.monotonic()
                 if ok_l2 and rem2 >= 8.0:
@@ -2767,9 +3366,11 @@ def try_bijection_inductive_proof(
                     detail=f"word-level k-induction ({len(base_gc_ok)}/{n_g_ffs} state assertions)",
                 )
 
-        # Case 3: Partial 100% CLOSED inductive invariant `closed_eqs` -> strengthen residual sequential miter!
+        # Case 3: Partial 100% CLOSED inductive invariant `closed_eqs` -> strengthen residual sequential miter
+        # ONLY when `closed_eqs` eliminates a substantial fraction (>=15% and >=8 FFs) of state space, so tiny
+        # 1-FF partial miters never replace clean original `miter.aig` on retimed circuits (e.g. T5_03)!
         strengthened_v: str | None = None
-        if closed_eqs:
+        if len(closed_eqs) >= max(8, int(0.15 * n_g_ffs)):
             strengthened_v = _build_invariant_strengthened_miter(
                 gold_m,
                 cand_m,
@@ -2780,7 +3381,9 @@ def try_bijection_inductive_proof(
                 output_masks=masks,
             )
 
-        matched_c_set = {eq[3] for eq in all_gc_eqs if eq[0] == "G" and eq[2] == "C"}
+        matched_c_set = {eq[3] for eq in all_gc_eqs if eq[0] == "G" and eq[2] == "C"} | {
+            eq[1] for eq in all_gc_eqs if eq[0] == "C" and eq[2] in ("C", "K")
+        }
         unm_g = [
             (gold_m.ffs[i].names[0] if gold_m.ffs[i].names else f"g_ff{i}")
             for i in range(n_g_ffs)

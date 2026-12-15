@@ -454,7 +454,7 @@ def _elab_with_init(
         )
     else:
         cmd = (
-            f"{cpref}read_verilog -sv {src_v}; hierarchy -top {top}; proc; flatten; memory -nomap; "
+            f"{cpref}read_verilog -sv {src_v}; hierarchy -top {top}; proc; flatten; memory_map; "
             f"opt_clean; setundef -zero -undriven -init -params; rename {top} {new_top}; write_json {jpath}"
         )
     rc, out, _ = _run_proc(["yosys", "-q", "-p", cmd], work_dir, timeout)
@@ -805,16 +805,25 @@ def _formal_prove(
 
     miter_aig = tdir / "miter.aig"
     miter_map = tdir / "miter.map"
-    ra, _, _ = _run_proc(
-        [
-            "yosys", "-q", "-p",
-            f"read_verilog -formal -sv {gold_formal} {gate_formal} {tdir/'dp_miter.v'}; "
-            "prep -top dp_miter -flatten; memory_map; async2sync; dffunmap; techmap; setundef -anyseq; "
-            f"aigmap; opt_clean; write_aiger -zinit -map {miter_map} {miter_aig}",
-        ],
-        tdir, 40.0,
-    )
-    aig_ok = ra == 0 and miter_aig.is_file() and miter_aig.stat().st_size > 0
+    aig_built = [False]
+    aig_ok = [False]
+
+    def _ensure_miter_aig() -> bool:
+        if aig_built[0]:
+            return aig_ok[0]
+        aig_built[0] = True
+        ra, _, _ = _run_proc(
+            [
+                "yosys", "-q", "-p",
+                f"read_verilog -formal -sv {gold_formal} {gate_formal} {tdir/'dp_miter.v'}; "
+                "prep -top dp_miter -flatten; memory_map; async2sync; dffunmap; techmap; setundef -anyseq; "
+                f"aigmap; opt_clean; write_aiger -zinit -map {miter_map} {miter_aig}",
+            ],
+            tdir, 40.0,
+        )
+        aig_ok[0] = ra == 0 and miter_aig.is_file() and miter_aig.stat().st_size > 0
+        return aig_ok[0]
+
     total_budget = max(14.0, min(150.0, float(timeout_s)))
 
     def _race_lanes(aig_p: Path | None, map_p: Path | None, sby_inputs: list[Path], sby_top: str, bud: float, include_pdr: bool = False) -> tuple[str, str, str | None]:
@@ -824,7 +833,10 @@ def _formal_prove(
         lanes: list[tuple[str, Path | None, list[str], str]] = []
         if aig_p and aig_p.is_file():
             if shutil.which("rIC3"):
-                lanes.append(("rIC3 ic3-inn", None, ["rIC3", "-e", "ic3", "--ic3-inn", "--witness", str(aig_p)], "ric3"))
+                if include_pdr:
+                    lanes.append(("rIC3 ic3-inn-ctp-r9", None, ["rIC3", "-e", "ic3", "--ic3-inn", "--ic3-ctp", "--rseed", "9", "--witness", str(aig_p)], "ric3"))
+                else:
+                    lanes.append(("rIC3 ic3-inn-ctp", None, ["rIC3", "-e", "ic3", "--ic3-inn", "--ic3-ctp", "--witness", str(aig_p)], "ric3"))
             if include_pdr:
                 lanes.append(("abc pdr", tdir / "cex_pdr.txt", ["yosys-abc", "-c", f"read_aiger {aig_p}; pdr; write_cex -n {tdir/'cex_pdr.txt'}"], "abc"))
             else:
@@ -886,13 +898,14 @@ def _formal_prove(
     sby_inputs = [gold_formal, gate_formal, tdir / "dp_miter.sv"]
     rem = lambda: max(0.0, total_budget - (time.monotonic() - t0))
 
-    # 2a. Fast Wave-1 probe first (unless explicit state_map was supplied) so small designs finish in <1s
+    # 2a. Fast Wave-1 probe first (skip if explicit state_map was supplied or mega-circuit >= 600 FFs)
     bij_diag: str | None = None
     n_ffs_hint = int(meta.get("n_ffs", 0))
-    if state_map is None:
+    if state_map is None and (n_ffs_hint < 600 or rst is None):
+        has_aig = _ensure_miter_aig()
         w1_cap = 5.0 if n_ffs_hint >= 180 else 10.0
         quick_b = min(w1_cap, rem()) if (rst is not None and rem() >= 18.0) else rem()
-        st, eng, cex = _race_lanes(miter_aig if aig_ok else None, miter_map if aig_ok else None, sby_inputs, "dp_miter", quick_b)
+        st, eng, cex = _race_lanes(miter_aig if has_aig else None, miter_map if has_aig else None, sby_inputs, "dp_miter", quick_b)
         if st in ("equiv", "different"):
             return st, eng, cex, None
 
@@ -901,8 +914,8 @@ def _formal_prove(
     if rst is not None and rst_act is not None and rem() >= 8.0:
         try:
             import _bijection  # deployed hermetically into opaque sandbox `_lib/`
-            bij_cap = 110.0 if n_ffs_hint >= 180 else 75.0
-            bij_frac = 0.78 if state_map else (0.75 if n_ffs_hint >= 180 else 0.55)
+            bij_cap = 120.0 if n_ffs_hint >= 600 else (110.0 if n_ffs_hint >= 180 else 75.0)
+            bij_frac = 0.80 if (state_map or n_ffs_hint >= 600) else (0.75 if n_ffs_hint >= 180 else 0.55)
             bij = _bijection.try_bijection_inductive_proof(
                 gold_formal_v=gold_formal,
                 gate_formal_v=gate_formal,
@@ -945,11 +958,13 @@ def _formal_prove(
                 tdir, min(25.0, rem() * 0.40),
             )
             ia_ok = ri == 0 and inv_aig.is_file() and inv_aig.stat().st_size > 0
-            st, eng, cex = _race_lanes(inv_aig if ia_ok else (miter_aig if aig_ok else None), inv_map if ia_ok else miter_map, [inv_sv], "__dp_miter", rem())
+            fallback_aig = miter_aig if (not ia_ok and _ensure_miter_aig()) else None
+            st, eng, cex = _race_lanes(inv_aig if ia_ok else fallback_aig, inv_map if ia_ok else miter_map, [inv_sv], "__dp_miter", rem())
             if st in ("equiv", "different"):
                 return st, f"inv+{eng}", cex, bij_diag
         else:
-            st, eng, cex = _race_lanes(miter_aig if aig_ok else None, miter_map if aig_ok else None, sby_inputs, "dp_miter", rem(), include_pdr=True)
+            has_aig = _ensure_miter_aig()
+            st, eng, cex = _race_lanes(miter_aig if has_aig else None, miter_map if has_aig else None, sby_inputs, "dp_miter", rem(), include_pdr=True)
             if st in ("equiv", "different"):
                 return st, eng, cex, bij_diag
 
@@ -1044,6 +1059,7 @@ def _cmd_verify(args: argparse.Namespace) -> int:
         if sm_path.is_file():
             try:
                 state_map_obj = json.loads(sm_path.read_text(encoding="utf-8"))
+                (_TMP / "last_state_map.json").write_text(json.dumps(state_map_obj, indent=2) + "\n", encoding="utf-8")
             except Exception:
                 state_map_obj = None
         best_path = _TMP / "best_verified.v"
@@ -1124,6 +1140,10 @@ def _cmd_verify(args: argparse.Namespace) -> int:
                         }) + "\n",
                         encoding="utf-8",
                     )
+                    if state_map_obj is not None:
+                        (_TMP / "best_state_map.json").write_text(
+                            json.dumps(state_map_obj, indent=2) + "\n", encoding="utf-8"
+                        )
                 except Exception:
                     pass
                 chain_dir = _TMP / "lcf_chain"

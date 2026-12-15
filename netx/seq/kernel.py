@@ -240,7 +240,7 @@ def _elaborate_verilog_with_init(
         )
     else:
         prep_cmd = (
-            f"{reads} hierarchy -top {top}; proc; flatten; memory -nomap; opt_clean; "
+            f"{reads} hierarchy -top {top}; proc; flatten; memory_map; opt_clean; "
             f"setundef -zero -undriven -init -params; rename {top} {new_top}; write_json {jpath}"
         )
     r1 = run_safe([yosys, "-q", "-p", prep_cmd], cwd=work_dir, timeout=timeout, mem_limit_mb=4096.0)
@@ -568,7 +568,7 @@ def _race_seq_portfolio(
     if miter_aig and miter_aig.is_file() and miter_aig.stat().st_size > 0:
         try:
             ric3 = resolve_tool("rIC3")
-            w1_lanes.append(("rIC3 ic3-inn", [ric3, "-e", "ic3", "--ic3-inn", str(miter_aig)], "ric3"))
+            w1_lanes.append(("rIC3 ic3-inn-ctp", [ric3, "-e", "ic3", "--ic3-inn", "--ic3-ctp", str(miter_aig)], "ric3"))
         except FileNotFoundError:
             pass
         try:
@@ -605,9 +605,14 @@ def _race_seq_portfolio(
     if rem < 8.0:
         return st, eng
 
-    # Prepare Wave 2 lanes (up to 2: abc pdr + word-level pono ic3sa)
+    # Prepare Wave 2 lanes (up to 3: rIC3 diverse seed + abc pdr + word-level pono ic3sa)
     w2_lanes: list[tuple[str, list[str], str]] = []
     if miter_aig and miter_aig.is_file() and miter_aig.stat().st_size > 0:
+        try:
+            ric3 = resolve_tool("rIC3")
+            w2_lanes.append(("rIC3 ic3-inn-ctp-r9", [ric3, "-e", "ic3", "--ic3-inn", "--ic3-ctp", "--rseed", "9", str(miter_aig)], "ric3"))
+        except FileNotFoundError:
+            pass
         try:
             abc = resolve_tool("yosys-abc")
             w2_lanes.append(("abc pdr", [abc, "-c", f"read_aiger {miter_aig}; pdr"], "abc"))
@@ -816,7 +821,7 @@ def prove_seq_direct(
         if status not in ("equiv", "different") and try_bijection and rem() >= 12.0:
             from .bijection import try_bijection_inductive_proof
 
-            bij_budget = min(110.0 if prefer_bijection else 90.0, rem() * (0.65 if (state_map or prefer_bijection) else 0.50))
+            bij_budget = min(125.0 if prefer_bijection else 100.0, rem() * (0.72 if (state_map or prefer_bijection) else 0.55))
             bij = try_bijection_inductive_proof(
                 gold_formal_v=gold_fp,
                 gate_formal_v=gate_v,
@@ -884,7 +889,7 @@ def prove_seq_direct(
                     timeout=rem(),
                     wave2=True,
                 )
-                detail = engine
+                detail = f"{detail}; {engine}" if detail else engine
 
         # 5. Optional independent secondary SBY cross-check (only when requested and no explicit init/mask mismatch)
         xc_status: str | None = None
