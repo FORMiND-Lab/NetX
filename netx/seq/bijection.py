@@ -2499,7 +2499,7 @@ def try_bijection_inductive_proof(
                     reset_active=reset_active,
                     output_masks=masks,
                     work_dir=tdir,
-                    timeout=min(rem_now * 0.75, 45.0),
+                    timeout=min(rem_now * 0.90, 85.0),
                 )
                 if ok_abc:
                     return BijectionOutcome(
@@ -2541,7 +2541,7 @@ def try_bijection_inductive_proof(
                                 reset_active=reset_active,
                                 output_masks=masks,
                                 work_dir=tdir,
-                                timeout=min(rem_l1 * 0.90, 60.0),
+                                timeout=min(rem_l1 * 0.92, 85.0),
                                 base_eqs=base_clean,
                             )
                             if ok_l1:
@@ -2627,7 +2627,7 @@ def try_bijection_inductive_proof(
                 reset_active=reset_active,
                 output_masks=masks,
                 work_dir=tdir,
-                timeout=min(rem * 0.7, 30.0),
+                timeout=min(rem * 0.85, 75.0),
             )
             if ok_abc:
                 return BijectionOutcome(
@@ -2685,7 +2685,7 @@ def try_bijection_inductive_proof(
                         reset_active=reset_active,
                         output_masks=masks,
                         work_dir=tdir,
-                        timeout=min(rem2 * 0.85, 45.0),
+                        timeout=min(rem2 * 0.90, 80.0),
                         base_eqs=ctrl_eqs,
                     )
                     if ok_l1:

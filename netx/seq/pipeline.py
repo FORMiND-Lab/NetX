@@ -797,17 +797,37 @@ def run_netx_seq_pipeline(
             finally:
                 shutil.rmtree(opaque_root, ignore_errors=True)
 
-            # Pick the lowest-AST-cost candidate that passes full host LCF certification!
+            # Prioritize sandbox-verified `_tmp/best_verified.v` FIRST so host TCB never burns 180s
+            # on an unverified timed-out `recovered.v` draft; only try a differing `recovered.v` if
+            # `best_verified.v` did not already lift (and give an unverified extra draft a short cap if
+            # a verified baseline is already certified).
             if cand_paths:
-                cand_paths.sort(key=lambda p: rtl_quality_rank(p.read_text(encoding="utf-8", errors="replace"), top=ctop))
-                for cp in cand_paths:
+                has_best_snap = best_snapshot_saved in cand_paths
+                if has_best_snap and cand_saved in cand_paths:
+                    ordered_cands: list[Path] = [best_snapshot_saved, cand_saved]
+                else:
+                    ordered_cands = list(cand_paths)
+                best_rank_seen = None
+                for cp in ordered_cands:
+                    is_unverified_extra = (
+                        cp == cand_saved
+                        and has_best_snap
+                        and grade is not None
+                        and bool(grade["equiv_original"] and grade["final_cosim_passed"])
+                    )
+                    if is_unverified_extra:
+                        rec_rank = rtl_quality_rank(cp.read_text(encoding="utf-8", errors="replace"), top=ctop)
+                        # Skip unverified timed-out draft unless it promises >= 10% lower AST cost
+                        if best_rank_seen is not None and rec_rank[0] * 100 >= best_rank_seen[0] * 90:
+                            continue
+                    cand_t = min(45.0, final_proof_timeout_s * 0.30) if is_unverified_extra else final_proof_timeout_s
                     g = _grade_candidate_host(
                         cand_path=cp,
                         orig_gold=orig_gold,
                         conv_gold=conv_gold,
                         orig_text=orig_text,
                         manifest=manifest,
-                        final_proof_timeout_s=final_proof_timeout_s,
+                        final_proof_timeout_s=cand_t,
                         cert_out_path=cert_path,
                         cache_dir=gold_cache_dir,
                         cand_top=ctop,
@@ -816,21 +836,27 @@ def run_netx_seq_pipeline(
                         lcf_chain_paths=harvested_chain or None,
                         orig_gates=orig_gates,
                         orig_ffs=orig_ffs,
-                        prefer_bijection=harvested_prefer_bij,
+                        prefer_bijection=harvested_prefer_bij if cp == best_snapshot_saved else False,
                     )
+                    g_ok = bool(g["equiv_original"] and g["final_cosim_passed"])
                     if g["lifted"]:
                         if cp != cand_saved:
                             cand_saved.write_text(cp.read_text(encoding="utf-8"), encoding="utf-8")
                         grade = g
                         cand_exists = True
                         break
-                    g_ok = bool(g["equiv_original"] and g["final_cosim_passed"])
                     prev_ok = bool(grade and grade["equiv_original"] and grade["final_cosim_passed"])
-                    if grade is None or (g_ok and not prev_ok):
+                    if g_ok:
+                        cp_rank = rtl_quality_rank(cp.read_text(encoding="utf-8", errors="replace"), top=ctop)
+                        if grade is None or not prev_ok or (best_rank_seen is not None and cp_rank < best_rank_seen):
+                            grade = g
+                            best_rank_seen = cp_rank
+                            cand_exists = True
+                            if cp != cand_saved:
+                                cand_saved.write_text(cp.read_text(encoding="utf-8"), encoding="utf-8")
+                    elif grade is None:
                         grade = g
                         cand_exists = True
-                        if cp != cand_saved and g_ok:
-                            cand_saved.write_text(cp.read_text(encoding="utf-8"), encoding="utf-8")
 
         # === Phase 2: Adaptive LOCA Cone-Parallel Escalation (Fail-Safe) ===
         if allow_loca_fallback and (grade is None or not grade["lifted"]):

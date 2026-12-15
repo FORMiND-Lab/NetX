@@ -348,7 +348,7 @@ def _analyze_candidate_ops(
         if (
             not is_gate_transcription
             and quality_accepted is not False
-            and (rtl_cost <= 12 or (not hints and (rtl_cost <= 45 and n_bool_char <= 6 or has_bit_perm and bw_c < 16)))
+            and (rtl_cost <= 12 or (not hints and (rtl_cost <= 45 and n_bool_char <= 6 or has_bit_perm and rtl_cost <= 120 and bw_c < 16)))
         ):
             stats["stop_hint"] = (
                 f"Already near structural minimum (rtl_cost={rtl_cost}, bool_ops={n_bool_char}, no actionable hotspots) — "
@@ -888,8 +888,10 @@ def _formal_prove(
 
     # 2a. Fast Wave-1 probe first (unless explicit state_map was supplied) so small designs finish in <1s
     bij_diag: str | None = None
+    n_ffs_hint = int(meta.get("n_ffs", 0))
     if state_map is None:
-        quick_b = min(10.0, rem()) if (rst is not None and rem() >= 18.0) else rem()
+        w1_cap = 5.0 if n_ffs_hint >= 180 else 10.0
+        quick_b = min(w1_cap, rem()) if (rst is not None and rem() >= 18.0) else rem()
         st, eng, cex = _race_lanes(miter_aig if aig_ok else None, miter_map if aig_ok else None, sby_inputs, "dp_miter", quick_b)
         if st in ("equiv", "different"):
             return st, eng, cex, None
@@ -899,6 +901,8 @@ def _formal_prove(
     if rst is not None and rst_act is not None and rem() >= 8.0:
         try:
             import _bijection  # deployed hermetically into opaque sandbox `_lib/`
+            bij_cap = 110.0 if n_ffs_hint >= 180 else 75.0
+            bij_frac = 0.78 if state_map else (0.75 if n_ffs_hint >= 180 else 0.55)
             bij = _bijection.try_bijection_inductive_proof(
                 gold_formal_v=gold_formal,
                 gate_formal_v=gate_formal,
@@ -909,7 +913,7 @@ def _formal_prove(
                 reset_active=rst_act,
                 output_masks=masks or None,
                 state_map=state_map,
-                timeout=min(75.0, rem() * (0.65 if state_map else 0.52)),
+                timeout=min(bij_cap, rem() * bij_frac),
             )
             if bij.status == "equiv":
                 return "equiv", bij.engine, None, bij.detail
@@ -1032,7 +1036,7 @@ def _cmd_verify(args: argparse.Namespace) -> int:
 
         # 4. Unbounded 1-reset-cycle formal equivalence (with optional state_map & fast LCF transitivity)
         n_ffs_m = int(meta.get("n_ffs", 0))
-        default_t = 95 if n_ffs_m >= 300 else (75 if n_ffs_m >= 80 else 30)
+        default_t = 140 if n_ffs_m >= 600 else (115 if n_ffs_m >= 180 else (75 if n_ffs_m >= 80 else 30))
         timeout_s = int(args.timeout or default_t)
         state_map_obj = None
         sm_arg = getattr(args, "state_map", None)
