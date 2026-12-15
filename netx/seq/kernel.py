@@ -610,7 +610,7 @@ def _race_seq_portfolio(
     if miter_aig and miter_aig.is_file() and miter_aig.stat().st_size > 0:
         try:
             ric3 = resolve_tool("rIC3")
-            w2_lanes.append(("rIC3 ic3-inn-ctp-r9", [ric3, "-e", "ic3", "--ic3-inn", "--ic3-ctp", "--rseed", "9", str(miter_aig)], "ric3"))
+            w2_lanes.append(("rIC3 ic3-ctp-r9", [ric3, "-e", "ic3", "--ic3-ctp", "--rseed", "9", str(miter_aig)], "ric3"))
         except FileNotFoundError:
             pass
         try:

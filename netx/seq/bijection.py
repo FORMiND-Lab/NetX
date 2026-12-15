@@ -1080,6 +1080,7 @@ def _emit_step_abc_cec_check(
     work_dir: Path,
     timeout: float,
     base_eqs: list[_Eq] | None = None,
+    base_only: bool = False,
 ) -> tuple[bool, str]:
     """Verify Base (for `base_eqs` or all `eqs`) + 1-Step Transition + Output Equivalence via ABC `cec`.
 
@@ -1328,6 +1329,13 @@ def _emit_step_abc_cec_check(
         return False, "undecided"
 
     t0 = time.monotonic()
+    if base_only:
+        base_check_eqs = eqs if base_eqs is None else base_eqs
+        if not base_check_eqs:
+            return True, "trivial"
+        ok_base, msg_base = _run_direct_aig_cec("base_only_miter", True, base_check_eqs, max(5.0, timeout))
+        return (True, "abc_cec_base") if ok_base else (False, f"base:{msg_base}")
+
     ok_step, msg_step = _run_direct_aig_cec("step_miter", False, eqs, max(10.0, timeout * 0.72))
     if not ok_step:
         return False, f"step:{msg_step}"
@@ -2386,10 +2394,198 @@ def _try_kind_aux_smtbmc(
         "prep -top __kind_miter -flatten\nmemory_map\nasync2sync\ndffunmap\nsetundef -anyseq\n",
         encoding="utf-8",
     )
-    r = run_safe([sby, "-f", str(sby_f)], cwd=kdir, timeout=timeout + 4.0, mem_limit_mb=4096.0)
+    r = run_safe([sby, "-f", str(sby_f)], cwd=kdir, timeout=timeout + 4.0, mem_limit_mb=6144.0)
     if r.returncode == 0 and "DONE (PASS" in r.output:
         return True, "bitwuzla_kind_bijection"
     return False, "kind_undecided"
+
+
+def _try_step_wordlevel_smtbmc(
+    *,
+    gold_formal_v: Path,
+    gate_formal_v: Path,
+    gold_top: str,
+    gate_top: str,
+    gold_m: _StepModel,
+    cand_m: _StepModel,
+    eqs: list[_Eq],
+    clock_port: str,
+    reset_port: str,
+    reset_active: int,
+    output_masks: dict[str, str],
+    work_dir: Path,
+    timeout: float = 55.0,
+) -> tuple[bool, str]:
+    """Sound 1-step word-level state-bijection proof (`SEQ_BIJECTION_IND`) via `smtbmc bitwuzla`.
+
+    Designed for wide arithmetic / multiplier-heavy HLS circuits (e.g. 48x multipliers in SpMV)
+    where bit-blasted `abc cec` and 4-frame `mode prove` time out:
+      1. Proves Base (`t=0` with `rst=reset_active`, respecting `.INIT` -> `t=1`: `P(s_G, s_C)`)
+         via direct binary AIGER `abc cec` (~0.1s; fallback SBY `mode bmc depth 2`).
+      2. Proves 1-Step + Masked Outputs (`mode bmc depth 2`, single frame -> 4x lighter than
+         `mode prove`!) after stripping all `.INIT` from `gold`/`gate` (`proc; setattr -unset init w:*`):
+         `t=0: assume(P) ∧ assert(!diff)` and `t=1: assert(P)`.
+    """
+    t0 = time.monotonic()
+    try:
+        sby = resolve_tool("sby")
+    except FileNotFoundError:
+        return False, "no_sby"
+
+    g_pub = {ff.idx: ff.names[0] for ff in gold_m.ffs if ff.names and not ff.names[0].startswith("$")}
+    c_pub = {ff.idx: ff.names[0] for ff in cand_m.ffs if ff.names and not ff.names[0].startswith("$")}
+
+    def _local_ref(n: str) -> str:
+        if "[" in n and n.endswith("]"):
+            base, rest = n.rsplit("[", 1)
+            idx = "[" + rest
+        else:
+            base, idx = n, ""
+        if any(not (ch.isalnum() or ch == "_") for ch in base) or (base and base[0].isdigit()):
+            return f"\\{base} {idx}"
+        return f"{base}{idx}"
+
+    eqs_used: list[_Eq] = []
+    g_refs: list[str] = []
+    c_refs: list[str] = []
+    seen_g: set[int] = set()
+    for eq in eqs:
+        sa, ia, sb_, ib, pol = eq
+        if sa == "G" and sb_ == "C" and ia not in seen_g and ia in g_pub and ib in c_pub:
+            seen_g.add(ia)
+            eqs_used.append(eq)
+            g_refs.append(_local_ref(g_pub[ia]))
+            cr = _local_ref(c_pub[ib])
+            c_refs.append(f"~({cr})" if pol else cr)
+        elif sa == "G" and sb_ == "K" and ia not in seen_g and ia in g_pub:
+            seen_g.add(ia)
+            eqs_used.append(eq)
+            g_refs.append(_local_ref(g_pub[ia]))
+            c_refs.append(f"1'b{ib ^ pol}")
+        elif sa == "C" and sb_ == "K" and ia in c_pub:
+            eqs_used.append(eq)
+            g_refs.append(f"1'b{ib ^ pol}")
+            c_refs.append(_local_ref(c_pub[ia]))
+        elif sa == "C" and sb_ == "C" and ia in c_pub and ib in c_pub:
+            eqs_used.append(eq)
+            g_refs.append("1'b0")
+            ca, cb_r = _local_ref(c_pub[ia]), _local_ref(c_pub[ib])
+            c_refs.append(f"({ca} ^ {'~' if pol else ''}{cb_r})")
+
+    if len(seen_g) < max(4, int(0.95 * len(gold_m.ffs))):
+        return False, "wl1s_too_few_pairs"
+
+    work_dir.mkdir(parents=True, exist_ok=True)
+    # 1. Prove Base (`t=0` with `rst=reset_active` -> `t=1`: `eqs_used`) via fast Direct Binary AIGER ABC CEC (~0.1s)
+    ok_base, _ = _emit_step_abc_cec_check(
+        gold_m,
+        cand_m,
+        eqs_used,
+        reset_port=reset_port,
+        reset_active=reset_active,
+        output_masks=output_masks,
+        work_dir=work_dir,
+        timeout=min(12.0, timeout * 0.22),
+        base_only=True,
+    )
+
+    def _add_aux_port(src_p: Path, dst_p: Path, mod_name: str, refs: list[str]) -> bool:
+        txt = src_p.read_text(encoding="utf-8", errors="replace")
+        m = re.search(rf"(module\s+{re.escape(mod_name)}\s*\()([^)]*)(\)\s*;)", txt, re.DOTALL)
+        if not m:
+            return False
+        n = len(refs)
+        txt2 = txt[: m.start()] + m.group(1) + m.group(2) + ", __nx_aux" + m.group(3) + txt[m.end() :]
+        idx_end = txt2.rfind("endmodule")
+        if idx_end < 0:
+            return False
+        body_add = f"\n  output [{n - 1}:0] __nx_aux;\n  assign __nx_aux = {{ {', '.join(reversed(refs))} }};\nendmodule\n"
+        dst_p.write_text(txt2[:idx_end] + body_add, encoding="utf-8")
+        return True
+
+    wdir = work_dir / "wl1s_aux"
+    wdir.mkdir(parents=True, exist_ok=True)
+    g_aux_v = wdir / "gold_aux.v"
+    c_aux_v = wdir / "gate_aux.v"
+    if not _add_aux_port(gold_formal_v, g_aux_v, gold_top, g_refs):
+        return False, "wl1s_gold_patch_fail"
+    if not _add_aux_port(gate_formal_v, c_aux_v, gate_top, c_refs):
+        return False, "wl1s_gate_patch_fail"
+
+    n_aux = len(g_refs)
+    ins = [p for p in gold_m.ports if p["direction"] == "input"]
+    outs = [p for p in gold_m.ports if p["direction"] == "output"]
+    out_idx = {p["name"]: i for i, p in enumerate(outs)}
+    edge_kw = "negedge" if (gold_m.ffs and gold_m.ffs[0].clk_edge == "N") else "posedge"
+
+    diff_terms: list[str] = []
+    for i, p in enumerate(outs):
+        g_name = output_masks.get(p["name"])
+        if g_name and g_name in out_idx:
+            diff_terms.append(f"(gold_o{out_idx[g_name]} && (gold_o{i} != gate_o{i}))")
+        else:
+            diff_terms.append(f"(gold_o{i} != gate_o{i})")
+    diff_rhs = " || ".join(diff_terms) if diff_terms else "1'b0"
+
+    def _run_bmc_query(tag: str, is_step: bool, bud: float) -> bool:
+        if bud < 4.0:
+            return False
+        dm = [f"module __wl_miter({', '.join(p['name'] for p in ins)});"]
+        for p in ins:
+            rng_s = f"[{p['width'] - 1}:0] " if p["width"] > 1 else ""
+            dm.append(f"  input {rng_s}{p['name']};")
+        dm += ["  reg cyc = 1'b0;", f"  wire [{n_aux - 1}:0] g_aux, c_aux;"]
+        if not is_step:
+            dm.append(f"  wire rst_eff = !cyc ? 1'b{reset_active} : {reset_port};")
+        for side, mtop in (("gold", gold_top), ("gate", gate_top)):
+            for i, p in enumerate(outs):
+                rng_s = f"[{p['width'] - 1}:0] " if p["width"] > 1 else ""
+                dm.append(f"  wire {rng_s}{side}_o{i};")
+            conns = (
+                [f".{p['name']}({'rst_eff' if (not is_step and p['name'] == reset_port) else p['name']})" for p in ins]
+                + [f".{p['name']}({side}_o{i})" for i, p in enumerate(outs)]
+                + [f".__nx_aux({'g_aux' if side == 'gold' else 'c_aux'})"]
+            )
+            dm.append(f"  {mtop} u_{side}({', '.join(conns)});")
+        dm += [f"  always @({edge_kw} {clock_port}) cyc <= 1'b1;", "  always @* begin"]
+        if is_step:
+            dm.append("    if (!cyc) assume(g_aux == c_aux);")
+            dm.append(f"    if (!cyc) assert(!({diff_rhs}));")
+        dm += ["    if (cyc) assert(g_aux == c_aux);", "  end", "endmodule\n"]
+        mv = wdir / f"wl_{tag}.sv"
+        mv.write_text("\n".join(dm), encoding="utf-8")
+        sf = wdir / f"wl_{tag}.sby"
+        sb = max(5, int(bud))
+        if is_step:
+            # Strip ALL explicit `.INIT` on gold/gate BEFORE reading `__wl_miter` so `cyc = 1'b0` stays intact
+            # while every gold/gate FF starts from completely unconstrained arbitrary state satisfying `g_aux == c_aux`!
+            script = (
+                f"read_verilog -formal -sv {g_aux_v} {c_aux_v}\n"
+                "proc\nsetattr -unset init w:*\n"
+                f"read_verilog -formal -sv {mv}\n"
+                "prep -top __wl_miter -flatten\nmemory_map\nasync2sync\ndffunmap\nsetundef -anyseq\n"
+            )
+        else:
+            script = (
+                f"read_verilog -formal -sv {g_aux_v} {c_aux_v} {mv}\n"
+                "prep -top __wl_miter -flatten\nmemory_map\nasync2sync\ndffunmap\nsetundef -anyseq\n"
+            )
+        sf.write_text(
+            f"[options]\nmode bmc\ndepth 2\ntimeout {sb}\n[engines]\nsmtbmc bitwuzla\n[script]\n{script}",
+            encoding="utf-8",
+        )
+        r = run_safe([sby, "-f", str(sf)], cwd=wdir, timeout=bud + 4.0, mem_limit_mb=6144.0)
+        return r.returncode == 0 and "DONE (PASS" in r.output
+
+    if not ok_base:
+        rem_b = timeout - (time.monotonic() - t0)
+        if not _run_bmc_query("base", False, min(rem_b * 0.40, 25.0)):
+            return False, "wl1s_base_fail"
+
+    rem_s = timeout - (time.monotonic() - t0)
+    if _run_bmc_query("step", True, rem_s):
+        return True, "bitwuzla_1step_bijection"
+    return False, "wl1s_step_undecided"
 
 
 def _prove_dualrail_reset_noninterference(
@@ -3085,6 +3281,7 @@ def try_bijection_inductive_proof(
                 reset_port=reset_port,
                 reset_active=reset_active,
             )
+            abc_refuted = False
             if not base_unreset:
                 # 100% base-clean complete bijection (e.g. SHA-3, SpMV): fast direct-AIGER ABC CEC first,
                 # reserving budget for 1-step word-level Bitwuzla if wide multipliers don't close in ABC!
@@ -3096,7 +3293,7 @@ def try_bijection_inductive_proof(
                     reset_active=reset_active,
                     output_masks=masks,
                     work_dir=tdir,
-                    timeout=min(rem_now * 0.45, 35.0),
+                    timeout=min(rem_now * 0.35, 25.0),
                 )
                 if ok_abc:
                     return BijectionOutcome(
@@ -3109,6 +3306,38 @@ def try_bijection_inductive_proof(
                         n_proved_eqs=len(fast_eqs),
                         detail=f"complete base + 1-step induction + outputs via ABC CEC ({len(fast_eqs)} eqs)",
                     )
+                if "refuted" in eng_abc:
+                    abc_refuted = True
+                else:
+                    # Bit-level ABC CEC undecided (e.g. 48x multipliers in SpMV): try single-frame word-level Bitwuzla!
+                    rem_wl = deadline - time.monotonic()
+                    if rem_wl >= 10.0:
+                        ok_wl, eng_wl = _try_step_wordlevel_smtbmc(
+                            gold_formal_v=gold_formal_v,
+                            gate_formal_v=gate_formal_v,
+                            gold_top=gold_top,
+                            gate_top=gate_top,
+                            gold_m=gold_m,
+                            cand_m=cand_m,
+                            eqs=fast_eqs,
+                            clock_port=clock_port,
+                            reset_port=reset_port,
+                            reset_active=reset_active,
+                            output_masks=masks,
+                            work_dir=tdir,
+                            timeout=min(rem_wl * 0.85, 65.0),
+                        )
+                        if ok_wl:
+                            return BijectionOutcome(
+                                status="equiv",
+                                rule="SEQ_BIJECTION_IND",
+                                engine=eng_wl,
+                                elapsed_s=round(time.monotonic() - t0, 3),
+                                n_gold_ffs=n_g_ffs,
+                                n_cand_ffs=len(cand_m.ffs),
+                                n_proved_eqs=len(fast_eqs),
+                                detail=f"complete base + 1-step word-level Bitwuzla bijection ({len(fast_eqs)} eqs)",
+                            )
             else:
                 # Complete bijection WITH unreset data FFs (e.g. Vortex MD, Open8, Ibex RISC-V):
                 # 1) Try ultra-fast X-Barrier Kleene Dual-Rail NI on `cand` -> if PASS, verify Lemma 1 ABC CEC!
@@ -3152,13 +3381,15 @@ def try_bijection_inductive_proof(
                                     n_proved_eqs=len(fast_eqs),
                                     detail=f"dual-rail reset NI + 1-step ABC CEC ({len(base_clean)} ctrl + {len(base_unreset)} unreset FFs)",
                                 )
+                            if "refuted" in eng_l1:
+                                abc_refuted = True
 
-            # 2) If ABC CEC didn't close (e.g. 48x word-level multipliers in SpMV or unreset product reg),
-            # try sound Word-Level Auxiliary k-Induction (`sby smtbmc bitwuzla`): depth=1 when 100% base-clean!
+            # 2) If ABC CEC was undecided (not refuted on a 100% map) and unreset data FFs exist
+            # (e.g. multiplier + unreset product reg -> k=2..3 induction), try Word-Level Auxiliary k-Induction!
             rem_k = deadline - time.monotonic()
-            if len(base_clean) >= int(0.75 * n_g_ffs) and rem_k >= 10.0:
+            if not (abc_refuted and len(covered_g) >= n_g_ffs) and len(base_clean) >= int(0.75 * n_g_ffs) and rem_k >= 10.0:
                 kind_depth = 1 if not base_unreset else 3
-                kind_cap = 55.0 if not base_unreset else 30.0
+                kind_cap = 45.0 if not base_unreset else 30.0
                 ok_k, eng_k = _try_kind_aux_smtbmc(
                     gold_formal_v=gold_formal_v,
                     gate_formal_v=gate_formal_v,

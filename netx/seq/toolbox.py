@@ -834,7 +834,7 @@ def _formal_prove(
         if aig_p and aig_p.is_file():
             if shutil.which("rIC3"):
                 if include_pdr:
-                    lanes.append(("rIC3 ic3-inn-ctp-r9", None, ["rIC3", "-e", "ic3", "--ic3-inn", "--ic3-ctp", "--rseed", "9", "--witness", str(aig_p)], "ric3"))
+                    lanes.append(("rIC3 ic3-ctp-r9", None, ["rIC3", "-e", "ic3", "--ic3-ctp", "--rseed", "9", "--witness", str(aig_p)], "ric3"))
                 else:
                     lanes.append(("rIC3 ic3-inn-ctp", None, ["rIC3", "-e", "ic3", "--ic3-inn", "--ic3-ctp", "--witness", str(aig_p)], "ric3"))
             if include_pdr:
