@@ -2781,8 +2781,16 @@ def try_bijection_inductive_proof(
             )
 
         matched_c_set = {eq[3] for eq in all_gc_eqs if eq[0] == "G" and eq[2] == "C"}
-        unm_g = [gold_m.ffs[i].name for i in range(n_g_ffs) if i not in matched_g][:6]
-        unm_c = [cand_m.ffs[j].name for j in range(len(cand_m.ffs)) if j not in matched_c_set][:6]
+        unm_g = [
+            (gold_m.ffs[i].names[0] if gold_m.ffs[i].names else f"g_ff{i}")
+            for i in range(n_g_ffs)
+            if i not in matched_g
+        ][:6]
+        unm_c = [
+            (cand_m.ffs[j].names[0] if cand_m.ffs[j].names else f"c_ff{j}")
+            for j in range(len(cand_m.ffs))
+            if j not in matched_c_set
+        ][:6]
         unm_note = ""
         if unm_g or unm_c:
             unm_note = f"; unmatched_gold={unm_g}, unmatched_cand={unm_c}"
