@@ -19,6 +19,7 @@ from __future__ import annotations
 
 from collections import defaultdict, deque
 from dataclasses import asdict, dataclass
+import heapq
 import json
 from pathlib import Path
 import tempfile
@@ -362,8 +363,11 @@ def _order_group_bits(
     ff_support: dict[int, set[int]],
     ff_direct_prev: dict[int, set[int]],
     ff_cone_size: dict[int, int],
+    ff_io_bit_key: dict[int, tuple[int, str, int]] | None = None,
 ) -> tuple[list[int], str]:
-    """Order flip-flops inside a register group LSB -> MSB using carry/shift topology."""
+    """Order flip-flops inside a register group LSB -> MSB using carry/shift topology
+    (and PI/PO bus bit-index alignment for non-carry bit-sliced parallel registers).
+    """
     if len(ff_indices) <= 1:
         return list(ff_indices), "scalar"
 
@@ -424,6 +428,22 @@ def _order_group_bits(
         ordered.extend(sorted(remaining, key=lambda i: (len(intra_adj[i]), ff_cone_size[i], i)))
 
     has_chain = any(len(intra_adj[u]) > 0 for u in ff_indices)
+    if not has_chain and ff_io_bit_key:
+        # Align bit-sliced parallel data registers to their dominant multi-bit PI/PO bus bit order!
+        port_hits: dict[tuple[int, str], list[tuple[int, int]]] = defaultdict(list)
+        for u in ff_indices:
+            k = ff_io_bit_key.get(u)
+            if k is not None:
+                port_hits[(k[0], k[1])].append((k[2], u))
+        if port_hits:
+            best_pk, best_pairs = max(port_hits.items(), key=lambda kv: (len(kv[1]), -kv[0][0], kv[0][1]))
+            distinct_bits = {bidx for bidx, _ in best_pairs}
+            if len(best_pairs) * 4 >= len(ff_indices) * 3 and len(distinct_bits) == len(best_pairs):
+                bit_pos_of = {u: bidx for bidx, u in best_pairs}
+                ordered = sorted(
+                    ff_indices,
+                    key=lambda u: (0 if u in bit_pos_of else 1, bit_pos_of.get(u, 10**9), ff_cone_size[u], u),
+                )
     return ordered, ("counter_or_chain" if has_chain else "register")
 
 
@@ -433,6 +453,8 @@ def _group_flip_flops(
     pi_bits: set[int],
     po_bits: set[int],
     po_support_bits: dict[int, set[int]],
+    pi_bit_info: dict[int, tuple[str, int, int]] | None = None,
+    po_bit_info: dict[int, tuple[str, int, int]] | None = None,
 ) -> tuple[list[RegisterGroup], dict[int, set[int]], dict[int, set[int]], dict[int, int]]:
     """DANA/WordRev-style iterative structural register grouping (LOCA Section III-A)."""
     q_bit_to_ff: dict[int, int] = {ff.q_bit: ff.ff_idx for ff in ffs}
@@ -703,7 +725,7 @@ def _group_flip_flops(
             break
         partition = new_part3
 
-    # Phase 4: Shared-support small-group coalescing.
+    # Phase 4: Shared-support small-group coalescing (inverted-index + max-heap O(N log N)).
     # Prevents tiny fragmented 1-2 bit cones that share the same control/decoder
     # logic from duplicating that logic across dozens of redundant cones (and
     # keeps every cone well under LOCA's 600-gate ceiling).
@@ -712,53 +734,184 @@ def _group_flip_flops(
             g_gates, leaves = _fanin_cone([ffs[i].d_bit for i in members], driver_of)
             return set(g_gates), leaves
 
-        g_info = [_group_cone_and_support(m) for m in partition]
-        while len(partition) > 10:
-            best_score = 0.0
-            best_pair: tuple[int, int] | None = None
-            n_g = len(partition)
-            for a in range(n_g):
-                ga, sa = g_info[a]
-                if len(ga) > 180:
-                    continue
-                fa0 = ffs[partition[a][0]]
-                for b in range(a + 1, n_g):
-                    gb, sb = g_info[b]
-                    if len(gb) > 180:
+        n_init = len(partition)
+        alive: list[bool] = [True] * n_init
+        members_by_id: list[list[int]] = [list(m) for m in partition]
+        g_info: list[tuple[set[int], set[int]]] = [_group_cone_and_support(m) for m in partition]
+        clk_key: list[tuple] = [
+            (ffs[m[0]].clk_bit, ffs[m[0]].rst_bit, ffs[m[0]].rst_active) for m in partition
+        ]
+        # Inverted index from support leaf/gate -> eligible groups sharing it (capped fanout to skip global resets/clocks)
+        inv_idx: dict[int, list[int]] = defaultdict(list)
+        eligible_ids = [gid for gid in range(n_init) if len(g_info[gid][0]) <= 180]
+        for gid in eligible_ids:
+            ga, sa = g_info[gid]
+            for s in sa:
+                inv_idx[s].append(gid)
+            for gbit in ga:
+                inv_idx[gbit].append(gid)
+
+        def _score_pair(a: int, b: int) -> float:
+            if clk_key[a] != clk_key[b]:
+                return 0.0
+            ga, sa = g_info[a]
+            gb, sb = g_info[b]
+            if len(ga) > 180 or len(gb) > 180:
+                return 0.0
+            if len(ga | gb) > 250:
+                return 0.0
+            union = len(sa | sb)
+            if union == 0:
+                return 0.0
+            jac = len(sa & sb) / union
+            g_overlap = len(ga & gb) / max(1, min(len(ga), len(gb)))
+            return max(jac, g_overlap)
+
+        heap: list[tuple[float, int, int]] = []
+        seen_pairs: set[tuple[int, int]] = set()
+        for bucket in inv_idx.values():
+            if len(bucket) < 2 or len(bucket) > 64:
+                continue
+            for idx_i in range(len(bucket)):
+                a = bucket[idx_i]
+                for idx_j in range(idx_i + 1, len(bucket)):
+                    b = bucket[idx_j]
+                    pair = (a, b) if a < b else (b, a)
+                    if pair in seen_pairs:
                         continue
-                    fb0 = ffs[partition[b][0]]
-                    if (fa0.clk_bit, fa0.rst_bit, fa0.rst_active) != (fb0.clk_bit, fb0.rst_bit, fb0.rst_active):
-                        continue
-                    merged_gates = len(ga | gb)
-                    if merged_gates > 250:
-                        continue
-                    inter = len(sa & sb)
-                    union = len(sa | sb)
-                    if union == 0:
-                        continue
-                    jac = inter / union
-                    # Also reward strong gate overlap (shared decoder/control cones)
-                    g_overlap = len(ga & gb) / max(1, min(len(ga), len(gb)))
-                    score = max(jac, g_overlap)
-                    if score >= 0.40 and score > best_score:
-                        best_score = score
-                        best_pair = (a, b)
-            if best_pair is None:
-                break
-            a, b = best_pair
-            merged_members = sorted(partition[a] + partition[b])
-            merged_info = (g_info[a][0] | g_info[b][0], g_info[a][1] | g_info[b][1])
-            partition[a] = merged_members
-            g_info[a] = merged_info
-            partition.pop(b)
-            g_info.pop(b)
+                    seen_pairs.add(pair)
+                    sc = _score_pair(pair[0], pair[1])
+                    if sc >= 0.40:
+                        heapq.heappush(heap, (-sc, pair[0], pair[1]))
+
+        alive_count = n_init
+        while alive_count > 10 and heap:
+            neg_sc, a, b = heapq.heappop(heap)
+            if not alive[a] or not alive[b]:
+                continue
+            cur_sc = _score_pair(a, b)
+            if cur_sc < 0.40:
+                continue
+            if abs(-neg_sc - cur_sc) > 1e-6:
+                heapq.heappush(heap, (-cur_sc, a, b))
+                continue
+            # Merge b into a
+            members_by_id[a] = sorted(members_by_id[a] + members_by_id[b])
+            g_info[a] = (g_info[a][0] | g_info[b][0], g_info[a][1] | g_info[b][1])
+            alive[b] = False
+            alive_count -= 1
+            if len(g_info[a][0]) <= 180:
+                nbrs: set[int] = set()
+                for s in g_info[a][1]:
+                    bkt = inv_idx.get(s)
+                    if bkt and len(bkt) <= 64:
+                        for x in bkt:
+                            if alive[x] and x != a:
+                                nbrs.add(x)
+                for gbit in g_info[a][0]:
+                    bkt = inv_idx.get(gbit)
+                    if bkt and len(bkt) <= 64:
+                        for x in bkt:
+                            if alive[x] and x != a:
+                                nbrs.add(x)
+                for x in nbrs:
+                    pa, pb = (a, x) if a < x else (x, a)
+                    sc2 = _score_pair(pa, pb)
+                    if sc2 >= 0.40:
+                        heapq.heappush(heap, (-sc2, pa, pb))
+
+        partition = [members_by_id[i] for i in range(n_init) if alive[i]]
 
     # Deterministic group ordering (largest/most central first, then lowest ff_idx)
     partition.sort(key=lambda m: (-len(m), m[0]))
 
+    # Build 0-token PI/PO bus bit-index signature per FF for parallel bit-sliced alignment
+    ff_io_bit_key: dict[int, tuple[int, str, int]] = {}
+    if pi_bit_info or po_bit_info:
+        # Reverse map: FF -> multi-bit PO bits whose support includes this FF
+        ff_to_po_hits: dict[int, list[tuple[str, int]]] = defaultdict(list)
+        if po_bit_info:
+            for pob, sup in po_support_bits.items():
+                pinfo = po_bit_info.get(pob)
+                if pinfo is None or pinfo[2] < 2:
+                    continue
+                for b in sup:
+                    if b in q_bit_to_ff:
+                        ff_to_po_hits[q_bit_to_ff[b]].append((pinfo[0], pinfo[1]))
+        # Count global PI bit fanout across FFs so we prefer private per-bit data bus inputs over shared control bits
+        pi_ff_freq: dict[int, int] = defaultdict(int)
+        for pset in ff_support_pis.values():
+            for pb in pset:
+                pi_ff_freq[pb] += 1
+        for ff in ffs:
+            i = ff.ff_idx
+            # Priority 0: direct Q -> multi-bit PO
+            if po_bit_info and ff.q_bit in po_bit_info and po_bit_info[ff.q_bit][2] >= 2:
+                pn, bi, _ = po_bit_info[ff.q_bit]
+                ff_io_bit_key[i] = (0, pn, bi)
+                continue
+            # Priority 1: unique / low-fanout multi-bit PI in this FF's support (data bus input!)
+            if pi_bit_info:
+                priv_pis = [
+                    (pi_ff_freq[pb], pi_bit_info[pb][0], pi_bit_info[pb][1])
+                    for pb in ff_support_pis[i]
+                    if pb in pi_bit_info and pi_bit_info[pb][2] >= 2 and pi_ff_freq[pb] <= 4
+                ]
+                if priv_pis:
+                    priv_pis.sort()
+                    ff_io_bit_key[i] = (1, priv_pis[0][1], priv_pis[0][2])
+                    continue
+            # Priority 2: single multi-bit PO driven through combinational logic (e.g. output mux)
+            po_hits = ff_to_po_hits.get(i)
+            if po_hits and len(po_hits) == 1:
+                ff_io_bit_key[i] = (2, po_hits[0][0], po_hits[0][1])
+
     groups: list[RegisterGroup] = []
+    aligned_bit_pos: dict[int, tuple[int, int]] = {}  # ff_idx -> (gid, bit_pos) for already-aligned groups
+    raw_groups: list[tuple[int, list[int], str]] = []
     for gid, members in enumerate(partition):
-        ordered, kind_hint = _order_group_bits(members, ff_support_ffs, ff_direct_prev, ff_cone_size)
+        ordered, kind_hint = _order_group_bits(
+            members, ff_support_ffs, ff_direct_prev, ff_cone_size, ff_io_bit_key=ff_io_bit_key
+        )
+        raw_groups.append((gid, ordered, kind_hint))
+        if kind_hint in ("shift", "counter_or_chain") or (
+            kind_hint == "register" and len(ordered) >= 2 and sum(1 for u in ordered if u in ff_io_bit_key) * 4 >= len(ordered) * 3
+        ):
+            for pos, u in enumerate(ordered):
+                aligned_bit_pos[u] = (gid, pos)
+
+    # 1-pass transitive alignment for internal parallel pipeline/skid stages (e.g. rg4 between rg1..rg5 and rg6)
+    for idx_g, (gid, ordered, kind_hint) in enumerate(raw_groups):
+        if kind_hint != "register" or len(ordered) < 2 or ordered[0] in aligned_bit_pos:
+            continue
+        # Check whether each bit u uniquely maps to a single bit position in an already-aligned neighbor group
+        nbr_votes: dict[int, list[tuple[int, int]]] = defaultdict(list)  # nbr_gid -> [(bit_pos, u)]
+        for u in ordered:
+            # Prefer outgoing fanout to an aligned same-width group, else incoming support from an aligned same-width group
+            for nbr_set in (ff_fanout_ffs.get(u, ()), ff_support_ffs.get(u, ())):
+                by_ng: dict[int, set[int]] = defaultdict(set)
+                for v in nbr_set:
+                    ap = aligned_bit_pos.get(v)
+                    if ap is not None and ap[0] != gid:
+                        by_ng[ap[0]].add(ap[1])
+                for ng, bset in by_ng.items():
+                    if len(bset) == 1:
+                        nbr_votes[ng].append((next(iter(bset)), u))
+        if nbr_votes:
+            best_ng, pairs = max(nbr_votes.items(), key=lambda kv: (len({u for _, u in kv[1]}), -kv[0]))
+            u_to_pos: dict[int, int] = {}
+            for bp, u in pairs:
+                u_to_pos.setdefault(u, bp)
+            if len(u_to_pos) * 4 >= len(ordered) * 3 and len(set(u_to_pos.values())) == len(u_to_pos):
+                ordered = sorted(
+                    ordered,
+                    key=lambda u: (0 if u in u_to_pos else 1, u_to_pos.get(u, 10**9), ff_cone_size[u], u),
+                )
+                raw_groups[idx_g] = (gid, ordered, kind_hint)
+                for pos, u in enumerate(ordered):
+                    aligned_bit_pos[u] = (gid, pos)
+
+    for gid, ordered, kind_hint in raw_groups:
         first = ffs[ordered[0]]
         ctrl_bits = sorted({c for i in ordered for (c, _) in shared_hold[i]})
         groups.append(
@@ -1130,6 +1283,7 @@ def extract_cones(
     pi_bits: set[int] = set()
     po_bits: set[int] = set()
     bit_to_source: dict[int, tuple[str, int, int]] = {}
+    po_bit_info: dict[int, tuple[str, int, int]] = {}
     bit_name_map: dict[str, str] = {}
     ports_meta: list[dict] = []
 
@@ -1146,9 +1300,10 @@ def extract_cones(
                     bit_to_source[b] = (pname, i, w)
                     bit_name_map[str(b)] = pname if w == 1 else f"{pname}[{i}]"
         else:
-            for b in bits:
+            for i, b in enumerate(bits):
                 if isinstance(b, int):
                     po_bits.add(b)
+                    po_bit_info[b] = (pname, i, w)
 
     # Reverse map netnames for readable FF identifiers
     bit_netname: dict[int, str] = {}
@@ -1201,8 +1356,11 @@ def extract_cones(
         _, leaves = _fanin_cone([pob], driver_of)
         po_support_bits[pob] = leaves
 
-    # Structural register grouping (LOCA Section III-A)
-    groups, _, _, _ = _group_flip_flops(ffs, driver_of, pi_bits, po_bits, po_support_bits)
+    # Structural register grouping (LOCA Section III-A + PI/PO bit-order alignment)
+    groups, _, _, _ = _group_flip_flops(
+        ffs, driver_of, pi_bits, po_bits, po_support_bits,
+        pi_bit_info=bit_to_source, po_bit_info=po_bit_info,
+    )
 
     # Register bit -> vector source mapping
     groups_json: list[dict] = []

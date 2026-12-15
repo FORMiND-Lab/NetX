@@ -2780,6 +2780,13 @@ def try_bijection_inductive_proof(
                 output_masks=masks,
             )
 
+        matched_c_set = {eq[3] for eq in all_gc_eqs if eq[0] == "G" and eq[2] == "C"}
+        unm_g = [gold_m.ffs[i].name for i in range(n_g_ffs) if i not in matched_g][:6]
+        unm_c = [cand_m.ffs[j].name for j in range(len(cand_m.ffs)) if j not in matched_c_set][:6]
+        unm_note = ""
+        if unm_g or unm_c:
+            unm_note = f"; unmatched_gold={unm_g}, unmatched_cand={unm_c}"
+
         return BijectionOutcome(
             status="unknown",
             rule="SEQ_NONINTERF_STEP" if strengthened_v else "none",
@@ -2789,5 +2796,8 @@ def try_bijection_inductive_proof(
             n_cand_ffs=len(cand_m.ffs),
             n_proved_eqs=len(closed_eqs),
             strengthened_miter_v=strengthened_v,
-            detail=f"closed={len(closed_eqs)}/{n_g_ffs}, base={len(base_ok)}, surv={len(all_surviving)}, late={len(late_eqs)}",
+            detail=(
+                f"matched={len(matched_g)}/{n_g_ffs}, closed={len(closed_eqs)}/{n_g_ffs}, "
+                f"base={len(base_ok)}, surv={len(all_surviving)}, late={len(late_eqs)}{unm_note}"
+            ),
         )

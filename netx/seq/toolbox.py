@@ -152,8 +152,13 @@ def _strip_preserve_lines(text: str) -> str:
     return _STRIP_RE.sub(_repl, text)
 
 
-def _analyze_candidate_ops(text: str, top_k: int = 8, top: str = "dut") -> dict:
-    """Reference-free candidate-local AST RTL cost (`pyslang`) + Boolean operator audit."""
+def _analyze_candidate_ops(
+    text: str,
+    top_k: int = 8,
+    top: str = "dut",
+    orig_cost: int | None = None,
+) -> dict:
+    """Candidate AST RTL cost (`pyslang`, hardened `SeqRTLCost`) + quality gate audit."""
     clean = _strip_preserve_lines(text)
     raw_lines = text.splitlines()
     clean_lines = clean.splitlines()
@@ -251,7 +256,24 @@ def _analyze_candidate_ops(text: str, top_k: int = 8, top: str = "dut") -> dict:
     if ast_error and rtl_cost is None:
         stats["rtl_cost_warning"] = f"AST cost parser unavailable/unsupported syntax ({ast_error}); stick to standard synthesizable SV/Verilog."
 
-    # Candidate-local structural optimization hints (100% reference-free!)
+    # Quality gate aligned with NetX main v1.2.0: `quality_accepted` iff SeqRTLCost <= 30% of orig_cost (>= 70% reduction)
+    quality_accepted: bool | None = None
+    if orig_cost is not None and int(orig_cost) > 0 and rtl_cost is not None:
+        oc = int(orig_cost)
+        target_max = (3 * oc) // 10
+        red_pct = round(100.0 * (1.0 - rtl_cost / oc), 2)
+        quality_accepted = bool(10 * rtl_cost <= 3 * oc)
+        stats["orig_cost"] = oc
+        stats["target_max_cost"] = target_max
+        stats["reduction_pct"] = red_pct
+        stats["quality_accepted"] = quality_accepted
+        if not quality_accepted:
+            stats["quality_warning"] = (
+                f"SeqRTLCost={rtl_cost} ({round(100.0 * rtl_cost / oc, 1)}% of orig_cost={oc}, reduction={red_pct}%) "
+                f"exceeds the <=30% quality bar (target <={target_max}). Keep simplifying using top_cost_lines and cost_by_operator."
+            )
+
+    # Structural optimization hints
     hints: list[str] = []
     is_gate_transcription = bool(
         rtl_cost is not None
@@ -273,9 +295,15 @@ def _analyze_candidate_ops(text: str, top_k: int = 8, top: str = "dut") -> dict:
         select_c = int(cost_by_op.get("select", 0))
         case_c = int(cost_by_op.get("case_item", 0))
         state_c = int(cost_by_op.get("state_var", 0))
+        lut_c = int(cost_by_op.get("const_lut", 0))
         bw_c = sum(int(cost_by_op.get(k, 0)) for k in ("&", "|", "^", "~^", "~"))
         has_bit_perm = bool(re.search(r"\{\s*(?:\w+\s*\[\s*\d+\s*\]\s*,\s*){7,}", clean))
         has_for_loop = bool(re.search(r"\bfor\s*\(", clean))
+        if lut_c >= 32:
+            hints.append(
+                f"Dynamic constant LUT penalty (`const_lut`={lut_c}, {const_lut_bits} bits) — "
+                "large (>64b) dynamically-indexed constant tables are charged ceil(bits/16); replace truth tables with algebraic/word logic."
+            )
         if (
             isinstance(top0.get("cost"), int)
             and top0["cost"] >= 30
@@ -314,11 +342,13 @@ def _analyze_candidate_ops(text: str, top_k: int = 8, top: str = "dut") -> dict:
             hints.append(
                 f"Case items (`case_item`={case_c}, 2 ops each) are large — simplify or merge redundant cases."
             )
-        if hints and (rtl_cost > 45 or n_bool_char >= 12 or is_gate_transcription):
+        if hints and (quality_accepted is False or rtl_cost > 45 or n_bool_char >= 12 or is_gate_transcription):
             stats["polish_recommended"] = True
             stats["optimization_hint"] = " ".join(hints[:2])
-        if not is_gate_transcription and (
-            rtl_cost <= 12 or (not hints and (rtl_cost <= 45 and n_bool_char <= 6 or has_bit_perm and bw_c < 16))
+        if (
+            not is_gate_transcription
+            and quality_accepted is not False
+            and (rtl_cost <= 12 or (not hints and (rtl_cost <= 45 and n_bool_char <= 6 or has_bit_perm and bw_c < 16)))
         ):
             stats["stop_hint"] = (
                 f"Already near structural minimum (rtl_cost={rtl_cost}, bool_ops={n_bool_char}, no actionable hotspots) — "
@@ -332,7 +362,7 @@ def _analyze_candidate_ops(text: str, top_k: int = 8, top: str = "dut") -> dict:
                 f"Flat boolean/ternary control logic dominates ({n_bool_char} bool chars, {flat_ctrl} &&/||/?:). "
                 "Hoist shared guards into structured always @* if/case blocks."
             )
-        if n_all_ops <= 18 and n_bool_char <= 4:
+        if quality_accepted is not False and n_all_ops <= 18 and n_bool_char <= 4:
             stats["stop_hint"] = "Already compact — stop now unless a >=15% structural drop is clear."
     return stats
 
@@ -707,7 +737,7 @@ def _formal_prove(
     tdir: Path,
     timeout_s: int = 45,
     state_map: dict | None = None,
-) -> tuple[str, str, str | None]:
+) -> tuple[str, str, str | None, str | None]:
     t0 = time.monotonic()
     top = meta["top"]
     ctop = meta.get("candidate_top") or top
@@ -724,7 +754,7 @@ def _formal_prove(
         try:
             gold_formal, _ = _ensure_cached_gold(gold_v, meta)
         except Exception as exc:
-            return "error", str(exc)[-600:], None
+            return "error", str(exc)[-600:], None, None
     else:
         gold_formal = tdir / "gold.v"
         ok1, o1 = _elab_with_init(
@@ -732,7 +762,7 @@ def _formal_prove(
             use_cells=False, formal=True, zero_uninit_ffs=False, timeout=30.0,
         )
         if not ok1:
-            return "error", o1, None
+            return "error", o1, None, None
 
     gate_formal = tdir / "gate.v"
     ok2, o2 = _elab_with_init(
@@ -740,7 +770,7 @@ def _formal_prove(
         use_cells=False, formal=True, zero_uninit_ffs=False, timeout=30.0,
     )
     if not ok2:
-        return "error", o2, None
+        return "error", o2, None, None
 
     # 1. Sound 1-reset-cycle miter (preserving explicit FF initializers & output_masks)
     dm = [f"module dp_miter({', '.join(p['name'] for p in ins)}, output trigger);"]
@@ -857,11 +887,12 @@ def _formal_prove(
     rem = lambda: max(0.0, total_budget - (time.monotonic() - t0))
 
     # 2a. Fast Wave-1 probe first (unless explicit state_map was supplied) so small designs finish in <1s
+    bij_diag: str | None = None
     if state_map is None:
         quick_b = min(10.0, rem()) if (rst is not None and rem() >= 18.0) else rem()
         st, eng, cex = _race_lanes(miter_aig if aig_ok else None, miter_map if aig_ok else None, sby_inputs, "dp_miter", quick_b)
         if st in ("equiv", "different"):
-            return st, eng, cex
+            return st, eng, cex, None
 
     # 2b. Sound LCF State-Bijection / Dual-Rail NI / Word-Level k-Induction (`_bijection`)
     strengthened_v: str | None = None
@@ -881,11 +912,12 @@ def _formal_prove(
                 timeout=min(75.0, rem() * (0.65 if state_map else 0.52)),
             )
             if bij.status == "equiv":
-                return "equiv", bij.engine, None
+                return "equiv", bij.engine, None, bij.detail
+            bij_diag = bij.detail or bij.engine
             if bij.strengthened_miter_v:
                 strengthened_v = bij.strengthened_miter_v
-        except Exception:
-            pass
+        except Exception as exc:
+            bij_diag = f"bijection_error: {str(exc)[:140]}"
 
     # 2c. Remaining budget race (on invariant-strengthened miter if available, else original + abc pdr)
     if rem() >= 4.0:
@@ -911,13 +943,18 @@ def _formal_prove(
             ia_ok = ri == 0 and inv_aig.is_file() and inv_aig.stat().st_size > 0
             st, eng, cex = _race_lanes(inv_aig if ia_ok else (miter_aig if aig_ok else None), inv_map if ia_ok else miter_map, [inv_sv], "__dp_miter", rem())
             if st in ("equiv", "different"):
-                return st, f"inv+{eng}", cex
+                return st, f"inv+{eng}", cex, bij_diag
         else:
             st, eng, cex = _race_lanes(miter_aig if aig_ok else None, miter_map if aig_ok else None, sby_inputs, "dp_miter", rem(), include_pdr=True)
             if st in ("equiv", "different"):
-                return st, eng, cex
+                return st, eng, cex, bij_diag
 
-    return "unknown", f"formal proof exceeded {int(total_budget)}s interactive budget — pass --state-map state_map.json or --timeout 120, or debug with sim-diff/check-cone", None
+    return (
+        "unknown",
+        f"formal proof exceeded {int(total_budget)}s interactive budget — inspect bijection_diag, align unmatched FFs / --state-map state_map.json, or debug with sim-diff/check-cone",
+        None,
+        bij_diag,
+    )
 
 
 def _cmd_verify(args: argparse.Namespace) -> int:
@@ -925,13 +962,14 @@ def _cmd_verify(args: argparse.Namespace) -> int:
     ref = (_ROOT / "netlist.v").resolve()
     meta = _load_meta()
     top = meta.get("candidate_top") or meta["top"]
+    orig_cost = meta.get("orig_cost")
     if not cand.is_file():
         print(json.dumps({"status": "error", "stage": "io", "detail": f"missing file: {cand}"}))
         return 1
 
     t0 = time.monotonic()
     cand_text = cand.read_text(encoding="utf-8", errors="replace")
-    cand_stats = _analyze_candidate_ops(cand_text, top=top)
+    cand_stats = _analyze_candidate_ops(cand_text, top=top, orig_cost=orig_cost)
 
     with tempfile.TemporaryDirectory(dir=_TMP) as td:
         tdir = Path(td)
@@ -1006,45 +1044,53 @@ def _cmd_verify(args: argparse.Namespace) -> int:
                 state_map_obj = None
         best_path = _TMP / "best_verified.v"
         prove_ref = best_path if (getattr(args, "against_best", False) and best_path.is_file()) else ref
-        status, eng, formal_cex = _formal_prove(
+        status, eng, formal_cex, bij_diag = _formal_prove(
             prove_ref, cand, meta, tdir, timeout_s=timeout_s,
             state_map=state_map_obj if prove_ref == ref else None,
         )
         if prove_ref == best_path and status == "unknown":
-            status, eng, formal_cex = _formal_prove(
+            status, eng, formal_cex, bij_diag = _formal_prove(
                 ref, cand, meta, tdir, timeout_s=timeout_s, state_map=state_map_obj,
             )
             prove_ref = ref
         elif prove_ref == best_path and status == "equiv":
             eng = f"lcf_trans:{eng}"
 
-        # 5. Track best verified snapshot, LCF chain persistence, 3-refinement budget (ignoring gate transcriptions!), & 2-strike breaker
+        # 5. Track best verified snapshot, LCF chain, & main-v1.2.0-aligned post-qualification 3-round budget!
         is_new_best = False
         best_rtl_cost = None
         best_ops = None
         best_lines = None
         is_transcribed = bool(cand_stats.get("gate_transcription_detected"))
+        cand_qual = cand_stats.get("quality_accepted")
+        cand_is_qualified = (not is_transcribed) if cand_qual is None else (bool(cand_qual) and not is_transcribed)
         state_path = _TMP / "verify_state.json"
         max_refinements = 3
-        state = {"has_baseline": False, "ref_attempts": 0, "unknown_after_base": 0}
+        state = {"has_qualified": False, "ref_attempts": 0, "unknown_after_qual": 0}
         if state_path.is_file():
             try:
-                state = json.loads(state_path.read_text(encoding="utf-8"))
+                raw_st = json.loads(state_path.read_text(encoding="utf-8"))
+                state["has_qualified"] = bool(raw_st.get("has_qualified", raw_st.get("has_baseline", False)))
+                state["ref_attempts"] = int(raw_st.get("ref_attempts", 0))
+                state["unknown_after_qual"] = int(raw_st.get("unknown_after_qual", raw_st.get("unknown_after_base", 0)))
             except Exception:
-                state = {"has_baseline": False, "ref_attempts": 0, "unknown_after_base": 0}
-        had_baseline = bool(state.get("has_baseline"))
-        if had_baseline and not is_transcribed:
+                state = {"has_qualified": False, "ref_attempts": 0, "unknown_after_qual": 0}
+        had_qualified = bool(state.get("has_qualified"))
+        if had_qualified and not is_transcribed:
             state["ref_attempts"] = int(state.get("ref_attempts", 0)) + 1
             if status == "unknown":
-                state["unknown_after_base"] = int(state.get("unknown_after_base", 0)) + 1
+                state["unknown_after_qual"] = int(state.get("unknown_after_qual", 0)) + 1
 
         prev_best_rc = None
         prev_best_bo = None
         if status == "equiv":
-            if not is_transcribed:
-                state["has_baseline"] = True
+            if cand_is_qualified:
+                state["has_qualified"] = True
             if best_path.is_file():
-                prev_stats = _analyze_candidate_ops(best_path.read_text(encoding="utf-8", errors="replace"), top_k=0, top=top)
+                prev_stats = _analyze_candidate_ops(
+                    best_path.read_text(encoding="utf-8", errors="replace"),
+                    top_k=0, top=top, orig_cost=orig_cost,
+                )
                 prev_best_rc = prev_stats.get("rtl_cost")
                 prev_best_bo = prev_stats.get("bool_ops")
                 if _rank_key(cand_stats) < _rank_key(prev_stats):
@@ -1064,8 +1110,18 @@ def _cmd_verify(args: argparse.Namespace) -> int:
                 best_ops = cand_stats["total_ops"]
                 best_lines = cand_stats["lines"]
 
-            # Persist LCF transitivity chain so host kernel can independently replay `gold -> step_1 -> ... -> best`
+            # Persist LCF transitivity chain & untrusted proof-engine ordering hint for host TCB
             if is_new_best:
+                try:
+                    (_TMP / "best_engine.json").write_text(
+                        json.dumps({
+                            "engine": eng,
+                            "prefer_bijection": any(k in eng for k in ("bijection", "dualrail", "inv+")),
+                        }) + "\n",
+                        encoding="utf-8",
+                    )
+                except Exception:
+                    pass
                 chain_dir = _TMP / "lcf_chain"
                 chain_dir.mkdir(parents=True, exist_ok=True)
                 chain_meta_p = chain_dir / "chain.json"
@@ -1081,7 +1137,7 @@ def _cmd_verify(args: argparse.Namespace) -> int:
                 chain_meta_p.write_text(json.dumps({"steps": steps_list}, indent=2) + "\n", encoding="utf-8")
         state_path.write_text(json.dumps(state), encoding="utf-8")
 
-        res = {
+        res: dict = {
             "status": status,
             "engine": eng,
             "elapsed_s": round(time.monotonic() - t0, 3),
@@ -1090,28 +1146,49 @@ def _cmd_verify(args: argparse.Namespace) -> int:
         }
         if formal_cex:
             res["cex"] = formal_cex
-        if state.get("has_baseline"):
+        if bij_diag and status != "equiv":
+            res["bijection_diag"] = bij_diag
+        if status == "equiv":
+            res["is_new_best"] = is_new_best
+            res["best_verified_rtl_cost"] = best_rtl_cost
+            res["best_verified_ops"] = best_ops
+            res["best_verified_lines"] = best_lines
+            if orig_cost and isinstance(best_rtl_cost, int):
+                res["quality_accepted"] = bool(10 * best_rtl_cost <= 3 * int(orig_cost))
+                res["best_reduction_pct"] = round(100.0 * (1.0 - best_rtl_cost / int(orig_cost)), 2)
+
+        # Compute remaining wall-clock budget (if launched with NETX_DEADLINE_EPOCH)
+        rem_wall_s: float | None = None
+        dl_env = os.environ.get("NETX_DEADLINE_EPOCH")
+        if dl_env:
+            try:
+                rem_wall_s = float(dl_env) - time.time()
+                res["budget_remaining_s"] = round(max(0.0, rem_wall_s), 1)
+            except ValueError:
+                rem_wall_s = None
+
+        if state.get("has_qualified"):
             refs_used = int(state.get("ref_attempts", 0))
             refs_rem = max(0, max_refinements - refs_used)
             res["refinements_used"] = refs_used
             res["refinements_remaining"] = refs_rem
-            if status == "equiv":
-                res["is_new_best"] = is_new_best
-                res["best_verified_rtl_cost"] = best_rtl_cost
-                res["best_verified_ops"] = best_ops
-                res["best_verified_lines"] = best_lines
             if refs_rem == 0:
                 res["cand_stats"]["stop_hint"] = (
-                    "Refinement budget exhausted (3/3 attempts used). Copy `_tmp/best_verified.v` to `recovered.v` and finish."
+                    "Refinement budget exhausted (3/3 post-qualification attempts used). Copy `_tmp/best_verified.v` to `recovered.v` and finish."
                 )
-            elif status == "unknown" and int(state.get("unknown_after_base", 0)) >= 2:
+            elif status == "unknown" and int(state.get("unknown_after_qual", 0)) >= 2:
                 res["cand_stats"]["stop_hint"] = (
-                    "2-strike formal timeout circuit-breaker triggered with verified baseline on disk. "
+                    "2-strike formal timeout circuit-breaker triggered with quality-accepted verified RTL on disk. "
                     "Copy `_tmp/best_verified.v` to `recovered.v` and finish cleanly."
+                )
+            elif rem_wall_s is not None and rem_wall_s < 140.0 and best_path.is_file():
+                res["cand_stats"]["stop_hint"] = (
+                    f"Only {int(max(0, rem_wall_s))}s left in budget with quality-accepted verified RTL saved in `_tmp/best_verified.v`. "
+                    "Copy `_tmp/best_verified.v` to `recovered.v` and finish cleanly instead of risking timeout."
                 )
             elif status == "unknown":
                 res["cand_stats"]["stop_hint"] = (
-                    "Refinement formal proof timed out while verified baseline exists in `_tmp/best_verified.v` — "
+                    "Refinement formal proof timed out while quality-accepted verified RTL exists in `_tmp/best_verified.v` — "
                     "restore `_tmp/best_verified.v` and finish unless an alignment-preserving simplification is obvious."
                 )
             elif (
@@ -1128,6 +1205,19 @@ def _cmd_verify(args: argparse.Namespace) -> int:
                         f"Diminishing returns (saved {rc_saved} rtl_cost, {bo_saved} bool_ops on last refinement). "
                         "Stop now and deliver `_tmp/best_verified.v` as `recovered.v`."
                     )
+        else:
+            # Not yet quality_accepted (`cost > 30%`): NEVER fire early stop_hint!
+            res["cand_stats"].pop("stop_hint", None)
+            if status == "equiv" and orig_cost and isinstance(best_rtl_cost, int):
+                res["quality_warning"] = (
+                    f"Verified safety baseline saved in `_tmp/best_verified.v`, but SeqRTLCost={best_rtl_cost} "
+                    f"still exceeds the <=30% quality bar (target <={(3 * int(orig_cost)) // 10}). "
+                    "Keep simplifying using `top_cost_lines` & `cost_by_operator` — post-qualification 3-round budget has NOT started yet."
+                )
+            if rem_wall_s is not None and rem_wall_s < 45.0 and best_path.is_file():
+                res["cand_stats"]["stop_hint"] = (
+                    f"Only {int(max(0, rem_wall_s))}s left in budget — ensure `_tmp/best_verified.v` is saved at `recovered.v` now."
+                )
         print(json.dumps(res, indent=2))
         return 0 if status == "equiv" else 1
 
@@ -1380,7 +1470,10 @@ def _cmd_cost(args: argparse.Namespace) -> int:
         return 1
     meta = _load_meta()
     ctop = meta.get("candidate_top") or meta["top"]
-    stats = _analyze_candidate_ops(cand.read_text(encoding="utf-8", errors="replace"), top_k=8, top=ctop)
+    stats = _analyze_candidate_ops(
+        cand.read_text(encoding="utf-8", errors="replace"),
+        top_k=8, top=ctop, orig_cost=meta.get("orig_cost"),
+    )
     print(json.dumps(stats, indent=2))
     return 0
 

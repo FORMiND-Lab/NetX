@@ -69,24 +69,74 @@ def _is_clocked_timing(timing, ast) -> bool:
     return False
 
 
-def _is_const_expr(expr, ast) -> bool:
+def _type_total_bits(tp) -> int:
+    if tp is None:
+        return 0
+    bw = getattr(tp, "bitWidth", 0) or 0
+    if bw > 0:
+        return int(bw)
+    if getattr(tp, "isUnpackedArray", False):
+        fr = getattr(tp, "fixedRange", None)
+        elem = getattr(tp, "arrayElementType", None)
+        if fr is not None and elem is not None:
+            try:
+                cnt = abs(int(fr.left) - int(fr.right)) + 1
+                return cnt * _type_total_bits(elem)
+            except Exception:
+                return 0
+    return 0
+
+
+def _is_const_expr(expr, ast, const_syms: dict[tuple[str, str], int] | None = None, scope: str = "") -> bool:
     if expr is None:
         return True
     if isinstance(expr, (ast.IntegerLiteral, ast.UnbasedUnsizedIntegerLiteral)):
         return True
     if isinstance(expr, ast.ConversionExpression):
-        return _is_const_expr(expr.operand, ast)
+        return _is_const_expr(expr.operand, ast, const_syms, scope)
     if isinstance(expr, ast.NamedValueExpression):
         sym = getattr(expr, "symbol", None)
-        return sym is not None and sym.kind.name in {"Parameter", "EnumValue", "Genvar"}
+        if sym is None:
+            return False
+        if sym.kind.name in {"Parameter", "EnumValue", "Genvar"}:
+            return True
+        if const_syms is not None and (scope, sym.name) in const_syms:
+            return True
+        return False
     if isinstance(expr, ast.ConcatenationExpression):
-        return all(_is_const_expr(op, ast) for op in expr.operands)
+        return all(_is_const_expr(op, ast, const_syms, scope) for op in expr.operands)
     if isinstance(expr, ast.ReplicationExpression):
-        return _is_const_expr(expr.concat, ast)
+        return _is_const_expr(expr.concat, ast, const_syms, scope)
+    if isinstance(expr, ast.UnaryExpression):
+        return _is_const_expr(expr.operand, ast, const_syms, scope)
+    if isinstance(expr, ast.BinaryExpression):
+        return _is_const_expr(expr.left, ast, const_syms, scope) and _is_const_expr(
+            expr.right, ast, const_syms, scope
+        )
+    if isinstance(expr, ast.ConditionalExpression):
+        conds = getattr(expr, "conditions", None)
+        cond_ok = True if conds is None else all(
+            _is_const_expr(getattr(c, "expr", None), ast, const_syms, scope) for c in conds
+        )
+        return (
+            cond_ok
+            and _is_const_expr(expr.left, ast, const_syms, scope)
+            and _is_const_expr(expr.right, ast, const_syms, scope)
+        )
+    if isinstance(expr, ast.ElementSelectExpression):
+        return _is_const_expr(expr.value, ast, const_syms, scope) and _is_const_expr(
+            expr.selector, ast, const_syms, scope
+        )
+    if isinstance(expr, ast.RangeSelectExpression):
+        return (
+            _is_const_expr(expr.value, ast, const_syms, scope)
+            and _is_const_expr(expr.left, ast, const_syms, scope)
+            and _is_const_expr(expr.right, ast, const_syms, scope)
+        )
     if expr.kind.name in {"SimpleAssignmentPattern", "StructuredAssignmentPattern", "ReplicatedAssignmentPattern"}:
         elems = getattr(expr, "elements", None)
         if elems is not None:
-            return all(_is_const_expr(e, ast) for e in elems)
+            return all(_is_const_expr(e, ast, const_syms, scope) for e in elems)
         return True
     return False
 
@@ -133,27 +183,72 @@ class _Counter:
         self._clocked_depth = 0
         self._in_lhs = 0
         self._loop_vars: set[tuple[str, str]] = set()
+        self._proc_local_vars: set[tuple[str, str]] = set()
         self._state_vars: set[tuple[str, str]] = set()
+        self._const_syms: dict[tuple[str, str], int] = {}
+        self._arg_const_map: dict[str, tuple[tuple[str, str], int]] = {}
         self._const_luts: dict[tuple[str, str], int] = {}
+        self._charged_const_luts: set[tuple[str, str]] = set()
 
     def _record_state_vars(self, lhs_expr):
         syms: list = []
         _collect_target_vars(lhs_expr, self.ast, syms)
         for sym in syms:
             key = (self.scope, sym.name)
-            if key in self._loop_vars or key in self._state_vars:
+            if key in self._loop_vars or key in self._proc_local_vars or key in self._state_vars:
                 continue
             self._state_vars.add(key)
             self.add(sym, "state_var", 1)
 
-    def _record_const_lut(self, node):
-        val = getattr(node, "value", None)
-        if isinstance(val, self.ast.NamedValueExpression):
-            sym = getattr(val, "symbol", None)
-            if sym is not None and sym.kind.name == "Parameter":
-                bw = getattr(sym.type, "bitWidth", 0) or 0
+    def _resolve_const_source(self, expr) -> tuple[tuple[str, str], int] | None:
+        cur = expr
+        while cur is not None:
+            if isinstance(cur, self.ast.ConversionExpression):
+                cur = cur.operand
+            elif isinstance(cur, (self.ast.ElementSelectExpression, self.ast.RangeSelectExpression)):
+                cur = cur.value
+            else:
+                break
+        if isinstance(cur, self.ast.NamedValueExpression):
+            sym = getattr(cur, "symbol", None)
+            if sym is not None:
+                if sym.name in self._arg_const_map:
+                    return self._arg_const_map[sym.name]
+                key = (self.scope, sym.name)
+                bw = self._const_syms.get(key, 0)
+                if bw == 0 and sym.kind.name == "Parameter":
+                    bw = _type_total_bits(getattr(sym, "type", None))
+                    if bw > 64:
+                        self._const_syms[key] = bw
                 if bw > 64:
-                    self._const_luts[(self.scope, sym.name)] = int(bw)
+                    return key, int(bw)
+            return None
+        if cur is not None and _is_const_expr(cur, self.ast, self._const_syms, self.scope):
+            bw = _type_total_bits(getattr(cur, "type", None))
+            if bw > 64:
+                loc = cur.sourceRange.start
+                return (
+                    (self.scope, f"@lit_{self.sm.getLineNumber(loc)}_{self.sm.getColumnNumber(loc)}"),
+                    int(bw),
+                )
+        return None
+
+    def _charge_dynamic_const_lut(self, node, base_expr, dynamic_idx_exprs: list):
+        """Charge `(bits + 15) // 16` once per dynamically indexed/shifted >64-bit constant LUT."""
+        if not any(
+            not _is_const_expr(e, self.ast, self._const_syms, self.scope)
+            for e in dynamic_idx_exprs
+            if e is not None
+        ):
+            return
+        src = self._resolve_const_source(base_expr)
+        if src is None:
+            return
+        key, bw = src
+        self._const_luts[key] = int(bw)
+        if key not in self._charged_const_luts:
+            self._charged_const_luts.add(key)
+            self.add(node, "const_lut", (int(bw) + 15) // 16)
 
     def add(self, node, operator, cost):
         ast = self.ast
@@ -166,6 +261,45 @@ class _Counter:
             "cost": cost,
         })
 
+    def _prescan_const_syms(self, body):
+        ast = self.ast
+        # Pass 1: Parameters and constant-initialized Nets/Variables
+        def _p1(n):
+            if isinstance(n, (ast.InstanceSymbol, ast.SubroutineSymbol)):
+                return ast.VisitAction.Skip
+            if isinstance(n, ast.Symbol):
+                k = n.kind.name
+                if k == "Parameter":
+                    bw = _type_total_bits(getattr(n, "type", None))
+                    if bw > 64:
+                        self._const_syms[(self.scope, n.name)] = int(bw)
+                    return ast.VisitAction.Skip
+                if k in {"Net", "Variable"}:
+                    init_expr = getattr(n, "initializer", None)
+                    if init_expr is not None and _is_const_expr(init_expr, ast, self._const_syms, self.scope):
+                        bw = _type_total_bits(getattr(n, "type", None))
+                        if bw > 64:
+                            self._const_syms[(self.scope, n.name)] = int(bw)
+            return ast.VisitAction.Advance
+
+        # Pass 2: Continuous assignments aliasing constant tables (order-independent)
+        def _p2(n):
+            if isinstance(n, (ast.InstanceSymbol, ast.SubroutineSymbol)):
+                return ast.VisitAction.Skip
+            if isinstance(n, ast.Symbol) and n.kind.name == "ContinuousAssign":
+                asg = getattr(n, "assignment", None)
+                if isinstance(asg, ast.AssignmentExpression) and isinstance(asg.left, ast.NamedValueExpression):
+                    sym = getattr(asg.left, "symbol", None)
+                    if sym is not None and _is_const_expr(asg.right, ast, self._const_syms, self.scope):
+                        bw = _type_total_bits(getattr(sym, "type", None))
+                        if bw > 64:
+                            self._const_syms[(self.scope, sym.name)] = int(bw)
+                return ast.VisitAction.Skip
+            return ast.VisitAction.Advance
+
+        body.visit(_p1)
+        body.visit(_p2)
+
     def instance(self, node):
         ast = self.ast
         for connection in node.portConnections:
@@ -175,6 +309,8 @@ class _Counter:
         previous_context = self.context
         self.context = ast.EvalContext(node)
         self.scope = node.hierarchicalPath
+        if self.sequential:
+            self._prescan_const_syms(node.body)
         start = len(self.operations)
         node.body.visit(self.visit)
         self.modules.append({
@@ -200,10 +336,31 @@ class _Counter:
                 self.sequential or kind in {"Port", "Parameter", "TypeParameter"}
             ):
                 if self.sequential and kind == "Parameter":
-                    bw = getattr(getattr(node, "type", None), "bitWidth", 0) or 0
-                    if bw >= 128:
-                        self._const_luts[(self.scope, node.name)] = int(bw)
+                    bw = _type_total_bits(getattr(node, "type", None))
+                    if bw > 64:
+                        self._const_syms[(self.scope, node.name)] = int(bw)
                 return ast.VisitAction.Skip
+            if self.sequential:
+                if kind == "StatementBlock":
+                    for m in node:
+                        if getattr(getattr(m, "kind", None), "name", None) == "Variable" and getattr(m, "name", None):
+                            self._proc_local_vars.add((self.scope, m.name))
+                elif kind == "Variable" and self._clocked_depth > 0:
+                    self._proc_local_vars.add((self.scope, node.name))
+                elif kind in {"Net", "Variable"}:
+                    init_expr = getattr(node, "initializer", None)
+                    if init_expr is not None and _is_const_expr(init_expr, ast, self._const_syms, self.scope):
+                        bw = _type_total_bits(getattr(node, "type", None))
+                        if bw > 64:
+                            self._const_syms[(self.scope, node.name)] = int(bw)
+                elif kind == "ContinuousAssign":
+                    asg = getattr(node, "assignment", None)
+                    if isinstance(asg, ast.AssignmentExpression) and isinstance(asg.left, ast.NamedValueExpression):
+                        sym = getattr(asg.left, "symbol", None)
+                        if sym is not None and _is_const_expr(asg.right, ast, self._const_syms, self.scope):
+                            bw = _type_total_bits(getattr(sym, "type", None))
+                            if bw > 64:
+                                self._const_syms[(self.scope, sym.name)] = int(bw)
             allowed_syms = _SEQ_FREE_SYMBOLS if self.sequential else _FREE_SYMBOLS
             if kind not in allowed_syms:
                 raise ValueError(f"unsupported RTL symbol: {kind}")
@@ -211,6 +368,8 @@ class _Counter:
             operator = _BINARY.get(node.op.name)
             if operator is None:
                 raise ValueError(f"unsupported binary operator: {node.op}")
+            if self.sequential and operator in {">>", ">>>"}:
+                self._charge_dynamic_const_lut(node, node.left, [node.right])
             self.add(node, operator, node.type.bitWidth if operator in {"&", "|", "^", "~^"} else 1)
         elif isinstance(node, ast.UnaryExpression):
             operator = _UNARY.get(node.op.name)
@@ -227,9 +386,13 @@ class _Counter:
             for _ in range(count):
                 node.concat.visit(self.visit)
             return ast.VisitAction.Skip
-        elif isinstance(node, (ast.ElementSelectExpression, ast.RangeSelectExpression)):
-            if self.sequential:
-                self._record_const_lut(node)
+        elif isinstance(node, ast.ElementSelectExpression):
+            if self.sequential and self._in_lhs == 0:
+                self._charge_dynamic_const_lut(node, node.value, [node.selector])
+            self.add(node, "select", 1)
+        elif isinstance(node, ast.RangeSelectExpression):
+            if self.sequential and self._in_lhs == 0:
+                self._charge_dynamic_const_lut(node, node.value, [node.left, node.right])
             self.add(node, "select", 1)
         elif isinstance(node, ast.ConditionalExpression):
             self.add(node, "?:", 1)
@@ -238,7 +401,7 @@ class _Counter:
                 if node.op is not None:
                     raise ValueError("compound assignments require an explicit pricing rule")
             else:
-                if self._clocked_depth > 0 and node.isNonBlocking:
+                if self._clocked_depth > 0:
                     self._record_state_vars(node.left)
                 self._in_lhs += 1
                 try:
@@ -263,9 +426,25 @@ class _Counter:
                 name = node.subroutine.hierarchicalPath
                 if any(c["function"] == name for c in self.calls):
                     raise ValueError(f"recursive function: {name}")
+                prev_clocked = self._clocked_depth
+                prev_arg_map = self._arg_const_map
+                if self.sequential:
+                    self._clocked_depth = 0
+                    new_arg_map: dict[str, tuple[tuple[str, str], int]] = {}
+                    formals = getattr(node.subroutine, "arguments", None) or []
+                    for farg, actual in zip(formals, node.arguments):
+                        a_expr = actual.right if isinstance(actual, ast.AssignmentExpression) else actual
+                        src = self._resolve_const_source(a_expr)
+                        if src is not None and getattr(farg, "name", None):
+                            new_arg_map[farg.name] = src
+                    self._arg_const_map = new_arg_map
                 self.calls.append({"function": name, "line": self.sm.getLineNumber(node.sourceRange.start)})
-                node.subroutine.body.visit(self.visit)
-                self.calls.pop()
+                try:
+                    node.subroutine.body.visit(self.visit)
+                finally:
+                    self.calls.pop()
+                    self._clocked_depth = prev_clocked
+                    self._arg_const_map = prev_arg_map
             return ast.VisitAction.Skip
         elif self.sequential and kind == "Inside":
             rlist = getattr(node, "rangeList", None)
@@ -332,6 +511,10 @@ class _Counter:
                 node.body.visit(self.visit)
             return ast.VisitAction.Skip
         elif isinstance(node, ast.Statement):
+            if self.sequential and self._clocked_depth > 0 and kind == "VariableDecl":
+                sym = getattr(node, "symbol", None)
+                if sym is not None and getattr(sym, "name", None):
+                    self._proc_local_vars.add((self.scope, sym.name))
             allowed_stmts = _SEQ_FREE_STATEMENTS if self.sequential else _FREE_STATEMENTS
             if kind not in allowed_stmts:
                 raise ValueError(f"unsupported RTL statement: {kind}")

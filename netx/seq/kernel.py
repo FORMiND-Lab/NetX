@@ -649,6 +649,7 @@ def prove_seq_direct(
     output_masks: dict[str, str] | None = None,
     state_map: dict[str, Any] | None = None,
     try_bijection: bool = True,
+    prefer_bijection: bool = False,
     timeout: float = 180.0,
     cosim_cycles: int = 2400,
     run_crosscheck: bool = False,
@@ -769,14 +770,26 @@ def prove_seq_direct(
 
         gold_fp = Path(gold.gold_formal_path)
         miter_aig = tdir / "miter.aig"
-        ys_aig = (
-            f"read_verilog -formal -sv {gold_fp} {gate_v} {miter_v}; "
-            "prep -top __dp_miter -flatten; memory_map; async2sync; dffunmap; techmap; "
-            f"setundef -anyseq; aigmap; opt_clean; write_aiger -zinit {miter_aig}"
-        )
-        r_aig = run_safe([yosys, "-q", "-p", ys_aig], cwd=tdir, timeout=min(45.0, timeout), mem_limit_mb=6144.0)
-        aig_ok = r_aig.returncode == 0 and miter_aig.is_file() and miter_aig.stat().st_size > 0
-        miter_sha: str | None = sha256_file(miter_aig) if aig_ok else None
+        aig_ok = False
+        miter_sha: str | None = None
+
+        def _ensure_miter_aig() -> None:
+            nonlocal aig_ok, miter_sha
+            if aig_ok or miter_aig.is_file():
+                return
+            ys_aig = (
+                f"read_verilog -formal -sv {gold_fp} {gate_v} {miter_v}; "
+                "prep -top __dp_miter -flatten; memory_map; async2sync; dffunmap; techmap; "
+                f"setundef -anyseq; aigmap; opt_clean; write_aiger -zinit {miter_aig}"
+            )
+            r_aig = run_safe(
+                [yosys, "-q", "-p", ys_aig],
+                cwd=tdir,
+                timeout=min(45.0, max(6.0, timeout - (time.monotonic() - t0))),
+                mem_limit_mb=6144.0,
+            )
+            aig_ok = r_aig.returncode == 0 and miter_aig.is_file() and miter_aig.stat().st_size > 0
+            miter_sha = sha256_file(miter_aig) if aig_ok else None
 
         rem = lambda: max(4.0, timeout - (time.monotonic() - t0))
         status = "unknown"
@@ -785,8 +798,9 @@ def prove_seq_direct(
         used_rule = rule
         sby_inputs = [gold_fp, gate_v, miter_sv]
 
-        # 4a. Fast Wave-1 probe first (when no explicit state_map is given) so small/easy designs prove in <1s
-        if state_map is None and rem() >= 6.0:
+        # 4a. Fast Wave-1 probe first (skip if explicit state_map or prefer_bijection ordering hint is set)
+        if state_map is None and not (prefer_bijection and try_bijection) and rem() >= 6.0:
+            _ensure_miter_aig()
             quick_t = min(rem(), 10.0) if (try_bijection and rem() >= 24.0) else rem()
             status, engine = _race_seq_portfolio(
                 miter_aig=miter_aig if aig_ok else None,
@@ -802,7 +816,7 @@ def prove_seq_direct(
         if status not in ("equiv", "different") and try_bijection and rem() >= 12.0:
             from .bijection import try_bijection_inductive_proof
 
-            bij_budget = min(90.0, rem() * (0.60 if state_map else 0.50))
+            bij_budget = min(110.0 if prefer_bijection else 90.0, rem() * (0.65 if (state_map or prefer_bijection) else 0.50))
             bij = try_bijection_inductive_proof(
                 gold_formal_v=gold_fp,
                 gate_formal_v=gate_v,
@@ -847,6 +861,8 @@ def prove_seq_direct(
                     mem_limit_mb=6144.0,
                 )
                 ia_ok = r_ia.returncode == 0 and inv_aig.is_file() and inv_aig.stat().st_size > 0
+                if not ia_ok:
+                    _ensure_miter_aig()
                 st_inv, eng_inv = _race_seq_portfolio(
                     miter_aig=inv_aig if ia_ok else (miter_aig if aig_ok else None),
                     sby_files=[inv_sv],
@@ -860,6 +876,7 @@ def prove_seq_direct(
                     used_rule = "SEQ_NONINTERF_STEP" if (st_inv == "equiv" and rule == "SEQ_DIRECT_IND") else rule
                     detail = f"{detail}; residual={eng_inv}"
             else:
+                _ensure_miter_aig()
                 status, engine = _race_seq_portfolio(
                     miter_aig=miter_aig if aig_ok else None,
                     sby_files=sby_inputs,
