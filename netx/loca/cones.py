@@ -1405,15 +1405,21 @@ def extract_cones(
                     po_bits.add(b)
                     po_bit_info[b] = (pname, i, w)
 
-    # Reverse map netnames for readable FF identifiers
+    # Reverse map public netnames for readable FF identifiers (prefer shortest non-hierarchical name)
+    bit_netname_rank: dict[int, tuple[int, int, str]] = {}
     bit_netname: dict[int, str] = {}
     for nname, ninfo in sorted(mod.get("netnames", {}).items()):
         if ninfo.get("hide_name"):
             continue
+        cn = nname.lstrip("\\")
         bits = ninfo["bits"]
         for i, b in enumerate(bits):
-            if isinstance(b, int) and b not in bit_netname:
-                bit_netname[b] = nname if len(bits) == 1 else f"{nname}[{i}]"
+            if isinstance(b, int):
+                nm = cn if len(bits) == 1 else f"{cn}[{i}]"
+                rk = (1 if any(ch in cn for ch in ".$/\\") else 0, len(nm), nm)
+                if b not in bit_netname_rank or rk < bit_netname_rank[b]:
+                    bit_netname_rank[b] = rk
+                    bit_netname[b] = nm
 
     driver_of: dict[int, dict] = {}
     ffs: list[FFNode] = []
@@ -1489,7 +1495,14 @@ def extract_cones(
             "rst_active": g.rst_active,
             "rst_bits": g.rst_bits,
             "kind_hint": g.kind_hint,
-            "ff_cell_names": [ffs[ffi].cell_name.lstrip("\\") for ffi in g.ff_indices],
+            "ff_cell_names": [
+                (
+                    ffs[ffi].q_name.lstrip("\\")
+                    if ffs[ffi].q_name and not ffs[ffi].q_name.startswith("ff_")
+                    else ffs[ffi].cell_name.lstrip("\\")
+                )
+                for ffi in g.ff_indices
+            ],
         }
         if shared_en is not None:
             g_entry["en_bit"] = shared_en[0]

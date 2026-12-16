@@ -21,6 +21,7 @@ from .kernel import (
 )
 from .pipeline import NetxSeqResult, run_netx_seq_pipeline
 from .toolbox import render_toolbox_script
+from .wordlift import WordLiftResult, wordlift_netlist
 
 __all__ = [
     "GoldArtifacts",
@@ -28,6 +29,7 @@ __all__ = [
     "SeqCertificate",
     "SeqProofResult",
     "SequentialDossier",
+    "WordLiftResult",
     "analyze_sequential_netlist",
     "certify_control_refactor",
     "prepare_gold_cache",
@@ -35,4 +37,5 @@ __all__ = [
     "prove_seq_trans",
     "render_toolbox_script",
     "run_netx_seq_pipeline",
+    "wordlift_netlist",
 ]

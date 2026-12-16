@@ -251,12 +251,16 @@ def run_codex_worker(
         env.update(extra_env)
 
     # IMPORTANT: NEVER pass `--ephemeral` so Codex persists rollout sessions & deep links!
+    # Use `-s workspace-write` (never `--dangerously-bypass-approvals-and-sandbox`) so agent
+    # shell commands are strictly offline (zero outbound network / GitHub fetch) and cannot
+    # write outside `work_dir`.
     cmd = [
         str(CODEX_BIN),
         "exec",
         "--json",
         "--skip-git-repo-check",
-        "--dangerously-bypass-approvals-and-sandbox",
+        "-s",
+        "workspace-write",
         "-C",
         str(work_dir),
         prompt,

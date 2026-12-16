@@ -59,6 +59,7 @@ from .kernel import (
     rtl_quality_rank,
 )
 from .toolbox import render_ast_cost_module, render_bijection_module, render_toolbox_script
+from .wordlift import WordLiftResult, wordlift_netlist
 
 # Official GPT-6.2 Astra Standard Speed API pricing ($ per 1M tokens)
 PRICE_INPUT_PER_M = 8.00
@@ -192,6 +193,7 @@ def _build_netx_seq_prompt(
     reset_kind: str | None = None,
     has_cells: bool = False,
     orig_cost: int | None = None,
+    prelift_info: dict | None = None,
     max_inline_folded_lines: int = 260,
     max_inline_folded_bytes: int = 28_000,
     max_inline_dossier_bytes: int = 24_000,
@@ -279,10 +281,16 @@ def _build_netx_seq_prompt(
         parts += [
             "",
             "## Large-Circuit Architectural Lifting Guide",
-            "- `dossier.md` and `arch_map.json` ALREADY group enable-coherent multi-bit registers, **2D register arrays** (e.g., register files / FIFO banks with shared write-data buses & read ports), and **`extract_fa` arithmetic/counter carry chains**, along with exact gold FF cell names (`ff_cells`) so you can emit an exact `state_map.json` effortlessly.",
+            "- `dossier.md` and `arch_map.json` ALREADY group enable-coherent multi-bit registers, **2D register arrays** (e.g., register files / FIFO banks with shared write-data buses & read ports), and **`extract_fa` arithmetic/counter carry chains**, along with exact gold FF Q-netnames (`ff_cells`) so you can emit an exact `state_map.json` effortlessly.",
             "- **NEVER write a bit-level gate-graph transcriber** or pack unrelated registers into giant bit-blobs (`bank[223:0]`, `{s0, s1, ...}` bit-glue) — those explode `concat`/`select`/`?:` cost far above the `<= 30%` quality bar. Instead, declare clean word registers (`reg [31:0]`), 2D arrays (`reg [W-1:0] rf [0:N-1]`), word arithmetic/shifts/multipliers (`+`, `-`, `*`, `<<`, `>>`, `<`, `==`), and structured `case`/`if` instruction/control/CSR decoders.",
             "- Use `python3 netx_seq.py step-diff --state-map state_map.json recovered.v` (~1-2s) to pinpoint any per-register or PO bugs before running full `verify --state-map state_map.json recovered.v`.",
         ]
+        if prelift_info and prelift_info.get("ok"):
+            parts += [
+                f"- **0-Token Word-Level Scaffold Available (`prelift.v`, {prelift_info['lines']} lines, `SeqRTLCost={prelift_info['rtl_cost']}`, plus exact `prelift_state_map.json` covering {prelift_info['state_map_entries']} gold FFs)**: "
+                f"automatically extracted {prelift_info['n_arrays']} 2D register array(s) ({prelift_info['n_read_ports']} read port(s), {prelift_info['n_decoded_writes']} decoded 1-line write port(s)), {prelift_info['n_adders']} ripple-carry adder(s), and {prelift_info['n_vector_wires']} aligned word vectors.",
+                "- **How to use `prelift.v` efficiently**: Do **NOT** submit `prelift.v` verbatim (its cost is far above the `<= 30%` quality bar). Instead, treat `prelift.v` + `prelift_state_map.json` as an exact, already-aligned starting point and refactor it into compact behavioral RTL — lift partial-product arrays + CSA adders to `*`, multi-stage MUX shifters to `<<`/`>>`/`>>>`, flat bit-level instruction/CSR/exception decoders and control logic to `case`/`if`/`==`, and redundant scalar gates to word ops — checking each major refactor in ~1-2s with `python3 netx_seq.py step-diff --state-map prelift_state_map.json recovered.v` before running `python3 netx_seq.py verify --state-map prelift_state_map.json recovered.v`.",
+            ]
 
     if inline_dossier:
         parts += ["", "## Structural Dossier (`dossier.md`)", "", dossier_text.strip()]
@@ -618,6 +626,44 @@ def run_netx_seq_pipeline(
         int(orig_ffs) if orig_ffs is not None else int(dossier.n_ffs)
     )
 
+    # Optional 0-token structural word-level scaffold (`prelift.v` + `prelift_state_map.json`)
+    # for large sequential designs (>= 128 FFs or >= 5,000 gates); reuses Stage-A converted.json (~6-10s).
+    prelift_res: WordLiftResult | None = None
+    prelift_info: dict | None = None
+    if dossier.n_ffs >= 128 or dossier.n_unique_gates >= 5000:
+        try:
+            wl_dir = out_dir / "analysis"
+            prelift_res = wordlift_netlist(
+                netlist_p,
+                top=top,
+                cand_top=ctop,
+                out_v=wl_dir / "prelift.v",
+                out_state_map=wl_dir / "prelift_state_map.json",
+                clock_port=manifest["clock_port"],
+                reset_port=manifest.get("reset_port"),
+                reset_active=manifest.get("reset_active"),
+                cells_path=cells_p,
+                converted_json_path=wl_dir / "stage_a" / "converted.json",
+                timeout_s=min(60.0, max(20.0, timeout_s * 0.10)),
+            )
+            if prelift_res.ok:
+                prelift_info = {
+                    "ok": True,
+                    "lines": prelift_res.lines,
+                    "rtl_cost": prelift_res.rtl_cost,
+                    "elapsed_s": prelift_res.elapsed_s,
+                    "n_arrays": prelift_res.n_arrays,
+                    "n_read_ports": prelift_res.n_read_ports,
+                    "n_decoded_writes": prelift_res.n_decoded_writes,
+                    "n_adders": prelift_res.n_adders,
+                    "n_vector_wires": prelift_res.n_vector_wires,
+                    "state_map_entries": prelift_res.state_map_entries,
+                }
+                dossier_stats["prelift"] = prelift_info
+        except Exception:
+            prelift_res = None
+            prelift_info = None
+
     # === Phase 1: Warm Single-Session Guided Recovery ===
     strategy_used = "single_session"
     cand_saved = out_dir / "recovered.v"
@@ -651,6 +697,16 @@ def run_netx_seq_pipeline(
                 (work_dir / "folded_cones.v").write_text(folded_text, encoding="utf-8")
                 if dossier.arch_map_path and Path(dossier.arch_map_path).is_file():
                     shutil.copy2(dossier.arch_map_path, work_dir / "arch_map.json")
+                if (
+                    prelift_res is not None
+                    and prelift_res.ok
+                    and prelift_res.prelift_v_path
+                    and prelift_res.state_map_path
+                    and Path(prelift_res.prelift_v_path).is_file()
+                    and Path(prelift_res.state_map_path).is_file()
+                ):
+                    shutil.copy2(prelift_res.prelift_v_path, work_dir / "prelift.v")
+                    shutil.copy2(prelift_res.state_map_path, work_dir / "prelift_state_map.json")
                 meta_payload: dict = {
                     "top": manifest["top"],
                     "candidate_top": ctop,
@@ -741,6 +797,7 @@ def run_netx_seq_pipeline(
                     reset_kind=reset_kind,
                     has_cells=bool(cells_p is not None and cells_p.is_file()),
                     orig_cost=orig_cost_val,
+                    prelift_info=prelift_info,
                     max_inline_folded_lines=max_inline_folded_lines,
                 )
 
@@ -779,6 +836,7 @@ def run_netx_seq_pipeline(
                     work_dir / "_tmp" / "last_state_map.json",
                     work_dir / "state_map.json",
                     work_dir / "named_state_map.json",
+                    work_dir / "prelift_state_map.json",
                 ):
                     if sm_cand.is_file():
                         try:
