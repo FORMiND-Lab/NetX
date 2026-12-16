@@ -5879,6 +5879,11 @@ def try_bijection_inductive_proof(
             # refuted by 1-step ABC CEC with exact failing register/PO labels — do NOT burn 100+s
             # in Chockler SAT pruning or redundant Case 2b checks!
             if abc_refuted and n_g_ffs >= 400 and len(covered_g) >= int(0.95 * n_g_ffs):
+                unm_note = ""
+                if len(matched_g) < n_g_ffs or len(matched_c) < len(cand_m.ffs):
+                    ug = [gold_m.ffs[i].names[0] for i in range(n_g_ffs) if i not in matched_g][:10]
+                    uc = [cand_m.ffs[i].names[0] for i in range(len(cand_m.ffs)) if i not in matched_c][:10]
+                    unm_note = f"; unmatched_gold={ug}, unmatched_cand={uc}"
                 return BijectionOutcome(
                     status="unknown",
                     rule="none",
@@ -5887,7 +5892,7 @@ def try_bijection_inductive_proof(
                     n_gold_ffs=n_g_ffs,
                     n_cand_ffs=len(cand_m.ffs),
                     n_proved_eqs=0,
-                    detail=f"matched={len(matched_g)}/{n_g_ffs}, base={len(base_clean)}, unreset={len(base_unreset)}{step_diag_note}",
+                    detail=f"matched={len(matched_g)}/{n_g_ffs}, base={len(base_clean)}, unreset={len(base_unreset)}{unm_note}{step_diag_note}",
                 )
 
             # 2) If ABC CEC was undecided (not refuted on a 100% map) and unreset data FFs exist
