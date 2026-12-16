@@ -925,8 +925,8 @@ def _formal_prove(
     if rst is not None and rst_act is not None and rem() >= 8.0:
         try:
             import _bijection  # deployed hermetically into opaque sandbox `_lib/`
-            bij_cap = 120.0 if n_ffs_hint >= 600 else (110.0 if n_ffs_hint >= 180 else 75.0)
-            bij_frac = 0.80 if (state_map or n_ffs_hint >= 600) else (0.75 if n_ffs_hint >= 180 else 0.55)
+            bij_cap = 135.0 if n_ffs_hint >= 600 else (110.0 if n_ffs_hint >= 180 else 75.0)
+            bij_frac = 0.95 if n_ffs_hint >= 600 else (0.80 if state_map else (0.75 if n_ffs_hint >= 180 else 0.55))
             bij = _bijection.try_bijection_inductive_proof(
                 gold_formal_v=gold_formal,
                 gate_formal_v=gate_formal,
@@ -1214,15 +1214,36 @@ def _cmd_verify(args: argparse.Namespace) -> int:
                 chain_dir.mkdir(parents=True, exist_ok=True)
                 chain_meta_p = chain_dir / "chain.json"
                 steps_list: list[str] = []
+                sm_list: list[str | None] = []
                 if prove_ref == best_path and chain_meta_p.is_file():
                     try:
-                        steps_list = list(json.loads(chain_meta_p.read_text(encoding="utf-8")).get("steps", []))
+                        cm_old = json.loads(chain_meta_p.read_text(encoding="utf-8"))
+                        steps_list = list(cm_old.get("steps", []))
+                        sm_list = list(cm_old.get("state_maps", [None] * len(steps_list)))
+                        while len(sm_list) < len(steps_list):
+                            sm_list.append(None)
                     except Exception:
                         steps_list = []
-                step_name = f"step_{len(steps_list) + 1:03d}.v"
+                        sm_list = []
+                idx_s = len(steps_list) + 1
+                step_name = f"step_{idx_s:03d}.v"
                 (chain_dir / step_name).write_text(cand_text, encoding="utf-8")
                 steps_list.append(step_name)
-                chain_meta_p.write_text(json.dumps({"steps": steps_list}, indent=2) + "\n", encoding="utf-8")
+                sm_name: str | None = None
+                try:
+                    sm_to_save = state_map_obj
+                    if sm_to_save is None and best_sm_path.is_file():
+                        sm_to_save = json.loads(best_sm_path.read_text(encoding="utf-8"))
+                    if sm_to_save is not None:
+                        sm_name = f"step_{idx_s:03d}_sm.json"
+                        (chain_dir / sm_name).write_text(json.dumps(sm_to_save) + "\n", encoding="utf-8")
+                except Exception:
+                    sm_name = None
+                sm_list.append(sm_name)
+                chain_meta_p.write_text(
+                    json.dumps({"steps": steps_list, "state_maps": sm_list}, indent=2) + "\n",
+                    encoding="utf-8",
+                )
         state_path.write_text(json.dumps(state), encoding="utf-8")
 
         res: dict = {

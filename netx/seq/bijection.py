@@ -5546,7 +5546,7 @@ def try_bijection_inductive_proof(
                     _cross_arch_mul = _cand_mul and not _gold_mul
                 except OSError:
                     _cross_arch_mul = False
-                _abc_cap0 = min(rem_now * 0.25, 10.0) if _cross_arch_mul else min(rem_now * 0.65, 45.0)
+                _abc_cap0 = min(rem_now * 0.15, 6.0) if _cross_arch_mul else min(rem_now * 0.65, 45.0)
                 ok_abc, eng_abc = _emit_step_abc_cec_check(
                     gold_m,
                     cand_m,
@@ -5555,7 +5555,7 @@ def try_bijection_inductive_proof(
                     reset_active=reset_active,
                     output_masks=masks,
                     work_dir=tdir,
-                    timeout=max(6.0, _abc_cap0),
+                    timeout=max(5.0, _abc_cap0),
                 )
                 if ok_abc:
                     return BijectionOutcome(
@@ -5594,7 +5594,7 @@ def try_bijection_inductive_proof(
                             reset_active=reset_active,
                             output_masks=masks,
                             work_dir=tdir,
-                            timeout=min(rem_ar * 0.70, 70.0),
+                            timeout=min(rem_ar * 0.70, 75.0),
                             base_eqs=fast_eqs,
                         )
                         if ok_ar:
@@ -5608,7 +5608,35 @@ def try_bijection_inductive_proof(
                                 n_proved_eqs=len(fast_eqs),
                                 detail=f"complete base + 1-step Arisca mul-cut CEC bijection ({len(fast_eqs)} eqs)",
                             )
-                        if "refuted" in eng_ar:
+                        if eng_ar == "no_mul_cells" and _cross_arch_mul:
+                            # Trivial `* const` (e.g. `* 8`) throttled initial ABC CEC; retry with full budget!
+                            rem_retry = deadline - time.monotonic()
+                            if rem_retry >= 10.0:
+                                ok_r, eng_r = _emit_step_abc_cec_check(
+                                    gold_m,
+                                    cand_m,
+                                    fast_eqs,
+                                    reset_port=reset_port,
+                                    reset_active=reset_active,
+                                    output_masks=masks,
+                                    work_dir=tdir,
+                                    timeout=min(rem_retry * 0.70, 50.0),
+                                )
+                                if ok_r:
+                                    return BijectionOutcome(
+                                        status="equiv",
+                                        rule="SEQ_BIJECTION_IND",
+                                        engine=eng_r,
+                                        elapsed_s=round(time.monotonic() - t0, 3),
+                                        n_gold_ffs=n_g_ffs,
+                                        n_cand_ffs=len(cand_m.ffs),
+                                        n_proved_eqs=len(fast_eqs),
+                                        detail=f"complete base + 1-step induction + outputs via ABC CEC ({len(fast_eqs)} eqs)",
+                                    )
+                                if "refuted" in eng_r:
+                                    abc_refuted = True
+                                    step_diag_note = f"; abc_cec={eng_r}"
+                        elif "refuted" in eng_ar:
                             abc_refuted = True
                             step_diag_note = f"; abc_cec={eng_ar}"
                         elif eng_ar != "no_mul_cells":
@@ -5660,7 +5688,7 @@ def try_bijection_inductive_proof(
                     req_c_x = _unreset_sidecond_names(base_clean, base_unreset, gold_m, cand_m, "C")
                     req_g_x = _unreset_sidecond_names(base_clean, base_unreset, gold_m, cand_m, "G")
                     if (req_c_x is not None or req_g_x is not None) and rem_ni >= 8.0:
-                        _l1_cap = min(rem_ni * 0.20, 10.0) if _cross_arch_mul else min(rem_ni * 0.65, 50.0)
+                        _l1_cap = min(rem_ni * 0.15, 6.0) if _cross_arch_mul else min(rem_ni * 0.65, 50.0)
                         ok_l1, eng_l1 = _emit_step_abc_cec_check(
                             gold_m,
                             cand_m,
@@ -5669,7 +5697,7 @@ def try_bijection_inductive_proof(
                             reset_active=reset_active,
                             output_masks=masks,
                             work_dir=tdir,
-                            timeout=max(6.0, _l1_cap),
+                            timeout=max(5.0, _l1_cap),
                             base_eqs=base_clean,
                         )
                         if not ok_l1 and "refuted" not in eng_l1:
@@ -5685,14 +5713,33 @@ def try_bijection_inductive_proof(
                                     reset_active=reset_active,
                                     output_masks=masks,
                                     work_dir=tdir,
-                                    timeout=min(rem_ar2 * 0.72, 75.0),
+                                    timeout=min(max(30.0, rem_ar2 - 26.0), 85.0),
                                     base_eqs=base_clean,
                                 )
+                                if not ok_l1 and eng_l1 == "no_mul_cells" and _cross_arch_mul:
+                                    # Trivial `* const` (e.g. `* 8`) throttled initial ABC CEC; retry with full budget!
+                                    rem_r2 = deadline - time.monotonic()
+                                    if rem_r2 >= 10.0:
+                                        ok_l1, eng_l1 = _emit_step_abc_cec_check(
+                                            gold_m,
+                                            cand_m,
+                                            fast_eqs,
+                                            reset_port=reset_port,
+                                            reset_active=reset_active,
+                                            output_masks=masks,
+                                            work_dir=tdir,
+                                            timeout=min(max(18.0, rem_r2 - 22.0), 50.0),
+                                            base_eqs=base_clean,
+                                        )
+                        dr_fail_note = ""
                         if ok_l1:
+                            # 1-step equivalence is ALREADY formally proved — never starve Dual-Rail NI
+                            # right at the finish line! Grant a guaranteed >=26s window for dr_cand / dr_gold.
                             ok_dr = False
                             eng_dr = "dr_skip"
                             rem_dr = deadline - time.monotonic()
-                            if req_c_x is not None and rem_dr >= 6.0:
+                            if req_c_x is not None:
+                                dr_c_t = max(26.0, min(38.0, rem_dr * (0.90 if req_g_x is None else 0.70)))
                                 ok_dr, eng_dr = _prove_dualrail_reset_noninterference(
                                     gate_formal_v=gate_formal_v,
                                     gate_top=gate_top,
@@ -5704,7 +5751,7 @@ def try_bijection_inductive_proof(
                                     reset_active=reset_active,
                                     output_masks=masks,
                                     work_dir=tdir / "dr_cand",
-                                    timeout=min(28.0, rem_dr * (0.90 if req_g_x is None else 0.55)),
+                                    timeout=dr_c_t,
                                     required_x_ff_names=req_c_x,
                                 )
                             if ok_dr:
@@ -5718,8 +5765,10 @@ def try_bijection_inductive_proof(
                                     n_proved_eqs=len(fast_eqs),
                                     detail=f"dual-rail reset NI + 1-step ABC CEC ({len(base_clean)} ctrl + {len(base_unreset)} unreset FFs)",
                                 )
+                            dr_fail_note = f"; dr_cand={eng_dr}"
                             rem_g = deadline - time.monotonic()
-                            if req_g_x is not None and rem_g >= 6.0:
+                            if req_g_x is not None:
+                                dr_g_t = max(26.0, min(38.0, rem_g))
                                 ok_dr_g, eng_dr_g = _prove_dualrail_reset_noninterference(
                                     gate_formal_v=gold_formal_v,
                                     gate_top=gold_top,
@@ -5731,7 +5780,7 @@ def try_bijection_inductive_proof(
                                     reset_active=reset_active,
                                     output_masks=masks,
                                     work_dir=tdir / "dr_gold",
-                                    timeout=min(35.0, rem_g * 0.90),
+                                    timeout=dr_g_t,
                                     required_x_ff_names=req_g_x,
                                 )
                                 if ok_dr_g:
@@ -5745,6 +5794,7 @@ def try_bijection_inductive_proof(
                                         n_proved_eqs=len(fast_eqs),
                                         detail=f"gold dual-rail reset NI + 1-step ABC CEC ({len(base_clean)} ctrl + {len(base_unreset)} unreset FFs)",
                                     )
+                                dr_fail_note += f"; dr_gold={eng_dr_g}"
                         if "refuted" in eng_l1:
                             abc_refuted = True
                             step_diag_note = f"; abc_cec={eng_l1}"
@@ -5757,7 +5807,7 @@ def try_bijection_inductive_proof(
                                 pm = [f"{x['port']}({x['n_bad_bits']}b)" for x in sd["po_mismatches"][:5]]
                                 step_diag_note += f"; step_sim_mismatch(ffs={sd['n_step_ff_mismatches']} {rm}, pos={sd['n_po_mismatches']} {pm})"
                         elif eng_l1 != "no_mul_cells":
-                            step_diag_note = f"; step_diag={eng_l1}"
+                            step_diag_note = f"; step_diag={eng_l1}{dr_fail_note}"
 
             # Fast-return on refuted mega-circuits (`>= 400` FFs): a complete state map was ALREADY
             # refuted by 1-step ABC CEC with exact failing register/PO labels — do NOT burn 100+s

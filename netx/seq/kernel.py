@@ -27,6 +27,7 @@ from dataclasses import asdict, dataclass
 from datetime import datetime, timezone
 import hashlib
 import json
+import os
 from pathlib import Path
 import re
 import tempfile
@@ -821,7 +822,11 @@ def prove_seq_direct(
         if status not in ("equiv", "different") and try_bijection and rem() >= 12.0:
             from .bijection import try_bijection_inductive_proof
 
-            bij_budget = min(125.0 if prefer_bijection else 100.0, rem() * (0.72 if (state_map or prefer_bijection) else 0.55))
+            bij_budget = (
+                min(max(185.0, timeout * 0.85), rem() * 0.88)
+                if (state_map or prefer_bijection)
+                else min(120.0, rem() * 0.65)
+            )
             bij = try_bijection_inductive_proof(
                 gold_formal_v=gold_fp,
                 gate_formal_v=gate_v,
@@ -839,9 +844,11 @@ def prove_seq_direct(
                 engine = bij.engine
                 used_rule = bij.rule if rule == "SEQ_DIRECT_IND" else rule
                 detail = bij.detail
-            elif bij.strengthened_miter_v:
-                strengthened_miter_v = bij.strengthened_miter_v
-                detail = bij.detail
+            else:
+                if bij.strengthened_miter_v:
+                    strengthened_miter_v = bij.strengthened_miter_v
+                if bij.detail:
+                    detail = bij.detail
 
         # 4c. Full remaining-budget Wave 1 + Wave 2 (on invariant-strengthened miter if available, else original)
         if status not in ("equiv", "different") and rem() >= 8.0:
@@ -952,10 +959,39 @@ def prove_seq_direct(
         )
 
 
+def _compose_state_maps(
+    prev_sm: dict[str, Any] | None,
+    cur_sm: dict[str, Any] | None,
+) -> dict[str, str] | None:
+    """Compose `orig -> prev` and `orig -> cur` maps into a `prev -> cur` hint map."""
+    if not isinstance(prev_sm, dict) or not isinstance(cur_sm, dict):
+        return None
+    p_entries = prev_sm.get("map", prev_sm)
+    c_entries = cur_sm.get("map", cur_sm)
+    if not isinstance(p_entries, dict) or not isinstance(c_entries, dict):
+        return None
+    comp: dict[str, str] = {}
+    for gk, pv in p_entries.items():
+        if gk not in c_entries or not isinstance(pv, str):
+            continue
+        cv = c_entries[gk]
+        if not isinstance(cv, str):
+            continue
+        p_inv = pv.startswith(("~", "!"))
+        p_name = pv[1:].strip() if p_inv else pv.strip()
+        c_inv = cv.startswith(("~", "!"))
+        c_name = cv[1:].strip() if c_inv else cv.strip()
+        if p_name in ("0", "1", "1'b0", "1'b1"):
+            continue
+        comp[p_name] = ("~" if (p_inv ^ c_inv) else "") + c_name
+    return comp or None
+
+
 def prove_seq_with_chain(
     *,
     gold: GoldArtifacts,
     chain_verilogs: list[Path],
+    chain_state_maps: list[dict[str, Any] | None] | None = None,
     cand_top: str | None = None,
     clock_port: str,
     reset_port: str | None,
@@ -971,50 +1007,70 @@ def prove_seq_with_chain(
     returns a certified `SEQ_TRANS` proof of `gold ≡ step_k` iff every link succeeds.
     """
     t0 = time.monotonic()
-    steps = [Path(p).resolve() for p in chain_verilogs if Path(p).is_file()]
-    if not steps:
+    raw_pairs: list[tuple[Path, dict[str, Any] | None]] = []
+    for i, p in enumerate(chain_verilogs):
+        rp = Path(p).resolve()
+        if rp.is_file():
+            sm_i = chain_state_maps[i] if (chain_state_maps and i < len(chain_state_maps)) else None
+            raw_pairs.append((rp, sm_i))
+    if not raw_pairs:
         return SeqProofResult("error", "lcf_chain", 0.0, detail="empty LCF chain")
+    steps = [p for p, _ in raw_pairs]
+    smaps = [s for _, s in raw_pairs]
     ctop = cand_top or gold.top
-    per_step = max(20.0, timeout / max(1, len(steps)))
+    per_step = max(25.0, timeout / max(1, len(steps)))
 
+    prev_cache_env = os.environ.get("NETX_STEP_CACHE_DIR")
+    os.environ["NETX_STEP_CACHE_DIR"] = str(Path(cache_dir) / "step_models")
     cur_cert: SeqCertificate | None = None
     engines: list[str] = []
-    for idx, sp in enumerate(steps):
-        rem = max(10.0, timeout - (time.monotonic() - t0))
-        step_t = min(rem, per_step * 1.4 if idx == 0 else per_step)
-        if cur_cert is None:
-            pr = prove_seq_direct(
-                gold=gold,
-                cand_verilog=sp,
-                cand_top=ctop,
-                clock_port=clock_port,
-                reset_port=reset_port,
-                reset_active=reset_active,
-                output_masks=output_masks,
-                state_map=state_map if idx == 0 else None,
-                timeout=step_t,
-                cosim_cycles=0,
-                run_crosscheck=False,
-            )
+    try:
+        for idx, sp in enumerate(steps):
+            rem = max(10.0, timeout - (time.monotonic() - t0))
+            step_t = min(rem, max(95.0, per_step * 1.8) if idx == 0 else max(45.0, per_step))
+            if cur_cert is None:
+                sm0 = smaps[0] if smaps[0] is not None else (state_map if len(steps) == 1 else None)
+                pr = prove_seq_direct(
+                    gold=gold,
+                    cand_verilog=sp,
+                    cand_top=ctop,
+                    clock_port=clock_port,
+                    reset_port=reset_port,
+                    reset_active=reset_active,
+                    output_masks=output_masks,
+                    state_map=sm0,
+                    prefer_bijection=True,
+                    timeout=step_t,
+                    cosim_cycles=0,
+                    run_crosscheck=False,
+                )
+            else:
+                comp_sm = _compose_state_maps(smaps[idx - 1], smaps[idx])
+                pr = prove_seq_trans(
+                    parent_cert=cur_cert,
+                    base_verilog=steps[idx - 1],
+                    cand_verilog=sp,
+                    cache_dir=cache_dir,
+                    cand_top=ctop,
+                    state_map=comp_sm,
+                    prefer_bijection=True,
+                    timeout=step_t,
+                    cosim_cycles=0,
+                )
+            if not pr.ok or pr.certificate is None:
+                return SeqProofResult(
+                    status=pr.status,
+                    engine=f"lcf_chain_step{idx + 1}({pr.engine})",
+                    elapsed_s=round(time.monotonic() - t0, 3),
+                    detail=f"chain link {idx + 1}/{len(steps)} failed: {pr.detail}",
+                )
+            cur_cert = pr.certificate
+            engines.append(pr.engine)
+    finally:
+        if prev_cache_env is None:
+            os.environ.pop("NETX_STEP_CACHE_DIR", None)
         else:
-            pr = prove_seq_trans(
-                parent_cert=cur_cert,
-                base_verilog=steps[idx - 1],
-                cand_verilog=sp,
-                cache_dir=cache_dir,
-                cand_top=ctop,
-                timeout=step_t,
-                cosim_cycles=0,
-            )
-        if not pr.ok or pr.certificate is None:
-            return SeqProofResult(
-                status=pr.status,
-                engine=f"lcf_chain_step{idx + 1}({pr.engine})",
-                elapsed_s=round(time.monotonic() - t0, 3),
-                detail=f"chain link {idx + 1}/{len(steps)} failed: {pr.detail}",
-            )
-        cur_cert = pr.certificate
-        engines.append(pr.engine)
+            os.environ["NETX_STEP_CACHE_DIR"] = prev_cache_env
 
     assert cur_cert is not None
     final_cert = _mint_certificate(
@@ -1049,6 +1105,8 @@ def prove_seq_trans(
     cand_verilog: str | Path,
     cache_dir: str | Path,
     cand_top: str | None = None,
+    state_map: dict[str, Any] | None = None,
+    prefer_bijection: bool = False,
     timeout: float = 90.0,
     cosim_cycles: int = 2400,
     rule: str = "SEQ_TRANS",
@@ -1073,6 +1131,8 @@ def prove_seq_trans(
         reset_port=parent_cert.reset_port,
         reset_active=parent_cert.reset_active,
         output_masks=parent_cert.output_masks,
+        state_map=state_map,
+        prefer_bijection=prefer_bijection,
         timeout=timeout,
         cosim_cycles=cosim_cycles,
         run_crosscheck=False,

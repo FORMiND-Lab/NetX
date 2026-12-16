@@ -329,6 +329,7 @@ def _grade_candidate_host(
     output_masks: dict[str, str] | None = None,
     state_map: dict | None = None,
     lcf_chain_paths: list[Path] | None = None,
+    lcf_chain_state_maps: list[dict | None] | None = None,
     orig_gates: int | None = None,
     orig_ffs: int | None = None,
     try_lcf_refactor: bool = True,
@@ -342,49 +343,63 @@ def _grade_candidate_host(
     rst_act = manifest.get("reset_active")
     masks = output_masks or {}
 
-    # 1. Fast 2,000-cycle co-sim pre-filter + full-budget direct LCF SEC against original netlist
-    #    (rejects buggy/in-progress unverified drafts in ~1-2s instead of wasting formal solver budget!)
-    proof_main = prove_seq_direct(
-        gold=orig_gold,
-        cand_verilog=cand_path,
-        cand_top=ctop,
-        clock_port=clk,
-        reset_port=rst,
-        reset_active=rst_act,
-        output_masks=masks or None,
-        state_map=state_map,
-        prefer_bijection=prefer_bijection,
-        timeout=final_proof_timeout_s,
-        cosim_cycles=2000,
-        run_crosscheck=True,
-        crosscheck_timeout=min(15.0, final_proof_timeout_s),
-    )
-
-    # 2. If direct proof was undecided AND an LCF transitivity chain was recorded during exploration,
-    #    independently replay EVERY link inside the trusted host kernel (`SEQ_TRANS`).
-    if (
-        not proof_main.ok
-        and proof_main.status != "different"
-        and lcf_chain_paths
-        and len(lcf_chain_paths) >= 2
-    ):
-        cand_sha = cand_path.read_bytes()
-        chain_tail_matches = lcf_chain_paths[-1].is_file() and lcf_chain_paths[-1].read_bytes() == cand_sha
-        replay_list = list(lcf_chain_paths) if chain_tail_matches else list(lcf_chain_paths) + [cand_path]
-        pr_chain = prove_seq_with_chain(
+    prev_sc_env = os.environ.get("NETX_STEP_CACHE_DIR")
+    os.environ["NETX_STEP_CACHE_DIR"] = str(cache_dir / "step_models")
+    try:
+        # 1. Fast 2,000-cycle co-sim pre-filter + full-budget direct LCF SEC against original netlist
+        #    (rejects buggy/in-progress unverified drafts in ~1-2s instead of wasting formal solver budget!)
+        proof_main = prove_seq_direct(
             gold=orig_gold,
-            chain_verilogs=replay_list,
+            cand_verilog=cand_path,
             cand_top=ctop,
             clock_port=clk,
             reset_port=rst,
             reset_active=rst_act,
             output_masks=masks or None,
             state_map=state_map,
-            cache_dir=cache_dir,
+            prefer_bijection=prefer_bijection,
             timeout=final_proof_timeout_s,
+            cosim_cycles=2000,
+            run_crosscheck=True,
+            crosscheck_timeout=min(15.0, final_proof_timeout_s),
         )
-        if pr_chain.ok:
-            proof_main = pr_chain
+
+        # 2. If direct proof was undecided AND an LCF transitivity chain was recorded during exploration,
+        #    independently replay EVERY link inside the trusted host kernel (`SEQ_TRANS`).
+        if (
+            not proof_main.ok
+            and proof_main.status != "different"
+            and lcf_chain_paths
+            and len(lcf_chain_paths) >= 2
+        ):
+            cand_sha = cand_path.read_bytes()
+            chain_tail_matches = lcf_chain_paths[-1].is_file() and lcf_chain_paths[-1].read_bytes() == cand_sha
+            replay_list = list(lcf_chain_paths) if chain_tail_matches else list(lcf_chain_paths) + [cand_path]
+            replay_sms: list[dict | None] | None = None
+            if lcf_chain_state_maps is not None:
+                replay_sms = list(lcf_chain_state_maps)
+                if not chain_tail_matches:
+                    replay_sms.append(state_map)
+            pr_chain = prove_seq_with_chain(
+                gold=orig_gold,
+                chain_verilogs=replay_list,
+                chain_state_maps=replay_sms,
+                cand_top=ctop,
+                clock_port=clk,
+                reset_port=rst,
+                reset_active=rst_act,
+                output_masks=masks or None,
+                state_map=state_map,
+                cache_dir=cache_dir,
+                timeout=final_proof_timeout_s,
+            )
+            if pr_chain.ok:
+                proof_main = pr_chain
+    finally:
+        if prev_sc_env is None:
+            os.environ.pop("NETX_STEP_CACHE_DIR", None)
+        else:
+            os.environ["NETX_STEP_CACHE_DIR"] = prev_sc_env
 
     equiv_orig = proof_main.ok
     equiv_conv = equiv_orig
@@ -408,8 +423,9 @@ def _grade_candidate_host(
     proof_conv = proof_main
 
     # 4. Gated 0-token LCF-certified control-flow refactoring post-pass
-    #    (skip on already-clean RTL; only re-certify if refactored AST cost drops meaningfully!)
-    if try_lcf_refactor and equiv_conv and equiv_orig and cosim_ok and final_cert is not None:
+    #    (skip on already-clean RTL or mega-circuits >= 400 FFs where flat-control post-pass cannot help)
+    n_ffs_man = int(manifest.get("n_ffs") or 0)
+    if try_lcf_refactor and n_ffs_man < 400 and equiv_conv and equiv_orig and cosim_ok and final_cert is not None:
         base_cost_val = None
         should_try_ref = False
         try:
@@ -834,7 +850,9 @@ def run_netx_seq_pipeline(
                 cand_paths: list[Path] = []
                 harvested_state_map: dict | None = None
                 harvested_chain: list[Path] = []
+                harvested_chain_sms: list[dict | None] = []
                 harvested_prefer_bij = False
+                best_verified_matches_rec = False
                 w_rec = work_dir / "recovered.v"
                 w_best = work_dir / "_tmp" / "best_verified.v"
                 w_eng = work_dir / "_tmp" / "best_engine.json"
@@ -856,28 +874,50 @@ def run_netx_seq_pipeline(
                             break
                         except Exception:
                             harvested_state_map = None
+                if harvested_state_map is not None:
+                    try:
+                        (out_dir / "best_state_map.json").write_text(
+                            json.dumps(harvested_state_map) + "\n", encoding="utf-8"
+                        )
+                    except OSError:
+                        pass
                 w_chain_dir = work_dir / "_tmp" / "lcf_chain"
                 w_chain_meta = w_chain_dir / "chain.json"
                 if w_chain_meta.is_file():
                     try:
-                        csteps = json.loads(w_chain_meta.read_text(encoding="utf-8")).get("steps", [])
+                        cm_obj = json.loads(w_chain_meta.read_text(encoding="utf-8"))
+                        csteps = cm_obj.get("steps", [])
+                        csms = cm_obj.get("state_maps", [None] * len(csteps))
                         host_chain_dir = gold_cache_dir / "lcf_chain"
                         host_chain_dir.mkdir(parents=True, exist_ok=True)
-                        for sname in csteps:
+                        for idx_cs, sname in enumerate(csteps):
                             sp = w_chain_dir / sname
                             if sp.is_file():
                                 dst = host_chain_dir / sname
                                 shutil.copy2(sp, dst)
                                 harvested_chain.append(dst)
+                                sm_obj_i = None
+                                sm_fn = csms[idx_cs] if idx_cs < len(csms) else None
+                                if isinstance(sm_fn, str) and (w_chain_dir / sm_fn).is_file():
+                                    try:
+                                        sm_obj_i = json.loads((w_chain_dir / sm_fn).read_text(encoding="utf-8"))
+                                    except Exception:
+                                        sm_obj_i = None
+                                harvested_chain_sms.append(sm_obj_i)
                     except Exception:
                         harvested_chain = []
+                        harvested_chain_sms = []
+                rec_txt = ""
                 if w_rec.is_file():
-                    cand_saved.write_text(w_rec.read_text(encoding="utf-8", errors="replace"), encoding="utf-8")
+                    rec_txt = w_rec.read_text(encoding="utf-8", errors="replace")
+                    cand_saved.write_text(rec_txt, encoding="utf-8")
                     cand_paths.append(cand_saved)
                 if w_best.is_file():
                     best_txt = w_best.read_text(encoding="utf-8", errors="replace")
                     best_snapshot_saved.write_text(best_txt, encoding="utf-8")
-                    if not cand_paths or best_txt != cand_saved.read_text(encoding="utf-8", errors="replace"):
+                    if cand_paths and best_txt == rec_txt:
+                        best_verified_matches_rec = True
+                    else:
                         cand_paths.append(best_snapshot_saved)
             finally:
                 shutil.rmtree(opaque_root, ignore_errors=True)
@@ -906,6 +946,7 @@ def run_netx_seq_pipeline(
                         if best_rank_seen is not None and rec_rank[0] * 100 >= best_rank_seen[0] * 90:
                             continue
                     cand_t = min(45.0, final_proof_timeout_s * 0.30) if is_unverified_extra else final_proof_timeout_s
+                    is_best_cand = (cp == best_snapshot_saved) or (cp == cand_saved and best_verified_matches_rec)
                     g = _grade_candidate_host(
                         cand_path=cp,
                         orig_gold=orig_gold,
@@ -917,11 +958,12 @@ def run_netx_seq_pipeline(
                         cache_dir=gold_cache_dir,
                         cand_top=ctop,
                         output_masks=masks,
-                        state_map=harvested_state_map,
+                        state_map=harvested_state_map if (is_best_cand or not has_best_snap) else None,
                         lcf_chain_paths=harvested_chain or None,
+                        lcf_chain_state_maps=harvested_chain_sms if harvested_chain else None,
                         orig_gates=orig_gates,
                         orig_ffs=orig_ffs,
-                        prefer_bijection=harvested_prefer_bij if cp == best_snapshot_saved else False,
+                        prefer_bijection=harvested_prefer_bij if is_best_cand else False,
                     )
                     g_ok = bool(g["equiv_original"] and g["final_cosim_passed"])
                     if g["lifted"]:
