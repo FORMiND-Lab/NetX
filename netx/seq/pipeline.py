@@ -44,7 +44,7 @@ import uuid
 from netx.loca.codex_runner import publish_codex_sessions, run_codex_worker
 from netx.loca.metrics import compute_compression, count_all_operators
 from netx.loca.pipeline import run_loca_pipeline
-from netx.loca.resources import check_host_health
+from netx.loca.resources import check_host_health, resolve_tool
 from netx.providers.rtl_cost import sequential_cost_reduction, sequential_source_cost
 
 from .analyze import SequentialDossier, analyze_sequential_netlist
@@ -262,7 +262,7 @@ def _build_netx_seq_prompt(
         "",
         "## Sequential RTL Cost Model (`SeqRTLCost = C_ops + C_state`)",
         "- **State clustering (`C_state`)**: each distinct module-level sequential state variable written in a clocked block (`<=`, `=`, `+=`, etc.) costs **1** regardless of bit-width or array depth — cluster 1-bit FFs into word registers (`reg [31:0]`) or arrays (`reg [7:0] mem [0:15]`) instead of declaring scalar flip-flops.",
-        "- **Operators (`C_ops`)**: bitwise `&`, `|`, `^`, `~^`, `~` cost their **output bit width** (`W`); word ops (`+`, `-`, `*`, `/`, `%`, comparisons, shifts, `!`, `&&`, `||`, reductions), `?:`, `if`, and bit/part-select (`x[i]`, `x[hi:lo]`) each cost **1**; `case` costs **2 per case item**; RHS concatenation `{e1..ek}` costs **`k`** while LHS binding `{carry, sum} <= ...` is **free (0)** (for fixed cipher bit-permutations, direct bit/slice `assign` avoids RHS concat overhead).",
+        "- **Operators (`C_ops`)**: bitwise `&`, `|`, `^`, `~^`, `~` cost their **output bit width** (`W`); word ops (`+`, `-`, `*`, `/`, `%`, comparisons, shifts, `!`, `&&`, `||`, reductions), `?:`, `if`, and bit/part-select (`x[i]`, `x[hi:lo]`) each cost **1**; `case` costs **2 per case item**; RHS concatenation `{e1..ek}` costs **`k`** while LHS binding `{carry, sum} <= ...` is **free (0)** (for fixed cipher bit-permutations, direct bit/slice `assign` avoids RHS concat overhead). Prefer chained `e0 ? a : e1 ? b : 32'd0` (`1` per `?:`) over wide bitwise OR-muxes `(e0 ? a : 32'd0) | (e1 ? b : 32'd0)` (`W` per `|`), and hoist any multi-op expression used inside `{N{expr}}` replication to a 1-bit `wire` (replicated expressions multiply AST cost by `N`).",
         "- **Anti-LUT & Loops**: dynamically indexed or shifted `> 64-bit` constant tables (`localparam`, constant `wire`, unpacked ROM arrays, or large literals `>> x`) are charged **`const_lut = ceil(bits / 16)`** per table — NEVER dump logic/cones into giant truth tables (static indexing and `<= 64b` constants are free). Constant-RHS reset/clear loops (`for (i=0; i<N; i++) mem[i] <= 0;`) cost **1×**; non-reset datapath `for`/`generate` loops, Verilog `function` calls, and submodule instances expand and charge per occurrence. Standard synthesizable Verilog-2001/SV (`typedef enum`, `struct packed`, `always_ff`, `always_comb`) is supported (must compile cleanly in Yosys and `iverilog -g2012`). **NEVER transcribe raw gates or `folded_cones.v` bit equations verbatim.**",
         "",
         "## Workflow: Step 1 — Reach Verified Quality-Accepted Behavioral Baseline (`quality_accepted=True`)",
@@ -754,9 +754,20 @@ def run_netx_seq_pipeline(
                 opaque_bin.mkdir(parents=True, exist_ok=True)
                 (opaque_lib / "_ast_cost.py").write_text(render_ast_cost_module(), encoding="utf-8")
                 (opaque_lib / "_bijection.py").write_text(render_bijection_module(), encoding="utf-8")
+                # Copy optional algebraic multiplier verifiers (`arisca`, `amulet`) into opaque `_bin/`
+                # (standalone binaries with zero host-path symlinks, runnable inside `-s workspace-write`)
+                for _aux_tool in ("arisca", "amulet"):
+                    try:
+                        _aux_src = Path(resolve_tool(_aux_tool)).resolve()
+                        _aux_dst = opaque_bin / _aux_tool
+                        if _aux_src.is_file() and not _aux_dst.exists():
+                            shutil.copy2(str(_aux_src), str(_aux_dst))
+                            os.chmod(str(_aux_dst), 0o755)
+                    except (FileNotFoundError, OSError):
+                        pass
                 worker_extra_env: dict[str, str] = {
                     "PYTHONPATH": str(opaque_lib),
-                    "PATH": "/opt/oss-cad-suite/bin:" + os.environ.get("PATH", "/usr/local/bin:/usr/bin:/bin"),
+                    "PATH": f"{opaque_bin}:/opt/oss-cad-suite/bin:" + os.environ.get("PATH", "/usr/local/bin:/usr/bin:/bin"),
                     "NETX_DEADLINE_EPOCH": str(int(time.time() + timeout_s)),
                 }
                 try:

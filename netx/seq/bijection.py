@@ -92,44 +92,14 @@ def _gate_inps(ctype: str, conns: dict[str, list[Any]]) -> list[int | str]:
     return [conns["A"][0], conns["B"][0]]
 
 
-def _extract_step_model(
-    formal_verilog: Path,
+def _load_step_model_pair(
+    jpath: Path,
+    pre_src: Path,
     *,
     top: str,
-    work_dir: Path,
-    timeout: float = 45.0,
-    preserve_mux: bool = False,
 ) -> _StepModel | None:
-    """Lower formal Verilog to a flat synchronous step graph preserving FF `init` and public wire names.
-
-    When `preserve_mux=False` (default AIG model for SAT/ABC/sim), captures pre-`aigmap`
-    public FF wire names across `async2sync` reset muxes before running `aigmap`.
-    When `preserve_mux=True` (for Kleene dual-rail X-propagation), stops before `aigmap`
-    so `$_MUX_` cells stay intact.
-    """
-    yosys = resolve_tool("yosys")
-    p_pre = work_dir / f"pre_{top}_{'mux' if preserve_mux else 'aig'}.json"
-    jpath = work_dir / f"step_{top}_{'mux' if preserve_mux else 'aig'}.json"
-    if preserve_mux:
-        ys = (
-            f"read_verilog -formal -sv {formal_verilog}; "
-            f"prep -top {top} -flatten; delete t:$scopeinfo; memory_map; async2sync; opt_dff -keepdc; "
-            f"dffunmap; techmap; opt_clean; write_json {jpath}"
-        )
-    else:
-        ys = (
-            f"read_verilog -formal -sv {formal_verilog}; "
-            f"prep -top {top} -flatten; delete t:$scopeinfo; memory_map; async2sync; opt_dff -keepdc; "
-            f"dffunmap; techmap; opt_clean; write_json {p_pre}; "
-            f"aigmap; opt_clean; write_json {jpath}"
-        )
-    r = run_safe([yosys, "-q", "-p", ys], cwd=work_dir, timeout=timeout, mem_limit_mb=4096.0)
-    if r.returncode != 0 or not jpath.is_file():
-        return None
-
-    # Recover pre-`aigmap` public wire names (1-hop across `async2sync` reset muxes) keyed by FF cell name.
+    """Parse a flat Yosys AIG/MUX JSON pair into `_StepModel`, recovering 1-hop public FF names."""
     cell_to_pub: dict[str, list[str]] = {}
-    pre_src = jpath if preserve_mux else p_pre
     if pre_src.is_file():
         d_pre = json.loads(pre_src.read_text(encoding="utf-8"))["modules"][top]
         pub_bits: dict[int, list[tuple[str, int, int]]] = defaultdict(list)
@@ -174,7 +144,6 @@ def _extract_step_model(
     data = json.loads(jpath.read_text(encoding="utf-8"))
     mod = data["modules"][top]
 
-    # Collect explicit init bits across all alias netnames
     bit_init: dict[int, str] = {}
     bit_names: dict[int, list[str]] = defaultdict(list)
     bus_bits: dict[str, list[int | str]] = {}
@@ -243,13 +212,11 @@ def _extract_step_model(
                 if isinstance(y, int):
                     any_bits_set.add(y)
         else:
-            # Unsupported cell type (e.g. unlowered latch/tri-state) -> bail cleanly to direct SEC
             return None
 
     if len(edges_seen) > 1:
         return None
 
-    # Topological sort of all gates reachable from POs and FF Ds (iterative — no recursion limit!)
     roots: list[int] = []
     for b in po_bits.values():
         if isinstance(b, int):
@@ -317,6 +284,43 @@ def _extract_step_model(
         name_to_ff=name_to_ff,
         bus_to_ffs=bus_to_ffs,
     )
+
+
+def _extract_step_model(
+    formal_verilog: Path,
+    *,
+    top: str,
+    work_dir: Path,
+    timeout: float = 45.0,
+    preserve_mux: bool = False,
+) -> _StepModel | None:
+    """Lower formal Verilog to a flat synchronous step graph preserving FF `init` and public wire names.
+
+    When `preserve_mux=False` (default AIG model for SAT/ABC/sim), captures pre-`aigmap`
+    public FF wire names across `async2sync` reset muxes before running `aigmap`.
+    When `preserve_mux=True` (for Kleene dual-rail X-propagation), stops before `aigmap`
+    so `$_MUX_` cells stay intact.
+    """
+    yosys = resolve_tool("yosys")
+    p_pre = work_dir / f"pre_{top}_{'mux' if preserve_mux else 'aig'}.json"
+    jpath = work_dir / f"step_{top}_{'mux' if preserve_mux else 'aig'}.json"
+    if preserve_mux:
+        ys = (
+            f"read_verilog -formal -sv {formal_verilog}; "
+            f"prep -top {top} -flatten; delete t:$scopeinfo; memory_map; async2sync; opt_dff -keepdc; "
+            f"dffunmap; techmap; opt_clean; write_json {jpath}"
+        )
+    else:
+        ys = (
+            f"read_verilog -formal -sv {formal_verilog}; "
+            f"prep -top {top} -flatten; delete t:$scopeinfo; memory_map; async2sync; opt_dff -keepdc; "
+            f"dffunmap; techmap; opt_clean; write_json {p_pre}; "
+            f"aigmap; opt_clean; write_json {jpath}"
+        )
+    r = run_safe([yosys, "-q", "-p", ys], cwd=work_dir, timeout=timeout, mem_limit_mb=4096.0)
+    if r.returncode != 0 or not jpath.is_file():
+        return None
+    return _load_step_model_pair(jpath, jpath if preserve_mux else p_pre, top=top)
 
 
 def _eval_gates_u64_dense(
@@ -1348,6 +1352,1772 @@ def _emit_step_abc_cec_check(
     if not ok_base:
         return False, f"base:{msg_base}"
     return True, "abc_cec_bijection"
+
+
+def _try_step_mul_cut_arisca_cec(
+    *,
+    gold_m: _StepModel,
+    cand_m: _StepModel,
+    gate_formal_v: Path,
+    gate_top: str,
+    eqs: list[_Eq],
+    reset_port: str,
+    reset_active: int,
+    output_masks: dict[str, str],
+    work_dir: Path,
+    timeout: float = 55.0,
+    base_eqs: list[_Eq] | None = None,
+) -> tuple[bool, str]:
+    """Sound 1-step LCF multiplier/MAC cut-substitution proof (`arisca` + self-differential `abc cec`).
+
+    When direct 1-step `abc cec` times out on wide cross-architecture multipliers/MACs
+    (e.g. perturbed Wallace/CSA netlist vs `*` in candidate RTL):
+      0. Base reset check on UNCUT models (`_emit_step_abc_cec_check(..., base_only=True)`).
+      1. Extract word-level `$mul` (and exclusive exact `$mul -> $add` MAC) cells from `gate_formal_v`.
+      2. Locate matching `(A, B [, C], Z)` bits in `gold_m` via 2048-lane random + per-bit cone-localized
+         CaDiCaL SAT witnesses, then formally filter `stop_bits` via exact incremental SAT under `Q_gold == Q_cand`.
+      3. Prove `Z_gold == A * B [+ C] (mod 2^W_Z)` using the Unsigned-Core (`arisca`) + Hypercube
+         1-Bit-Flip Self-Differential (`abc cec`) theorem (handling both unconstrained and
+         implication-constrained `A[W-1] => A[W-2]` signed multipliers).
+      4. Cross-check all used input cuts via `abc cec` (Part 1b), substitute BOTH `Z_gold` (including
+         1-hop pure-cone XOR top bits via `v := u ^ cut_lit ^ inv`) and `Z_cand` with a shared fresh
+         universally-quantified cut vector `mul_cut`, and prove the multiplier-free 1-step miter via `abc cec`!
+    """
+    t0 = time.monotonic()
+    deadline = t0 + max(10.0, float(timeout))
+    # Ultra-fast pre-filter: skip immediately with 0 Yosys overhead if candidate has no multiplication.
+    try:
+        gf_text = gate_formal_v.read_text(encoding="utf-8", errors="ignore")
+        if "*" not in gf_text and "$mul" not in gf_text:
+            return False, "no_mul_syntax"
+    except OSError:
+        return False, "read_fail"
+
+    try:
+        yosys = resolve_tool("yosys")
+        abc = resolve_tool("yosys-abc")
+        aigtoaig = resolve_tool("aigtoaig")
+        arisca = resolve_tool("arisca")
+    except FileNotFoundError:
+        return False, "arisca_unavailable"
+
+    try:
+        from pysat.solvers import Cadical195  # type: ignore[import-not-found]
+    except Exception:
+        return False, "pysat_unavailable"
+
+    cut_dir = work_dir / "mul_cut_arisca"
+    cut_dir.mkdir(parents=True, exist_ok=True)
+
+    # 0. Sound UNCUT base reset check first (collapses in ~0.3s via rst=reset_active!)
+    base_check_eqs = eqs if base_eqs is None else base_eqs
+    if base_check_eqs:
+        ok_b, msg_b = _emit_step_abc_cec_check(
+            gold_m,
+            cand_m,
+            eqs,
+            reset_port=reset_port,
+            reset_active=reset_active,
+            output_masks=output_masks,
+            work_dir=cut_dir,
+            timeout=min(12.0, max(5.0, (deadline - time.monotonic()) * 0.20)),
+            base_eqs=base_check_eqs,
+            base_only=True,
+        )
+        if not ok_b:
+            return False, f"mulcut_{msg_b}"
+
+    # 1. Inspect `gate_formal_v` pre-techmap to discover word-level `$mul` and exclusive exact `$mul -> $add` MACs
+    wl_j = cut_dir / "cand_wl.json"
+    r_wl = run_safe(
+        [
+            yosys, "-q", "-p",
+            f"read_verilog -formal -sv {gate_formal_v}; "
+            f"prep -top {gate_top} -flatten; delete t:$scopeinfo; memory_map; async2sync; "
+            f"opt_dff -keepdc; dffunmap; opt_clean; write_json {wl_j}",
+        ],
+        cwd=cut_dir,
+        timeout=min(20.0, max(5.0, (deadline - time.monotonic()) * 0.30)),
+        mem_limit_mb=4096.0,
+    )
+    if r_wl.returncode != 0 or not wl_j.is_file():
+        return False, "wl_extract_fail"
+
+    wdata = json.loads(wl_j.read_text(encoding="utf-8"))
+    wmod = wdata["modules"].get(gate_top)
+    if not wmod:
+        return False, "wl_no_top"
+    cells = wmod.get("cells", {})
+    bit_consumers: dict[int, set[str]] = defaultdict(set)
+    po_bit_set: set[int] = set()
+    for pinfo in wmod.get("ports", {}).values():
+        if pinfo.get("direction") == "output":
+            for b in pinfo.get("bits", []):
+                if isinstance(b, int):
+                    po_bit_set.add(b)
+    for cn, c in cells.items():
+        for pk, pbits in c.get("connections", {}).items():
+            if pk != "Y":
+                for b in pbits:
+                    if isinstance(b, int):
+                        bit_consumers[b].add(cn)
+
+    mul_specs: list[dict[str, Any]] = []
+    for cn, c in sorted(cells.items()):
+        if c.get("type") != "$mul":
+            continue
+        con = c["connections"]
+        par = c.get("parameters", {})
+        a_bits = list(con["A"])
+        b_bits = list(con["B"])
+        y_bits = list(con["Y"])
+        if len(a_bits) < 6 or len(b_bits) < 6 or len(y_bits) < 12:
+            continue
+        a_sig = int(par.get("A_SIGNED", "0"), 2) != 0
+        b_sig = int(par.get("B_SIGNED", "0"), 2) != 0
+        y_int_bits = [yb for yb in y_bits if isinstance(yb, int)]
+        all_y_users: set[str] = set()
+        for yb in y_int_bits:
+            all_y_users |= bit_consumers.get(yb, set())
+        mac_found = None
+        if len(all_y_users) == 1 and not any(yb in po_bit_set for yb in y_int_bits):
+            acn = next(iter(all_y_users))
+            ac = cells[acn]
+            if ac.get("type") == "$add":
+                acon = ac["connections"]
+                apar = ac.get("parameters", {})
+                z_bits = list(acon["Y"])
+                wz = len(z_bits)
+                for side_y, side_c in (("A", "B"), ("B", "A")):
+                    ya_bits = list(acon[side_y])
+                    c_sig = int(apar.get(f"{side_c}_SIGNED", "0"), 2) != 0
+                    if len(ya_bits) >= len(y_bits) and ya_bits[: len(y_bits)] == y_bits:
+                        ext = ya_bits[len(y_bits) :]
+                        ok_ext = (len(y_bits) >= wz) or (
+                            len(y_bits) >= len(a_bits) + len(b_bits)
+                            and (
+                                (not a_sig and not b_sig and all(eb == "0" for eb in ext))
+                                or (a_sig and b_sig and all(eb == y_bits[-1] for eb in ext))
+                            )
+                        )
+                        if ok_ext and (len(ya_bits) >= wz or len(y_bits) >= len(a_bits) + len(b_bits)):
+                            raw_c = list(acon[side_c])
+                            if len(raw_c) >= wz:
+                                c_ext = raw_c[:wz]
+                            else:
+                                pad = raw_c[-1] if (c_sig and raw_c) else "0"
+                                c_ext = raw_c + [pad] * (wz - len(raw_c))
+                            mac_found = (acn, c_ext, z_bits)
+                            break
+        if mac_found is not None:
+            acn, c_bits, z_bits = mac_found
+            mul_specs.append({
+                "kind": "mac", "del_cells": [cn, acn],
+                "a": a_bits, "b": b_bits, "c": c_bits, "z": z_bits,
+                "a_signed": a_sig, "b_signed": b_sig,
+            })
+        else:
+            mul_specs.append({
+                "kind": "mul", "del_cells": [cn],
+                "a": a_bits, "b": b_bits, "c": None, "z": y_bits,
+                "a_signed": a_sig, "b_signed": b_sig,
+            })
+
+    if not mul_specs or len(mul_specs) > 8:
+        return False, "no_mul_cells"
+
+    # 2. Lower probe model exposing `(a, b, [c], z)` for simulation matching
+    wmod_probe = json.loads(wl_j.read_text(encoding="utf-8"))
+    pm = wmod_probe["modules"][gate_top]
+    for mi, ms in enumerate(mul_specs):
+        for role in ("a", "b", "c", "z"):
+            if ms[role] is not None:
+                pm["ports"][f"__nx_mc_{mi}_{role}"] = {"direction": "output", "bits": ms[role]}
+    probe_j = cut_dir / "cand_probe_wl.json"
+    probe_pre_j = cut_dir / "cand_probe_pre.json"
+    probe_aig_j = cut_dir / "cand_probe_aig.json"
+    probe_j.write_text(json.dumps(wmod_probe), encoding="utf-8")
+    r_pa = run_safe(
+        [yosys, "-q", "-p", f"read_json {probe_j}; techmap; opt_clean; write_json {probe_pre_j}; aigmap; opt_clean; write_json {probe_aig_j}"],
+        cwd=cut_dir,
+        timeout=min(20.0, max(5.0, (deadline - time.monotonic()) * 0.30)),
+        mem_limit_mb=4096.0,
+    )
+    if r_pa.returncode != 0 or not probe_aig_j.is_file():
+        return False, "probe_aig_fail"
+    cm_probe = _load_step_model_pair(probe_aig_j, probe_pre_j, top=gate_top)
+    if cm_probe is None:
+        return False, "probe_parse_fail"
+
+    def _remap_eqs(src_m: _StepModel, dst_m: _StepModel, src_eqs: list[_Eq]) -> list[_Eq]:
+        s2d: dict[int, int] = {}
+        for ff in src_m.ffs:
+            for nm in ff.names:
+                if nm in dst_m.name_to_ff:
+                    s2d[ff.idx] = dst_m.name_to_ff[nm]
+                    break
+        out_eqs: list[_Eq] = []
+        for sa, ia, sb_, ib, pol in src_eqs:
+            if sa == "G" and sb_ == "C" and ib in s2d:
+                out_eqs.append(("G", ia, "C", s2d[ib], pol))
+            elif sa == "G" and sb_ in ("G", "K"):
+                out_eqs.append((sa, ia, sb_, ib, pol))
+            elif sa == "C" and sb_ == "C" and ia in s2d and ib in s2d:
+                out_eqs.append(("C", s2d[ia], "C", s2d[ib], pol))
+            elif sa == "C" and sb_ == "K" and ia in s2d:
+                out_eqs.append(("C", s2d[ia], "K", ib, pol))
+        return out_eqs
+
+    eqs_pa = _remap_eqs(cand_m, cm_probe, eqs)
+    if len(eqs_pa) < len(eqs):
+        return False, "probe_ff_remap_incomplete"
+
+    # Helper: union-find over FF equations (G-C, G-G, C-C, G-K, C-K)
+    def _build_uf(eq_list: list[_Eq]):
+        uf_p: dict[tuple[str, int], tuple[str, int]] = {}
+        uf_pol: dict[tuple[str, int], int] = {}
+        uf_k: dict[tuple[str, int], int] = {}
+
+        def _uff(x: tuple[str, int]) -> tuple[tuple[str, int], int]:
+            if x not in uf_p:
+                uf_p[x] = x
+                uf_pol[x] = 0
+                return x, 0
+            if uf_p[x] == x:
+                return x, 0
+            r, rp = _uff(uf_p[x])
+            p = uf_pol[x] ^ rp
+            uf_p[x] = r
+            uf_pol[x] = p
+            return r, p
+
+        for sa, ia, sb_, ib, pol in eq_list:
+            if sb_ == "K":
+                r, rp = _uff((sa, ia))
+                uf_k[r] = (ib ^ pol) ^ rp
+            else:
+                ra, pa = _uff((sa, ia))
+                rb, pb = _uff((sb_, ib))
+                if ra != rb:
+                    uf_p[rb] = ra
+                    uf_pol[rb] = pa ^ pb ^ pol
+                    if rb in uf_k and ra not in uf_k:
+                        uf_k[ra] = uf_k[rb] ^ uf_pol[rb]
+        return _uff, uf_k
+
+    # 3. 2048-lane random simulation + per-bit cone-localized SAT witnesses for rare mul-input bits
+    g_nxt, g_pi, g_ffq, _, g_any, g_ops = _compile_dense_sim(gold_m)
+    c_nxt, c_pi, c_ffq, _, c_any, c_ops = _compile_dense_sim(cm_probe)
+
+    def _bit_slots(m_obj: _StepModel, pi_s, ffq_s, any_s, ops) -> dict[int, int]:
+        b2s: dict[int, int] = {}
+        for k, b in m_obj.pi_bits.items():
+            b2s[b] = pi_s[k]
+        for i, ff in enumerate(m_obj.ffs):
+            b2s[ff.q_bit] = ffq_s[i]
+        for i, ab in enumerate(m_obj.any_bits):
+            b2s[ab] = any_s[i]
+        for idx_g, (y, _, _) in enumerate(m_obj.gates):
+            b2s[y] = ops[idx_g][0]
+        return b2s
+
+    g_b2s = _bit_slots(gold_m, g_pi, g_ffq, g_any, g_ops)
+    c_b2s = _bit_slots(cm_probe, c_pi, c_ffq, c_any, c_ops)
+    g_s2b = {s: b for b, s in g_b2s.items()}
+
+    rng = random.Random(20261216)
+    ins = [p for p in gold_m.ports if p["direction"] == "input" and not p["name"].startswith("__nx_")]
+    w_lane = 1024
+    mask_w = (1 << w_lane) - 1
+    g_sigs: list[list[int]] = [[] for _ in range(g_nxt)]
+    c_sigs: list[list[int]] = [[] for _ in range(c_nxt)]
+    sig_masks: list[int] = []
+    _uff_pa, _ufk_pa = _build_uf(eqs_pa)
+
+    def _run_sim_chunk(gv: list[int], cv: list[int], mask: int) -> None:
+        _eval_gates_u64_dense(g_ops, gv, mask=mask)
+        _eval_gates_u64_dense(c_ops, cv, mask=mask)
+        for s in range(g_nxt):
+            g_sigs[s].append(gv[s])
+        for s in range(c_nxt):
+            c_sigs[s].append(cv[s])
+        sig_masks.append(mask)
+
+    for _ in range(2):
+        gv = [0] * g_nxt
+        gv[1] = mask_w
+        cv = [0] * c_nxt
+        cv[1] = mask_w
+        root_val: dict[tuple[str, int], int] = {}
+        for gi in range(len(gold_m.ffs)):
+            r, p = _uff_pa(("G", gi))
+            if r in _ufk_pa:
+                gv[g_ffq[gi]] = mask_w if (_ufk_pa[r] ^ p) else 0
+            else:
+                w = root_val.setdefault(r, rng.getrandbits(w_lane))
+                gv[g_ffq[gi]] = (w ^ mask_w) if p else w
+        for ci in range(len(cm_probe.ffs)):
+            r, p = _uff_pa(("C", ci))
+            if r in _ufk_pa:
+                cv[c_ffq[ci]] = mask_w if (_ufk_pa[r] ^ p) else 0
+            else:
+                w = root_val.setdefault(r, rng.getrandbits(w_lane))
+                cv[c_ffq[ci]] = (w ^ mask_w) if p else w
+        for p_info in ins:
+            pn = p_info["name"]
+            for bi in range(p_info["width"]):
+                w = rng.getrandbits(w_lane)
+                if (pn, bi) in g_pi:
+                    gv[g_pi[(pn, bi)]] = w
+                if (pn, bi) in c_pi:
+                    cv[c_pi[(pn, bi)]] = w
+        _run_sim_chunk(gv, cv, mask_w)
+
+    # Helper: encode gate cone into a CaDiCaL solver
+    def _encode_gates_cnf(solver: Any, cone: list[tuple[int, str, list[int | str]]], vmap_side: dict[int, int], nxt_box: list[int]):
+        def _lv(x: int | str) -> int:
+            if isinstance(x, str):
+                return 1 if x == "1" else -1
+            v = vmap_side.get(x)
+            if v is None:
+                v = nxt_box[0]
+                nxt_box[0] += 1
+                vmap_side[x] = v
+            return v
+
+        for y, ct, inps in cone:
+            vy = _lv(y)
+            va = _lv(inps[0])
+            if ct == "$_BUF_":
+                solver.add_clause([-vy, va])
+                solver.add_clause([vy, -va])
+            elif ct == "$_NOT_":
+                solver.add_clause([-vy, -va])
+                solver.add_clause([vy, va])
+            elif ct in ("$_AND_", "$_NAND_"):
+                vb = _lv(inps[1])
+                t = vy if ct == "$_AND_" else -vy
+                solver.add_clause([-t, va])
+                solver.add_clause([-t, vb])
+                solver.add_clause([t, -va, -vb])
+            elif ct in ("$_OR_", "$_NOR_"):
+                vb = _lv(inps[1])
+                t = vy if ct == "$_OR_" else -vy
+                solver.add_clause([t, -va])
+                solver.add_clause([t, -vb])
+                solver.add_clause([-t, va, vb])
+            elif ct in ("$_ANDNOT_", "$_ORNOT_"):
+                vb = -_lv(inps[1])
+                if ct == "$_ANDNOT_":
+                    solver.add_clause([-vy, va])
+                    solver.add_clause([-vy, vb])
+                    solver.add_clause([vy, -va, -vb])
+                else:
+                    solver.add_clause([vy, -va])
+                    solver.add_clause([vy, -vb])
+                    solver.add_clause([-vy, va, vb])
+            elif ct in ("$_XOR_", "$_XNOR_"):
+                vb = _lv(inps[1])
+                t = vy if ct == "$_XOR_" else -vy
+                solver.add_clause([-t, va, vb])
+                solver.add_clause([-t, -va, -vb])
+                solver.add_clause([t, -va, vb])
+                solver.add_clause([t, va, -vb])
+            elif ct in ("$_MUX_", "$_NMUX_"):
+                vb = _lv(inps[1])
+                vs = _lv(inps[2])
+                t = vy if ct == "$_MUX_" else -vy
+                solver.add_clause([-vs, -t, vb])
+                solver.add_clause([-vs, t, -vb])
+                solver.add_clause([vs, -t, va])
+                solver.add_clause([vs, t, -va])
+        return _lv
+
+    c_drv_p = {y: (ct, inps) for y, ct, inps in cm_probe.gates}
+    rare_c_bits: list[tuple[int, int]] = []
+    seen_rare: set[int] = set()
+    for mi, ms in enumerate(mul_specs):
+        for role in ("a", "b", "c"):
+            if ms[role] is None:
+                continue
+            for bi in range(len(ms[role])):
+                cb = cm_probe.po_bits[(f"__nx_mc_{mi}_{role}", bi)]
+                if not isinstance(cb, int) or cb in seen_rare:
+                    continue
+                cs = c_b2s[cb]
+                all0 = all(v == 0 for v in c_sigs[cs])
+                all1 = all(v == m for v, m in zip(c_sigs[cs], sig_masks))
+                if all0 or all1:
+                    seen_rare.add(cb)
+                    rare_c_bits.append((cb, 1 if all0 else 0))
+
+    if rare_c_bits and time.monotonic() < deadline - 8.0:
+        per_bit_leaves: dict[int, set[int]] = {}
+        cone_gates: list[tuple[int, str, list[int | str]]] = []
+        vis_r: set[int] = set()
+        for cb, _ in rare_c_bits:
+            leaves_cb: set[int] = set()
+            vis_cb: set[int] = set()
+            stk = [cb]
+            while stk:
+                nb = stk.pop()
+                if nb in vis_cb:
+                    continue
+                vis_cb.add(nb)
+                if nb not in c_drv_p:
+                    leaves_cb.add(nb)
+                    continue
+                for x in c_drv_p[nb][1]:
+                    if isinstance(x, int) and x not in vis_cb:
+                        stk.append(x)
+            per_bit_leaves[cb] = leaves_cb
+            # Iterative post-order DFS for `cone_gates`
+            if cb not in vis_r and cb in c_drv_p:
+                st2: list[tuple[int, bool]] = [(cb, False)]
+                while st2:
+                    nb, post = st2.pop()
+                    if post:
+                        ct, inps = c_drv_p[nb]
+                        cone_gates.append((nb, ct, inps))
+                        continue
+                    if nb in vis_r or nb not in c_drv_p:
+                        continue
+                    vis_r.add(nb)
+                    st2.append((nb, True))
+                    for x in c_drv_p[nb][1]:
+                        if isinstance(x, int) and x in c_drv_p and x not in vis_r:
+                            st2.append((x, False))
+
+        s_rw = Cadical195()
+        s_rw.add_clause([1])
+        vmap_r: dict[int, int] = {}
+        nxt_rb = [2]
+        # Honor C-C and C-K eqs in witness search
+        root_rv: dict[tuple[str, int], int] = {}
+        for ci in range(len(cm_probe.ffs)):
+            r, p = _uff_pa(("C", ci))
+            if r in _ufk_pa:
+                vmap_r[cm_probe.ffs[ci].q_bit] = 1 if (_ufk_pa[r] ^ p) else -1
+            elif r in root_rv:
+                vmap_r[cm_probe.ffs[ci].q_bit] = -root_rv[r] if p else root_rv[r]
+            else:
+                v = nxt_rb[0]
+                nxt_rb[0] += 1
+                root_rv[r] = v
+                vmap_r[cm_probe.ffs[ci].q_bit] = -v if p else v
+        _rlv = _encode_gates_cnf(s_rw, cone_gates, vmap_r, nxt_rb)
+
+        uniq_rare: list[tuple[int, int]] = []
+        for cb, want in rare_c_bits:
+            svc = _rlv(cb)
+            is_dup = False
+            for ucb, _ in uniq_rare:
+                svu = _rlv(ucb)
+                if (not s_rw.solve(assumptions=[svc, -svu])) and (not s_rw.solve(assumptions=[-svc, svu])):
+                    is_dup = True
+                    break
+            if not is_dup:
+                uniq_rare.append((cb, want))
+
+        witnesses: list[tuple[set[int], set[int]]] = []
+
+        def _solve_div(base_a: list[int], rel_b: set[int], n_tr: int) -> None:
+            rel_sv = [vmap_r[b] for b in rel_b if b in vmap_r and abs(vmap_r[b]) > 1]
+            for _ in range(n_tr):
+                if len(witnesses) >= 160:
+                    return
+                cur = list(base_a)
+                if not s_rw.solve(assumptions=cur):
+                    return
+                if rel_sv:
+                    for lv in rng.sample(rel_sv, min(12, len(rel_sv))):
+                        lr = lv if rng.getrandbits(1) else -lv
+                        if s_rw.solve(assumptions=cur + [lr]):
+                            cur.append(lr)
+                if s_rw.solve(assumptions=cur):
+                    witnesses.append(({x for x in s_rw.get_model() if x > 0}, rel_b))
+
+        for iu, (cb, want) in enumerate(uniq_rare):
+            lu = _rlv(cb) if want else -_rlv(cb)
+            ru = per_bit_leaves[cb]
+            _solve_div([lu], ru, 4)
+            for iv, (cb2, want2) in enumerate(uniq_rare):
+                if iv != iu and abs(iv - iu) <= 2:
+                    lv2 = _rlv(cb2) if want2 else -_rlv(cb2)
+                    _solve_div([lu, -lv2], ru | per_bit_leaves[cb2], 1)
+        s_rw.delete()
+
+        if witnesses:
+            sat_lanes = len(witnesses) * 8
+            sat_mask = (1 << sat_lanes) - 1
+            gv = [0] * g_nxt
+            gv[1] = sat_mask
+            cv = [0] * c_nxt
+            cv[1] = sat_mask
+            # Precompute equivalence-class members so witness assignments propagate to ALL C-C / G-C aliases
+            # (never letting an unconstrained lower-index replica FF overwrite a witness-assigned FF!).
+            root_to_c: dict[tuple[str, int], list[tuple[int, int]]] = defaultdict(list)
+            root_to_g: dict[tuple[str, int], list[tuple[int, int]]] = defaultdict(list)
+            for ci in range(len(cm_probe.ffs)):
+                r, p = _uff_pa(("C", ci))
+                root_to_c[r].append((ci, p))
+            for gi in range(len(gold_m.ffs)):
+                r, p = _uff_pa(("G", gi))
+                root_to_g[r].append((gi, p))
+            # Initialize random background CONSISTENTLY per equivalence class first!
+            for r in set(root_to_c) | set(root_to_g):
+                w = (sat_mask if _ufk_pa[r] else 0) if r in _ufk_pa else rng.getrandbits(sat_lanes)
+                for ci, p in root_to_c.get(r, ()):
+                    cv[c_ffq[ci]] = (w ^ sat_mask) if p else w
+                for gi, p in root_to_g.get(r, ()):
+                    gv[g_ffq[gi]] = (w ^ sat_mask) if p else w
+            c_q2ci = {ff.q_bit: i for i, ff in enumerate(cm_probe.ffs)}
+            c_p2pk = {b: pk for pk, b in cm_probe.pi_bits.items()}
+            for wi, (m_set, rel_b) in enumerate(witnesses):
+                bmask = 0xFF << (wi * 8)
+                for rb in rel_b:
+                    sv = vmap_r.get(rb)
+                    if sv is None:
+                        continue
+                    v1 = (sv > 0 and sv in m_set) or (sv < 0 and (-sv) not in m_set)
+                    if rb in c_q2ci:
+                        ci0 = c_q2ci[rb]
+                        r0, p0 = _uff_pa(("C", ci0))
+                        if r0 in _ufk_pa:
+                            continue
+                        root_val_1 = v1 ^ bool(p0)
+                        for ci, p in root_to_c.get(r0, ()):
+                            if root_val_1 ^ bool(p):
+                                cv[c_ffq[ci]] |= bmask
+                            else:
+                                cv[c_ffq[ci]] &= ~bmask
+                        for gi, p in root_to_g.get(r0, ()):
+                            if root_val_1 ^ bool(p):
+                                gv[g_ffq[gi]] |= bmask
+                            else:
+                                gv[g_ffq[gi]] &= ~bmask
+                    elif rb in c_p2pk:
+                        pk = c_p2pk[rb]
+                        if pk in c_pi:
+                            if v1:
+                                cv[c_pi[pk]] |= bmask
+                            else:
+                                cv[c_pi[pk]] &= ~bmask
+                        if pk in g_pi:
+                            if v1:
+                                gv[g_pi[pk]] |= bmask
+                            else:
+                                gv[g_pi[pk]] &= ~bmask
+            _run_sim_chunk(gv, cv, sat_mask)
+
+    g_sig_map: dict[tuple[int, ...], list[tuple[int | str, bool]]] = defaultdict(list)
+    g_sig_map[tuple(0 for _ in sig_masks)].append(("0", False))
+    g_sig_map[tuple(sig_masks)].append(("1", False))
+    for s in range(2, g_nxt):
+        if s not in g_s2b:
+            continue
+        b = g_s2b[s]
+        t = tuple(g_sigs[s])
+        g_sig_map[t].append((b, False))
+        ti = tuple(x ^ m for x, m in zip(t, sig_masks))
+        g_sig_map[ti].append((b, True))
+
+    def _lookup_cand_all(pname: str, width: int) -> list[list[tuple[int | str, bool]]]:
+        res: list[list[tuple[int | str, bool]]] = []
+        for i in range(width):
+            cb = cm_probe.po_bits[(pname, i)]
+            if cb == "0":
+                res.append([("0", False)])
+            elif cb == "1":
+                res.append([("1", False)])
+            else:
+                res.append(list(g_sig_map.get(tuple(c_sigs[c_b2s[cb]]), [])))
+        return res
+
+    g_drv = {y: (ct, inps) for y, ct, inps in gold_m.gates}
+    g_topo_pos = {y: idx for idx, (y, _, _) in enumerate(gold_m.gates)}
+
+    # Helper: run arisca on a pure-unsigned (or direct) AIG with optional `abc dc2 + cec` normalization
+    def _prove_arisca_aig(caig: Path, spec_str: str, tag: str, bud: float) -> bool:
+        caag = cut_dir / f"{tag}.aag"
+        r_conv = run_safe([aigtoaig, str(caig), str(caag)], cwd=cut_dir, timeout=10.0)
+        if r_conv.returncode != 0 or not caag.is_file():
+            return False
+        t_start = time.monotonic()
+        # Stage 1: raw heuristic low (finishes clean/perturbed unsigned MACs in ~0.15-0.5s!)
+        r1 = run_safe(
+            [arisca, str(caag), "-m", "heuristic", "--cone-expansion", "low", "--spec", spec_str],
+            cwd=cut_dir,
+            timeout=min(4.0, max(1.5, bud * 0.35)),
+            mem_limit_mb=4096.0,
+        )
+        if r1.returncode == 0 and "Verification success" in r1.output:
+            return True
+        if "Verification failed" in r1.output:
+            return False
+        rem_a = bud - (time.monotonic() - t_start)
+        if rem_a < 2.0:
+            return False
+        # Stage 2: ABC dc2 + independent ABC cec soundness bridge -> arisca heuristic/dfs
+        copt = cut_dir / f"{tag}_opt.aig"
+        copt_aag = cut_dir / f"{tag}_opt.aag"
+        run_safe([abc, "-c", f"read_aiger {caig}; strash; dc2; dc2; write_aiger {copt}"], cwd=cut_dir, timeout=min(8.0, rem_a * 0.4))
+        if copt.is_file():
+            rc_br = run_safe([abc, "-c", f"cec {caig} {copt}"], cwd=cut_dir, timeout=min(8.0, rem_a * 0.4))
+            if "Networks are equivalent" in rc_br.output:
+                run_safe([aigtoaig, str(copt), str(copt_aag)], cwd=cut_dir, timeout=8.0)
+        for af, margs in (
+            (copt_aag, ["-m", "heuristic", "--cone-expansion", "low"]),
+            (copt_aag, ["-m", "dfs"]),
+            (caag, ["-m", "dfs"]),
+        ):
+            rem_a = bud - (time.monotonic() - t_start)
+            if rem_a < 1.5 or not af.is_file():
+                continue
+            r2 = run_safe([arisca, str(af), *margs, "--spec", spec_str], cwd=cut_dir, timeout=min(rem_a, 8.0), mem_limit_mb=4096.0)
+            if r2.returncode == 0 and "Verification success" in r2.output:
+                return True
+            if "Verification failed" in r2.output:
+                return False
+        return False
+
+    proved_cuts: list[tuple[int, dict[str, Any], list[tuple[tuple[int, bool], tuple[str, int]]], list[tuple[tuple[str, int], tuple[str, int], bool]], list[tuple[str, Any]]]] = []
+    last_fail = "none"
+
+    for mi, ms in enumerate(mul_specs):
+        if time.monotonic() >= deadline - 6.0:
+            last_fail = "deadline"
+            break
+        hits_all: dict[str, list[list[tuple[int | str, bool]]]] = {}
+        for role in ("a", "b", "c", "z"):
+            if ms[role] is None:
+                continue
+            hits_all[role] = _lookup_cand_all(f"__nx_mc_{mi}_{role}", len(ms[role]))
+        a_all = hits_all["a"]
+        b_all = hits_all["b"]
+        c_all = hits_all.get("c")
+        z_all = hits_all["z"]
+        if not (all(a_all) and all(b_all) and (c_all is None or all(c_all))):
+            last_fail = f"sim_in_miss(a={sum(bool(x) for x in a_all)}/{len(a_all)},b={sum(bool(x) for x in b_all)}/{len(b_all)},c={sum(bool(x) for x in (c_all or []))} )"
+            continue
+
+        # 4a. Exact incremental CaDiCaL SAT alias verification under `Q_gold == Q_cand`
+        in_order_list: list[tuple[str, list[list[tuple[int | str, bool]]]]] = [("a", a_all), ("b", b_all)] + (
+            [("c", c_all)] if c_all is not None else []
+        )
+        cand_in_aliases: list[tuple[int, str, int, bool]] = []
+        seen_gb: set[int] = set()
+        for rname, lst_all in in_order_list:
+            for bi, aliases in enumerate(lst_all):
+                if len(aliases) > 64:
+                    continue
+                for gb, ginv in aliases:
+                    if isinstance(gb, int) and gb not in seen_gb:
+                        seen_gb.add(gb)
+                        cand_in_aliases.append((gb, rname, bi, ginv))
+
+        g_cone: list[tuple[int, str, list[int | str]]] = []
+        vis_g: set[int] = set()
+        for gb, _, _, _ in cand_in_aliases:
+            if gb not in vis_g and gb in g_drv:
+                st = [(gb, False)]
+                while st:
+                    nb, post = st.pop()
+                    if post:
+                        ct, inps = g_drv[nb]
+                        g_cone.append((nb, ct, inps))
+                        continue
+                    if nb in vis_g or nb not in g_drv:
+                        continue
+                    vis_g.add(nb)
+                    st.append((nb, True))
+                    for x in g_drv[nb][1]:
+                        if isinstance(x, int) and x in g_drv and x not in vis_g:
+                            st.append((x, False))
+
+        c_cone: list[tuple[int, str, list[int | str]]] = []
+        vis_c: set[int] = set()
+        for rname, lst_all in in_order_list:
+            for bi in range(len(lst_all)):
+                cb = cm_probe.po_bits[(f"__nx_mc_{mi}_{rname}", bi)]
+                if isinstance(cb, int) and cb not in vis_c and cb in c_drv_p:
+                    st = [(cb, False)]
+                    while st:
+                        nb, post = st.pop()
+                        if post:
+                            ct, inps = c_drv_p[nb]
+                            c_cone.append((nb, ct, inps))
+                            continue
+                        if nb in vis_c or nb not in c_drv_p:
+                            continue
+                        vis_c.add(nb)
+                        st.append((nb, True))
+                        for x in c_drv_p[nb][1]:
+                            if isinstance(x, int) and x in c_drv_p and x not in vis_c:
+                                st.append((x, False))
+
+        s_flt = Cadical195()
+        s_flt.add_clause([1])
+        nxt_fb = [2]
+        gv_map: dict[int, int] = {}
+        cv_map: dict[int, int] = {}
+        for k, gb_p in gold_m.pi_bits.items():
+            v = nxt_fb[0]
+            nxt_fb[0] += 1
+            gv_map[gb_p] = v
+            if k in cm_probe.pi_bits:
+                cv_map[cm_probe.pi_bits[k]] = v
+        uf_fv: dict[tuple[str, int], int] = {}
+        for gi in range(len(gold_m.ffs)):
+            r, p = _uff_pa(("G", gi))
+            if r in _ufk_pa:
+                gv_map[gold_m.ffs[gi].q_bit] = 1 if (_ufk_pa[r] ^ p) else -1
+            else:
+                v = uf_fv.get(r)
+                if v is None:
+                    v = nxt_fb[0]
+                    nxt_fb[0] += 1
+                    uf_fv[r] = v
+                gv_map[gold_m.ffs[gi].q_bit] = -v if p else v
+        for ci in range(len(cm_probe.ffs)):
+            r, p = _uff_pa(("C", ci))
+            if r in _ufk_pa:
+                cv_map[cm_probe.ffs[ci].q_bit] = 1 if (_ufk_pa[r] ^ p) else -1
+            else:
+                v = uf_fv.get(r)
+                if v is None:
+                    v = nxt_fb[0]
+                    nxt_fb[0] += 1
+                    uf_fv[r] = v
+                cv_map[cm_probe.ffs[ci].q_bit] = -v if p else v
+
+        _glv = _encode_gates_cnf(s_flt, g_cone, gv_map, nxt_fb)
+        _clv = _encode_gates_cnf(s_flt, c_cone, cv_map, nxt_fb)
+
+        stop_bit_info: dict[int, tuple[str, int, bool]] = {}
+        proved_rb: set[tuple[str, int]] = set()
+        for gb, rname, bi, ginv in cand_in_aliases:
+            cb = cm_probe.po_bits[(f"__nx_mc_{mi}_{rname}", bi)]
+            gl = -_glv(gb) if ginv else _glv(gb)
+            cl = _clv(cb)
+            if (not s_flt.solve(assumptions=[gl, -cl])) and (not s_flt.solve(assumptions=[-gl, cl])):
+                stop_bit_info[gb] = (rname, bi, ginv)
+                proved_rb.add((rname, bi))
+
+        # Check SAT sign-implications (`a[W-1] => a[W-2]` / `b[W-1] => b[W-2]`) on `cm_probe` under `Q_gold == Q_cand`!
+        wa = len(ms["a"])
+        wb = len(ms["b"])
+        wz = len(ms["z"])
+        imp_a = False
+        imp_b = False
+        if ms["a_signed"] and wa >= 2:
+            la_hi = _clv(cm_probe.po_bits[(f"__nx_mc_{mi}_a", wa - 1)])
+            la_lo = _clv(cm_probe.po_bits[(f"__nx_mc_{mi}_a", wa - 2)])
+            imp_a = not s_flt.solve(assumptions=[la_hi, -la_lo])
+        if ms["b_signed"] and wb >= 2:
+            lb_hi = _clv(cm_probe.po_bits[(f"__nx_mc_{mi}_b", wb - 1)])
+            lb_lo = _clv(cm_probe.po_bits[(f"__nx_mc_{mi}_b", wb - 2)])
+            imp_b = not s_flt.solve(assumptions=[lb_hi, -lb_lo])
+        s_flt.delete()
+
+        # Require every non-constant input bit to have at least one proved gold alias
+        ok_all_in = True
+        for rname, lst_all in in_order_list:
+            for bi in range(len(lst_all)):
+                cb = cm_probe.po_bits[(f"__nx_mc_{mi}_{rname}", bi)]
+                if isinstance(cb, int) and (rname, bi) not in proved_rb:
+                    ok_all_in = False
+                    break
+            if not ok_all_in:
+                break
+        if not ok_all_in:
+            last_fail = f"sat_in_miss(proved={len(proved_rb)},cand_al={len(cand_in_aliases)})"
+            continue
+
+        stop_bits = set(stop_bit_info)
+        in_cone: set[int] = set(stop_bits)
+        pure_cone_nodes: list[int] = []
+        for y, _, inps in gold_m.gates:
+            if y in stop_bits:
+                continue
+            if all((isinstance(x, str) or x in in_cone) for x in inps):
+                in_cone.add(y)
+                pure_cone_nodes.append(y)
+
+        # Identify boundary nodes of `in_cone` (nodes in `pure_cone_nodes` with at least one fanout
+        # leaving `in_cone` to an external gate, FF D, or PO) so cuts hit the ACTUAL wires consumed downstream!
+        boundary_set: set[int] = set()
+        for y, _, inps in gold_m.gates:
+            if y not in in_cone:
+                for x in inps:
+                    if isinstance(x, int) and x in in_cone and x not in stop_bits:
+                        boundary_set.add(x)
+        for ff in gold_m.ffs:
+            if isinstance(ff.d_bit, int) and ff.d_bit in in_cone and ff.d_bit not in stop_bits:
+                boundary_set.add(ff.d_bit)
+        for pb in gold_m.po_bits.values():
+            if isinstance(pb, int) and pb in in_cone and pb not in stop_bits:
+                boundary_set.add(pb)
+        boundary_nodes = [y for y in pure_cone_nodes if y in boundary_set]
+
+        # Resolve ALL `wz` output bits (preferring boundary `in_cone` aliases, then boundary 1-hop XORs!).
+        # CRITICAL: include `stop_bits` (e.g. MSB `c[W-1]` in a MAC `z[W-1] = c[W-1] ^ carry`!) as allowed
+        # `u_n` partners in `bnd_sig_map`, while ensuring the substituted wire `v_n` is ALWAYS a non-stop
+        # boundary/cone gate strictly after `u_n` in topological order!
+        bnd_sig_map: dict[tuple[int, ...], list[tuple[int, bool]]] = defaultdict(list)
+        for y in list(boundary_nodes) + sorted(stop_bits):
+            if y not in g_b2s:
+                continue
+            t = tuple(g_sigs[g_b2s[y]])
+            bnd_sig_map[t].append((y, False))
+            ti = tuple(x ^ m for x, m in zip(t, sig_masks))
+            bnd_sig_map[ti].append((y, True))
+        pure_sig_map: dict[tuple[int, ...], tuple[int, bool]] = {}
+        for y in list(pure_cone_nodes) + sorted(stop_bits):
+            if y not in g_b2s:
+                continue
+            t = tuple(g_sigs[g_b2s[y]])
+            if t not in pure_sig_map:
+                pure_sig_map[t] = (y, False)
+            ti = tuple(x ^ m for x, m in zip(t, sig_masks))
+            if ti not in pure_sig_map:
+                pure_sig_map[ti] = (y, True)
+
+        # Precompute 2-hop external consumer gates (outside `in_cone`) for each node in `boundary_nodes | stop_bits`
+        # so 1-hop XOR resolution prioritizes the exact pair `(u_n, v_n)` feeding the SAME external XOR/XNOR logic!
+        ext_users_1: dict[int, set[int]] = defaultdict(set)
+        ext_gate_fanout: dict[int, set[int]] = defaultdict(set)
+        for y, _, inps in gold_m.gates:
+            if y not in in_cone:
+                for x in inps:
+                    if isinstance(x, int):
+                        if x in in_cone:
+                            ext_users_1[x].add(y)
+                        else:
+                            ext_gate_fanout[x].add(y)
+        ext_users_2: dict[int, set[int]] = {}
+        for x, u1 in ext_users_1.items():
+            s2 = set(u1)
+            for g1 in u1:
+                s2 |= ext_gate_fanout.get(g1, set())
+                for g2 in ext_gate_fanout.get(g1, set()):
+                    s2 |= ext_gate_fanout.get(g2, set())
+            ext_users_2[x] = s2
+
+        in_cone_fanout: set[int] = set()
+        for y, _, inps in gold_m.gates:
+            if y in in_cone:
+                for x in inps:
+                    if isinstance(x, int):
+                        in_cone_fanout.add(x)
+
+        # For missing `z[i]`, detect TWO general 1-hop pure-cone patterns in `gold_m`:
+        #   1) Disjoint-NOR `aigmap` XOR/XNOR pair: `g_and = (a & b)`, `g_nor = (~a & ~b)` (both in `boundary_nodes`,
+        #      `g_and & g_nor == 0`, `~(g_and | g_nor) == z[i]` or `g_and | g_nor == z[i]`).
+        #      Exact sound substitution (tautologies!): `g_and := a & ~eff`, `g_nor := ~a & ~eff` (where `eff = a ^ b`),
+        #      collapsing `~g_and & ~g_nor` identically to `eff` regardless of whether `a` or `b` is a `stop_bit`!
+        #   2) General non-disjoint 1-hop XOR pair `(u, v)` (`u ^ v ^ inv == z[i]`, all 4 truth-table cells non-empty,
+        #      `v not in stop_bits`, `topo(v) > topo(u)`): exact sound substitution `v := u ^ cut ^ inv`!
+        # Pre-index `$_AND_` gates in `boundary_nodes` by normalized `(lit_a, lit_b)` to spot `(a & b, ~a & ~b)` in O(1)!
+        def _norm_not(b_in: int | str) -> tuple[int | str, bool]:
+            if isinstance(b_in, int) and b_in in g_drv and g_drv[b_in][0] == "$_NOT_":
+                return g_drv[b_in][1][0], True
+            return b_in, False
+
+        and_pair_map: dict[tuple[tuple[int | str, bool], tuple[int | str, bool]], int] = {}
+        for y in pure_cone_nodes:
+            ct_y, inps_y = g_drv[y]
+            if ct_y == "$_AND_":
+                l0 = _norm_not(inps_y[0])
+                l1 = _norm_not(inps_y[1])
+                key = (l0, l1) if str(l0) <= str(l1) else (l1, l0)
+                and_pair_map[key] = y
+        # Collect all `(g_and, g_nor, base_a_bit, inv_a)` pairs in `pure_cone_nodes`!
+        aig_xor_pairs: list[tuple[int, int, int, bool]] = []
+        seen_xp: set[tuple[int, int]] = set()
+        for ((a0, ia0), (b0, ib0)), y_and in and_pair_map.items():
+            comp_k = ((a0, not ia0), (b0, not ib0))
+            comp_k = comp_k if str(comp_k[0]) <= str(comp_k[1]) else (comp_k[1], comp_k[0])
+            y_nor = and_pair_map.get(comp_k)
+            if y_nor is not None and y_nor != y_and:
+                pair_k = (min(y_and, y_nor), max(y_and, y_nor))
+                if pair_k not in seen_xp and isinstance(a0, int):
+                    seen_xp.add(pair_k)
+                    aig_xor_pairs.append((y_and, y_nor, a0, ia0))
+
+        z_resolved: list[tuple[str, Any]] = []
+        all_z_ok = True
+        for i, aliases in enumerate(z_all):
+            in_c = [(gb, ginv) for gb, ginv in aliases if isinstance(gb, str) or gb in in_cone]
+            if in_c:
+                bnd_c = [(gb, ginv) for gb, ginv in in_c if isinstance(gb, int) and gb in boundary_set]
+                z_resolved.append(("bit", bnd_c[0] if bnd_c else in_c[0]))
+                continue
+            cb = cm_probe.po_bits[(f"__nx_mc_{mi}_z", i)]
+            if isinstance(cb, str):
+                z_resolved.append(("bit", (cb, False)))
+                continue
+            t_want = tuple(c_sigs[c_b2s[cb]])
+            # Pattern 1: Exact `aigmap` XOR/XNOR pair `(g_and = a & b, g_nor = ~a & ~b)` in `boundary_nodes`!
+            found_aig_xor = None
+            for y_and, y_nor, a0, ia0 in aig_xor_pairs:
+                ta = g_sigs[g_b2s[y_and]]
+                tn = g_sigs[g_b2s[y_nor]]
+                # `~(y_and | y_nor)` = `a ^ b` (positive XOR of the normalized literals `a` and `b`)
+                t_xor = tuple((~(x | y)) & m for x, y, m in zip(ta, tn, sig_masks))
+                if t_xor == t_want:
+                    found_aig_xor = (y_and, y_nor, a0, ia0, False)
+                    break
+                t_xnor = tuple((x | y) & m for x, y, m in zip(ta, tn, sig_masks))
+                if t_xnor == t_want:
+                    found_aig_xor = (y_and, y_nor, a0, ia0, True)
+                    break
+            if found_aig_xor is not None:
+                z_resolved.append(("aigxor", found_aig_xor))
+                continue
+            # Pattern 2: General non-disjoint 1-hop XOR pair `(u_n, v_n, inv_h)` (all 4 truth-table cells active!)
+            found_pair = None
+            best_score = (99, 99, 99)
+            for y in boundary_nodes:
+                ty = tuple(g_sigs[g_b2s[y]])
+                t_need = tuple(a ^ b for a, b in zip(t_want, ty))
+                for u_cand, inv_h in bnd_sig_map.get(t_need, ()):
+                    if u_cand == y:
+                        continue
+                    # Reject disjoint pairs (like `a & b` and `~a & ~b`) — require all 4 (u, v) truth-table cells!
+                    tu = g_sigs[g_b2s[u_cand]]
+                    has11 = any((a & b) != 0 for a, b in zip(tu, ty))
+                    has00 = any(((~a) & (~b) & m) != 0 for a, b, m in zip(tu, ty, sig_masks))
+                    has10 = any((a & (~b) & m) != 0 for a, b, m in zip(tu, ty, sig_masks))
+                    has01 = any(((~a) & b & m) != 0 for a, b, m in zip(tu, ty, sig_masks))
+                    if not (has11 and has00 and has10 and has01):
+                        continue
+                    if u_cand in stop_bits:
+                        u_n, v_n = u_cand, y
+                    elif g_topo_pos.get(u_cand, -1) < g_topo_pos.get(y, -1):
+                        u_n, v_n = u_cand, y
+                    else:
+                        u_n, v_n = y, u_cand
+                    if v_n in stop_bits or g_topo_pos.get(v_n, -1) <= g_topo_pos.get(u_n, -1):
+                        continue
+                    shared_ext = bool(ext_users_2.get(u_n, set()) & ext_users_2.get(v_n, set()))
+                    sc = (0 if shared_ext else 1, 1 if v_n in in_cone_fanout else 0, 0 if u_n in boundary_set else 1)
+                    if sc < best_score:
+                        best_score = sc
+                        found_pair = (u_n, v_n, inv_h)
+                        if sc == (0, 0, 0):
+                            break
+                if best_score == (0, 0, 0):
+                    break
+            if found_pair is None:
+                for y in pure_cone_nodes:
+                    ty = tuple(g_sigs[g_b2s[y]])
+                    t_need = tuple(a ^ b for a, b in zip(t_want, ty))
+                    hit = pure_sig_map.get(t_need)
+                    if hit is not None and hit[0] != y:
+                        tu = g_sigs[g_b2s[hit[0]]]
+                        if not (
+                            any((a & b) != 0 for a, b in zip(tu, ty))
+                            and any(((~a) & (~b) & m) != 0 for a, b, m in zip(tu, ty, sig_masks))
+                            and any((a & (~b) & m) != 0 for a, b, m in zip(tu, ty, sig_masks))
+                            and any(((~a) & b & m) != 0 for a, b, m in zip(tu, ty, sig_masks))
+                        ):
+                            continue
+                        u_n, v_n = hit[0], y
+                        if u_n not in stop_bits and g_topo_pos.get(u_n, -1) > g_topo_pos.get(v_n, -1):
+                            u_n, v_n = v_n, u_n
+                        if v_n not in stop_bits and g_topo_pos.get(v_n, -1) > g_topo_pos.get(u_n, -1):
+                            found_pair = (u_n, v_n, hit[1])
+                            break
+            if found_pair is not None:
+                z_resolved.append(("xor", found_pair))
+            else:
+                all_z_ok = False
+                break
+        if not all_z_ok or len(z_resolved) != wz:
+            last_fail = f"z_miss({len(z_resolved)}/{wz},in_cone={len(pure_cone_nodes)})"
+            continue
+
+        # Backward cone extraction from `z_resolved` stopping at `stop_bits`; require ZERO `extra_leaves`!
+        vis_cut: set[int] = set()
+        used_stop_bits: set[int] = set()
+        extra_leaves: set[int] = set()
+        sub_gates: list[tuple[int, str, list[int | str]]] = []
+        roots_z: list[int] = []
+        for kind, val in z_resolved:
+            if kind == "bit" and isinstance(val[0], int):
+                roots_z.append(val[0])
+            elif kind == "xor":
+                roots_z.extend([val[0], val[1]])
+            elif kind == "aigxor":
+                roots_z.extend([val[0], val[1]])
+        for r_b in roots_z:
+            if r_b in stop_bits:
+                used_stop_bits.add(r_b)
+                continue
+            if r_b in vis_cut:
+                continue
+            st = [(r_b, False)]
+            while st:
+                nb, post = st.pop()
+                if post:
+                    ct, inps = g_drv[nb]
+                    sub_gates.append((nb, ct, inps))
+                    continue
+                if nb in stop_bits:
+                    used_stop_bits.add(nb)
+                    continue
+                if nb in vis_cut:
+                    continue
+                vis_cut.add(nb)
+                if nb not in g_drv:
+                    extra_leaves.add(nb)
+                    continue
+                st.append((nb, True))
+                for x in g_drv[nb][1]:
+                    if isinstance(x, int):
+                        if x in stop_bits:
+                            used_stop_bits.add(x)
+                        elif x not in vis_cut:
+                            st.append((x, False))
+        if extra_leaves:
+            last_fail = f"extra_leaves({len(extra_leaves)})"
+            continue
+
+        # Assign canonical 0-based PI indices for `(a, b [, c])` (tracking any merged identical signals to verify in Part 1b)
+        sig_to_pi: dict[tuple[int, ...], tuple[int, bool, tuple[str, int]]] = {}
+        pi_idx = 0
+        role_bit_specs: dict[str, list[tuple[int | str, bool]]] = {}
+        role_bi_to_pi: dict[tuple[str, int], tuple[int | str, bool]] = {}
+        cand_alias_checks: list[tuple[tuple[str, int], tuple[str, int], bool]] = []
+        for rname, lst_all in in_order_list:
+            r_sp: list[tuple[int | str, bool]] = []
+            for bi in range(len(lst_all)):
+                cb = cm_probe.po_bits[(f"__nx_mc_{mi}_{rname}", bi)]
+                if cb in ("0", "1"):
+                    r_sp.append((cb, False))
+                    role_bi_to_pi[(rname, bi)] = (cb, False)
+                else:
+                    t = tuple(c_sigs[c_b2s[cb]])
+                    if t in sig_to_pi:
+                        pid, pinv, rep_rb = sig_to_pi[t]
+                        r_sp.append((pid, pinv))
+                        role_bi_to_pi[(rname, bi)] = (pid, pinv)
+                        cand_alias_checks.append(((rname, bi), rep_rb, pinv))
+                    else:
+                        ti = tuple(x ^ m for x, m in zip(t, sig_masks))
+                        if ti in sig_to_pi:
+                            pid, pinv, rep_rb = sig_to_pi[ti]
+                            r_sp.append((pid, not pinv))
+                            role_bi_to_pi[(rname, bi)] = (pid, not pinv)
+                            cand_alias_checks.append(((rname, bi), rep_rb, not pinv))
+                        else:
+                            sig_to_pi[t] = (pi_idx, False, (rname, bi))
+                            r_sp.append((pi_idx, False))
+                            role_bi_to_pi[(rname, bi)] = (pi_idx, False)
+                            pi_idx += 1
+            role_bit_specs[rname] = r_sp
+
+        # Build the base cut AIG over `0..num_in-1`
+        num_in = pi_idx
+        nxt_v = num_in + 1
+        cut_ands: list[tuple[int, int, int]] = []
+        cut_cache: dict[tuple[int, int], int] = {}
+
+        def _c_and(x: int, y: int) -> int:
+            nonlocal nxt_v
+            if x == 0 or y == 0 or x == (y ^ 1):
+                return 0
+            if x == 1:
+                return y
+            if y == 1 or x == y:
+                return x
+            if x < y:
+                x, y = y, x
+            v = cut_cache.get((x, y))
+            if v is None:
+                v = nxt_v * 2
+                nxt_v += 1
+                cut_ands.append((v, x, y))
+                cut_cache[(x, y)] = v
+            return v
+
+        def _c_or(x: int, y: int) -> int:
+            return _c_and(x ^ 1, y ^ 1) ^ 1
+
+        def _c_xor(x: int, y: int) -> int:
+            if x == 0: return y
+            if y == 0: return x
+            if x == 1: return y ^ 1
+            if y == 1: return x ^ 1
+            if x == y: return 0
+            if x == (y ^ 1): return 1
+            return _c_or(_c_and(x, y ^ 1), _c_and(x ^ 1, y))
+
+        bmap_c: dict[int, int] = {}
+        part1_pairs: list[tuple[tuple[int, bool], tuple[str, int]]] = []
+        for gb in sorted(used_stop_bits):
+            rname, bi, ginv = stop_bit_info[gb]
+            pid, pinv = role_bi_to_pi[(rname, bi)]
+            if isinstance(pid, str):
+                bmap_c[gb] = (1 if pid == "1" else 0) ^ (1 if (ginv ^ pinv) else 0)
+            else:
+                bmap_c[gb] = ((pid + 1) * 2) ^ (1 if (ginv ^ pinv) else 0)
+            part1_pairs.append(((gb, ginv), (rname, bi)))
+
+        def _cref(x: int | str) -> int:
+            return (1 if x == "1" else 0) if isinstance(x, str) else bmap_c[x]
+
+        for y, ct, inps in sub_gates:
+            a_l = _cref(inps[0])
+            if ct == "$_BUF_": bmap_c[y] = a_l
+            elif ct == "$_NOT_": bmap_c[y] = a_l ^ 1
+            elif ct == "$_AND_": bmap_c[y] = _c_and(a_l, _cref(inps[1]))
+            elif ct == "$_NAND_": bmap_c[y] = _c_and(a_l, _cref(inps[1])) ^ 1
+            elif ct == "$_OR_": bmap_c[y] = _c_or(a_l, _cref(inps[1]))
+            elif ct == "$_NOR_": bmap_c[y] = _c_or(a_l, _cref(inps[1])) ^ 1
+            elif ct == "$_XOR_": bmap_c[y] = _c_xor(a_l, _cref(inps[1]))
+            elif ct == "$_XNOR_": bmap_c[y] = _c_xor(a_l, _cref(inps[1])) ^ 1
+            elif ct == "$_ANDNOT_": bmap_c[y] = _c_and(a_l, _cref(inps[1]) ^ 1)
+            elif ct == "$_ORNOT_": bmap_c[y] = _c_or(a_l, _cref(inps[1]) ^ 1)
+            elif ct == "$_MUX_":
+                s_l = _cref(inps[2]); b_l = _cref(inps[1])
+                bmap_c[y] = _c_or(_c_and(s_l, b_l), _c_and(s_l ^ 1, a_l))
+            elif ct == "$_NMUX_":
+                s_l = _cref(inps[2]); b_l = _cref(inps[1])
+                bmap_c[y] = _c_or(_c_and(s_l, b_l), _c_and(s_l ^ 1, a_l)) ^ 1
+
+        z_outs: list[int] = []
+        for kind, val in z_resolved:
+            if kind == "bit":
+                gb, ginv = val
+                z_outs.append(_cref(gb) ^ (1 if ginv else 0))
+            elif kind == "aigxor":
+                y_and, y_nor, _, _, inv_x = val
+                # `~(y_and | y_nor)` = `a ^ b` (`~y_and & ~y_nor`); flip if `inv_x` (`a ^ ~b` = `y_and | y_nor`)
+                z_outs.append(_c_or(_cref(y_and), _cref(y_nor)) ^ (0 if inv_x else 1))
+            else:
+                u_n, v_n, inv_x = val
+                z_outs.append(_c_xor(_cref(u_n), _cref(v_n)) ^ (1 if inv_x else 0))
+
+        # Helper to format a compact Arisca polynomial string for an unsigned word `r_sp` over remapped PIs
+        def _compact_poly(r_sp: list[tuple[int | str, bool]], old_to_new: dict[int, int]) -> str:
+            # First detect clean contiguous un-inverted `[W:off]` runs!
+            if r_sp and all(isinstance(pid, int) and pid in old_to_new for pid, _ in r_sp):
+                new_lits = [old_to_new[pid] ^ (1 if inv else 0) for pid, inv in r_sp]  # type: ignore[index]
+                if all((nl & 1) == 0 for nl in new_lits):
+                    pis = [(nl >> 1) - 1 for nl in new_lits]
+                    if pis == list(range(pis[0], pis[0] + len(pis))):
+                        return f"[{len(pis)}:{pis[0]}]"
+            coef_by_pi: dict[int, int] = defaultdict(int)
+            c_sum = 0
+            for pos, (pid, inv) in enumerate(r_sp):
+                coef = 1 << pos
+                if isinstance(pid, str):
+                    if ((1 if pid == "1" else 0) ^ (1 if inv else 0)):
+                        c_sum += coef
+                else:
+                    nl = old_to_new[pid] ^ (1 if inv else 0)
+                    if nl == 0:
+                        continue
+                    if nl == 1:
+                        c_sum += coef
+                    else:
+                        np_i = (nl >> 1) - 1
+                        if nl & 1:
+                            c_sum += coef
+                            coef_by_pi[np_i] -= coef
+                        else:
+                            coef_by_pi[np_i] += coef
+            parts = ([str(c_sum)] if c_sum else [])
+            for np_i in sorted(coef_by_pi):
+                cv = coef_by_pi[np_i]
+                if cv == 1: parts.append(f"[1:{np_i}]")
+                elif cv == -1: parts.append(f"-[1:{np_i}]")
+                elif cv != 0: parts.append(f"{cv}*[1:{np_i}]")
+            if not parts:
+                return "0"
+            ex = parts[0]
+            for p_s in parts[1:]:
+                ex += p_s if p_s.startswith("-") else f"+{p_s}"
+            return f"({ex})"
+
+        # Helper to specialize `cut_ands`/`z_outs` with fixed input bit values `fix_logical: (role, pos) -> 0|1`
+        # and optionally add a `wz`-bit linear shift vector to the outputs (for self-differential CEC!).
+        def _specialize_cut(
+            fix_logical: dict[tuple[str, int], int],
+            add_vec_fn: Any = None,
+        ) -> tuple[int, list[int], list[tuple[int, int, int]], dict[int, int]]:
+            # Map every unfixed PI bit in canonical order `(a, b [, c])` to fresh 0-based PIs
+            fixed_old_pid: dict[int, int] = {}
+            for (rn, pos), val_l in fix_logical.items():
+                pid, inv = role_bit_specs[rn][pos]
+                if isinstance(pid, int):
+                    fixed_old_pid[pid] = val_l ^ (1 if inv else 0)
+            old_to_new: dict[int, int] = {}
+            new_pi = 0
+            for rn in ("a", "b", "c"):
+                if rn not in role_bit_specs:
+                    continue
+                for pos, (pid, inv) in enumerate(role_bit_specs[rn]):
+                    if isinstance(pid, str) or pid in fixed_old_pid or pid in old_to_new:
+                        continue
+                    old_to_new[pid] = ((new_pi + 1) * 2) ^ (1 if inv else 0)
+                    new_pi += 1
+            lit_tr: dict[int, int] = {0: 0, 1: 1}
+            for old_pid in range(num_in):
+                if old_pid in fixed_old_pid:
+                    lit_tr[(old_pid + 1) * 2] = fixed_old_pid[old_pid]
+                elif old_pid in old_to_new:
+                    lit_tr[(old_pid + 1) * 2] = old_to_new[old_pid]
+                else:
+                    lit_tr[(old_pid + 1) * 2] = 0
+            snxt = new_pi + 1
+            sands: list[tuple[int, int, int]] = []
+            scache: dict[tuple[int, int], int] = {}
+
+            def _sand(x: int, y: int) -> int:
+                nonlocal snxt
+                if x == 0 or y == 0 or x == (y ^ 1): return 0
+                if x == 1: return y
+                if y == 1 or x == y: return x
+                if x < y: x, y = y, x
+                v = scache.get((x, y))
+                if v is None:
+                    v = snxt * 2; snxt += 1; sands.append((v, x, y)); scache[(x, y)] = v
+                return v
+
+            def _sor(x: int, y: int) -> int: return _sand(x ^ 1, y ^ 1) ^ 1
+            def _sxor(x: int, y: int) -> int:
+                if x == 0: return y
+                if y == 0: return x
+                if x == 1: return y ^ 1
+                if y == 1: return x ^ 1
+                if x == y: return 0
+                if x == (y ^ 1): return 1
+                return _sor(_sand(x, y ^ 1), _sand(x ^ 1, y))
+
+            def _tr(l: int) -> int:
+                return lit_tr[l & ~1] ^ (l & 1)
+
+            for lhs, r0, r1 in cut_ands:
+                lit_tr[lhs] = _sand(_tr(r0), _tr(r1))
+            souts = [_tr(ol) for ol in z_outs]
+            if add_vec_fn is not None:
+                yv = add_vec_fn(lit_tr)
+                res_v: list[int] = []
+                carry = 0
+                for xb, yb in zip(souts, yv):
+                    ab = _sxor(xb, yb)
+                    res_v.append(_sxor(ab, carry))
+                    carry = _sor(_sand(xb, yb), _sand(carry, ab))
+                souts = res_v
+            return new_pi, souts, sands, old_to_new
+
+        def _logical_lit(rn: str, pos: int, lit_tr: dict[int, int]) -> int:
+            pid, inv = role_bit_specs[rn][pos]
+            if isinstance(pid, str):
+                return (1 if pid == "1" else 0) ^ (1 if inv else 0)
+            return lit_tr[(pid + 1) * 2] ^ (1 if inv else 0)
+
+        # 4b. Part 2: Prove `Z_gold == A * B [+ C] (mod 2^wz)`!
+        # Unsigned-Core (`arisca`) + Hypercube 1-Bit-Flip Self-Differential (`abc cec`)!
+        a_sig = bool(ms["a_signed"])
+        b_sig = bool(ms["b_signed"])
+        wa_u = wa - 1 if a_sig else wa
+        wb_u = wb - 1 if b_sig else wb
+        fix_uu: dict[tuple[str, int], int] = {}
+        if a_sig:
+            fix_uu[("a", wa - 1)] = 0
+        if b_sig:
+            fix_uu[("b", wb - 1)] = 0
+
+        # Step 2.0: Prove pure unsigned core `UU` via `arisca`
+        npi_uu, outs_uu, ands_uu, o2n_uu = _specialize_cut(fix_uu)
+        uu_aig = cut_dir / f"cut{mi}_UU.aig"
+        _write_binary_aiger(uu_aig, num_inputs=npi_uu, latches_next=[], outputs=outs_uu, ands=ands_uu)
+        sp_uu = f"{_compact_poly(role_bit_specs['a'][:wa_u], o2n_uu)}*{_compact_poly(role_bit_specs['b'][:wb_u], o2n_uu)}"
+        if "c" in role_bit_specs:
+            sp_uu = f"{sp_uu}+{_compact_poly(role_bit_specs['c'][:wz], o2n_uu)}"
+        if not _prove_arisca_aig(uu_aig, sp_uu, f"cut{mi}_UU", min(14.0, max(4.0, (deadline - time.monotonic()) * 0.40))):
+            last_fail = "uu_arisca_fail"
+            continue
+
+        # Helper for 1-bit-flip self-differential ABC CEC:
+        # Prove `Z(fix_lhs) + add_vec == Z(fix_rhs) (mod 2^wz)` where BOTH share identical unfixed PI order!
+        def _prove_diff_branch(
+            fix_lhs: dict[tuple[str, int], int],
+            fix_rhs: dict[tuple[str, int], int],
+            add_vec_fn: Any,
+            tag_b: str,
+            t_cap: float = 10.0,
+        ) -> bool:
+            n1, o1, a1, _ = _specialize_cut(fix_lhs, add_vec_fn=add_vec_fn)
+            n2, o2, a2, _ = _specialize_cut(fix_rhs, add_vec_fn=None)
+            if n1 != n2:
+                return False
+            f1 = cut_dir / f"cut{mi}_{tag_b}_l.aig"
+            f2 = cut_dir / f"cut{mi}_{tag_b}_r.aig"
+            _write_binary_aiger(f1, num_inputs=n1, latches_next=[], outputs=o1, ands=a1)
+            _write_binary_aiger(f2, num_inputs=n2, latches_next=[], outputs=o2, ands=a2)
+            r_c = run_safe([abc, "-c", f"cec {f1} {f2}"], cwd=cut_dir, timeout=max(4.0, t_cap), mem_limit_mb=4096.0)
+            return "Networks are equivalent" in r_c.output
+
+        # Helper to prove a mixed-sign mode (SU or US) directly via `arisca` if 1-bit diff `abc cec` timed out.
+        # Ties `signed_side[W-1] := signed_side[W-2]` when `imp` holds (pure zero-constant W-1 bit signed word!),
+        # or keeps `signed_side[W-1]` free otherwise.
+        def _prove_signed_mode_arisca(a_mode_sig: bool, b_mode_sig: bool, tag_m: str, bud_m: float) -> bool:
+            tie_a = a_mode_sig and imp_a
+            tie_b = b_mode_sig and imp_b
+            wa_k = (wa - 1) if (a_sig and (not a_mode_sig or tie_a)) else wa
+            wb_k = (wb - 1) if (b_sig and (not b_mode_sig or tie_b)) else wb
+            fixed_old: dict[int, int] = {}
+            if a_sig and not a_mode_sig:
+                pa_hi, ia_hi = role_bit_specs["a"][wa - 1]
+                if isinstance(pa_hi, int):
+                    fixed_old[pa_hi] = 0 ^ (1 if ia_hi else 0)
+            if b_sig and not b_mode_sig:
+                pb_hi, ib_hi = role_bit_specs["b"][wb - 1]
+                if isinstance(pb_hi, int):
+                    fixed_old[pb_hi] = 0 ^ (1 if ib_hi else 0)
+            # Map free PIs in canonical order (A[:wa_k], B[:wb_k], C[:wz])
+            skip_old: set[int] = set(fixed_old)
+            if tie_a:
+                pa_hi = role_bit_specs["a"][wa - 1][0]
+                if isinstance(pa_hi, int):
+                    skip_old.add(pa_hi)
+            if tie_b:
+                pb_hi = role_bit_specs["b"][wb - 1][0]
+                if isinstance(pb_hi, int):
+                    skip_old.add(pb_hi)
+            o2n_m: dict[int, int] = {}
+            npi_m = 0
+            for rn, wk in (("a", wa_k), ("b", wb_k), ("c", wz if "c" in role_bit_specs else 0)):
+                if wk == 0 or rn not in role_bit_specs:
+                    continue
+                for pos in range(wk):
+                    pid, inv = role_bit_specs[rn][pos]
+                    if isinstance(pid, str) or pid in skip_old or pid in o2n_m:
+                        continue
+                    o2n_m[pid] = ((npi_m + 1) * 2) ^ (1 if inv else 0)
+                    npi_m += 1
+            lt_m: dict[int, int] = {0: 0, 1: 1}
+            for old_pid in range(num_in):
+                if old_pid in fixed_old:
+                    lt_m[(old_pid + 1) * 2] = fixed_old[old_pid]
+                elif old_pid in o2n_m:
+                    lt_m[(old_pid + 1) * 2] = o2n_m[old_pid]
+                else:
+                    lt_m[(old_pid + 1) * 2] = 0
+            if tie_a:
+                pa_hi, ia_hi = role_bit_specs["a"][wa - 1]
+                pa_lo, ia_lo = role_bit_specs["a"][wa - 2]
+                if isinstance(pa_hi, int) and isinstance(pa_lo, int) and pa_lo in o2n_m:
+                    a_lo_l = o2n_m[pa_lo] ^ (1 if ia_lo else 0)
+                    lt_m[(pa_hi + 1) * 2] = a_lo_l ^ (1 if ia_hi else 0)
+            if tie_b:
+                pb_hi, ib_hi = role_bit_specs["b"][wb - 1]
+                pb_lo, ib_lo = role_bit_specs["b"][wb - 2]
+                if isinstance(pb_hi, int) and isinstance(pb_lo, int) and pb_lo in o2n_m:
+                    b_lo_l = o2n_m[pb_lo] ^ (1 if ib_lo else 0)
+                    lt_m[(pb_hi + 1) * 2] = b_lo_l ^ (1 if ib_hi else 0)
+            snxt = npi_m + 1
+            sands_m: list[tuple[int, int, int]] = []
+            scache_m: dict[tuple[int, int], int] = {}
+
+            def _ma(x: int, y: int) -> int:
+                nonlocal snxt
+                if x == 0 or y == 0 or x == (y ^ 1): return 0
+                if x == 1: return y
+                if y == 1 or x == y: return x
+                if x < y: x, y = y, x
+                v = scache_m.get((x, y))
+                if v is None:
+                    v = snxt * 2; snxt += 1; sands_m.append((v, x, y)); scache_m[(x, y)] = v
+                return v
+
+            for lhs, r0, r1 in cut_ands:
+                lt_m[lhs] = _ma(lt_m[r0 & ~1] ^ (r0 & 1), lt_m[r1 & ~1] ^ (r1 & 1))
+            outs_m = [lt_m[ol & ~1] ^ (ol & 1) for ol in z_outs]
+            maig = cut_dir / f"cut{mi}_{tag_m}.aig"
+            _write_binary_aiger(maig, num_inputs=npi_m, latches_next=[], outputs=outs_m, ands=sands_m)
+
+            def _signed_poly(r_sp: list[tuple[int | str, bool]], is_s: bool) -> str:
+                if not is_s:
+                    return _compact_poly(r_sp, o2n_m)
+                w_loc = len(r_sp)
+                lo_s = _compact_poly(r_sp[: w_loc - 1], o2n_m)
+                p_msb, inv_msb = r_sp[w_loc - 1]
+                if not isinstance(p_msb, int) or p_msb not in o2n_m:
+                    return ""
+                nl = o2n_m[p_msb] ^ (1 if inv_msb else 0)
+                if nl & 1:
+                    return ""
+                np_msb = (nl >> 1) - 1
+                return f"({lo_s}-{1 << (w_loc - 1)}*[1:{np_msb}])"
+
+            sa_s = _signed_poly(role_bit_specs["a"][:wa_k], a_mode_sig)
+            sb_s = _signed_poly(role_bit_specs["b"][:wb_k], b_mode_sig)
+            if not sa_s or not sb_s:
+                return False
+            sp_m = f"{sa_s}*{sb_s}" + (f"+{_compact_poly(role_bit_specs['c'][:wz], o2n_m)}" if "c" in role_bit_specs else "")
+            return _prove_arisca_aig(maig, sp_m, f"cut{mi}_{tag_m}", bud_m)
+
+        branches_ok = True
+        if a_sig and branches_ok:
+            # SU (`a_msb=1, b_msb=0`): try 1-bit diff ABC CEC vs UU (~1.1s), else direct Arisca on SU!
+            fl = {("a", wa - 1): 1, **({("b", wb - 1): 0} if b_sig else {}), **({("a", wa - 2): 1} if imp_a else {})}
+            fr = {("a", wa - 1): 0, **({("b", wb - 1): 0} if b_sig else {}), **({("a", wa - 2): 1} if imp_a else {})}
+
+            def _add_b_sh(lt: dict[int, int]) -> list[int]:
+                bl = [_logical_lit("b", k, lt) for k in range(wb_u)]
+                return ([0] * (wa - 1) + bl + [0] * wz)[:wz]
+
+            branches_ok = _prove_diff_branch(fl, fr, _add_b_sh, "SU_vs_UU", min(3.0, max(2.0, (deadline - time.monotonic()) * 0.25)))
+            if not branches_ok and time.monotonic() < deadline - 6.0:
+                branches_ok = _prove_signed_mode_arisca(True, False, "SU_ar", min(10.0, max(4.0, (deadline - time.monotonic()) * 0.35)))
+
+        if b_sig and branches_ok:
+            # US (`a_msb=0, b_msb=1`): try 1-bit diff ABC CEC vs UU, else direct Arisca on US (~0.9s)!
+            fl = {("b", wb - 1): 1, **({("a", wa - 1): 0} if a_sig else {}), **({("b", wb - 2): 1} if imp_b else {})}
+            fr = {("b", wb - 1): 0, **({("a", wa - 1): 0} if a_sig else {}), **({("b", wb - 2): 1} if imp_b else {})}
+
+            def _add_a_sh(lt: dict[int, int]) -> list[int]:
+                al = [_logical_lit("a", k, lt) for k in range(wa_u)]
+                return ([0] * (wb - 1) + al + [0] * wz)[:wz]
+
+            branches_ok = _prove_diff_branch(fl, fr, _add_a_sh, "US_vs_UU", min(3.0, max(2.0, (deadline - time.monotonic()) * 0.25)))
+            if not branches_ok and time.monotonic() < deadline - 6.0:
+                branches_ok = _prove_signed_mode_arisca(False, True, "US_ar", min(10.0, max(4.0, (deadline - time.monotonic()) * 0.35)))
+
+        if a_sig and b_sig and branches_ok:
+            # SS (`a_msb=1, b_msb=1`): try 1-bit diff ABC CEC vs US (~2.0s), else 1-bit diff vs SU!
+            fl = {("a", wa - 1): 1, ("b", wb - 1): 1, **({("a", wa - 2): 1} if imp_a else {}), **({("b", wb - 2): 1} if imp_b else {})}
+            fr_us = {("a", wa - 1): 0, ("b", wb - 1): 1, **({("a", wa - 2): 1} if imp_a else {}), **({("b", wb - 2): 1} if imp_b else {})}
+
+            def _add_sext_b_sh(lt: dict[int, int]) -> list[int]:
+                bl = [_logical_lit("b", k, lt) for k in range(wb - 1)]
+                return ([0] * (wa - 1) + bl + [1] * wz)[:wz]
+
+            branches_ok = _prove_diff_branch(fl, fr_us, _add_sext_b_sh, "SS_vs_US", min(5.0, max(3.0, (deadline - time.monotonic()) * 0.30)))
+            if not branches_ok and time.monotonic() < deadline - 6.0:
+                branches_ok = _prove_signed_mode_arisca(True, True, "SS_ar", min(8.0, max(3.0, (deadline - time.monotonic()) * 0.30)))
+            if not branches_ok and time.monotonic() < deadline - 6.0:
+                fr_su = {("a", wa - 1): 1, ("b", wb - 1): 0, **({("a", wa - 2): 1} if imp_a else {}), **({("b", wb - 2): 1} if imp_b else {})}
+
+                def _add_sext_a_sh(lt: dict[int, int]) -> list[int]:
+                    al = [_logical_lit("a", k, lt) for k in range(wa - 1)]
+                    return ([0] * (wb - 1) + al + [1] * wz)[:wz]
+
+                branches_ok = _prove_diff_branch(fl, fr_su, _add_sext_a_sh, "SS_vs_SU", min(5.0, max(3.0, (deadline - time.monotonic()) * 0.30)))
+
+        if branches_ok:
+            proved_cuts.append((mi, ms, part1_pairs, cand_alias_checks, z_resolved))
+        else:
+            last_fail = "diff_branch_fail"
+
+    if not proved_cuts:
+        return False, f"no_arisca_proved_cuts:{last_fail}"
+
+    # 5. Build `cm_cut` by deleting proved `$mul`/`$add` cells and replacing `z` with fresh input ports `__nx_mcut_{mi}`
+    wmod_cut = json.loads(wl_j.read_text(encoding="utf-8"))
+    cm_w = wmod_cut["modules"][gate_top]
+    cand_cut_ports: list[tuple[str, int]] = []
+    gold_bit_cuts: dict[int, tuple[int, bool]] = {}            # gold_bit -> (cut_pi_idx, ginv)
+    gold_xor_cuts: dict[int, tuple[int, int, bool]] = {}       # v_bit -> (u_bit, cut_pi_idx, inv_x)
+    gold_aigxor_cuts: dict[int, tuple[int, bool, int, bool]] = {}  # g_and/g_nor -> (a_bit, a_pol, cut_pi_idx, inv_x)
+    cut_offset = 0
+
+    for mi, ms, _, _, z_res in proved_cuts:
+        for role in ("a", "b", "c"):
+            if ms[role] is not None:
+                cm_w["ports"][f"__nx_mc_{mi}_{role}"] = {"direction": "output", "bits": ms[role]}
+        for dcn in ms["del_cells"]:
+            cm_w["cells"].pop(dcn, None)
+        cp_name = f"__nx_mcut_{mi}"
+        cm_w["ports"][cp_name] = {"direction": "input", "bits": ms["z"]}
+        cand_cut_ports.append((cp_name, len(z_res)))
+        for bi, (kind, val) in enumerate(z_res):
+            cidx = cut_offset + bi
+            if kind == "bit" and isinstance(val[0], int):
+                gold_bit_cuts[val[0]] = (cidx, bool(val[1]))
+            elif kind == "aigxor":
+                # `y_and = (a ^ ia0) & b`, `y_nor = ~(a ^ ia0) & ~b`, `eff_xor = ~(y_and | y_nor) = cut ^ inv_x`:
+                # Tautology: `y_and == (a ^ ia0) & ~eff_xor`, `y_nor == ~(a ^ ia0) & ~eff_xor`!
+                y_and, y_nor, a0, ia0, inv_x = val
+                if y_and not in gold_bit_cuts and y_and not in gold_xor_cuts:
+                    gold_aigxor_cuts[y_and] = (a0, bool(ia0), cidx, bool(inv_x))
+                if y_nor not in gold_bit_cuts and y_nor not in gold_xor_cuts:
+                    gold_aigxor_cuts[y_nor] = (a0, not bool(ia0), cidx, bool(inv_x))
+            elif kind == "xor":
+                u_n, v_n, inv_x = val
+                if v_n not in gold_bit_cuts and v_n not in gold_xor_cuts:
+                    gold_xor_cuts[v_n] = (u_n, cidx, bool(inv_x))
+        cut_offset += len(z_res)
+
+    cut_j = cut_dir / "cand_cut_wl.json"
+    cut_pre_j = cut_dir / "cand_cut_pre.json"
+    cut_aig_j = cut_dir / "cand_cut_aig.json"
+    cut_j.write_text(json.dumps(wmod_cut), encoding="utf-8")
+    r_ca = run_safe(
+        [yosys, "-q", "-p", f"read_json {cut_j}; techmap; opt_clean; write_json {cut_pre_j}; aigmap; opt_clean; write_json {cut_aig_j}"],
+        cwd=cut_dir,
+        timeout=min(20.0, max(5.0, deadline - time.monotonic())),
+        mem_limit_mb=4096.0,
+    )
+    if r_ca.returncode != 0 or not cut_aig_j.is_file():
+        return False, "cut_aig_fail"
+    cm_cut = _load_step_model_pair(cut_aig_j, cut_pre_j, top=gate_top)
+    if cm_cut is None:
+        return False, "cut_parse_fail"
+
+    eqs_cut = _remap_eqs(cand_m, cm_cut, eqs)
+    if len(eqs_cut) < len(eqs):
+        return False, "cut_ff_remap_incomplete"
+
+    # Shared combinational AIG emitter for Part 1b (input cross-check) and Part 3 (full cut 1-step miter)
+    def _emit_paired_step_aigs(
+        *,
+        use_cuts: bool,
+        extra_g_outs: list[tuple[int | str, bool]] | None = None,
+        extra_c_outs: list[tuple[int | str, bool]] | None = None,
+        cand_self_eqs: list[tuple[int | str, int | str, bool]] | None = None,
+        include_step_and_po: bool = True,
+        out_g: Path,
+        out_c: Path,
+    ) -> None:
+        in_ports = [p for p in gold_m.ports if p["direction"] == "input" and not p["name"].startswith("__nx_")]
+        out_ports = [p for p in gold_m.ports if p["direction"] == "output" and not p["name"].startswith("__nx_")]
+        v_idx = 1
+        pi_lit: dict[tuple[str, int], int] = {}
+        for p in in_ports:
+            for bi in range(p["width"]):
+                pi_lit[(p["name"], bi)] = v_idx * 2
+                v_idx += 1
+        _uff_c, _ufk_c = _build_uf(eqs_cut)
+        root_l: dict[tuple[str, int], int] = {}
+        gq_lit: dict[int, int] = {}
+        cq_lit: dict[int, int] = {}
+        for gi in range(len(gold_m.ffs)):
+            r, p = _uff_c(("G", gi))
+            if r in _ufk_c:
+                gq_lit[gi] = _ufk_c[r] ^ p
+            else:
+                if r not in root_l:
+                    root_l[r] = v_idx * 2
+                    v_idx += 1
+                gq_lit[gi] = root_l[r] ^ p
+        for ci in range(len(cm_cut.ffs)):
+            r, p = _uff_c(("C", ci))
+            if r in _ufk_c:
+                cq_lit[ci] = _ufk_c[r] ^ p
+            else:
+                if r not in root_l:
+                    root_l[r] = v_idx * 2
+                    v_idx += 1
+                cq_lit[ci] = root_l[r] ^ p
+        g_any_l = {}
+        for ab in gold_m.any_bits:
+            g_any_l[ab] = v_idx * 2
+            v_idx += 1
+        c_any_l = {}
+        for ab in cm_cut.any_bits:
+            c_any_l[ab] = v_idx * 2
+            v_idx += 1
+        cut_lits: list[int] = []
+        c_cut_pi: dict[tuple[str, int], int] = {}
+        if use_cuts:
+            for cp_name, cp_w in cand_cut_ports:
+                for bi in range(cp_w):
+                    lit = v_idx * 2
+                    cut_lits.append(lit)
+                    c_cut_pi[(cp_name, bi)] = lit
+                    v_idx += 1
+        n_in = v_idx - 1
+
+        def _build_side(m: _StepModel, q_l: dict[int, int], a_l: dict[int, int], is_gold: bool):
+            nv = n_in + 1
+            ands_s: list[tuple[int, int, int]] = []
+            cache_s: dict[tuple[int, int], int] = {}
+
+            def _sa(x: int, y: int) -> int:
+                nonlocal nv
+                if x == 0 or y == 0 or x == (y ^ 1): return 0
+                if x == 1: return y
+                if y == 1 or x == y: return x
+                if x < y: x, y = y, x
+                v = cache_s.get((x, y))
+                if v is None:
+                    v = nv * 2; nv += 1; ands_s.append((v, x, y)); cache_s[(x, y)] = v
+                return v
+
+            def _so(x: int, y: int) -> int: return _sa(x ^ 1, y ^ 1) ^ 1
+            def _sx(x: int, y: int) -> int:
+                if x == 0: return y
+                if y == 0: return x
+                if x == 1: return y ^ 1
+                if y == 1: return x ^ 1
+                if x == y: return 0
+                if x == (y ^ 1): return 1
+                return _so(_sa(x, y ^ 1), _sa(x ^ 1, y))
+
+            bm: dict[int, int] = {}
+            for k, b in m.pi_bits.items():
+                if k in pi_lit:
+                    bm[b] = pi_lit[k]
+                elif (not is_gold) and use_cuts and k in c_cut_pi:
+                    bm[b] = c_cut_pi[k]
+                else:
+                    bm[b] = 0
+            for i, ff in enumerate(m.ffs):
+                bm[ff.q_bit] = q_l[i]
+            for ab, lit in a_l.items():
+                bm[ab] = lit
+
+            def _r(x: int | str) -> int:
+                return (1 if x == "1" else 0) if isinstance(x, str) else bm.get(x, 0)
+
+            for y, ct, inps in m.gates:
+                if is_gold and use_cuts:
+                    if y in gold_bit_cuts:
+                        ci_k, gi_k = gold_bit_cuts[y]
+                        bm[y] = cut_lits[ci_k] ^ (1 if gi_k else 0)
+                        continue
+                    if y in gold_aigxor_cuts:
+                        a0, a_pol, ci_k, ix_k = gold_aigxor_cuts[y]
+                        # `eff_xor = cut ^ ix_k`, so `~eff_xor = cut ^ (not ix_k)`!
+                        not_eff = cut_lits[ci_k] ^ (0 if ix_k else 1)
+                        bm[y] = _sa(_r(a0) ^ (1 if a_pol else 0), not_eff)
+                        continue
+                    if y in gold_xor_cuts:
+                        u_n, ci_k, ix_k = gold_xor_cuts[y]
+                        bm[y] = _sx(_r(u_n), cut_lits[ci_k]) ^ (1 if ix_k else 0)
+                        continue
+                a = _r(inps[0])
+                if ct == "$_BUF_": bm[y] = a
+                elif ct == "$_NOT_": bm[y] = a ^ 1
+                elif ct == "$_AND_": bm[y] = _sa(a, _r(inps[1]))
+                elif ct == "$_NAND_": bm[y] = _sa(a, _r(inps[1])) ^ 1
+                elif ct == "$_OR_": bm[y] = _so(a, _r(inps[1]))
+                elif ct == "$_NOR_": bm[y] = _so(a, _r(inps[1])) ^ 1
+                elif ct == "$_XOR_": bm[y] = _sx(a, _r(inps[1]))
+                elif ct == "$_XNOR_": bm[y] = _sx(a, _r(inps[1])) ^ 1
+                elif ct == "$_ANDNOT_": bm[y] = _sa(a, _r(inps[1]) ^ 1)
+                elif ct == "$_ORNOT_": bm[y] = _so(a, _r(inps[1]) ^ 1)
+                elif ct == "$_MUX_":
+                    s = _r(inps[2]); bv = _r(inps[1])
+                    bm[y] = _so(_sa(s, bv), _sa(s ^ 1, a))
+                elif ct == "$_NMUX_":
+                    s = _r(inps[2]); bv = _r(inps[1])
+                    bm[y] = _so(_sa(s, bv), _sa(s ^ 1, a)) ^ 1
+                else:
+                    bm[y] = 0
+            return ands_s, bm, _sa, _sx
+
+        g_ands, g_bm, g_sa, g_sx = _build_side(gold_m, gq_lit, g_any_l, is_gold=True)
+        c_ands, c_bm, c_sa, c_sx = _build_side(cm_cut, cq_lit, c_any_l, is_gold=False)
+
+        def _get(bm: dict[int, int], x: int | str) -> int:
+            return (1 if x == "1" else 0) if isinstance(x, str) else bm.get(x, 0)
+
+        g_outs: list[int] = []
+        c_outs: list[int] = []
+        if extra_g_outs and extra_c_outs:
+            for (gb, ginv), (cb, cinv) in zip(extra_g_outs, extra_c_outs):
+                g_outs.append(_get(g_bm, gb) ^ (1 if ginv else 0))
+                c_outs.append(_get(c_bm, cb) ^ (1 if cinv else 0))
+        if cand_self_eqs:
+            for cb1, cb2, inv_e in cand_self_eqs:
+                g_outs.append(0)
+                c_outs.append(c_sx(_get(c_bm, cb1), _get(c_bm, cb2) ^ (1 if inv_e else 0)))
+        if include_step_and_po:
+            for sa, ia, sb_, ib, pol in eqs_cut:
+                if sa == "G" and sb_ == "C":
+                    g_outs.append(_get(g_bm, gold_m.ffs[ia].d_bit))
+                    c_outs.append(_get(c_bm, cm_cut.ffs[ib].d_bit) ^ pol)
+                elif sa == "G" and sb_ == "K":
+                    g_outs.append(_get(g_bm, gold_m.ffs[ia].d_bit))
+                    c_outs.append(ib ^ pol)
+                elif sa == "G" and sb_ == "G":
+                    g_outs.append(g_sx(_get(g_bm, gold_m.ffs[ia].d_bit), _get(g_bm, gold_m.ffs[ib].d_bit) ^ pol))
+                    c_outs.append(0)
+                elif sa == "C" and sb_ == "K":
+                    g_outs.append(ib ^ pol)
+                    c_outs.append(_get(c_bm, cm_cut.ffs[ia].d_bit))
+                elif sa == "C" and sb_ == "C":
+                    g_outs.append(0)
+                    c_outs.append(c_sx(_get(c_bm, cm_cut.ffs[ia].d_bit), _get(c_bm, cm_cut.ffs[ib].d_bit) ^ pol))
+            for p in out_ports:
+                pn = p["name"]
+                guard = output_masks.get(pn)
+                for bi in range(p["width"]):
+                    gl = _get(g_bm, gold_m.po_bits.get((pn, bi), "0"))
+                    cl = _get(c_bm, cm_cut.po_bits.get((pn, bi), "0"))
+                    if guard:
+                        gm_l = _get(g_bm, gold_m.po_bits.get((guard, 0), "1"))
+                        cm_l = _get(c_bm, cm_cut.po_bits.get((guard, 0), "1"))
+                        g_outs.append(g_sa(gm_l, gl))
+                        c_outs.append(c_sa(cm_l, cl))
+                    else:
+                        g_outs.append(gl)
+                        c_outs.append(cl)
+        _write_binary_aiger(out_g, num_inputs=n_in, latches_next=[], outputs=g_outs, ands=g_ands)
+        _write_binary_aiger(out_c, num_inputs=n_in, latches_next=[], outputs=c_outs, ands=c_ands)
+
+    # Part 1b: Independent ABC CEC cross-check of ALL used input cut points + any merged cand input aliases
+    p1_g_outs: list[tuple[int | str, bool]] = []
+    p1_c_outs: list[tuple[int | str, bool]] = []
+    p1_c_self: list[tuple[int | str, int | str, bool]] = []
+    for mi, _, p1_pairs, c_al_chk, _ in proved_cuts:
+        for (gb, ginv), (rname, bi) in p1_pairs:
+            cb = cm_cut.po_bits[(f"__nx_mc_{mi}_{rname}", bi)]
+            p1_g_outs.append((gb, ginv))
+            p1_c_outs.append((cb, False))
+        for (rn1, bi1), (rn2, bi2), inv_e in c_al_chk:
+            cb1 = cm_cut.po_bits[(f"__nx_mc_{mi}_{rn1}", bi1)]
+            cb2 = cm_cut.po_bits[(f"__nx_mc_{mi}_{rn2}", bi2)]
+            p1_c_self.append((cb1, cb2, inv_e))
+
+    p1_g = cut_dir / "p1_g.aig"
+    p1_c = cut_dir / "p1_c.aig"
+    _emit_paired_step_aigs(
+        use_cuts=False,
+        extra_g_outs=p1_g_outs,
+        extra_c_outs=p1_c_outs,
+        cand_self_eqs=p1_c_self,
+        include_step_and_po=False,
+        out_g=p1_g,
+        out_c=p1_c,
+    )
+    r_p1 = run_safe(
+        [abc, "-c", f"cec {p1_g} {p1_c}"],
+        cwd=cut_dir,
+        timeout=min(15.0, max(5.0, (deadline - time.monotonic()) * 0.40)),
+        mem_limit_mb=6144.0,
+    )
+    if "Networks are equivalent" not in r_p1.output:
+        return False, "part1_input_cec_fail"
+
+    # Part 3: Full multiplier-cut 1-step ABC CEC (all FF next-states + all POs!)
+    p3_g = cut_dir / "p3_g.aig"
+    p3_c = cut_dir / "p3_c.aig"
+    _emit_paired_step_aigs(
+        use_cuts=True,
+        include_step_and_po=True,
+        out_g=p3_g,
+        out_c=p3_c,
+    )
+    r_p3 = run_safe(
+        [abc, "-c", f"cec {p3_g} {p3_c}"],
+        cwd=cut_dir,
+        timeout=min(28.0, max(6.0, deadline - time.monotonic())),
+        mem_limit_mb=6144.0,
+    )
+    if "Networks are equivalent" in r_p3.output:
+        return True, f"arisca_mulcut_cec({len(proved_cuts)}cut)"
+    if "Networks are NOT EQUIVALENT" in r_p3.output:
+        return False, "step:refuted"
+    return False, "part3_step_cec_undecided"
 
 
 def _build_invariant_strengthened_miter(
@@ -3553,7 +5323,12 @@ def try_bijection_inductive_proof(
             step_diag_note = ""
             if not base_unreset:
                 # 100% base-clean complete bijection (e.g. SHA-3, SpMV): fast direct-AIGER ABC CEC first,
-                # reserving budget for 1-step word-level Bitwuzla if wide multipliers don't close in ABC!
+                # reserving budget for Arisca mul-cut CEC / word-level Bitwuzla if wide multipliers don't close!
+                try:
+                    _gf_has_mul = bool(re.search(r"(?<![/@])\*(?![/=])", gate_formal_v.read_text(encoding="utf-8", errors="ignore")))
+                except OSError:
+                    _gf_has_mul = False
+                _abc_cap0 = min(rem_now * 0.25, 10.0) if _gf_has_mul else min(rem_now * 0.35, 25.0)
                 ok_abc, eng_abc = _emit_step_abc_cec_check(
                     gold_m,
                     cand_m,
@@ -3562,7 +5337,7 @@ def try_bijection_inductive_proof(
                     reset_active=reset_active,
                     output_masks=masks,
                     work_dir=tdir,
-                    timeout=min(rem_now * 0.35, 25.0),
+                    timeout=max(6.0, _abc_cap0),
                 )
                 if ok_abc:
                     return BijectionOutcome(
@@ -3586,7 +5361,34 @@ def try_bijection_inductive_proof(
                         pm = [f"{x['port']}({x['n_bad_bits']}b)" for x in sd["po_mismatches"][:5]]
                         step_diag_note = f"; step_sim_mismatch(ffs={sd['n_step_ff_mismatches']} {rm}, pos={sd['n_po_mismatches']} {pm})"
                 else:
-                    # Bit-level ABC CEC undecided (e.g. 48x multipliers in SpMV): try single-frame word-level Bitwuzla!
+                    # Bit-level ABC CEC undecided: first try sound Arisca 1-step mul/MAC cut-substitution
+                    # (handles cross-architecture multipliers in ~3-12s), then fall back to word-level Bitwuzla!
+                    rem_ar = deadline - time.monotonic()
+                    if rem_ar >= 12.0:
+                        ok_ar, eng_ar = _try_step_mul_cut_arisca_cec(
+                            gold_m=gold_m,
+                            cand_m=cand_m,
+                            gate_formal_v=gate_formal_v,
+                            gate_top=gate_top,
+                            eqs=fast_eqs,
+                            reset_port=reset_port,
+                            reset_active=reset_active,
+                            output_masks=masks,
+                            work_dir=tdir,
+                            timeout=min(rem_ar * 0.70, 70.0),
+                            base_eqs=fast_eqs,
+                        )
+                        if ok_ar:
+                            return BijectionOutcome(
+                                status="equiv",
+                                rule="SEQ_BIJECTION_IND",
+                                engine=eng_ar,
+                                elapsed_s=round(time.monotonic() - t0, 3),
+                                n_gold_ffs=n_g_ffs,
+                                n_cand_ffs=len(cand_m.ffs),
+                                n_proved_eqs=len(fast_eqs),
+                                detail=f"complete base + 1-step Arisca mul-cut CEC bijection ({len(fast_eqs)} eqs)",
+                            )
                     rem_wl = deadline - time.monotonic()
                     if rem_wl >= 10.0:
                         ok_wl, eng_wl = _try_step_wordlevel_smtbmc(
@@ -3644,6 +5446,12 @@ def try_bijection_inductive_proof(
                     rem_l1 = deadline - time.monotonic()
                     req_g_x = None if ok_dr else _unreset_sidecond_names(base_clean, base_unreset, gold_m, cand_m, "G")
                     if (ok_dr or req_g_x is not None) and rem_l1 >= 8.0:
+                        # Reserve budget for Arisca mul-cut CEC when candidate contains arithmetic `*`!
+                        try:
+                            _gf_has_mul = bool(re.search(r"(?<![/@])\*(?![/=])", gate_formal_v.read_text(encoding="utf-8", errors="ignore")))
+                        except OSError:
+                            _gf_has_mul = False
+                        _l1_cap = min(rem_l1 * 0.25, 10.0) if _gf_has_mul else min(rem_l1 * (0.90 if ok_dr else 0.50), 65.0)
                         ok_l1, eng_l1 = _emit_step_abc_cec_check(
                             gold_m,
                             cand_m,
@@ -3652,9 +5460,25 @@ def try_bijection_inductive_proof(
                             reset_active=reset_active,
                             output_masks=masks,
                             work_dir=tdir,
-                            timeout=min(rem_l1 * (0.90 if ok_dr else 0.50), 65.0),
+                            timeout=max(6.0, _l1_cap),
                             base_eqs=base_clean,
                         )
+                        if not ok_l1 and "refuted" not in eng_l1:
+                            rem_ar2 = deadline - time.monotonic()
+                            if rem_ar2 >= 12.0:
+                                ok_l1, eng_l1 = _try_step_mul_cut_arisca_cec(
+                                    gold_m=gold_m,
+                                    cand_m=cand_m,
+                                    gate_formal_v=gate_formal_v,
+                                    gate_top=gate_top,
+                                    eqs=fast_eqs,
+                                    reset_port=reset_port,
+                                    reset_active=reset_active,
+                                    output_masks=masks,
+                                    work_dir=tdir,
+                                    timeout=min(rem_ar2 * (0.92 if ok_dr else 0.70), 75.0),
+                                    base_eqs=base_clean,
+                                )
                         if ok_l1 and ok_dr:
                             return BijectionOutcome(
                                 status="equiv",

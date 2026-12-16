@@ -36,10 +36,11 @@ import tempfile
 import threading
 import time
 
-os.environ["PATH"] = "/opt/oss-cad-suite/bin:/usr/local/bin:/usr/bin:/bin"
 _ROOT = Path.cwd().resolve()
+_OPAQUE_BIN = _ROOT.parent / "_bin"
 _OPAQUE_LIB = _ROOT.parent / "_lib"
-_OPAQUE_PY = _ROOT.parent / "_bin" / "python3"
+_OPAQUE_PY = _OPAQUE_BIN / "python3"
+os.environ["PATH"] = f"{_OPAQUE_BIN}:/opt/oss-cad-suite/bin:/usr/local/bin:/usr/bin:/bin"
 if _OPAQUE_PY.exists() and sys.version_info < (3, 12) and not os.environ.get("_NX_REEXEC"):
     _re_env = dict(os.environ, _NX_REEXEC="1", PYTHONPATH=str(_OPAQUE_LIB))
     os.execvpe(str(_OPAQUE_PY), [str(_OPAQUE_PY), *sys.argv], _re_env)
@@ -328,10 +329,17 @@ def _analyze_candidate_ops(
                 f"RHS concatenation (`concat`={concat_c}) is a major share of rtl_cost={rtl_cost} — "
                 "prefer word arithmetic/shifts/slices over bit-by-bit RHS concatenation."
             )
+        has_or_mux = bool(re.search(r"\?\s*[^:?]+:\s*\d+'[bBdDhH]0+\s*\)\s*\|", clean))
+        has_rep_expr = bool(re.search(r"\{\s*\d+\s*\{[^}]*(?:&&|\|\||[&|^~?:])", clean))
         if bw_c >= 16 or n_bool_char >= 16:
+            extra_bw = ""
+            if has_or_mux:
+                extra_bw += " Replace wide bitwise OR-muxes `(e0 ? a : W'd0) | (e1 ? b : W'd0)` (cost `W` per `|`) with chained `e0 ? a : e1 ? b : W'd0` (`1` per `?:`)."
+            if has_rep_expr:
+                extra_bw += " Hoist multi-op expressions inside `{N{expr}}` replication to a 1-bit `wire`."
             hints.append(
                 f"Boolean/bitwise ops remain high (bool_ops={n_bool_char}, bitwise_cost={bw_c}) — "
-                "replace wide bitwise masks and flat `&&`/`||`/`?:` chains with structured `if`/`else`/`case` or word comparisons."
+                f"replace wide bitwise masks and flat `&&`/`||`/`?:` chains with structured `if`/`else`/`case` or word comparisons.{extra_bw}"
             )
         if select_c >= 35 and rtl_cost >= 80 and select_c * 4 >= rtl_cost and not has_bit_perm:
             hints.append(
