@@ -29,10 +29,13 @@ from __future__ import annotations
 
 from collections import defaultdict
 from dataclasses import dataclass
+import hashlib
 import json
+import os
 from pathlib import Path
 import random
 import re
+import shutil
 import tempfile
 import time
 from typing import Any
@@ -302,8 +305,27 @@ def _extract_step_model(
     so `$_MUX_` cells stay intact.
     """
     yosys = resolve_tool("yosys")
-    p_pre = work_dir / f"pre_{top}_{'mux' if preserve_mux else 'aig'}.json"
-    jpath = work_dir / f"step_{top}_{'mux' if preserve_mux else 'aig'}.json"
+    mode_tag = "mux" if preserve_mux else "aig"
+    cache_env = os.environ.get("NETX_STEP_CACHE_DIR")
+    cache_pre: Path | None = None
+    cache_j: Path | None = None
+    if cache_env and formal_verilog.is_file():
+        try:
+            cdir = Path(cache_env)
+            cdir.mkdir(parents=True, exist_ok=True)
+            h = hashlib.sha256(formal_verilog.read_bytes()).hexdigest()[:16]
+            cache_pre = cdir / f"pre_{h}_{top}_{mode_tag}.json"
+            cache_j = cdir / f"step_{h}_{top}_{mode_tag}.json"
+            if cache_j.is_file() and (preserve_mux or cache_pre.is_file()):
+                cached_m = _load_step_model_pair(cache_j, cache_j if preserve_mux else cache_pre, top=top)
+                if cached_m is not None:
+                    return cached_m
+        except OSError:
+            cache_pre = None
+            cache_j = None
+
+    p_pre = work_dir / f"pre_{top}_{mode_tag}.json"
+    jpath = work_dir / f"step_{top}_{mode_tag}.json"
     if preserve_mux:
         ys = (
             f"read_verilog -formal -sv {formal_verilog}; "
@@ -320,6 +342,18 @@ def _extract_step_model(
     r = run_safe([yosys, "-q", "-p", ys], cwd=work_dir, timeout=timeout, mem_limit_mb=4096.0)
     if r.returncode != 0 or not jpath.is_file():
         return None
+    if cache_j is not None:
+        try:
+            shutil.copy2(jpath, cache_j)
+            if not preserve_mux and cache_pre is not None and p_pre.is_file():
+                shutil.copy2(p_pre, cache_pre)
+            # Keep cache compact (<= 8 JSON files / 4 models max) per storage hygiene
+            cdir = cache_j.parent
+            files_c = sorted(cdir.glob("*.json"), key=lambda p: p.stat().st_mtime, reverse=True)
+            for stale in files_c[8:]:
+                stale.unlink(missing_ok=True)
+        except OSError:
+            pass
     return _load_step_model_pair(jpath, jpath if preserve_mux else p_pre, top=top)
 
 
@@ -652,26 +686,71 @@ def _discover_candidate_eqs(
                 seen.add(eq)
                 out_eqs.append(eq)
 
+        user_eqs: list[_Eq] = []
         if include_const:
-            for eq in _parse_user_state_map(state_map, gold_m, cand_m):
+            user_eqs = _parse_user_state_map(state_map, gold_m, cand_m)
+            for eq in user_eqs:
                 _add(eq)
 
+        c_zero_list: list[tuple[int, int]] = []
         for ci in range(n_c):
             ck, cpol = _canon(cs[ci])
             if ck == all_zero:
-                if include_const:
-                    _add(("C", ci, "K", cpol, 0))
+                c_zero_list.append((ci, cpol))
             else:
                 cand_buckets[ck].append((ci, cpol))
 
         gold_buckets: dict[tuple[int, ...], list[tuple[int, int]]] = defaultdict(list)
+        g_zero_list: list[tuple[int, int]] = []
         for gi in range(n_g):
             gk, gpol = _canon(gs[gi])
             if gk == all_zero:
-                if include_const:
-                    _add(("G", gi, "K", gpol, 0))
+                g_zero_list.append((gi, gpol))
             else:
                 gold_buckets[gk].append((gi, gpol))
+
+        # Before treating dormant `all_zero` FFs as constants `K`, respect any user `state_map`
+        # pairings and pair remaining gold/cand dormant FFs sharing an exact non-auto public name
+        # (critical for `--against-best` & incremental proofs where rare-trigger registers like
+        # debug/exception FFs stay 0 during random sim, including when renamed via `state_map`!).
+        if include_const and (g_zero_list or c_zero_list):
+            g_zero_set = {gi for gi, _ in g_zero_list}
+            c_zero_set = {ci for ci, _ in c_zero_list}
+            paired_gz: set[int] = set()
+            paired_cz: set[int] = set()
+            for eq in user_eqs:
+                if eq[0] == "G" and eq[2] == "C" and eq[1] in g_zero_set and eq[3] in c_zero_set:
+                    paired_gz.add(eq[1])
+                    paired_cz.add(eq[3])
+                elif eq[0] == "G" and eq[2] == "K" and eq[1] in g_zero_set:
+                    paired_gz.add(eq[1])
+                elif eq[0] == "C" and eq[2] == "K" and eq[1] in c_zero_set:
+                    paired_cz.add(eq[1])
+            cz_by_name: dict[str, tuple[int, int]] = {}
+            for ci, cpol in c_zero_list:
+                if ci in paired_cz:
+                    continue
+                for nm in cand_m.ffs[ci].names:
+                    if not nm.startswith("$") and nm not in cz_by_name:
+                        cz_by_name[nm] = (ci, cpol)
+            for gi, gpol in g_zero_list:
+                if gi in paired_gz:
+                    continue
+                for nm in gold_m.ffs[gi].names:
+                    if nm.startswith("$"):
+                        continue
+                    hit_z = cz_by_name.get(nm)
+                    if hit_z is not None and hit_z[0] not in paired_cz:
+                        paired_gz.add(gi)
+                        paired_cz.add(hit_z[0])
+                        _add(("G", gi, "C", hit_z[0], gpol ^ hit_z[1]))
+                        break
+            for gi, gpol in g_zero_list:
+                if gi not in paired_gz:
+                    _add(("G", gi, "K", gpol, 0))
+            for ci, cpol in c_zero_list:
+                if ci not in paired_cz:
+                    _add(("C", ci, "K", cpol, 0))
 
         for gk, g_list in gold_buckets.items():
             c_list = cand_buckets.get(gk)
@@ -5459,12 +5538,15 @@ def try_bijection_inductive_proof(
             step_diag_note = ""
             if not base_unreset:
                 # 100% base-clean complete bijection (e.g. SHA-3, SpMV): fast direct-AIGER ABC CEC first,
-                # reserving budget for Arisca mul-cut CEC / word-level Bitwuzla if wide multipliers don't close!
+                # reserving budget for Arisca mul-cut CEC / word-level Bitwuzla ONLY on cross-arch `*`!
                 try:
-                    _gf_has_mul = bool(re.search(r"(?<![/@])\*(?![/=])", gate_formal_v.read_text(encoding="utf-8", errors="ignore")))
+                    _mul_re_c = re.compile(r"(?<![/@])\*(?![/=])")
+                    _cand_mul = bool(_mul_re_c.search(gate_formal_v.read_text(encoding="utf-8", errors="ignore")))
+                    _gold_mul = bool(_mul_re_c.search(gold_formal_v.read_text(encoding="utf-8", errors="ignore")))
+                    _cross_arch_mul = _cand_mul and not _gold_mul
                 except OSError:
-                    _gf_has_mul = False
-                _abc_cap0 = min(rem_now * 0.25, 10.0) if _gf_has_mul else min(rem_now * 0.35, 25.0)
+                    _cross_arch_mul = False
+                _abc_cap0 = min(rem_now * 0.25, 10.0) if _cross_arch_mul else min(rem_now * 0.65, 45.0)
                 ok_abc, eng_abc = _emit_step_abc_cec_check(
                     gold_m,
                     cand_m,
@@ -5561,39 +5643,24 @@ def try_bijection_inductive_proof(
                             )
             else:
                 # Complete bijection WITH unreset data FFs (e.g. Vortex MD, Open8, Ibex RISC-V):
-                # 1) Try ultra-fast X-Barrier Kleene Dual-Rail NI on `cand` (with exact LCF unreset side-condition).
-                # 2) Run Lemma 1 (1-step ABC CEC + base check on `base_clean`).
-                # 3) If `cand` NI was over-pessimistic (e.g. bit-blasted non-MUX cand) AND Lemma 1 PASSED,
-                #    prove symmetric Dual-Rail Reset NI on `gold` (also checked for exact LCF side-condition)!
+                # When NOT cross-arch `*` (e.g. `--against-best` `$mul`-vs-`$mul` or no `*`),
+                # run fast 1-step ABC CEC FIRST so any 1-bit bug is pinpointed in ~1s without
+                # burning 7-12s on Dual-Rail NI, and give ABC CEC full budget (~45s) instead of
+                # throttling it to 10s! On cross-arch `*` (bit-blasted gold vs `$mul` cand),
+                # run Dual-Rail NI + 10s ABC CEC + Arisca mul-cut CEC as usual.
                 rem_ni = deadline - time.monotonic()
                 if rem_ni >= 10.0:
+                    try:
+                        _mul_re_c = re.compile(r"(?<![/@])\*(?![/=])")
+                        _cand_mul = bool(_mul_re_c.search(gate_formal_v.read_text(encoding="utf-8", errors="ignore")))
+                        _gold_mul = bool(_mul_re_c.search(gold_formal_v.read_text(encoding="utf-8", errors="ignore")))
+                        _cross_arch_mul = _cand_mul and not _gold_mul
+                    except OSError:
+                        _cross_arch_mul = False
                     req_c_x = _unreset_sidecond_names(base_clean, base_unreset, gold_m, cand_m, "C")
-                    ok_dr = False
-                    eng_dr = "dr_skip"
-                    if req_c_x is not None:
-                        ok_dr, eng_dr = _prove_dualrail_reset_noninterference(
-                            gate_formal_v=gate_formal_v,
-                            gate_top=gate_top,
-                            gold_m=gold_m,
-                            cand_m=cand_m,
-                            full_rel=fast_eqs,
-                            clock_port=clock_port,
-                            reset_port=reset_port,
-                            reset_active=reset_active,
-                            output_masks=masks,
-                            work_dir=tdir / "dr_cand",
-                            timeout=min(28.0, rem_ni * 0.40),
-                            required_x_ff_names=req_c_x,
-                        )
-                    rem_l1 = deadline - time.monotonic()
-                    req_g_x = None if ok_dr else _unreset_sidecond_names(base_clean, base_unreset, gold_m, cand_m, "G")
-                    if (ok_dr or req_g_x is not None) and rem_l1 >= 8.0:
-                        # Reserve budget for Arisca mul-cut CEC when candidate contains arithmetic `*`!
-                        try:
-                            _gf_has_mul = bool(re.search(r"(?<![/@])\*(?![/=])", gate_formal_v.read_text(encoding="utf-8", errors="ignore")))
-                        except OSError:
-                            _gf_has_mul = False
-                        _l1_cap = min(rem_l1 * 0.25, 10.0) if _gf_has_mul else min(rem_l1 * (0.90 if ok_dr else 0.50), 65.0)
+                    req_g_x = _unreset_sidecond_names(base_clean, base_unreset, gold_m, cand_m, "G")
+                    if (req_c_x is not None or req_g_x is not None) and rem_ni >= 8.0:
+                        _l1_cap = min(rem_ni * 0.20, 10.0) if _cross_arch_mul else min(rem_ni * 0.65, 50.0)
                         ok_l1, eng_l1 = _emit_step_abc_cec_check(
                             gold_m,
                             cand_m,
@@ -5618,23 +5685,41 @@ def try_bijection_inductive_proof(
                                     reset_active=reset_active,
                                     output_masks=masks,
                                     work_dir=tdir,
-                                    timeout=min(rem_ar2 * (0.92 if ok_dr else 0.70), 75.0),
+                                    timeout=min(rem_ar2 * 0.72, 75.0),
                                     base_eqs=base_clean,
                                 )
-                        if ok_l1 and ok_dr:
-                            return BijectionOutcome(
-                                status="equiv",
-                                rule="SEQ_NONINTERF_STEP",
-                                engine=f"{eng_l1}+{eng_dr}",
-                                elapsed_s=round(time.monotonic() - t0, 3),
-                                n_gold_ffs=n_g_ffs,
-                                n_cand_ffs=len(cand_m.ffs),
-                                n_proved_eqs=len(fast_eqs),
-                                detail=f"dual-rail reset NI + 1-step ABC CEC ({len(base_clean)} ctrl + {len(base_unreset)} unreset FFs)",
-                            )
-                        if ok_l1 and not ok_dr and req_g_x is not None:
+                        if ok_l1:
+                            ok_dr = False
+                            eng_dr = "dr_skip"
+                            rem_dr = deadline - time.monotonic()
+                            if req_c_x is not None and rem_dr >= 6.0:
+                                ok_dr, eng_dr = _prove_dualrail_reset_noninterference(
+                                    gate_formal_v=gate_formal_v,
+                                    gate_top=gate_top,
+                                    gold_m=gold_m,
+                                    cand_m=cand_m,
+                                    full_rel=fast_eqs,
+                                    clock_port=clock_port,
+                                    reset_port=reset_port,
+                                    reset_active=reset_active,
+                                    output_masks=masks,
+                                    work_dir=tdir / "dr_cand",
+                                    timeout=min(28.0, rem_dr * (0.90 if req_g_x is None else 0.55)),
+                                    required_x_ff_names=req_c_x,
+                                )
+                            if ok_dr:
+                                return BijectionOutcome(
+                                    status="equiv",
+                                    rule="SEQ_NONINTERF_STEP",
+                                    engine=f"{eng_l1}+{eng_dr}",
+                                    elapsed_s=round(time.monotonic() - t0, 3),
+                                    n_gold_ffs=n_g_ffs,
+                                    n_cand_ffs=len(cand_m.ffs),
+                                    n_proved_eqs=len(fast_eqs),
+                                    detail=f"dual-rail reset NI + 1-step ABC CEC ({len(base_clean)} ctrl + {len(base_unreset)} unreset FFs)",
+                                )
                             rem_g = deadline - time.monotonic()
-                            if rem_g >= 8.0:
+                            if req_g_x is not None and rem_g >= 6.0:
                                 ok_dr_g, eng_dr_g = _prove_dualrail_reset_noninterference(
                                     gate_formal_v=gold_formal_v,
                                     gate_top=gold_top,

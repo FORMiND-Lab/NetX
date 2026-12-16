@@ -53,6 +53,7 @@ _CACHE = (_ROOT / "_cache").resolve()
 _TMP.mkdir(parents=True, exist_ok=True)
 _CACHE.mkdir(parents=True, exist_ok=True)
 os.environ["TMPDIR"] = str(_TMP)
+os.environ["NETX_STEP_CACHE_DIR"] = str(_CACHE / "step_models")
 
 _STRIP_RE = re.compile(r"//[^\n]*|/\*.*?\*/|\"(?:\\.|[^\"\\])*\"", re.DOTALL)
 _OP_RE = re.compile(
@@ -1048,8 +1049,10 @@ def _cmd_verify(args: argparse.Namespace) -> int:
             }))
             return 1
 
-        # 3. 2400-cycle co-simulation (1800 reset-free cycles + mid-run async reset test)
-        ok, msg = _cosim(ref, cand, meta, tdir, cycles=2400)
+        # 3. Fast interactive co-simulation (600 cycles on mega-circuits >= 600 FFs, 2400 otherwise;
+        #    host TCB always runs the full 5,000-cycle co-simulation independently)
+        n_ffs_m = int(meta.get("n_ffs", 0))
+        ok, msg = _cosim(ref, cand, meta, tdir, cycles=600 if n_ffs_m >= 600 else 2400)
         if not ok:
             print(json.dumps({
                 "status": "different",
@@ -1062,7 +1065,6 @@ def _cmd_verify(args: argparse.Namespace) -> int:
             return 1
 
         # 4. Unbounded 1-reset-cycle formal equivalence (with optional state_map & fast LCF transitivity)
-        n_ffs_m = int(meta.get("n_ffs", 0))
         default_t = 140 if n_ffs_m >= 600 else (115 if n_ffs_m >= 180 else (75 if n_ffs_m >= 80 else 30))
         timeout_s = int(args.timeout or default_t)
         state_map_obj = None
@@ -1077,30 +1079,45 @@ def _cmd_verify(args: argparse.Namespace) -> int:
         best_path = _TMP / "best_verified.v"
         best_sm_path = _TMP / "best_state_map.json"
         _has_mul_re = re.compile(r"(?<![/@])\*(?![/=])")
-        auto_against_best = False
-        if n_ffs_m >= 400 and best_path.is_file() and best_sm_path.is_file() and state_map_obj is not None:
+        cand_has_mul = bool(_has_mul_re.search(cand_text))
+        best_has_mul = False
+        if best_path.is_file():
             try:
-                best_txt_chk = best_path.read_text(encoding="utf-8", errors="ignore")
-                auto_against_best = bool(_has_mul_re.search(best_txt_chk)) == bool(_has_mul_re.search(cand_text))
+                best_has_mul = bool(_has_mul_re.search(best_path.read_text(encoding="utf-8", errors="ignore")))
             except OSError:
-                auto_against_best = False
-        prove_ref = best_path if ((getattr(args, "against_best", False) or auto_against_best) and best_path.is_file()) else ref
+                best_has_mul = False
+        # Skip `--against-best` when candidate introduces `*` over a non-`*` best snapshot
+        # (guaranteed cross-arch timeout on best_path before falling back to ref!)
+        skip_best_cross_mul = cand_has_mul and not best_has_mul
+        auto_against_best = bool(
+            n_ffs_m >= 400
+            and best_path.is_file()
+            and not skip_best_cross_mul
+            and (
+                (best_has_mul and cand_has_mul)
+                or (best_sm_path.is_file() and state_map_obj is not None and best_has_mul == cand_has_mul)
+            )
+        )
+        want_best = (getattr(args, "against_best", False) and not skip_best_cross_mul) or auto_against_best
+        prove_ref = best_path if (want_best and best_path.is_file()) else ref
         composed_sm = None
         if prove_ref == best_path and state_map_obj is not None and best_sm_path.is_file():
             try:
-                best_sm = json.loads(best_sm_path.read_text(encoding="utf-8"))
-                if isinstance(best_sm, dict) and isinstance(state_map_obj, dict):
+                raw_best_sm = json.loads(best_sm_path.read_text(encoding="utf-8"))
+                best_sm = raw_best_sm.get("map", raw_best_sm) if isinstance(raw_best_sm, dict) else {}
+                cand_sm = state_map_obj.get("map", state_map_obj) if isinstance(state_map_obj, dict) else {}
+                if isinstance(best_sm, dict) and isinstance(cand_sm, dict):
                     comp: dict[str, str] = {}
                     for gk, bv in best_sm.items():
-                        if gk not in state_map_obj or not isinstance(bv, str):
+                        if gk not in cand_sm or not isinstance(bv, str):
                             continue
-                        cv = state_map_obj[gk]
+                        cv = cand_sm[gk]
                         if not isinstance(cv, str):
                             continue
-                        b_inv = bv.startswith("~")
-                        b_name = bv[1:] if b_inv else bv
-                        c_inv = cv.startswith("~")
-                        c_name = cv[1:] if c_inv else cv
+                        b_inv = bv.startswith(("~", "!"))
+                        b_name = bv[1:].strip() if b_inv else bv.strip()
+                        c_inv = cv.startswith(("~", "!"))
+                        c_name = cv[1:].strip() if c_inv else cv.strip()
                         if b_name in ("0", "1", "1'b0", "1'b1"):
                             continue
                         comp[b_name] = ("~" if (b_inv ^ c_inv) else "") + c_name
