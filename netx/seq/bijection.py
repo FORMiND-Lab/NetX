@@ -1073,6 +1073,45 @@ def _prune_inductive_subset(
         ss.close()
 
 
+def _extract_abc_cec_refuted_labels(abc_out: str, out_labels: list[str], *, limit: int = 8) -> str:
+    """Parse failing `poNNNN` indices from `abc cec -v` output and map them to register/PO labels."""
+    idxs: list[int] = []
+    seen: set[int] = set()
+    m_line = re.search(r"Verification failed for at least \d+ outputs:\s*(.+)", abc_out)
+    if m_line:
+        for tok in re.findall(r"\bpo(\d+)\b", m_line.group(1)):
+            idx = int(tok)
+            if idx not in seen:
+                seen.add(idx)
+                idxs.append(idx)
+    for tok in re.findall(r"Output\s+po(\d+)\s*:", abc_out):
+        idx = int(tok)
+        if idx not in seen:
+            seen.add(idx)
+            idxs.append(idx)
+    labels: list[str] = []
+    seen_lbl: set[str] = set()
+    for idx in idxs:
+        lbl = out_labels[idx] if 0 <= idx < len(out_labels) else f"po{idx}"
+        if lbl not in seen_lbl:
+            seen_lbl.add(lbl)
+            labels.append(lbl)
+            if len(labels) >= limit:
+                break
+    return f"refuted[{', '.join(labels)}]" if labels else "refuted"
+
+
+def _label_step_eq(eq: _Eq, gold_m: _StepModel, cand_m: _StepModel) -> str:
+    sa, ia, sb_, ib, _ = eq
+    if sa == "G" and sb_ == "C":
+        cn = cand_m.ffs[ib].names[0] if cand_m.ffs[ib].names else f"c_ff{ib}"
+        gn = gold_m.ffs[ia].names[0] if gold_m.ffs[ia].names else f"g_ff{ia}"
+        return f"{cn}({gn})" if cn != gn else cn
+    if sa == "G":
+        return gold_m.ffs[ia].names[0] if gold_m.ffs[ia].names else f"g_ff{ia}"
+    return cand_m.ffs[ia].names[0] if cand_m.ffs[ia].names else f"c_ff{ia}"
+
+
 def _emit_step_abc_cec_check(
     gold_m: _StepModel,
     cand_m: _StepModel,
@@ -1277,7 +1316,10 @@ def _emit_step_abc_cec_check(
 
         g_outs: list[int] = []
         c_outs: list[int] = []
-        for sa, ia, sb_, ib, pol in check_eqs:
+        out_labels: list[str] = []
+        for eq_i in check_eqs:
+            sa, ia, sb_, ib, pol = eq_i
+            out_labels.append(_label_step_eq(eq_i, gold_m, cand_m))
             if sa == "G" and sb_ == "C":
                 g_outs.append(gd[ia])
                 c_outs.append(cd[ib] ^ pol)
@@ -1303,6 +1345,7 @@ def _emit_step_abc_cec_check(
                 gg = gpo.get((guard, 0)) if guard else None
                 cg = cpo.get((guard, 0)) if guard else None
                 for b_idx in range(p["width"]):
+                    out_labels.append(f"{pn}[{b_idx}]" if p["width"] > 1 else pn)
                     gv = gpo[(pn, b_idx)]
                     cv = cpo[(pn, b_idx)]
                     if gg is not None and cg is not None:
@@ -1320,7 +1363,7 @@ def _emit_step_abc_cec_check(
         _write_binary_aiger(ac, num_inputs=num_inputs, latches_next=[], outputs=c_outs, ands=c_ands)
 
         r2 = run_safe(
-            [abc, "-c", f"cec {ag} {ac}"],
+            [abc, "-c", f"cec -v {ag} {ac}"],
             cwd=work_dir,
             timeout=max(5.0, t_sec),
             mem_limit_mb=6144.0,
@@ -1329,7 +1372,7 @@ def _emit_step_abc_cec_check(
         if "Networks are equivalent" in out:
             return True, "abc_cec_bijection"
         if "Networks are NOT EQUIVALENT" in out:
-            return False, "refuted"
+            return False, _extract_abc_cec_refuted_labels(out, out_labels)
         return False, "undecided"
 
     t0 = time.monotonic()
@@ -3080,6 +3123,12 @@ def _try_step_mul_cut_arisca_cec(
 
     p1_g = cut_dir / "p1_g.aig"
     p1_c = cut_dir / "p1_c.aig"
+    p1_labels: list[str] = []
+    for mi, _, p1_pairs, c_al_chk, _ in proved_cuts:
+        for _, (rname, bi) in p1_pairs:
+            p1_labels.append(f"cut{mi}.{rname}[{bi}]")
+        for (rn1, bi1), (rn2, bi2), _ in c_al_chk:
+            p1_labels.append(f"cut{mi}.alias({rn1}[{bi1}],{rn2}[{bi2}])")
     _emit_paired_step_aigs(
         use_cuts=False,
         extra_g_outs=p1_g_outs,
@@ -3090,17 +3139,25 @@ def _try_step_mul_cut_arisca_cec(
         out_c=p1_c,
     )
     r_p1 = run_safe(
-        [abc, "-c", f"cec {p1_g} {p1_c}"],
+        [abc, "-c", f"cec -v {p1_g} {p1_c}"],
         cwd=cut_dir,
         timeout=min(15.0, max(5.0, (deadline - time.monotonic()) * 0.40)),
         mem_limit_mb=6144.0,
     )
     if "Networks are equivalent" not in r_p1.output:
+        if "Networks are NOT EQUIVALENT" in r_p1.output:
+            return False, f"part1_input_{_extract_abc_cec_refuted_labels(r_p1.output, p1_labels)}"
         return False, "part1_input_cec_fail"
 
     # Part 3: Full multiplier-cut 1-step ABC CEC (all FF next-states + all POs!)
     p3_g = cut_dir / "p3_g.aig"
     p3_c = cut_dir / "p3_c.aig"
+    p3_labels = [_label_step_eq(eq_i, gold_m, cm_cut) for eq_i in eqs_cut]
+    for p in gold_m.ports:
+        if p["direction"] == "output" and not p["name"].startswith("__nx_"):
+            pn = p["name"]
+            for bi in range(p["width"]):
+                p3_labels.append(f"{pn}[{bi}]" if p["width"] > 1 else pn)
     _emit_paired_step_aigs(
         use_cuts=True,
         include_step_and_po=True,
@@ -3108,7 +3165,7 @@ def _try_step_mul_cut_arisca_cec(
         out_c=p3_c,
     )
     r_p3 = run_safe(
-        [abc, "-c", f"cec {p3_g} {p3_c}"],
+        [abc, "-c", f"cec -v {p3_g} {p3_c}"],
         cwd=cut_dir,
         timeout=min(28.0, max(6.0, deadline - time.monotonic())),
         mem_limit_mb=6144.0,
@@ -3116,7 +3173,7 @@ def _try_step_mul_cut_arisca_cec(
     if "Networks are equivalent" in r_p3.output:
         return True, f"arisca_mulcut_cec({len(proved_cuts)}cut)"
     if "Networks are NOT EQUIVALENT" in r_p3.output:
-        return False, "step:refuted"
+        return False, f"step:{_extract_abc_cec_refuted_labels(r_p3.output, p3_labels)}"
     return False, "part3_step_cec_undecided"
 
 
@@ -5352,6 +5409,7 @@ def try_bijection_inductive_proof(
                     )
                 if "refuted" in eng_abc:
                     abc_refuted = True
+                    step_diag_note = f"; abc_cec={eng_abc}"
                     sd = _diagnose_step_mismatches_sim(
                         gold_m, cand_m, fast_eqs,
                         clock_port=clock_port, reset_port=reset_port, reset_active=reset_active, output_masks=masks,
@@ -5359,7 +5417,7 @@ def try_bijection_inductive_proof(
                     if sd["n_step_ff_mismatches"] or sd["n_po_mismatches"]:
                         rm = [f"{x['reg']}({x['n_bad_bits']}b)" for x in sd["step_ff_mismatches"][:5]]
                         pm = [f"{x['port']}({x['n_bad_bits']}b)" for x in sd["po_mismatches"][:5]]
-                        step_diag_note = f"; step_sim_mismatch(ffs={sd['n_step_ff_mismatches']} {rm}, pos={sd['n_po_mismatches']} {pm})"
+                        step_diag_note += f"; step_sim_mismatch(ffs={sd['n_step_ff_mismatches']} {rm}, pos={sd['n_po_mismatches']} {pm})"
                 else:
                     # Bit-level ABC CEC undecided: first try sound Arisca 1-step mul/MAC cut-substitution
                     # (handles cross-architecture multipliers in ~3-12s), then fall back to word-level Bitwuzla!
@@ -5389,6 +5447,11 @@ def try_bijection_inductive_proof(
                                 n_proved_eqs=len(fast_eqs),
                                 detail=f"complete base + 1-step Arisca mul-cut CEC bijection ({len(fast_eqs)} eqs)",
                             )
+                        if "refuted" in eng_ar:
+                            abc_refuted = True
+                            step_diag_note = f"; abc_cec={eng_ar}"
+                        elif eng_ar != "no_mul_cells":
+                            step_diag_note = f"; mulcut_diag={eng_ar}"
                     rem_wl = deadline - time.monotonic()
                     if rem_wl >= 10.0:
                         ok_wl, eng_wl = _try_step_wordlevel_smtbmc(
@@ -5520,6 +5583,7 @@ def try_bijection_inductive_proof(
                                     )
                         if "refuted" in eng_l1:
                             abc_refuted = True
+                            step_diag_note = f"; abc_cec={eng_l1}"
                             sd = _diagnose_step_mismatches_sim(
                                 gold_m, cand_m, fast_eqs,
                                 clock_port=clock_port, reset_port=reset_port, reset_active=reset_active, output_masks=masks,
@@ -5527,7 +5591,24 @@ def try_bijection_inductive_proof(
                             if sd["n_step_ff_mismatches"] or sd["n_po_mismatches"]:
                                 rm = [f"{x['reg']}({x['n_bad_bits']}b)" for x in sd["step_ff_mismatches"][:5]]
                                 pm = [f"{x['port']}({x['n_bad_bits']}b)" for x in sd["po_mismatches"][:5]]
-                                step_diag_note = f"; step_sim_mismatch(ffs={sd['n_step_ff_mismatches']} {rm}, pos={sd['n_po_mismatches']} {pm})"
+                                step_diag_note += f"; step_sim_mismatch(ffs={sd['n_step_ff_mismatches']} {rm}, pos={sd['n_po_mismatches']} {pm})"
+                        elif eng_l1 != "no_mul_cells":
+                            step_diag_note = f"; step_diag={eng_l1}"
+
+            # Fast-return on refuted mega-circuits (`>= 400` FFs): a complete state map was ALREADY
+            # refuted by 1-step ABC CEC with exact failing register/PO labels — do NOT burn 100+s
+            # in Chockler SAT pruning or redundant Case 2b checks!
+            if abc_refuted and n_g_ffs >= 400 and len(covered_g) >= int(0.95 * n_g_ffs):
+                return BijectionOutcome(
+                    status="unknown",
+                    rule="none",
+                    engine="bijection_step_refuted",
+                    elapsed_s=round(time.monotonic() - t0, 3),
+                    n_gold_ffs=n_g_ffs,
+                    n_cand_ffs=len(cand_m.ffs),
+                    n_proved_eqs=0,
+                    detail=f"matched={len(matched_g)}/{n_g_ffs}, base={len(base_clean)}, unreset={len(base_unreset)}{step_diag_note}",
+                )
 
             # 2) If ABC CEC was undecided (not refuted on a 100% map) and unreset data FFs exist
             # (e.g. multiplier + unreset product reg -> k=2..3 induction), try Word-Level Auxiliary k-Induction!

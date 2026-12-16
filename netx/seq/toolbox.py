@@ -39,8 +39,10 @@ import time
 _ROOT = Path.cwd().resolve()
 _OPAQUE_BIN = _ROOT.parent / "_bin"
 _OPAQUE_LIB = _ROOT.parent / "_lib"
-_OPAQUE_PY = _OPAQUE_BIN / "python3"
-os.environ["PATH"] = f"{_OPAQUE_BIN}:/opt/oss-cad-suite/bin:/usr/local/bin:/usr/bin:/bin"
+_BWRAP_PY = Path("/var/tmp/_nx_py/bin/python3")
+_OPAQUE_PY = _BWRAP_PY if _BWRAP_PY.is_file() else (_OPAQUE_BIN / "python3")
+_BWRAP_PATH = "/var/tmp/_nx_py/bin:" if _BWRAP_PY.is_file() else ""
+os.environ["PATH"] = f"{_BWRAP_PATH}{_OPAQUE_BIN}:/opt/oss-cad-suite/bin:/usr/local/bin:/usr/bin:/bin"
 if _OPAQUE_PY.exists() and sys.version_info < (3, 12) and not os.environ.get("_NX_REEXEC"):
     _re_env = dict(os.environ, _NX_REEXEC="1", PYTHONPATH=str(_OPAQUE_LIB))
     os.execvpe(str(_OPAQUE_PY), [str(_OPAQUE_PY), *sys.argv], _re_env)
@@ -939,6 +941,8 @@ def _formal_prove(
             if bij.status == "equiv":
                 return "equiv", bij.engine, None, bij.detail
             bij_diag = bij.detail or bij.engine
+            if bij.engine == "bijection_step_refuted" and n_ffs_hint >= 600:
+                return "unknown", "bijection_step_refuted", None, bij_diag
             if bij.strengthened_miter_v:
                 strengthened_v = bij.strengthened_miter_v
         except Exception as exc:
@@ -1071,12 +1075,39 @@ def _cmd_verify(args: argparse.Namespace) -> int:
             except Exception:
                 state_map_obj = None
         best_path = _TMP / "best_verified.v"
+        best_sm_path = _TMP / "best_state_map.json"
         prove_ref = best_path if (getattr(args, "against_best", False) and best_path.is_file()) else ref
+        composed_sm = None
+        if prove_ref == best_path and state_map_obj is not None and best_sm_path.is_file():
+            try:
+                best_sm = json.loads(best_sm_path.read_text(encoding="utf-8"))
+                if isinstance(best_sm, dict) and isinstance(state_map_obj, dict):
+                    comp: dict[str, str] = {}
+                    for gk, bv in best_sm.items():
+                        if gk not in state_map_obj or not isinstance(bv, str):
+                            continue
+                        cv = state_map_obj[gk]
+                        if not isinstance(cv, str):
+                            continue
+                        b_inv = bv.startswith("~")
+                        b_name = bv[1:] if b_inv else bv
+                        c_inv = cv.startswith("~")
+                        c_name = cv[1:] if c_inv else cv
+                        if b_name in ("0", "1", "1'b0", "1'b1"):
+                            continue
+                        comp[b_name] = ("~" if (b_inv ^ c_inv) else "") + c_name
+                    if comp:
+                        composed_sm = comp
+            except Exception:
+                composed_sm = None
+        first_t = min(timeout_s, 65) if prove_ref == best_path else timeout_s
         status, eng, formal_cex, bij_diag = _formal_prove(
-            prove_ref, cand, meta, tdir, timeout_s=timeout_s,
-            state_map=state_map_obj if prove_ref == ref else None,
+            prove_ref, cand, meta, tdir, timeout_s=first_t,
+            state_map=state_map_obj if prove_ref == ref else composed_sm,
         )
-        if prove_ref == best_path and status == "unknown":
+        if prove_ref == best_path and status == "unknown" and not (
+            eng == "bijection_step_refuted" and composed_sm is not None
+        ):
             status, eng, formal_cex, bij_diag = _formal_prove(
                 ref, cand, meta, tdir, timeout_s=timeout_s, state_map=state_map_obj,
             )
@@ -1144,7 +1175,7 @@ def _cmd_verify(args: argparse.Namespace) -> int:
                     (_TMP / "best_engine.json").write_text(
                         json.dumps({
                             "engine": eng,
-                            "prefer_bijection": any(k in eng for k in ("bijection", "dualrail", "inv+")),
+                            "prefer_bijection": any(k in eng for k in ("bijection", "dualrail", "arisca", "inv+")),
                         }) + "\n",
                         encoding="utf-8",
                     )
@@ -1173,13 +1204,13 @@ def _cmd_verify(args: argparse.Namespace) -> int:
             "status": status,
             "engine": eng,
             "elapsed_s": round(time.monotonic() - t0, 3),
-            "lint_warnings": lint_warnings,
-            "cand_stats": cand_stats,
         }
         if formal_cex:
             res["cex"] = formal_cex
         if bij_diag and status != "equiv":
             res["bijection_diag"] = bij_diag
+        res["lint_warnings"] = lint_warnings
+        res["cand_stats"] = cand_stats
         if status == "equiv":
             res["is_new_best"] = is_new_best
             res["best_verified_rtl_cost"] = best_rtl_cost

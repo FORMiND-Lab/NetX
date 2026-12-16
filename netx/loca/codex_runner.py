@@ -19,6 +19,7 @@ from pathlib import Path
 import re
 import shutil
 import subprocess
+import sys
 import threading
 import time
 import tomllib
@@ -89,6 +90,7 @@ def build_isolated_codex_config(
     *,
     model: str = "gpt-6.2-astra",
     reasoning: str = "high",
+    models_cache_override: str | None = None,
 ) -> str:
     """Build an isolated config.toml reusing host `[model_providers.tbd]` dynamically."""
     host_cfg = tomllib.loads(HOST_CODEX_CFG.read_text(encoding="utf-8"))
@@ -99,7 +101,9 @@ def build_isolated_codex_config(
         f"model_reasoning_effort = {_toml_val(reasoning)}",
         'web_search = "disabled"',
     ]
-    if _model_in_cache(model, HOST_MODELS_CACHE):
+    if models_cache_override:
+        lines.append(f"model_catalog_json = {_toml_val(models_cache_override)}")
+    elif _model_in_cache(model, HOST_MODELS_CACHE):
         lines.append(f"model_catalog_json = {_toml_val(str(HOST_MODELS_CACHE))}")
     lines += [
         "",
@@ -224,11 +228,40 @@ def run_codex_worker(
 
     # Place HOME and CODEX_HOME inside the opaque parent directory of work_dir
     # during execution so environment variables never leak benchmark or repo paths.
-    opaque_home = work_dir.parent / "_home"
+    opaque_root = work_dir.parent
+    opaque_home = opaque_root / "_home"
     opaque_codex_home = opaque_home / ".codex"
     opaque_codex_home.mkdir(parents=True, exist_ok=True)
+
+    # Detect outer bubblewrap (`bwrap`) for true OS-level read isolation:
+    # hides `/home`, `/mnt`, `/root`, and unrelated `/tmp` directories so the worker cannot
+    # read host repos or benchmark sources even though Codex `-s workspace-write` allows reads.
+    bwrap_bin = shutil.which("bwrap") or (
+        "/home/xudong/.local/bin/bwrap" if Path("/home/xudong/.local/bin/bwrap").is_file() else None
+    )
+    codex_real = CODEX_BIN.resolve() if CODEX_BIN.exists() else CODEX_BIN
+    codex_pkg_root = codex_real.parent.parent
+    use_bwrap = bool(
+        bwrap_bin
+        and Path(bwrap_bin).is_file()
+        and (codex_pkg_root / "bin" / "codex").is_file()
+    )
+
+    models_cache_arg: str | None = None
+    if _model_in_cache(model, HOST_MODELS_CACHE):
+        try:
+            local_cache = opaque_codex_home / "models_cache.json"
+            shutil.copy2(str(HOST_MODELS_CACHE), str(local_cache))
+            models_cache_arg = "/var/tmp/_nx_home/.codex/models_cache.json" if use_bwrap else str(local_cache)
+        except OSError:
+            models_cache_arg = None
+
     (opaque_codex_home / "config.toml").write_text(
-        build_isolated_codex_config(model=model, reasoning=reasoning),
+        build_isolated_codex_config(
+            model=model,
+            reasoning=reasoning,
+            models_cache_override=models_cache_arg,
+        ),
         encoding="utf-8",
     )
 
@@ -237,34 +270,94 @@ def run_codex_worker(
     stderr_log = session_dir / "codex_stderr.log"
 
     # Build clean isolated environment (zero host repo or benchmark path leakage)
-    env = {
-        "HOME": str(opaque_home),
-        "USER": os.environ.get("USER", "xudong"),
-        "LANG": "C.UTF-8",
-        "LC_ALL": "C.UTF-8",
-        "CODEX_HOME": str(opaque_codex_home),
-        "TMPDIR": str((work_dir / "_tmp").resolve()),
-        "PATH": "/opt/oss-cad-suite/bin:/home/xudong/.local/bin:/usr/local/bin:/usr/bin:/bin",
-    }
     (work_dir / "_tmp").mkdir(parents=True, exist_ok=True)
-    if extra_env:
-        env.update(extra_env)
+    if use_bwrap:
+        inner_home = "/var/tmp/_nx_home"
+        inner_codex_home = "/var/tmp/_nx_home/.codex"
+        opaque_bin = opaque_root / "_bin"
+        py_root = Path(sys.base_prefix).resolve()
+        env = {
+            "HOME": inner_home,
+            "USER": "worker",
+            "LANG": "C.UTF-8",
+            "LC_ALL": "C.UTF-8",
+            "CODEX_HOME": inner_codex_home,
+            "TMPDIR": str((work_dir / "_tmp").resolve()),
+            "PATH": f"/var/tmp/_nx_py/bin:{opaque_bin}:/var/tmp/_nx_pkg/bin:/var/tmp/_nx_bwrap:/opt/oss-cad-suite/bin:/usr/local/bin:/usr/bin:/bin",
+        }
+        if extra_env:
+            for k, v in extra_env.items():
+                if k == "PATH":
+                    # Preserve non-/home PATH entries (e.g. opaque_bin) alongside bwrap mounts
+                    clean_parts = [p for p in v.split(os.pathsep) if p and not p.startswith("/home/")]
+                    merged = [
+                        "/var/tmp/_nx_py/bin",
+                        str(opaque_bin),
+                        "/var/tmp/_nx_pkg/bin",
+                        "/var/tmp/_nx_bwrap",
+                        *clean_parts,
+                    ]
+                    env["PATH"] = os.pathsep.join(dict.fromkeys(merged))
+                else:
+                    env[k] = v
+        # IMPORTANT: NEVER pass `--ephemeral` so Codex persists rollout sessions & deep links!
+        # Outer bwrap hides `/home`, `/mnt`, `/root`, and other `/tmp` dirs (100% read isolation);
+        # inner Codex `-s workspace-write` blocks outbound network & writes outside `work_dir`.
+        cmd = [
+            str(Path(bwrap_bin).resolve()),
+            "--ro-bind", "/", "/",
+            "--dev", "/dev",
+            "--proc", "/proc",
+            "--tmpfs", "/home",
+            "--tmpfs", "/mnt",
+            "--tmpfs", "/root",
+            "--tmpfs", "/tmp",
+            "--tmpfs", "/var/tmp",
+            "--bind", str(opaque_root), str(opaque_root),
+            "--bind", str(opaque_home), inner_home,
+            "--ro-bind", str(codex_pkg_root), "/var/tmp/_nx_pkg",
+            "--ro-bind", str(Path(bwrap_bin).resolve()), "/var/tmp/_nx_bwrap/bwrap",
+            "--ro-bind", str(py_root), "/var/tmp/_nx_py",
+            "--chdir", str(work_dir),
+            "--",
+            "/var/tmp/_nx_pkg/bin/codex",
+            "exec",
+            "--json",
+            "--skip-git-repo-check",
+            "-s",
+            "workspace-write",
+            "-C",
+            str(work_dir),
+            prompt,
+        ]
+    else:
+        env = {
+            "HOME": str(opaque_home),
+            "USER": os.environ.get("USER", "xudong"),
+            "LANG": "C.UTF-8",
+            "LC_ALL": "C.UTF-8",
+            "CODEX_HOME": str(opaque_codex_home),
+            "TMPDIR": str((work_dir / "_tmp").resolve()),
+            "PATH": "/opt/oss-cad-suite/bin:/home/xudong/.local/bin:/usr/local/bin:/usr/bin:/bin",
+        }
+        if extra_env:
+            env.update(extra_env)
 
-    # IMPORTANT: NEVER pass `--ephemeral` so Codex persists rollout sessions & deep links!
-    # Use `-s workspace-write` (never `--dangerously-bypass-approvals-and-sandbox`) so agent
-    # shell commands are strictly offline (zero outbound network / GitHub fetch) and cannot
-    # write outside `work_dir`.
-    cmd = [
-        str(CODEX_BIN),
-        "exec",
-        "--json",
-        "--skip-git-repo-check",
-        "-s",
-        "workspace-write",
-        "-C",
-        str(work_dir),
-        prompt,
-    ]
+        # IMPORTANT: NEVER pass `--ephemeral` so Codex persists rollout sessions & deep links!
+        # Use `-s workspace-write` (never `--dangerously-bypass-approvals-and-sandbox`) so agent
+        # shell commands are strictly offline (zero outbound network / GitHub fetch) and cannot
+        # write outside `work_dir`.
+        cmd = [
+            str(CODEX_BIN),
+            "exec",
+            "--json",
+            "--skip-git-repo-check",
+            "-s",
+            "workspace-write",
+            "-C",
+            str(work_dir),
+            prompt,
+        ]
 
     t0 = time.monotonic()
     proc = subprocess.Popen(
