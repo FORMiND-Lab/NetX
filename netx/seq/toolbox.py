@@ -24,6 +24,7 @@ from __future__ import annotations
 
 import argparse
 import concurrent.futures
+import hashlib
 import json
 import os
 from pathlib import Path
@@ -748,6 +749,8 @@ def _formal_prove(
     tdir: Path,
     timeout_s: int = 45,
     state_map: dict | None = None,
+    certified_gold_ni_ffs: list[str] | None = None,
+    out_ni_box: list[list[str] | None] | None = None,
 ) -> tuple[str, str, str | None, str | None]:
     t0 = time.monotonic()
     top = meta["top"]
@@ -937,9 +940,12 @@ def _formal_prove(
                 reset_active=rst_act,
                 output_masks=masks or None,
                 state_map=state_map,
+                certified_gold_ni_ffs=certified_gold_ni_ffs,
                 timeout=min(bij_cap, rem() * bij_frac),
             )
             if bij.status == "equiv":
+                if out_ni_box is not None:
+                    out_ni_box.append(bij.certified_cand_ni_ffs)
                 return "equiv", bij.engine, None, bij.detail
             bij_diag = bij.detail or bij.engine
             if bij.engine == "bijection_step_refuted" and n_ffs_hint >= 600:
@@ -1125,16 +1131,31 @@ def _cmd_verify(args: argparse.Namespace) -> int:
                         composed_sm = comp
             except Exception:
                 composed_sm = None
+        best_ni_path = _TMP / "best_ni_ffs.json"
+        best_ni_ffs: list[str] | None = None
+        if prove_ref == best_path and best_ni_path.is_file() and best_path.is_file():
+            try:
+                ni_obj = json.loads(best_ni_path.read_text(encoding="utf-8"))
+                b_sha = hashlib.sha256(best_path.read_bytes()).hexdigest()
+                if isinstance(ni_obj, dict) and ni_obj.get("best_sha256") == b_sha and isinstance(ni_obj.get("ni_ffs"), list):
+                    best_ni_ffs = [str(x) for x in ni_obj["ni_ffs"]]
+            except Exception:
+                best_ni_ffs = None
+        ni_out_box: list[list[str] | None] = []
         first_t = min(timeout_s, 65) if prove_ref == best_path else timeout_s
         status, eng, formal_cex, bij_diag = _formal_prove(
             prove_ref, cand, meta, tdir, timeout_s=first_t,
             state_map=state_map_obj if prove_ref == ref else composed_sm,
+            certified_gold_ni_ffs=best_ni_ffs if prove_ref == best_path else None,
+            out_ni_box=ni_out_box,
         )
         if prove_ref == best_path and status == "unknown" and not (
             eng == "bijection_step_refuted" and composed_sm is not None
         ):
+            ni_out_box.clear()
             status, eng, formal_cex, bij_diag = _formal_prove(
                 ref, cand, meta, tdir, timeout_s=timeout_s, state_map=state_map_obj,
+                out_ni_box=ni_out_box,
             )
             prove_ref = ref
         elif prove_ref == best_path and status == "equiv":
@@ -1208,6 +1229,17 @@ def _cmd_verify(args: argparse.Namespace) -> int:
                         (_TMP / "best_state_map.json").write_text(
                             json.dumps(state_map_obj, indent=2) + "\n", encoding="utf-8"
                         )
+                    cand_ni_ffs = ni_out_box[-1] if ni_out_box else None
+                    if cand_ni_ffs:
+                        best_ni_path.write_text(
+                            json.dumps({
+                                "best_sha256": hashlib.sha256(cand_text.encode("utf-8")).hexdigest(),
+                                "ni_ffs": cand_ni_ffs,
+                            }) + "\n",
+                            encoding="utf-8",
+                        )
+                    elif best_ni_path.is_file():
+                        best_ni_path.unlink(missing_ok=True)
                 except Exception:
                     pass
                 chain_dir = _TMP / "lcf_chain"

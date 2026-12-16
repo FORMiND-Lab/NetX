@@ -85,6 +85,7 @@ class BijectionOutcome:
     n_proved_eqs: int = 0
     strengthened_miter_v: str | None = None
     detail: str = ""
+    certified_cand_ni_ffs: list[str] | None = None
 
 
 def _gate_inps(ctype: str, conns: dict[str, list[Any]]) -> list[int | str]:
@@ -4587,6 +4588,7 @@ def _prove_dualrail_reset_noninterference(
     work_dir: Path,
     timeout: float = 25.0,
     required_x_ff_names: list[list[str]] | None = None,
+    allow_uncut: bool = True,
 ) -> tuple[bool, str]:
     """Sound Kleene 3-valued dual-rail X-propagation reset noninterference on `cand` (or `gold`).
 
@@ -5106,13 +5108,14 @@ def _prove_dualrail_reset_noninterference(
         return "unknown", f"dualrail_{tag}_undecided"
 
     rem_b = max(4.0, timeout - (time.monotonic() - t0))
-    st_xb, eng_xb = _build_and_solve(True, "xbarrier", min(rem_b, max(6.0, rem_b * 0.72)))
+    xb_bud = min(rem_b, max(6.0, rem_b * 0.72)) if allow_uncut else rem_b
+    st_xb, eng_xb = _build_and_solve(True, "xbarrier", xb_bud)
     if st_xb == "unsat":
         return True, eng_xb
     # If the stronger X-Barrier was refuted (rare reachable internal X not seen in 32-cyc sim),
-    # fall back to the exact un-cut post-reset direct binary AIGER!
+    # fall back to the exact un-cut post-reset direct binary AIGER when permitted.
     rem_fb = timeout - (time.monotonic() - t0)
-    if st_xb == "sat" and rem_fb >= 4.0:
+    if allow_uncut and st_xb == "sat" and rem_fb >= 4.0:
         st_uc, eng_uc = _build_and_solve(False, "uncut", rem_fb)
         if st_uc == "unsat":
             return True, eng_uc
@@ -5383,6 +5386,7 @@ def try_bijection_inductive_proof(
     reset_active: int,
     output_masks: dict[str, str] | None = None,
     state_map: dict[str, Any] | None = None,
+    certified_gold_ni_ffs: list[str] | set[str] | None = None,
     timeout: float = 35.0,
 ) -> BijectionOutcome:
     """Attempt sound LCF state-bijection induction (`SEQ_BIJECTION_IND`),
@@ -5733,13 +5737,40 @@ def try_bijection_inductive_proof(
                                         )
                         dr_fail_note = ""
                         if ok_l1:
-                            # 1-step equivalence is ALREADY formally proved — never starve Dual-Rail NI
-                            # right at the finish line! Grant a guaranteed >=26s window for dr_cand / dr_gold.
+                            # 1-step equivalence is ALREADY formally proved!
+                            # Compute candidate's unreset NI FF names whenever `req_c_x` is well-defined
+                            # (injective 1-to-1 on `base_unreset` and disjoint from `base_clean`).
+                            cand_ni_out: list[str] | None = (
+                                sorted({nm for nms in req_c_x for nm in nms if not nm.startswith("$")})
+                                if req_c_x is not None
+                                else None
+                            )
+                            # Sound LCF NI Propagation: if `gold` ALREADY carries a certified reset-NI set
+                            # covering every FF in `req_g_x` AND `req_c_x` is a 1-to-1 bijection on `base_unreset`,
+                            # then `gold ≡_1step cand` + `NI(gold, U_gold)` immediately implies `gold ≡_1reset cand`
+                            # AND propagates `NI(cand, U_cand)` in 0.00s!
+                            if certified_gold_ni_ffs and req_g_x is not None and req_c_x is not None:
+                                g_ni_set = set(certified_gold_ni_ffs)
+                                if all(any(nm in g_ni_set for nm in nms) for nms in req_g_x):
+                                    return BijectionOutcome(
+                                        status="equiv",
+                                        rule="SEQ_NONINTERF_STEP",
+                                        engine=f"{eng_l1}+certified_ni_prop",
+                                        elapsed_s=round(time.monotonic() - t0, 3),
+                                        n_gold_ffs=n_g_ffs,
+                                        n_cand_ffs=len(cand_m.ffs),
+                                        n_proved_eqs=len(fast_eqs),
+                                        detail=f"certified reset NI propagation + 1-step ABC CEC ({len(base_clean)} ctrl + {len(base_unreset)} unreset FFs)",
+                                        certified_cand_ni_ffs=cand_ni_out,
+                                    )
+                            # Otherwise prove fresh Dual-Rail NI via `rIC3`: try fast X-Barrier on `cand` first
+                            # (skipping slow uncut fallback while `dr_gold` X-Barrier is still available!),
+                            # then `dr_gold`, then `dr_cand` uncut only if both X-Barriers missed.
                             ok_dr = False
                             eng_dr = "dr_skip"
                             rem_dr = deadline - time.monotonic()
                             if req_c_x is not None:
-                                dr_c_t = max(26.0, min(38.0, rem_dr * (0.90 if req_g_x is None else 0.70)))
+                                dr_c_t = max(20.0, min(32.0, rem_dr * (0.90 if req_g_x is None else 0.55)))
                                 ok_dr, eng_dr = _prove_dualrail_reset_noninterference(
                                     gate_formal_v=gate_formal_v,
                                     gate_top=gate_top,
@@ -5753,6 +5784,7 @@ def try_bijection_inductive_proof(
                                     work_dir=tdir / "dr_cand",
                                     timeout=dr_c_t,
                                     required_x_ff_names=req_c_x,
+                                    allow_uncut=(req_g_x is None),
                                 )
                             if ok_dr:
                                 return BijectionOutcome(
@@ -5764,6 +5796,7 @@ def try_bijection_inductive_proof(
                                     n_cand_ffs=len(cand_m.ffs),
                                     n_proved_eqs=len(fast_eqs),
                                     detail=f"dual-rail reset NI + 1-step ABC CEC ({len(base_clean)} ctrl + {len(base_unreset)} unreset FFs)",
+                                    certified_cand_ni_ffs=cand_ni_out,
                                 )
                             dr_fail_note = f"; dr_cand={eng_dr}"
                             rem_g = deadline - time.monotonic()
@@ -5782,6 +5815,7 @@ def try_bijection_inductive_proof(
                                     work_dir=tdir / "dr_gold",
                                     timeout=dr_g_t,
                                     required_x_ff_names=req_g_x,
+                                    allow_uncut=True,
                                 )
                                 if ok_dr_g:
                                     return BijectionOutcome(
@@ -5793,8 +5827,40 @@ def try_bijection_inductive_proof(
                                         n_cand_ffs=len(cand_m.ffs),
                                         n_proved_eqs=len(fast_eqs),
                                         detail=f"gold dual-rail reset NI + 1-step ABC CEC ({len(base_clean)} ctrl + {len(base_unreset)} unreset FFs)",
+                                        certified_cand_ni_ffs=cand_ni_out,
                                     )
                                 dr_fail_note += f"; dr_gold={eng_dr_g}"
+                            # Last resort: if `dr_cand` xbarrier hit SAT and `dr_gold` also failed, try `dr_cand` uncut
+                            rem_u = deadline - time.monotonic()
+                            if req_c_x is not None and req_g_x is not None and eng_dr == "dualrail_xbarrier_sat" and rem_u >= 10.0:
+                                ok_du, eng_du = _prove_dualrail_reset_noninterference(
+                                    gate_formal_v=gate_formal_v,
+                                    gate_top=gate_top,
+                                    gold_m=gold_m,
+                                    cand_m=cand_m,
+                                    full_rel=fast_eqs,
+                                    clock_port=clock_port,
+                                    reset_port=reset_port,
+                                    reset_active=reset_active,
+                                    output_masks=masks,
+                                    work_dir=tdir / "dr_cand_uncut",
+                                    timeout=min(28.0, rem_u),
+                                    required_x_ff_names=req_c_x,
+                                    allow_uncut=True,
+                                )
+                                if ok_du:
+                                    return BijectionOutcome(
+                                        status="equiv",
+                                        rule="SEQ_NONINTERF_STEP",
+                                        engine=f"{eng_l1}+{eng_du}",
+                                        elapsed_s=round(time.monotonic() - t0, 3),
+                                        n_gold_ffs=n_g_ffs,
+                                        n_cand_ffs=len(cand_m.ffs),
+                                        n_proved_eqs=len(fast_eqs),
+                                        detail=f"dual-rail reset NI + 1-step ABC CEC ({len(base_clean)} ctrl + {len(base_unreset)} unreset FFs)",
+                                        certified_cand_ni_ffs=cand_ni_out,
+                                    )
+                                dr_fail_note += f"; dr_cand_uncut={eng_du}"
                         if "refuted" in eng_l1:
                             abc_refuted = True
                             step_diag_note = f"; abc_cec={eng_l1}"

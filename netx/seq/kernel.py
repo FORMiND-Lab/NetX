@@ -126,6 +126,7 @@ class SeqProofResult:
     cex_summary: str | None = None
     detail: str = ""
     certificate: SeqCertificate | None = None
+    certified_cand_ni_ffs: list[str] | None = None
 
     @property
     def ok(self) -> bool:
@@ -654,6 +655,7 @@ def prove_seq_direct(
     reset_active: int | None,
     output_masks: dict[str, str] | None = None,
     state_map: dict[str, Any] | None = None,
+    certified_gold_ni_ffs: list[str] | None = None,
     try_bijection: bool = True,
     prefer_bijection: bool = False,
     timeout: float = 180.0,
@@ -819,6 +821,7 @@ def prove_seq_direct(
 
         # 4b. LCF Rule `SEQ_BIJECTION_IND` / `SEQ_KIND_BIJECTION` / `SEQ_NONINTERF_STEP`
         strengthened_miter_v: str | None = None
+        cand_ni_ffs_out: list[str] | None = None
         if status not in ("equiv", "different") and try_bijection and rem() >= 12.0:
             from .bijection import try_bijection_inductive_proof
 
@@ -837,6 +840,7 @@ def prove_seq_direct(
                 reset_active=int(reset_active),
                 output_masks=masks or None,
                 state_map=state_map,
+                certified_gold_ni_ffs=certified_gold_ni_ffs,
                 timeout=bij_budget,
             )
             if bij.status == "equiv":
@@ -844,6 +848,7 @@ def prove_seq_direct(
                 engine = bij.engine
                 used_rule = bij.rule if rule == "SEQ_DIRECT_IND" else rule
                 detail = bij.detail
+                cand_ni_ffs_out = bij.certified_cand_ni_ffs
             else:
                 if bij.strengthened_miter_v:
                     strengthened_miter_v = bij.strengthened_miter_v
@@ -956,6 +961,7 @@ def prove_seq_direct(
             cex_summary=(f"Formal SEC ({engine}) refuted after reset" if status == "different" else None),
             detail=detail,
             certificate=cert,
+            certified_cand_ni_ffs=cand_ni_ffs_out,
         )
 
 
@@ -1023,6 +1029,7 @@ def prove_seq_with_chain(
     prev_cache_env = os.environ.get("NETX_STEP_CACHE_DIR")
     os.environ["NETX_STEP_CACHE_DIR"] = str(Path(cache_dir) / "step_models")
     cur_cert: SeqCertificate | None = None
+    cur_ni_ffs: list[str] | None = None
     engines: list[str] = []
     try:
         for idx, sp in enumerate(steps):
@@ -1053,6 +1060,7 @@ def prove_seq_with_chain(
                     cache_dir=cache_dir,
                     cand_top=ctop,
                     state_map=comp_sm,
+                    certified_gold_ni_ffs=cur_ni_ffs,
                     prefer_bijection=True,
                     timeout=step_t,
                     cosim_cycles=0,
@@ -1065,6 +1073,7 @@ def prove_seq_with_chain(
                     detail=f"chain link {idx + 1}/{len(steps)} failed: {pr.detail}",
                 )
             cur_cert = pr.certificate
+            cur_ni_ffs = pr.certified_cand_ni_ffs
             engines.append(pr.engine)
     finally:
         if prev_cache_env is None:
@@ -1106,6 +1115,7 @@ def prove_seq_trans(
     cache_dir: str | Path,
     cand_top: str | None = None,
     state_map: dict[str, Any] | None = None,
+    certified_gold_ni_ffs: list[str] | None = None,
     prefer_bijection: bool = False,
     timeout: float = 90.0,
     cosim_cycles: int = 2400,
@@ -1132,6 +1142,7 @@ def prove_seq_trans(
         reset_active=parent_cert.reset_active,
         output_masks=parent_cert.output_masks,
         state_map=state_map,
+        certified_gold_ni_ffs=certified_gold_ni_ffs,
         prefer_bijection=prefer_bijection,
         timeout=timeout,
         cosim_cycles=cosim_cycles,
