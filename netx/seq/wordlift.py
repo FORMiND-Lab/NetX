@@ -296,8 +296,13 @@ class _CombSatOracle:
 
 
 def _pub_bit_names(mod: dict[str, Any]) -> dict[int, str]:
-    """Map each bit ID to its shortest non-hierarchical public netname (matching `bijection.py`)."""
-    out: dict[int, tuple[tuple[int, int, str], str]] = {}
+    """Map each bit ID to a collision-free public netname (matching `bijection.py`).
+
+    Prefers explicit FF cell `.Q` port aliases when present (e.g. `g9578.Q`, `c_19375_fe3.Q`)
+    because buffer/self-loop merging in `opt_clean` can alias `.D` and `.Q` wires onto the same
+    bit ID and break lexicographic wire-name matching against `gold_formal.v`.
+    """
+    out: dict[int, tuple[tuple[int, int, int, str], str]] = {}
     for wn, wi in mod.get("netnames", {}).items():
         if wi.get("hide_name"):
             continue
@@ -307,7 +312,8 @@ def _pub_bit_names(mod: dict[str, Any]) -> dict[int, str]:
         for i, b in enumerate(bits):
             if isinstance(b, int):
                 nm = cn if w == 1 else f"{cn}[{i}]"
-                key = (1 if any(ch in cn for ch in ".$/\\") else 0, len(nm), nm)
+                is_q_port = 0 if nm.endswith(".Q") else 1
+                key = (is_q_port, 1 if any(ch in cn for ch in ".$/\\") else 0, len(nm), nm)
                 if b not in out or key < out[b][0]:
                     out[b] = (key, nm)
     return {b: nm for b, (_, nm) in out.items()}

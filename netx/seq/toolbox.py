@@ -1076,7 +1076,15 @@ def _cmd_verify(args: argparse.Namespace) -> int:
                 state_map_obj = None
         best_path = _TMP / "best_verified.v"
         best_sm_path = _TMP / "best_state_map.json"
-        prove_ref = best_path if (getattr(args, "against_best", False) and best_path.is_file()) else ref
+        _has_mul_re = re.compile(r"(?<![/@])\*(?![/=])")
+        auto_against_best = False
+        if n_ffs_m >= 400 and best_path.is_file() and best_sm_path.is_file() and state_map_obj is not None:
+            try:
+                best_txt_chk = best_path.read_text(encoding="utf-8", errors="ignore")
+                auto_against_best = bool(_has_mul_re.search(best_txt_chk)) == bool(_has_mul_re.search(cand_text))
+            except OSError:
+                auto_against_best = False
+        prove_ref = best_path if ((getattr(args, "against_best", False) or auto_against_best) and best_path.is_file()) else ref
         composed_sm = None
         if prove_ref == best_path and state_map_obj is not None and best_sm_path.is_file():
             try:

@@ -2683,7 +2683,7 @@ def _try_step_mul_cut_arisca_cec(
         if "c" in role_bit_specs:
             sp_uu = f"{sp_uu}+{_compact_poly(role_bit_specs['c'][:wz], o2n_uu)}"
         if not _prove_arisca_aig(uu_aig, sp_uu, f"cut{mi}_UU", min(14.0, max(4.0, (deadline - time.monotonic()) * 0.40))):
-            last_fail = "uu_arisca_fail"
+            last_fail = "uu_arisca_fail(check_full_width_mac)" if wz < wa + wb else "uu_arisca_fail"
             continue
 
         # Helper for 1-bit-flip self-differential ABC CEC:
@@ -4069,13 +4069,92 @@ def _fast_base_clean_filter(
             return c_vals[c_ffd[idx]]
         return _MASK64 if idx == 1 else 0
 
+    # 64-lane bit-parallel Kleene 3-valued reset-definiteness pass (~0.005s):
+    # Sets every uninitialized FF `Q(0)` to `X` (`x = _MASK64`) with `rst = reset_active` and
+    # 64 concrete non-reset PI patterns (lane 0 = all-0, lane 1 = all-1, lanes 2..63 = random).
+    # Any FF whose post-reset D depends on `Q(0)=X` on ANY lane is deterministically placed in
+    # `failed` (`base_unreset`) instead of slipping into `base_clean` on rare hold conditions!
+    def _kleene_q_only_x(
+        m: _StepModel, nxt_n: int, pi_m: dict, ffq_m: list[int], ffd_m: list[int], any_m: list[int], ops_m: list
+    ) -> list[bool]:
+        M = _MASK64
+        v_lo = [0] * nxt_n
+        x_lo = [0] * nxt_n
+        v_lo[1] = M
+        for i, ff in enumerate(m.ffs):
+            if ff.init == "0":
+                v_lo[ffq_m[i]] = 0
+            elif ff.init == "1":
+                v_lo[ffq_m[i]] = M
+            else:
+                x_lo[ffq_m[i]] = M
+        for ab in any_m:
+            x_lo[ab] = M
+        k_rng = random.Random(135792468)
+        for p in m.ports:
+            if p["direction"] != "input" or p["name"] == clock_port:
+                continue
+            pn = p["name"]
+            for bi in range(p["width"]):
+                idx_p = pi_m.get((pn, bi))
+                if idx_p is None:
+                    continue
+                if pn == reset_port:
+                    v_lo[idx_p] = M if reset_active == 1 else 0
+                else:
+                    # lane 0 = 0, lane 1 = 1, lanes 2..63 = random concrete PI bits
+                    v_lo[idx_p] = ((k_rng.getrandbits(62) << 2) | 0b10) & M
+        for y, op, a, b, s in ops_m:
+            va, xa = v_lo[a], x_lo[a]
+            if op == 0:
+                v_lo[y], x_lo[y] = va, xa
+            elif op == 1:
+                v_lo[y], x_lo[y] = (~va) & (~xa) & M, xa
+            elif op in (2, 3, 8):
+                vb, xb = v_lo[b], x_lo[b]
+                if op == 8:
+                    vb = (~vb) & (~xb) & M
+                k0 = ((~xa) & (~va) | (~xb) & (~vb)) & M
+                k1 = (~xa) & va & (~xb) & vb
+                xy = (~(k0 | k1)) & M
+                vy = ((~k1) & (~xy) & M) if op == 3 else k1
+                v_lo[y], x_lo[y] = vy, xy
+            elif op in (4, 5, 9):
+                vb, xb = v_lo[b], x_lo[b]
+                if op == 9:
+                    vb = (~vb) & (~xb) & M
+                k1 = (((~xa) & va) | ((~xb) & vb)) & M
+                k0 = (~xa) & (~va) & (~xb) & (~vb) & M
+                xy = (~(k0 | k1)) & M
+                vy = ((~k1) & (~xy) & M) if op == 5 else k1
+                v_lo[y], x_lo[y] = vy, xy
+            elif op in (6, 7):
+                vb, xb = v_lo[b], x_lo[b]
+                xy = xa | xb
+                vy = ((va ^ vb) ^ (M if op == 7 else 0)) & (~xy) & M
+                v_lo[y], x_lo[y] = vy, xy
+            elif op in (10, 11):
+                vb, xb = v_lo[b], x_lo[b]
+                vs, xs = v_lo[s], x_lo[s]
+                nxs = (~xs) & M
+                xy = ((nxs & ((vs & xb) | ((~vs) & xa))) | (xs & (xa | xb | (va ^ vb)))) & M
+                vy = ((nxs & ((vs & vb) | ((~vs) & va))) | (xs & va & vb)) & (~xy) & M
+                if op == 11:
+                    vy = (~vy) & (~xy) & M
+                v_lo[y], x_lo[y] = vy, xy
+        return [x_lo[d] != 0 for d in ffd_m]
+
+    g_qx = _kleene_q_only_x(gold_m, g_nxt, g_pi, g_ffq, g_ffd, g_any, g_ops)
+    c_qx = _kleene_q_only_x(cand_m, c_nxt, c_pi, c_ffq, c_ffd, c_any, c_ops)
+
     clean: list[_Eq] = []
     failed: list[_Eq] = []
     for eq in eqs:
         sa, ia, sb_, ib, pol = eq
         va = _dval(sa, ia)
         vb = _dval(sb_, ib) ^ (_MASK64 if pol else 0)
-        if va == vb:
+        has_qx = (sa == "G" and g_qx[ia]) or (sa == "C" and c_qx[ia]) or (sb_ == "G" and g_qx[ib]) or (sb_ == "C" and c_qx[ib])
+        if va == vb and not has_qx:
             clean.append(eq)
         else:
             failed.append(eq)
