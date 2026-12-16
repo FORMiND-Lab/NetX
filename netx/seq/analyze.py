@@ -21,6 +21,7 @@ import json
 from pathlib import Path
 import random
 import re
+import tempfile
 
 from netx.loca.cones import (
     COMB_GATES,
@@ -32,6 +33,7 @@ from netx.loca.cones import (
     extract_cones,
     FFNode,
 )
+from netx.loca.resources import resolve_tool, run_safe
 
 
 @dataclass
@@ -52,6 +54,7 @@ class SequentialDossier:
     manifest_path: str
     converted_verilog: str
     summary_json_path: str
+    arch_map_path: str | None = None
 
     def to_dict(self) -> dict:
         return asdict(self)
@@ -871,6 +874,392 @@ def _build_folded_exprs(
     return local_defs, root_exprs
 
 
+def _extract_fa_carry_chains(
+    converted_json_path: Path,
+    *,
+    top: str,
+    ff_cell_to_group: dict[str, tuple[str, int]],
+    timeout: float = 25.0,
+) -> tuple[list[dict], dict[str, tuple[int, int]]]:
+    """Run Yosys `extract_fa` (~2s on 25k gates) to recover ripple-carry & CSA adder/counter chains.
+
+    Returns `(chains, bit_name_to_chain_pos)` where `chains` lists maximal `$fa` carry chains
+    of length >= 4 with target registers/ports and operand summaries.
+    """
+    try:
+        yosys = resolve_tool("yosys")
+    except FileNotFoundError:
+        return [], {}
+    with tempfile.TemporaryDirectory(prefix="netx-fa-") as td:
+        tdir = Path(td)
+        fa_json = tdir / "fa.json"
+        r = run_safe(
+            [yosys, "-q", "-p", f"read_json {converted_json_path}; extract_fa; write_json {fa_json}"],
+            cwd=tdir,
+            timeout=timeout,
+            mem_limit_mb=4096.0,
+        )
+        if r.returncode != 0 or not fa_json.is_file():
+            return [], {}
+        mod = json.loads(fa_json.read_text(encoding="utf-8"))["modules"][top]
+
+    # Map bit -> readable label (ports and FF Qs/Ds via exact FF cell names)
+    bit_label: dict[int, str] = {}
+    d_bit_to_target: dict[int, list[str]] = defaultdict(list)
+    for pname, pinfo in sorted(mod.get("ports", {}).items()):
+        bits = pinfo["bits"]
+        w = len(bits)
+        for i, b in enumerate(bits):
+            if isinstance(b, int):
+                lbl = pname if w == 1 else f"{pname}[{i}]"
+                if pinfo["direction"] == "input":
+                    bit_label[b] = lbl
+                else:
+                    d_bit_to_target[b].append(f"PO:{lbl}")
+
+    fa_cells: list[dict] = []
+    # Also trace 1-hop `$_MUX_` / `$_NOT_` / `$_BUF_` forward from $fa sum outputs to FF Ds
+    fwd_1hop: dict[int, list[int]] = defaultdict(list)
+    for cname, cell in sorted(mod.get("cells", {}).items()):
+        ct = cell["type"]
+        conns = cell["connections"]
+        if ct in FF_TYPES:
+            clean_c = cname.lstrip("\\")
+            ginfo = ff_cell_to_group.get(clean_c)
+            lbl = f"{ginfo[0]}[{ginfo[1]}]" if ginfo else clean_c
+            qb = conns["Q"][0]
+            db = conns["D"][0]
+            if isinstance(qb, int):
+                bit_label[qb] = lbl
+            if isinstance(db, int):
+                d_bit_to_target[db].append(lbl)
+        elif ct == "$fa":
+            a_b = conns["A"][0]
+            b_b = conns["B"][0]
+            c_b = conns["C"][0]
+            x_b = conns["X"][0]  # carry out
+            y_b = conns["Y"][0]  # sum out
+            if isinstance(x_b, int) and isinstance(y_b, int):
+                fa_cells.append({
+                    "id": len(fa_cells),
+                    "inps": [a_b, b_b, c_b],
+                    "cout": x_b,
+                    "sum": y_b,
+                })
+        elif ct in ("$_MUX_", "$_NMUX_", "$_NOT_", "$_BUF_"):
+            yb = conns["Y"][0]
+            if isinstance(yb, int):
+                for k in ("A", "B"):
+                    if k in conns and isinstance(conns[k][0], int):
+                        fwd_1hop[conns[k][0]].append(yb)
+
+    if not fa_cells:
+        return [], {}
+
+    # Build carry graph: fa_u -> fa_v whenever fa_u.cout (or ~fa_u.cout) feeds an input of fa_v
+    not_src: dict[int, int] = {}
+    for cell in mod.get("cells", {}).values():
+        if cell["type"] == "$_NOT_":
+            yb = cell["connections"]["Y"][0]
+            ab = cell["connections"]["A"][0]
+            if isinstance(yb, int) and isinstance(ab, int):
+                not_src[yb] = ab
+
+    cout_to_fa: dict[int, int] = {fc["cout"]: fc["id"] for fc in fa_cells}
+    next_fa: dict[int, list[int]] = defaultdict(list)
+    prev_fa: dict[int, list[int]] = defaultdict(list)
+    for fc in fa_cells:
+        vid = fc["id"]
+        for inp in fc["inps"]:
+            if not isinstance(inp, int):
+                continue
+            uid = cout_to_fa.get(inp)
+            if uid is None and inp in not_src:
+                uid = cout_to_fa.get(not_src[inp])
+            if uid is not None and uid != vid:
+                next_fa[uid].append(vid)
+                prev_fa[vid].append(uid)
+
+    # Extract maximal linear/tree carry chains starting from heads (in-degree 0)
+    visited_fa: set[int] = set()
+    raw_chains: list[list[int]] = []
+    heads = [fc["id"] for fc in fa_cells if not prev_fa[fc["id"]] and next_fa[fc["id"]]]
+    for h in heads:
+        if h in visited_fa:
+            continue
+        chain: list[int] = []
+        cur: int | None = h
+        while cur is not None and cur not in visited_fa:
+            visited_fa.add(cur)
+            chain.append(cur)
+            nxts = [v for v in next_fa[cur] if v not in visited_fa]
+            cur = nxts[0] if nxts else None
+        if len(chain) >= 4:
+            raw_chains.append(chain)
+
+    raw_chains.sort(key=lambda ch: (-len(ch), ch[0]))
+    chains_out: list[dict] = []
+    ff_cell_pos: dict[str, tuple[int, int]] = {}
+
+    for cid, ch in enumerate(raw_chains[:24]):
+        target_regs: dict[str, int] = defaultdict(int)
+        src_sigs: dict[str, int] = defaultdict(int)
+        for pos, fid in enumerate(ch):
+            fc = fa_cells[fid]
+            # Check inputs (excluding carry-in from predecessor)
+            prev_c = fa_cells[ch[pos - 1]]["cout"] if pos > 0 else None
+            for inp in fc["inps"]:
+                if not isinstance(inp, int) or inp == prev_c or not_src.get(inp) == prev_c:
+                    continue
+                lbl = bit_label.get(inp) or bit_label.get(not_src.get(inp, -1))
+                if lbl:
+                    src_sigs[lbl.split("[", 1)[0]] += 1
+            # Check sum output (0-hop or 1-hop through enable mux/not) -> target register/PO
+            s_b = fc["sum"]
+            cand_bs = [s_b] + fwd_1hop.get(s_b, [])
+            for cb in cand_bs:
+                for tgt in d_bit_to_target.get(cb, ()):
+                    target_regs[tgt.split("[", 1)[0]] += 1
+                    ff_cell_pos.setdefault(tgt, (cid, pos))
+        top_tgts = [f"{k}({v}b)" for k, v in sorted(target_regs.items(), key=lambda kv: -kv[1])[:4]]
+        top_srcs = [f"{k}({v}b)" for k, v in sorted(src_sigs.items(), key=lambda kv: -kv[1])[:4]]
+        # Classify counter/inc vs general adder
+        is_self = bool(target_regs and src_sigs and set(target_regs.keys()) & set(src_sigs.keys()))
+        chains_out.append({
+            "chain_id": f"fa_chain_{cid}",
+            "width": len(ch),
+            "kind": "counter_or_accum" if is_self else "adder_or_csa",
+            "sources": top_srcs,
+            "targets": top_tgts,
+        })
+    return chains_out, ff_cell_pos
+
+
+def _detect_register_arrays(
+    groups: list[dict],
+    ffs: list[FFNode],
+    driver_of: dict[int, dict],
+    topo_all: list[int],
+    bit_to_source: dict[int, tuple[str, int, int]],
+    leaf_name: dict[int, str],
+) -> tuple[list[dict], set[str]]:
+    """0-token 2D Register Array / Register-File detector (shared `data_in` bus across enabled words).
+
+    1. Groups same-width (`>= 4`-bit) enabled register groups that share the exact same
+       `data_in_bits` set (e.g. `31 x 32b` register file or `4 x 32b` FIFO buffer).
+    2. Aligns all words in lockstep across bit lanes `0..W-1` (ordered by PI/PO bus bit or
+       `data_in` fan-in cone size so bit 0 -> MSB is consistent across the entire array).
+    3. Decodes the write-enable decoder (`en_0 .. en_{N-1}`) to identify write-address & global-we
+       support signals (and sorts words by decoded write address when unique).
+    4. Runs an O(E) forward bitmask pass over `driver_of` to detect read-port MUX trees selecting
+       across the array words on each bit lane, grouping lanes into multi-bit read ports.
+    """
+    by_dbus: dict[tuple[int, frozenset], list[dict]] = defaultdict(list)
+    for g in groups:
+        w = int(g["width"])
+        dbits = g.get("data_in_bits")
+        if w >= 4 and "en_bit" in g and dbits and len(dbits) == w and len(set(dbits)) == w:
+            by_dbus[(w, frozenset(dbits))].append(g)
+
+    arrays_out: list[dict] = []
+    array_member_names: set[str] = set()
+
+    cand_arrays = sorted(
+        [(w, dset, gl) for (w, dset), gl in by_dbus.items() if len(gl) >= 2],
+        key=lambda x: (-len(x[2]) * x[0], -x[0]),
+    )
+
+    for arr_idx, (w, _dset, gl) in enumerate(cand_arrays):
+        # 1. Order the `w` shared data_in lanes consistently (cone size ascending -> LSB..MSB for ALU/adders)
+        sample_dbits = list(gl[0]["data_in_bits"])
+        cone_sz = {
+            db: (len(_fanin_cone([db], driver_of)[0]) if isinstance(db, int) else 0)
+            for db in sample_dbits
+        }
+        # Prefer direct PI bit index if >=75% of data_in bits come from a single multi-bit PI
+        pi_hits: dict[str, list[tuple[int, int | str]]] = defaultdict(list)
+        for db in sample_dbits:
+            if isinstance(db, int) and db in bit_to_source:
+                sn, bi, sw = bit_to_source[db]
+                if sw >= w:
+                    pi_hits[sn].append((bi, db))
+        ordered_dbits: list[int | str]
+        if pi_hits:
+            best_sn, pairs = max(pi_hits.items(), key=lambda kv: len(kv[1]))
+            if len(pairs) * 4 >= w * 3 and len({bi for bi, _ in pairs}) == len(pairs):
+                bmap = {db: bi for bi, db in pairs}
+                ordered_dbits = sorted(sample_dbits, key=lambda db: (0 if db in bmap else 1, bmap.get(db, 10**9), cone_sz[db]))
+            else:
+                ordered_dbits = sorted(sample_dbits, key=lambda db: (cone_sz[db], str(db)))
+        else:
+            ordered_dbits = sorted(sample_dbits, key=lambda db: (cone_sz[db], str(db)))
+
+        # Re-index every word in lockstep with `ordered_dbits`
+        lane_of_dbit = {db: k for k, db in enumerate(ordered_dbits)}
+        for g in gl:
+            perm = [None] * w
+            for old_pos, db in enumerate(g["data_in_bits"]):
+                perm[lane_of_dbit[db]] = old_pos
+            if all(p is not None for p in perm):
+                g["ff_indices"] = [g["ff_indices"][p] for p in perm]  # type: ignore[index]
+                g["rst_bits"] = [g["rst_bits"][p] for p in perm]      # type: ignore[index]
+                g["data_in_bits"] = [g["data_in_bits"][p] for p in perm]  # type: ignore[index]
+                if "ff_cell_names" in g:
+                    g["ff_cell_names"] = [g["ff_cell_names"][p] for p in perm]  # type: ignore[index]
+                for pos, ffi in enumerate(g["ff_indices"]):
+                    qb = ffs[ffi].q_bit
+                    bit_to_source[qb] = (g["name"], pos, w)
+                    leaf_name[qb] = f"{g['name']}[{pos}]"
+
+        # 2. Decode write-enable support & order words by write-address when decodable
+        en_bits = [int(g["en_bit"]) for g in gl]
+        en_acts = [int(g["en_active"]) for g in gl]
+        en_cones = [_fanin_cone([eb], driver_of) for eb in en_bits]
+        all_en_leaves: set[int] = set()
+        leaf_freq: dict[int, int] = defaultdict(int)
+        for _t, lvs in en_cones:
+            all_en_leaves |= lvs
+            for lv in lvs:
+                leaf_freq[lv] += 1
+        n_words = len(gl)
+        shared_en_leaves = sorted(
+            [lv for lv, cnt in leaf_freq.items() if cnt * 2 >= n_words],
+            key=lambda b: leaf_name.get(b, str(b)),
+        )
+        word_order = list(range(n_words))
+        write_addr_desc = [leaf_name.get(b, f"b{b}") for b in shared_en_leaves[:10]]
+        if 1 <= len(all_en_leaves) <= 10:
+            all_lv_list = sorted(all_en_leaves)
+            k_lv = len(all_lv_list)
+            # For each word, find which assignments make its enable active
+            active_masks: list[set[int]] = []
+            for idx_w, (eb, act, (t_e, _)) in enumerate(zip(en_bits, en_acts, en_cones)):
+                aset: set[int] = set()
+                for msk in range(1 << k_lv):
+                    env = {all_lv_list[j]: (msk >> j) & 1 for j in range(k_lv)}
+                    ev = _eval_cone_bits(t_e, driver_of, env)
+                    if ev.get(eb, 0) == act:
+                        aset.add(msk)
+                active_masks.append(aset)
+            # Identify address bits (those that take constant value within each word's active set, differing across words)
+            addr_idx: list[int] = []
+            glob_en_idx: list[int] = []
+            for j in range(k_lv):
+                vals_per_word = []
+                ok_const = True
+                for aset in active_masks:
+                    if not aset:
+                        ok_const = False
+                        break
+                    vs = {(msk >> j) & 1 for msk in aset}
+                    if len(vs) != 1:
+                        ok_const = False
+                        break
+                    vals_per_word.append(next(iter(vs)))
+                if ok_const:
+                    if len(set(vals_per_word)) == 1:
+                        glob_en_idx.append(j)
+                    else:
+                        addr_idx.append(j)
+            if addr_idx:
+                codes = []
+                for idx_w, aset in enumerate(active_masks):
+                    m0 = next(iter(aset))
+                    code = sum((((m0 >> j) & 1) << bit_k) for bit_k, j in enumerate(addr_idx))
+                    codes.append((code, idx_w))
+                if len({c for c, _ in codes}) == n_words:
+                    codes.sort()
+                    word_order = [iw for _, iw in codes]
+                write_addr_desc = (
+                    [f"addr:{leaf_name.get(all_lv_list[j], f'b{all_lv_list[j]}')}" for j in addr_idx]
+                    + [f"we:{leaf_name.get(all_lv_list[j], f'b{all_lv_list[j]}')}" for j in glob_en_idx]
+                )
+
+        ordered_gl = [gl[i] for i in word_order]
+        for g in ordered_gl:
+            array_member_names.add(g["name"])
+
+        # 3. O(E) forward bitmask pass to detect read-port MUX trees over this array!
+        wmask_of: dict[int, int] = {}
+        lmask_of: dict[int, int] = {}
+        for w_i, g in enumerate(ordered_gl):
+            wm = 1 << w_i
+            for lane_k, ffi in enumerate(g["ff_indices"]):
+                qb = ffs[ffi].q_bit
+                wmask_of[qb] = wm
+                lmask_of[qb] = 1 << lane_k
+
+        # Propagate single-lane array-word masks forward
+        min_read_words = max(3, (n_words * 3) // 4)
+        for b in topo_all:
+            wm = 0
+            lm = 0
+            for inp in _gate_inputs(driver_of[b]):
+                if isinstance(inp, int):
+                    iw = wmask_of.get(inp, 0)
+                    if iw:
+                        wm |= iw
+                        lm |= lmask_of[inp]
+            if wm and lm.bit_count() == 1:
+                wmask_of[b] = wm
+                lmask_of[b] = lm
+
+        # Find maximal single-lane read-mux outputs (fanout leaves the single-lane array tree)
+        has_same_lane_child: set[int] = set()
+        for b in topo_all:
+            if b not in wmask_of:
+                continue
+            blm = lmask_of[b]
+            for inp in _gate_inputs(driver_of[b]):
+                if isinstance(inp, int) and lmask_of.get(inp) == blm and wmask_of.get(inp, 0) < wmask_of[b]:
+                    has_same_lane_child.add(inp)
+
+        # Group detected read-port bit nodes by their non-array control leaf support
+        arr_q_bits = {ffs[ffi].q_bit for g in ordered_gl for ffi in g["ff_indices"]}
+        rp_by_ctrl: dict[frozenset[int], dict[int, int]] = defaultdict(dict)
+        for b, wm in wmask_of.items():
+            if b in driver_of and b not in has_same_lane_child and wm.bit_count() >= min_read_words:
+                lane_k = lmask_of[b].bit_length() - 1
+                # Collect non-array leaves (capped shallow support of this read mux)
+                _, lvs = _fanin_cone([b], driver_of)
+                ctrl_lvs = frozenset(lv for lv in lvs if lv not in arr_q_bits)
+                if 1 <= len(ctrl_lvs) <= 12:
+                    rp_by_ctrl[ctrl_lvs].setdefault(lane_k, b)
+
+        read_ports: list[dict] = []
+        seen_rp_ctrl: set[tuple[str, ...]] = set()
+        for clvs, lane_map in sorted(rp_by_ctrl.items(), key=lambda kv: -len(kv[1])):
+            if len(lane_map) * 2 >= w:
+                ctrl_names = [leaf_name.get(lv, f"b{lv}") for lv in sorted(clvs)[:8]]
+                sig_rp = tuple(sorted(ctrl_names))
+                if sig_rp in seen_rp_ctrl:
+                    continue
+                seen_rp_ctrl.add(sig_rp)
+                read_ports.append({
+                    "port_id": f"rport{len(read_ports)}",
+                    "width": len(lane_map),
+                    "ctrl_leaves": ctrl_names,
+                })
+
+        rst_vals = {
+            ("none" if g["rst_bit"] is None else f"{w}'b" + "".join(str(b) for b in reversed(g["rst_bits"])))
+            for g in ordered_gl
+        }
+        arrays_out.append({
+            "array_id": f"arr{arr_idx}",
+            "n_words": n_words,
+            "width": w,
+            "total_ffs": n_words * w,
+            "rst_summary": next(iter(rst_vals)) if len(rst_vals) == 1 else "mixed",
+            "write_ctrl": write_addr_desc[:10],
+            "read_ports": read_ports[:4],
+            "member_groups": [g["name"] for g in ordered_gl],
+            "words_ff_cells": [g.get("ff_cell_names", []) for g in ordered_gl],
+        })
+
+    return arrays_out, array_member_names
+
+
 def analyze_sequential_netlist(
     netlist_path: str | Path,
     *,
@@ -1019,6 +1408,25 @@ def analyze_sequential_netlist(
             first_ff[b] = cur_f
         if cur_m:
             net_group_mask[b] = cur_m
+
+    # 2a. 0-token 2D Register Array / Register-File detection (consistent cross-word bit alignment)
+    reg_arrays, array_member_names = _detect_register_arrays(
+        groups, ffs, driver_of, topo_all, bit_to_source, leaf_name
+    )
+
+    # 2b. 0-token Full-Adder / Carry-Chain extraction (`extract_fa`, ~2s on large netlists)
+    fa_chains: list[dict] = []
+    if len(ffs) >= 64 or len(driver_of) >= 1000:
+        ff_cell_to_grp = {
+            ffs[ffi].cell_name.lstrip("\\"): (g["name"], pos)
+            for g in groups
+            for pos, ffi in enumerate(g["ff_indices"])
+        }
+        fa_chains, _ = _extract_fa_carry_chains(
+            out_dir / "stage_a/converted.json",
+            top=top,
+            ff_cell_to_group=ff_cell_to_grp,
+        )
 
     # Extract hold-enable and sync-clear nets per FF (these are prime shared control candidates!)
     hold_ctrl_bits: dict[int, set[int]] = defaultdict(set)
@@ -1335,25 +1743,83 @@ def analyze_sequential_netlist(
         *header_block,
         "```",
         "",
+    ]
+
+    if reg_arrays:
+        d_lines += [
+            "## Detected 2D Register Arrays / Register Files (shared write-data bus)",
+            "",
+            "| Array | Geometry | Reset | Read Ports | Write Enable / Address Support | Member Groups (ordered) |",
+            "|---|---|---|---|---|---|",
+        ]
+        for arr in reg_arrays:
+            rps = (
+                ", ".join(
+                    f"{rp['port_id']}({rp['width']}b via {','.join(rp['ctrl_leaves'][:5])})"
+                    for rp in arr["read_ports"]
+                )
+                or "-"
+            )
+            wctrl = ", ".join(arr["write_ctrl"][:6]) or "-"
+            mems = ", ".join(arr["member_groups"][:5]) + (f" ... ({arr['n_words']} total)" if arr["n_words"] > 5 else "")
+            d_lines.append(
+                f"| `{arr['array_id']}` | **{arr['n_words']} × {arr['width']}b** ({arr['total_ffs']} FFs) | "
+                f"`{arr['rst_summary']}` | {rps} | `{wctrl}` | {mems} |"
+            )
+        d_lines.append("")
+
+    if fa_chains:
+        d_lines += [
+            "## Detected Arithmetic / Carry Chains (`extract_fa`, >= 4 bits)",
+            "",
+            "| Chain | Width | Kind | Input Sources | Target Registers / Signals |",
+            "|---|---:|---|---|---|",
+        ]
+        for ch in fa_chains[:18]:
+            d_lines.append(
+                f"| `{ch['chain_id']}` | {ch['width']} | `{ch['kind']}` | "
+                f"{', '.join(ch['sources']) or '-'} | {', '.join(ch['targets']) or '-'} |"
+            )
+        if len(fa_chains) > 18:
+            d_lines.append(f"\n*(+ {len(fa_chains) - 18} more carry chains in `arch_map.json`)*")
+        d_lines.append("")
+
+    d_lines += [
         "## Register Groups (ordered LSB -> MSB)",
         "",
         "| Group | Width | Reset | Archetype | Gates | Detected Behavior Hints | Upstream Groups | Downstream Groups | PIs Read |",
         "|---|---:|---|---|---:|---|---|---|---|",
     ]
-    show_groups = group_summaries if len(group_summaries) <= 96 else sorted(
-        group_summaries, key=lambda x: (-x["width"], -x["cone_gates"], x["name"])
-    )[:80]
+    # When 2D arrays are summarized above and there are many groups, prioritize non-array registers in the table
+    non_arr_summaries = [gs for gs in group_summaries if gs["name"] not in array_member_names]
+    if len(group_summaries) <= 96:
+        show_groups = group_summaries
+    elif reg_arrays:
+        show_groups = sorted(
+            non_arr_summaries, key=lambda x: (-x["width"], -x["cone_gates"], x["name"])
+        )[:72]
+    else:
+        show_groups = sorted(
+            group_summaries, key=lambda x: (-x["width"], -x["cone_gates"], x["name"])
+        )[:80]
     for gs in show_groups:
         d_lines.append(
             f"| `{gs['name']}` | {gs['width']} | `{gs['rst_lit']}` | `{gs['kind_hint']}` | {gs['cone_gates']} | "
             f"{', '.join(gs['hints']) or '-'} | {', '.join(gs['in_groups'][:6]) or '-'} | "
             f"{', '.join(gs['out_groups'][:6]) or '-'} | {', '.join(gs['in_pis'][:5]) or '0 (autonomous)'} |"
         )
-    if len(group_summaries) > len(show_groups):
-        rem_g = len(group_summaries) - len(show_groups)
-        rem_ffs = sum(gs["width"] for gs in group_summaries) - sum(gs["width"] for gs in show_groups)
+    shown_names = {gs["name"] for gs in show_groups}
+    rem_non_arr = [gs for gs in non_arr_summaries if gs["name"] not in shown_names]
+    if rem_non_arr or (reg_arrays and len(group_summaries) > 96):
+        arr_note = (
+            f"{len(array_member_names)} 2D-array word groups shown in table above; "
+            if (reg_arrays and len(group_summaries) > 96)
+            else ""
+        )
+        rem_g = len(rem_non_arr)
+        rem_ffs = sum(gs["width"] for gs in rem_non_arr)
         d_lines.append(
-            f"\n*(+ {rem_g} smaller register groups totaling {rem_ffs} FFs omitted for brevity; full list in `dossier_summary.json` / `netlist.v`)*"
+            f"\n*({arr_note}+ {rem_g} smaller register groups totaling {rem_ffs} FFs omitted for brevity; full FF cell map in `arch_map.json` / `dossier_summary.json`)*"
         )
 
     if ctrl_records:
@@ -1404,6 +1870,23 @@ def analyze_sequential_netlist(
     dossier_path = out_dir / "dossier.md"
     dossier_path.write_text("\n".join(d_lines), encoding="utf-8")
 
+    # Keep dossier_summary.json compact (prevent O(N^2) multi-MB bloat on mega-circuits!)
+    compact_groups = [
+        {
+            **gs,
+            "in_groups": gs["in_groups"][:24],
+            "out_groups": gs["out_groups"][:24],
+            "in_pis": gs["in_pis"][:24],
+        }
+        for gs in group_summaries
+    ]
+    compact_ctrls = [
+        {
+            **cr,
+            "used_by_groups": cr["used_by_groups"][:24],
+        }
+        for cr in ctrl_records
+    ]
     summary = {
         "top": top,
         "clock_port": manifest["clock_port"],
@@ -1416,11 +1899,47 @@ def analyze_sequential_netlist(
         "n_shared_controls": len(ctrl_records),
         "raw_lines": raw_lines,
         "folded_lines": folded_lines,
-        "groups": group_summaries,
-        "controls": ctrl_records,
+        "register_arrays": [
+            {k: v for k, v in arr.items() if k != "words_ff_cells"} for arr in reg_arrays
+        ],
+        "fa_chains": fa_chains,
+        "groups": compact_groups,
+        "controls": compact_ctrls,
     }
     summary_path = out_dir / "dossier_summary.json"
-    summary_path.write_text(json.dumps(summary, indent=2) + "\n", encoding="utf-8")
+    if len(groups) > 64:
+        summary_path.write_text(json.dumps(summary, separators=(",", ":")) + "\n", encoding="utf-8")
+    else:
+        summary_path.write_text(json.dumps(summary, indent=2) + "\n", encoding="utf-8")
+
+    # Emit compact host-path-free `arch_map.json` on larger designs (>= 64 FFs) for effortless `--state-map`
+    arch_map_path_str: str | None = None
+    if len(ffs) >= 64:
+        arch_map = {
+            "top": top,
+            "n_ffs": len(ffs),
+            "n_groups": len(groups),
+            "register_arrays": reg_arrays,
+            "fa_chains": fa_chains,
+            "groups": [
+                {
+                    "name": g["name"],
+                    "width": g["width"],
+                    "kind_hint": g["kind_hint"],
+                    "rst": (
+                        "none"
+                        if g["rst_bit"] is None
+                        else f"{g['width']}'b" + "".join(str(b) for b in reversed(g["rst_bits"]))
+                    ),
+                    "has_direct_enable": ("en_bit" in g),
+                    "ff_cells": g.get("ff_cell_names", []),
+                }
+                for g in groups
+            ],
+        }
+        arch_p = out_dir / "arch_map.json"
+        arch_p.write_text(json.dumps(arch_map, separators=(",", ":")) + "\n", encoding="utf-8")
+        arch_map_path_str = str(arch_p)
 
     return SequentialDossier(
         top=top,
@@ -1439,4 +1958,5 @@ def analyze_sequential_netlist(
         manifest_path=decomp.manifest_path,
         converted_verilog=decomp.converted_verilog,
         summary_json_path=str(summary_path),
+        arch_map_path=arch_map_path_str,
     )

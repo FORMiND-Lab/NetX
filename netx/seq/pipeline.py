@@ -256,7 +256,7 @@ def _build_netx_seq_prompt(
         *([cells_note] if cells_note else []),
         turn1_guidance,
         "- **Do NOT read `netx_seq.py` source code or write ad-hoc Yosys/ABC/SBY formal miter scripts** — `python3 netx_seq.py verify recovered.v` already runs `iverilog -g2012 -Wall`, exact port checks, 2,400-cycle co-sim, automatic state-bijection induction / word-level k-induction / dual-rail reset noninterference (`--state-map state_map.json` optional), and multi-engine unbounded formal SEC (`rIC3 ic3-inn || abc dprove || smtbmc bitwuzla || abc pdr`) with decoded CEX traces, `bijection_diag` (unmatched FFs on `unknown`), `quality_accepted`/`quality_warning`, and `SeqRTLCost` (`c_ops + c_state`, `cost_by_operator`, `top_cost_lines`, `optimization_hint`, `stop_hint`). Pass `yield_time_ms: 90000`; never poll `_tmp/` or run concurrent `verify`.",
-        "- Optional helpers (only if needed): `cost recovered.v`, `cone <rg>`, `check-cone <cid> <cand.v>`, `table <cid> --max-inputs 14`, `sim-diff recovered.v`, `verify --against-best recovered.v`, `verify --state-map state_map.json recovered.v`.",
+        "- Optional helpers (only if needed): `cost recovered.v`, `cone <rg>`, `check-cone <cid> <cand.v>`, `table <cid> --max-inputs 14`, `sim-diff recovered.v`, `step-diff --state-map state_map.json recovered.v` (~1-2s arbitrary-state per-register/PO bug finder), `verify --against-best recovered.v`, `verify --state-map state_map.json recovered.v`. Keep any temporary scratch files inside `./_tmp/` (never `/tmp/`).",
         "",
         "## Sequential RTL Cost Model (`SeqRTLCost = C_ops + C_state`)",
         "- **State clustering (`C_state`)**: each distinct module-level sequential state variable written in a clocked block (`<=`, `=`, `+=`, etc.) costs **1** regardless of bit-width or array depth — cluster 1-bit FFs into word registers (`reg [31:0]`) or arrays (`reg [7:0] mem [0:15]`) instead of declaring scalar flip-flops.",
@@ -274,6 +274,15 @@ def _build_netx_seq_prompt(
         "- **Stop early on diminishing returns or low remaining budget**: stop immediately if `stop_hint` is set, if already near structural minimum (no actionable `optimization_hint`), or if the last refinement saved `< 10%` and `< 10` ops.",
         "- **Aim for structural leaps, not micro-tweaks (max 3 attempts after `quality_accepted=True`)**: when substantial cost remains, make **at most 3** brisk refinement attempts (`refinements_remaining` counts every `verify` call after `quality_accepted=True`) via `python3 netx_seq.py verify --against-best recovered.v`. Ensure your lowest-cost verified RTL from `_tmp/best_verified.v` is saved at `recovered.v` before finishing.",
     ]
+
+    if int(manifest.get("n_ffs", 0)) >= 128 or int(manifest.get("n_unique_gates", 0)) >= 5000:
+        parts += [
+            "",
+            "## Large-Circuit Architectural Lifting Guide",
+            "- `dossier.md` and `arch_map.json` ALREADY group enable-coherent multi-bit registers, **2D register arrays** (e.g., register files / FIFO banks with shared write-data buses & read ports), and **`extract_fa` arithmetic/counter carry chains**, along with exact gold FF cell names (`ff_cells`) so you can emit an exact `state_map.json` effortlessly.",
+            "- **NEVER write a bit-level gate-graph transcriber** or pack unrelated registers into giant bit-blobs (`bank[223:0]`, `{s0, s1, ...}` bit-glue) — those explode `concat`/`select`/`?:` cost far above the `<= 30%` quality bar. Instead, declare clean word registers (`reg [31:0]`), 2D arrays (`reg [W-1:0] rf [0:N-1]`), word arithmetic/shifts/multipliers (`+`, `-`, `*`, `<<`, `>>`, `<`, `==`), and structured `case`/`if` instruction/control/CSR decoders.",
+            "- Use `python3 netx_seq.py step-diff --state-map state_map.json recovered.v` (~1-2s) to pinpoint any per-register or PO bugs before running full `verify --state-map state_map.json recovered.v`.",
+        ]
 
     if inline_dossier:
         parts += ["", "## Structural Dossier (`dossier.md`)", "", dossier_text.strip()]
@@ -640,6 +649,8 @@ def run_netx_seq_pipeline(
                     shutil.copy2(cells_p, work_dir / "cells.v")
                 (work_dir / "dossier.md").write_text(dossier_text, encoding="utf-8")
                 (work_dir / "folded_cones.v").write_text(folded_text, encoding="utf-8")
+                if dossier.arch_map_path and Path(dossier.arch_map_path).is_file():
+                    shutil.copy2(dossier.arch_map_path, work_dir / "arch_map.json")
                 meta_payload: dict = {
                     "top": manifest["top"],
                     "candidate_top": ctop,

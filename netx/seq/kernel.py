@@ -235,12 +235,12 @@ def _elaborate_verilog_with_init(
     jpath = work_dir / f"{new_top}.json"
     if formal:
         prep_cmd = (
-            f"{reads} hierarchy -check -top {top}; proc; flatten; memory_map; "
+            f"{reads} hierarchy -check -top {top}; proc; flatten -noscopeinfo; memory_map; "
             f"opt_clean; opt_dff -keepdc; rename {top} {new_top}; write_json {jpath}"
         )
     else:
         prep_cmd = (
-            f"{reads} hierarchy -top {top}; proc; flatten; memory_map; opt_clean; "
+            f"{reads} hierarchy -top {top}; proc; flatten -noscopeinfo; memory_map; opt_clean; "
             f"setundef -zero -undriven -init -params; rename {top} {new_top}; write_json {jpath}"
         )
     r1 = run_safe([yosys, "-q", "-p", prep_cmd], cwd=work_dir, timeout=timeout, mem_limit_mb=4096.0)

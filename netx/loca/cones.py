@@ -173,6 +173,42 @@ def _gate_verilog_expr(ctype: str, ins: list[str]) -> str:
     raise ValueError(f"Unsupported gate type: {ctype}")
 
 
+def _extract_direct_enable_mux(
+    ff: FFNode,
+    driver_of: dict[int, dict],
+) -> tuple[int, int, int | str] | None:
+    """Detect a 1-hop `$_MUX_` clock-enable wrapper around `Q(ff)` created by `opt_dff; dfflegalize`.
+
+    Returns canonical `(en_bit, en_active, data_in_bit)` (unwrapping `$_NOT_` on `en_bit`),
+    or `None` if `D(ff)` is not directly driven by a hold `$_MUX_`.
+    """
+    if not isinstance(ff.d_bit, int):
+        return None
+    cell = driver_of.get(ff.d_bit)
+    if cell is None or cell["type"] != "$_MUX_":
+        return None
+    conns = cell["connections"]
+    a_b = conns["A"][0]
+    b_b = conns["B"][0]
+    s_b = conns["S"][0]
+    if not isinstance(s_b, int):
+        return None
+    if a_b == ff.q_bit and b_b != ff.q_bit:
+        en_bit, en_act, data_in = s_b, 1, b_b
+    elif b_b == ff.q_bit and a_b != ff.q_bit:
+        en_bit, en_act, data_in = s_b, 0, a_b
+    else:
+        return None
+    # Canonicalize polarity across `$_NOT_` so `E` and `~E` group together identically
+    while en_bit in driver_of and driver_of[en_bit]["type"] == "$_NOT_":
+        nxt = driver_of[en_bit]["connections"]["A"][0]
+        if not isinstance(nxt, int):
+            break
+        en_bit = nxt
+        en_act = 1 - en_act
+    return en_bit, en_act, data_in
+
+
 def _extract_shallow_controls(
     ff: FFNode,
     driver_of: dict[int, dict],
@@ -495,6 +531,25 @@ def _group_flip_flops(
             if b in q_bit_to_ff:
                 ff_any_po[q_bit_to_ff[b]] = True
 
+    # Extract exact 1-hop `$_MUX_` clock-enable `(en_bit, en_active, data_in)` per FF.
+    # Unify with `ff_hold_ctrls` as `(en_bit, 1 - en_active)` so bits of a counter/register
+    # whose LSB is `q[0] ^ en` (no `$_MUX_`) and upper bits are `$_MUX_(en ? d : q)` share
+    # the EXACT SAME hold-control signature!
+    ff_direct_en: dict[int, tuple[int, int, int | str] | None] = {
+        ff.ff_idx: _extract_direct_enable_mux(ff, driver_of) for ff in ffs
+    }
+    direct_en_freq: dict[tuple[int, int], int] = defaultdict(int)
+    for item in ff_direct_en.values():
+        if item is not None:
+            direct_en_freq[(item[0], item[1])] += 1
+    shared_direct_en: dict[int, tuple[int, int] | None] = {
+        i: ((it[0], it[1]) if (it is not None and direct_en_freq[(it[0], it[1])] >= 2) else None)
+        for i, it in ff_direct_en.items()
+    }
+    for i, sde in shared_direct_en.items():
+        if sde is not None:
+            ff_hold_ctrls[i] = frozenset([(sde[0], 1 - sde[1])])
+
     # Filter hold/const controls to those shared by >= 2 FFs (avoid per-bit data noise)
     ctrl_freq: dict[tuple[int, int], int] = defaultdict(int)
     for hc in ff_hold_ctrls.values():
@@ -513,9 +568,8 @@ def _group_flip_flops(
         for i, cc in ff_const_ctrls.items()
     }
 
-    # Phase 1: Pure DANA-style iterative partition refinement.
-    # Start from control-compatible coarse buckets (no premature chaining that
-    # would transversely fuse parallel pipeline stages).
+    # Phase 1: Pure DANA-style iterative partition refinement with non-shattering
+    # protection for hardware enable-coherent register groups (`shared_direct_en`).
     groups_map: dict[tuple, list[int]] = defaultdict(list)
     for ff in ffs:
         i = ff.ff_idx
@@ -537,13 +591,54 @@ def _group_flip_flops(
                 new_partition.append(members)
                 continue
 
+            is_en_coherent = len(members) >= 4 and (
+                sum(1 for i in members if shared_direct_en[i] is not None) * 2 >= len(members)
+            )
+            if is_en_coherent:
+                # Port-level coarse refinement guarded against carry-chain scalar shattering:
+                # splits unrelated wide registers sharing a global stall/enable (e.g. 96 -> 3x32),
+                # while keeping single ALU/counter/regfile words intact.
+                sub_buckets: dict[tuple, list[int]] = defaultdict(list)
+                for i in members:
+                    ext_in = frozenset(ff_to_g[u] for u in ff_support_ffs[i] if ff_to_g[u] != gid)
+                    ext_out = frozenset(ff_to_g[v] for v in ff_fanout_ffs[i] if ff_to_g[v] != gid)
+                    pi_ports = frozenset(
+                        pi_bit_info[pb][0] for pb in ff_support_pis[i] if pi_bit_info and pb in pi_bit_info
+                    )
+                    po_sig = (ff_direct_po[i], ff_any_po[i])
+                    sub_buckets[(ext_in, ext_out, pi_ports, po_sig)].append(i)
+
+                def _split_clean(sb: dict[tuple, list[int]]) -> bool:
+                    if len(sb) <= 1:
+                        return False
+                    wide_ffs = sum(len(b) for b in sb.values() if len(b) >= 4)
+                    return wide_ffs * 4 >= len(members) * 3
+
+                if not _split_clean(sub_buckets) and len(members) > 32:
+                    # Fallback for wide shared-enable buckets (e.g. pipeline stage >32b): try PI/PO port split
+                    sub_buckets = defaultdict(list)
+                    for i in members:
+                        pi_ports = frozenset(
+                            pi_bit_info[pb][0] for pb in ff_support_pis[i] if pi_bit_info and pb in pi_bit_info
+                        )
+                        po_sig = (ff_direct_po[i], ff_any_po[i])
+                        sub_buckets[(pi_ports, po_sig)].append(i)
+
+                if _split_clean(sub_buckets):
+                    changed = True
+                    for b_members in sub_buckets.values():
+                        new_partition.append(sorted(b_members))
+                else:
+                    new_partition.append(members)
+                continue
+
             pi_count: dict[int, int] = defaultdict(int)
             for i in members:
                 for pb in ff_support_pis[i]:
                     pi_count[pb] += 1
             shared_pi_set = {pb for pb, cnt in pi_count.items() if cnt >= 2}
 
-            sub_buckets: dict[tuple, list[int]] = defaultdict(list)
+            sub_buckets = defaultdict(list)
             for i in members:
                 ext_in = frozenset(ff_to_g[u] for u in ff_support_ffs[i] if ff_to_g[u] != gid)
                 ext_out = frozenset(ff_to_g[v] for v in ff_fanout_ffs[i] if ff_to_g[v] != gid)
@@ -1227,13 +1322,17 @@ def extract_cones(
         ys = (
             " ".join(reads)
             + f" hierarchy -check -top {top}; "
-            "proc; flatten; opt_expr; opt_clean; opt_dff -keepdc; "
+            "proc; flatten -noscopeinfo; opt_expr; opt_clean; opt_dff -keepdc; "
             "dfflegalize -cell $_DFF_P_ 01 -cell $_DFF_N_ 01 "
             "-cell $_DFF_PP0_ 01 -cell $_DFF_PP1_ 01 "
             "-cell $_DFF_PN0_ 01 -cell $_DFF_PN1_ 01; "
             "techmap; opt_expr; opt_clean; opt_dff -keepdc; "
-            "abc -g AND,OR,XOR,ANDNOT,ORNOT; "
+            "abc -g AND,OR,XOR,ANDNOT,ORNOT,MUX; "
             "opt_clean; opt_dff -keepdc; "
+            "dfflegalize -cell $_DFF_P_ 01 -cell $_DFF_N_ 01 "
+            "-cell $_DFF_PP0_ 01 -cell $_DFF_PP1_ 01 "
+            "-cell $_DFF_PN0_ 01 -cell $_DFF_PN1_ 01; "
+            "opt_clean; "
             f"write_json {converted_json}"
         )
         r = run_safe([yosys, "-q", "-p", ys], cwd=tdir, timeout=180.0, mem_limit_mb=4096.0)
@@ -1363,7 +1462,7 @@ def extract_cones(
         pi_bit_info=bit_to_source, po_bit_info=po_bit_info,
     )
 
-    # Register bit -> vector source mapping
+    # Register bit -> vector source mapping (plus exact enable MUX & FF cell metadata)
     groups_json: list[dict] = []
     for g in groups:
         gw = len(g.ff_indices)
@@ -1373,20 +1472,30 @@ def extract_cones(
             qb = ffs[ffi].q_bit
             bit_to_source[qb] = (g.name, bit_pos, gw)
             bit_name_map[str(qb)] = g.name if gw == 1 else f"{g.name}[{bit_pos}]"
-        groups_json.append(
-            {
-                "group_id": g.group_id,
-                "name": g.name,
-                "ff_indices": g.ff_indices,
-                "width": gw,
-                "clk_bit": g.clk_bit,
-                "clk_edge": clk_edge,
-                "rst_bit": g.rst_bit,
-                "rst_active": g.rst_active,
-                "rst_bits": g.rst_bits,
-                "kind_hint": g.kind_hint,
-            }
+        en_infos = [_extract_direct_enable_mux(ffs[ffi], driver_of) for ffi in g.ff_indices]
+        shared_en = (
+            (en_infos[0][0], en_infos[0][1])
+            if (en_infos and en_infos[0] is not None and all(e is not None and (e[0], e[1]) == (en_infos[0][0], en_infos[0][1]) for e in en_infos))
+            else None
         )
+        g_entry: dict = {
+            "group_id": g.group_id,
+            "name": g.name,
+            "ff_indices": g.ff_indices,
+            "width": gw,
+            "clk_bit": g.clk_bit,
+            "clk_edge": clk_edge,
+            "rst_bit": g.rst_bit,
+            "rst_active": g.rst_active,
+            "rst_bits": g.rst_bits,
+            "kind_hint": g.kind_hint,
+            "ff_cell_names": [ffs[ffi].cell_name.lstrip("\\") for ffi in g.ff_indices],
+        }
+        if shared_en is not None:
+            g_entry["en_bit"] = shared_en[0]
+            g_entry["en_active"] = shared_en[1]
+            g_entry["data_in_bits"] = [e[2] for e in en_infos if e is not None]
+        groups_json.append(g_entry)
 
     # Also resolve any inverted reset/clock bit used directly by FFs (rare, e.g., active-low reset inverted)
     for g in groups:
@@ -1402,7 +1511,7 @@ def extract_cones(
     # when `max_emitted_cones > 0` for NetX-Seq mega-circuits, cap redundant huge-cone emission!)
     cones: list[ConeSpec] = []
     cone_verilogs: dict[str, str] = {}
-    cap_cones = max_emitted_cones > 0 and len(groups) > max_emitted_cones
+    cap_cones = max_emitted_cones > 0 and (len(groups) > max_emitted_cones or len(ffs) >= 400)
     emit_groups = groups[:max_emitted_cones] if cap_cones else groups
     for g in emit_groups:
         d_bits = [ffs[i].d_bit for i in g.ff_indices]

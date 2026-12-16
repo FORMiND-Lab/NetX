@@ -113,13 +113,13 @@ def _extract_step_model(
     if preserve_mux:
         ys = (
             f"read_verilog -formal -sv {formal_verilog}; "
-            f"prep -top {top} -flatten; memory_map; async2sync; opt_dff -keepdc; "
+            f"prep -top {top} -flatten; delete t:$scopeinfo; memory_map; async2sync; opt_dff -keepdc; "
             f"dffunmap; techmap; opt_clean; write_json {jpath}"
         )
     else:
         ys = (
             f"read_verilog -formal -sv {formal_verilog}; "
-            f"prep -top {top} -flatten; memory_map; async2sync; opt_dff -keepdc; "
+            f"prep -top {top} -flatten; delete t:$scopeinfo; memory_map; async2sync; opt_dff -keepdc; "
             f"dffunmap; techmap; opt_clean; write_json {p_pre}; "
             f"aigmap; opt_clean; write_json {jpath}"
         )
@@ -2601,25 +2601,30 @@ def _prove_dualrail_reset_noninterference(
     output_masks: dict[str, str],
     work_dir: Path,
     timeout: float = 25.0,
+    required_x_ff_names: list[list[str]] | None = None,
 ) -> tuple[bool, str]:
-    """Sound Kleene 3-valued dual-rail X-propagation reset noninterference on `cand`.
+    """Sound Kleene 3-valued dual-rail X-propagation reset noninterference on `cand` (or `gold`).
 
-    1. Extracts a MUX-preserved step model of `cand` and evaluates exact Kleene 3-valued cycle-0
-       reset (`t=0 -> t=1`), initializing any FF without verified matching explicit `.INIT(0/1)`
-       on BOTH `gold` and `cand` to `X` (`2`) -> 100% LCF-sound over-approximation of `π^-1(u_G)`.
-    2. Runs fast 64-lane dual-rail simulation (`32` cycles from `t=1`) to identify the empirical
-       X-closure (`ever_x` FFs and `ever_x_gate_bits` wires) and reject immediate PO-X leaks early.
-    3. Emits a direct binary AIGER (`~0.1–0.5s`, zero Yosys round-trip) with a **Sound
-       Combinational + Sequential X-Barrier**: every gate/FF outside the empirical X-closure has
-       its `x` bit clamped to `0` AND its pre-clamp `raw_x` OR'd into `bad`. By induction over
-       topological gate order and cycles `t >= 1`, `bad == 0` forever implies exact dual-rail
-       noninterference! If the stronger X-Barrier property is refuted (SAT), automatically falls
-       back to the exact un-cut post-reset direct binary AIGER.
-    4. Proves with `rIC3 -e ic3 --ic3-inn --ic3-ctp` (fallback `abc dprove`).
+    1. Extracts a MUX-preserved step model of the target module and evaluates exact Kleene
+       3-valued cycle-0 reset (`t=0 -> t=1`), initializing any FF without verified matching
+       explicit `.INIT(0/1)` on BOTH `gold` and `cand` to `X` (`2`) -> 100% LCF-sound
+       over-approximation of unreset state.
+    2. When `required_x_ff_names` is supplied, explicitly verifies that every unreset FF in the
+       bijection has `t1_init == 2` (`X`) in `cm_mux` (airtight LCF side-condition).
+    3. Runs fast 64-lane dual-rail simulation (`32` cycles from `t=1`) with exact Kleene 3-valued
+       MUX semantics to identify the empirical X-closure (`ever_x`) and reject PO-X leaks early.
+    4. Emits a direct binary AIGER (`~0.1–0.5s`) with a **Sound Combinational + Sequential
+       X-Barrier** (fallback to exact un-cut post-reset AIGER if refuted) and proves with `rIC3`
+       (fallback `abc dprove`).
     """
     t0 = time.monotonic()
+    work_dir.mkdir(parents=True, exist_ok=True)
     cm_mux = _extract_step_model(
-        gate_formal_v, top=gate_top, work_dir=work_dir, timeout=min(18.0, timeout * 0.4), preserve_mux=True
+        gate_formal_v,
+        top=gate_top,
+        work_dir=work_dir,
+        timeout=min(30.0, max(18.0, timeout * 0.45)),
+        preserve_mux=True,
     )
     if cm_mux is None or not cm_mux.ffs:
         return False, "dr_extract_fail"
@@ -2701,6 +2706,15 @@ def _prove_dualrail_reset_noninterference(
             kval[y] = _knot(_kmux(_kv(inps[2]), _kv(inps[1]), a))
 
     t1_init = [_kv(ff.d_bit) for ff in cm_mux.ffs]
+    if required_x_ff_names:
+        name_to_t1: dict[str, int] = {}
+        for idx_f, ff in enumerate(cm_mux.ffs):
+            for nm in ff.names:
+                name_to_t1.setdefault(nm, t1_init[idx_f])
+        for nlist in required_x_ff_names:
+            matched_iv = next((name_to_t1[nm] for nm in nlist if nm in name_to_t1), None)
+            if matched_iv != 2:
+                return False, "dr_unreset_sidecond_fail"
     if not cm_mux.any_bits and all(iv != 2 for iv in t1_init):
         return True, "dualrail_trivial"
 
@@ -2802,7 +2816,8 @@ def _prove_dualrail_reset_noninterference(
                     sv, sx = vv[s], xv[s]
                     v = (sv & bv) | ((sv ^ m) & av)
                     vv[y] = v if op == 10 else (v ^ m)
-                    xv[y] = sx | ((sv & bx) | ((sv ^ m) & ax))
+                    # Exact Kleene 3-valued MUX X-propagation: when s=X and a==b (both known), output is known!
+                    xv[y] = (sx & (ax | bx | (av ^ bv))) | ((sx ^ m) & ((sv & bx) | ((sv ^ m) & ax)))
             if xv[y] != 0:
                 ever_x_slot[y] = 1
 
@@ -2976,7 +2991,8 @@ def _prove_dualrail_reset_noninterference(
                     sv, sx = _rv(inps[2]), _rx(inps[2])
                     v = _mk_mux(sv, bv, av)
                     vmap[y] = v if ct == "$_MUX_" else (v ^ 1)
-                    raw_x = _mk_or(sx, _mk_mux(sv, bx, ax))
+                    # Exact Kleene 3-valued MUX X-propagation
+                    raw_x = _mk_mux(sx, _mk_or(_mk_or(ax, bx), _mk_xor(av, bv)), _mk_mux(sv, bx, ax))
             if use_xbarrier and raw_x != 0 and y not in ever_x_gate_bits:
                 cut_bad_lits.append(raw_x)
                 xmap[y] = 0
@@ -3117,6 +3133,258 @@ def _prove_dualrail_reset_noninterference(
             return True, eng_uc
         return False, eng_uc
     return False, eng_xb
+
+
+def _unreset_sidecond_names(
+    base_clean: list[_Eq],
+    base_unreset: list[_Eq],
+    gold_m: _StepModel,
+    cand_m: _StepModel,
+    target_side: str,
+) -> list[list[str]] | None:
+    """Verify the LCF side-condition for proving Dual-Rail Reset NI on `target_side` ('C' or 'G').
+
+    Every equation in `base_unreset` must be a `G == C` correspondence whose `target_side`
+    FF indices are pairwise distinct and disjoint from `base_clean`, so the twin initial
+    state at `t=1` is well-defined. Returns the list of FF name lists to check for `t1_init == X`,
+    or `None` if the side-condition is not satisfied.
+    """
+    if not base_unreset:
+        return []
+    used_in_base: set[int] = set()
+    for sa, ia, sb_, ib, _ in base_clean:
+        if sa == target_side:
+            used_in_base.add(ia)
+        if sb_ == target_side:
+            used_in_base.add(ib)
+    seen_u: set[int] = set()
+    req_names: list[list[str]] = []
+    target_m = cand_m if target_side == "C" else gold_m
+    for sa, ia, sb_, ib, _ in base_unreset:
+        if not (sa == "G" and sb_ == "C"):
+            return None
+        tidx = ib if target_side == "C" else ia
+        if tidx in used_in_base or tidx in seen_u:
+            return None
+        seen_u.add(tidx)
+        req_names.append(list(target_m.ffs[tidx].names))
+    return req_names
+
+
+def _diagnose_step_mismatches_sim(
+    gold_m: _StepModel,
+    cand_m: _StepModel,
+    eqs: list[_Eq],
+    *,
+    clock_port: str,
+    reset_port: str | None,
+    reset_active: int | None,
+    output_masks: dict[str, str],
+    n_rounds: int = 8,
+) -> dict[str, Any]:
+    """Fast (<0.15s) 64-lane arbitrary-state 1-step combinational mismatch diagnostic.
+
+    Sets every paired `(G, C)` FF in `eqs` to identical random 64-bit vectors (with polarity)
+    and all primary inputs to random 64-bit vectors, evaluates 1 combinational step, and
+    reports exact mismatching FFs (grouped by candidate bus name) and mismatching POs.
+    """
+    g_nxt, g_pi, g_ffq, g_ffd, g_any, g_ops = _compile_dense_sim(gold_m)
+    c_nxt, c_pi, c_ffq, c_ffd, c_any, c_ops = _compile_dense_sim(cand_m)
+    g_po_s: dict[tuple[str, int], int] = {}
+    c_po_s: dict[tuple[str, int], int] = {}
+
+    def _build_po_slots(m_obj: _StepModel, pi_s: dict, ffq_s: list[int], any_s: list[int], ops: list) -> dict[tuple[str, int], int]:
+        b2s: dict[int, int] = {}
+        for k, b in m_obj.pi_bits.items():
+            b2s[b] = pi_s[k]
+        for i, ff in enumerate(m_obj.ffs):
+            b2s[ff.q_bit] = ffq_s[i]
+        for i, ab in enumerate(m_obj.any_bits):
+            b2s[ab] = any_s[i]
+        for idx_g, (y, _, _) in enumerate(m_obj.gates):
+            b2s[y] = ops[idx_g][0]
+        return {
+            k: ((1 if b == "1" else 0) if isinstance(b, str) else b2s.get(b, 0))
+            for k, b in m_obj.po_bits.items()
+        }
+
+    g_po_s = _build_po_slots(gold_m, g_pi, g_ffq, g_any, g_ops)
+    c_po_s = _build_po_slots(cand_m, c_pi, c_ffq, c_any, c_ops)
+
+    rng = random.Random(20261216)
+    m = _MASK64
+    ins = [p for p in gold_m.ports if p["direction"] == "input" and p["name"] != clock_port]
+    outs = [p for p in gold_m.ports if p["direction"] == "output"]
+
+    ff_bad_counts: dict[int, int] = defaultdict(int)  # idx in eqs -> failing rounds
+    po_bad_bits: dict[str, set[int]] = defaultdict(set)
+
+    # Also check reset base (t=0 -> t=1) when reset_port is available
+    base_bad_eqs: list[int] = []
+    if reset_port is not None and reset_active is not None:
+        _, base_fail = _fast_base_clean_filter(
+            gold_m, cand_m, eqs, clock_port=clock_port, reset_port=reset_port, reset_active=reset_active
+        )
+        base_fail_set = set(base_fail)
+        for idx_e, eq in enumerate(eqs):
+            if eq in base_fail_set:
+                base_bad_eqs.append(idx_e)
+
+    for rnd in range(n_rounds):
+        gv = [0] * g_nxt
+        gv[1] = m
+        cv = [0] * c_nxt
+        cv[1] = m
+        for i in range(len(gold_m.ffs)):
+            gv[g_ffq[i]] = rng.getrandbits(64)
+        for i in range(len(cand_m.ffs)):
+            cv[c_ffq[i]] = rng.getrandbits(64)
+        for sa, ia, sb_, ib, pol in eqs:
+            if sa == "G" and sb_ == "C":
+                w = rng.getrandbits(64)
+                gv[g_ffq[ia]] = w
+                cv[c_ffq[ib]] = (w ^ m) if pol else w
+            elif sa == "G" and sb_ == "K":
+                gv[g_ffq[ia]] = m if (ib ^ pol) else 0
+            elif sa == "C" and sb_ == "K":
+                cv[c_ffq[ia]] = m if (ib ^ pol) else 0
+            elif sa == "C" and sb_ == "C":
+                cv[c_ffq[ia]] = (cv[c_ffq[ib]] ^ m) if pol else cv[c_ffq[ib]]
+        for ab in g_any:
+            gv[ab] = rng.getrandbits(64)
+        for ab in c_any:
+            cv[ab] = rng.getrandbits(64)
+        for p in ins:
+            pn = p["name"]
+            for bi in range(p["width"]):
+                if pn == reset_port and reset_active is not None:
+                    # Half rounds with reset inactive, half with mixed random reset
+                    v = (0 if reset_active == 1 else m) if (rnd % 2 == 0) else rng.getrandbits(64)
+                else:
+                    v = rng.getrandbits(64)
+                if (pn, bi) in g_pi:
+                    gv[g_pi[(pn, bi)]] = v
+                if (pn, bi) in c_pi:
+                    cv[c_pi[(pn, bi)]] = v
+        _eval_gates_u64_dense(g_ops, gv)
+        _eval_gates_u64_dense(c_ops, cv)
+
+        for idx_e, (sa, ia, sb_, ib, pol) in enumerate(eqs):
+            va = gv[g_ffd[ia]] if sa == "G" else (cv[c_ffd[ia]] if sa == "C" else (m if ia else 0))
+            vb = gv[g_ffd[ib]] if sb_ == "G" else (cv[c_ffd[ib]] if sb_ == "C" else (m if ib else 0))
+            if (va ^ vb ^ (m if pol else 0)) != 0:
+                ff_bad_counts[idx_e] += 1
+
+        for p in outs:
+            pn = p["name"]
+            guard = output_masks.get(pn)
+            g_mask = gv[g_po_s[(guard, 0)]] if (guard and (guard, 0) in g_po_s) else m
+            for bi in range(p["width"]):
+                diff = (gv[g_po_s[(pn, bi)]] ^ cv[c_po_s[(pn, bi)]]) & g_mask
+                if diff != 0:
+                    po_bad_bits[pn].add(bi)
+
+    def _bus_of(nm: str) -> str:
+        return nm.split("[", 1)[0] if "[" in nm else nm
+
+    reg_bad_bits: dict[str, list[str]] = defaultdict(list)
+    for idx_e in sorted(ff_bad_counts.keys()):
+        sa, ia, sb_, ib, _ = eqs[idx_e]
+        cname = cand_m.ffs[ib].names[0] if (sb_ == "C" and cand_m.ffs[ib].names) else f"c_ff{ib}"
+        gname = gold_m.ffs[ia].names[0] if (sa == "G" and gold_m.ffs[ia].names) else f"g_ff{ia}"
+        reg_bad_bits[_bus_of(cname)].append(f"{cname}({gname})")
+
+    reg_summary = [
+        {"reg": rn, "n_bad_bits": len(bl), "sample": bl[:4]}
+        for rn, bl in sorted(reg_bad_bits.items(), key=lambda kv: (-len(kv[1]), kv[0]))[:12]
+    ]
+    po_summary = [
+        {"port": pn, "n_bad_bits": len(bs), "bits": sorted(bs)[:8]}
+        for pn, bs in sorted(po_bad_bits.items(), key=lambda kv: (-len(kv[1]), kv[0]))[:12]
+    ]
+    return {
+        "n_eqs_checked": len(eqs),
+        "n_base_non_reset": len(base_bad_eqs),
+        "n_step_ff_mismatches": len(ff_bad_counts),
+        "n_po_mismatches": sum(len(bs) for bs in po_bad_bits.values()),
+        "step_ff_mismatches": reg_summary,
+        "po_mismatches": po_summary,
+    }
+
+
+def diagnose_step_bijection(
+    *,
+    gold_formal_v: Path,
+    gate_formal_v: Path,
+    gold_top: str = "gold",
+    gate_top: str = "gate",
+    clock_port: str,
+    reset_port: str | None,
+    reset_active: int | None,
+    output_masks: dict[str, str] | None = None,
+    state_map: dict[str, Any] | None = None,
+    timeout: float = 35.0,
+) -> dict[str, Any]:
+    """Fast (~1-3s) arbitrary-state 1-step bijection checker for interactive debugging (`step-diff`)."""
+    t0 = time.monotonic()
+    masks = output_masks or {}
+    with tempfile.TemporaryDirectory(prefix="netx-stepdiff-") as td:
+        tdir = Path(td)
+        gold_m = _extract_step_model(gold_formal_v, top=gold_top, work_dir=tdir, timeout=min(25.0, timeout * 0.45))
+        cand_m = _extract_step_model(gate_formal_v, top=gate_top, work_dir=tdir, timeout=min(25.0, timeout * 0.45))
+        if gold_m is None or cand_m is None:
+            return {"status": "error", "detail": "failed to extract step model"}
+        if reset_port is not None and reset_active is not None:
+            cand_eqs, late_eqs = _discover_candidate_eqs(
+                gold_m,
+                cand_m,
+                clock_port=clock_port,
+                reset_port=reset_port,
+                reset_active=reset_active,
+                state_map=state_map,
+            )
+            eqs: list[_Eq] = []
+            seen_g: set[int] = set()
+            for eq in cand_eqs + late_eqs:
+                if eq[0] == "G" and eq[2] == "C" and eq[1] not in seen_g:
+                    seen_g.add(eq[1])
+                    eqs.append(eq)
+                elif eq[0] == "C" and eq[2] == "C":
+                    eqs.append(eq)
+        else:
+            eqs = []
+        matched_g = {eq[1] for eq in eqs if eq[0] == "G" and eq[2] == "C"}
+        matched_c = {eq[3] for eq in eqs if eq[0] == "G" and eq[2] == "C"}
+        diag = _diagnose_step_mismatches_sim(
+            gold_m,
+            cand_m,
+            eqs,
+            clock_port=clock_port,
+            reset_port=reset_port,
+            reset_active=reset_active,
+            output_masks=masks,
+            n_rounds=12,
+        )
+        unm_g = [
+            (gold_m.ffs[i].names[0] if gold_m.ffs[i].names else f"g_ff{i}")
+            for i in range(len(gold_m.ffs))
+            if i not in matched_g
+        ][:10]
+        unm_c = [
+            (cand_m.ffs[j].names[0] if cand_m.ffs[j].names else f"c_ff{j}")
+            for j in range(len(cand_m.ffs))
+            if j not in matched_c
+        ][:10]
+        return {
+            "status": "ok" if (diag["n_step_ff_mismatches"] == 0 and diag["n_po_mismatches"] == 0 and len(matched_g) == len(gold_m.ffs)) else "mismatch",
+            "elapsed_s": round(time.monotonic() - t0, 3),
+            "n_gold_ffs": len(gold_m.ffs),
+            "n_cand_ffs": len(cand_m.ffs),
+            "matched_ffs": len(matched_g),
+            "unmatched_gold_sample": unm_g,
+            "unmatched_cand_sample": unm_c,
+            **diag,
+        }
 
 
 def try_bijection_inductive_proof(
@@ -3282,6 +3550,7 @@ def try_bijection_inductive_proof(
                 reset_active=reset_active,
             )
             abc_refuted = False
+            step_diag_note = ""
             if not base_unreset:
                 # 100% base-clean complete bijection (e.g. SHA-3, SpMV): fast direct-AIGER ABC CEC first,
                 # reserving budget for 1-step word-level Bitwuzla if wide multipliers don't close in ABC!
@@ -3308,6 +3577,14 @@ def try_bijection_inductive_proof(
                     )
                 if "refuted" in eng_abc:
                     abc_refuted = True
+                    sd = _diagnose_step_mismatches_sim(
+                        gold_m, cand_m, fast_eqs,
+                        clock_port=clock_port, reset_port=reset_port, reset_active=reset_active, output_masks=masks,
+                    )
+                    if sd["n_step_ff_mismatches"] or sd["n_po_mismatches"]:
+                        rm = [f"{x['reg']}({x['n_bad_bits']}b)" for x in sd["step_ff_mismatches"][:5]]
+                        pm = [f"{x['port']}({x['n_bad_bits']}b)" for x in sd["po_mismatches"][:5]]
+                        step_diag_note = f"; step_sim_mismatch(ffs={sd['n_step_ff_mismatches']} {rm}, pos={sd['n_po_mismatches']} {pm})"
                 else:
                     # Bit-level ABC CEC undecided (e.g. 48x multipliers in SpMV): try single-frame word-level Bitwuzla!
                     rem_wl = deadline - time.monotonic()
@@ -3340,49 +3617,93 @@ def try_bijection_inductive_proof(
                             )
             else:
                 # Complete bijection WITH unreset data FFs (e.g. Vortex MD, Open8, Ibex RISC-V):
-                # 1) Try ultra-fast X-Barrier Kleene Dual-Rail NI on `cand` -> if PASS, verify Lemma 1 ABC CEC!
+                # 1) Try ultra-fast X-Barrier Kleene Dual-Rail NI on `cand` (with exact LCF unreset side-condition).
+                # 2) Run Lemma 1 (1-step ABC CEC + base check on `base_clean`).
+                # 3) If `cand` NI was over-pessimistic (e.g. bit-blasted non-MUX cand) AND Lemma 1 PASSED,
+                #    prove symmetric Dual-Rail Reset NI on `gold` (also checked for exact LCF side-condition)!
                 rem_ni = deadline - time.monotonic()
                 if rem_ni >= 10.0:
-                    ok_dr, eng_dr = _prove_dualrail_reset_noninterference(
-                        gate_formal_v=gate_formal_v,
-                        gate_top=gate_top,
-                        gold_m=gold_m,
-                        cand_m=cand_m,
-                        full_rel=fast_eqs,
-                        clock_port=clock_port,
-                        reset_port=reset_port,
-                        reset_active=reset_active,
-                        output_masks=masks,
-                        work_dir=tdir,
-                        timeout=min(25.0, rem_ni * 0.45),
-                    )
-                    if ok_dr:
-                        rem_l1 = deadline - time.monotonic()
-                        if rem_l1 >= 8.0:
-                            ok_l1, eng_l1 = _emit_step_abc_cec_check(
-                                gold_m,
-                                cand_m,
-                                fast_eqs,
-                                reset_port=reset_port,
-                                reset_active=reset_active,
-                                output_masks=masks,
-                                work_dir=tdir,
-                                timeout=min(rem_l1 * 0.90, 65.0),
-                                base_eqs=base_clean,
+                    req_c_x = _unreset_sidecond_names(base_clean, base_unreset, gold_m, cand_m, "C")
+                    ok_dr = False
+                    eng_dr = "dr_skip"
+                    if req_c_x is not None:
+                        ok_dr, eng_dr = _prove_dualrail_reset_noninterference(
+                            gate_formal_v=gate_formal_v,
+                            gate_top=gate_top,
+                            gold_m=gold_m,
+                            cand_m=cand_m,
+                            full_rel=fast_eqs,
+                            clock_port=clock_port,
+                            reset_port=reset_port,
+                            reset_active=reset_active,
+                            output_masks=masks,
+                            work_dir=tdir / "dr_cand",
+                            timeout=min(28.0, rem_ni * 0.40),
+                            required_x_ff_names=req_c_x,
+                        )
+                    rem_l1 = deadline - time.monotonic()
+                    req_g_x = None if ok_dr else _unreset_sidecond_names(base_clean, base_unreset, gold_m, cand_m, "G")
+                    if (ok_dr or req_g_x is not None) and rem_l1 >= 8.0:
+                        ok_l1, eng_l1 = _emit_step_abc_cec_check(
+                            gold_m,
+                            cand_m,
+                            fast_eqs,
+                            reset_port=reset_port,
+                            reset_active=reset_active,
+                            output_masks=masks,
+                            work_dir=tdir,
+                            timeout=min(rem_l1 * (0.90 if ok_dr else 0.50), 65.0),
+                            base_eqs=base_clean,
+                        )
+                        if ok_l1 and ok_dr:
+                            return BijectionOutcome(
+                                status="equiv",
+                                rule="SEQ_NONINTERF_STEP",
+                                engine=f"{eng_l1}+{eng_dr}",
+                                elapsed_s=round(time.monotonic() - t0, 3),
+                                n_gold_ffs=n_g_ffs,
+                                n_cand_ffs=len(cand_m.ffs),
+                                n_proved_eqs=len(fast_eqs),
+                                detail=f"dual-rail reset NI + 1-step ABC CEC ({len(base_clean)} ctrl + {len(base_unreset)} unreset FFs)",
                             )
-                            if ok_l1:
-                                return BijectionOutcome(
-                                    status="equiv",
-                                    rule="SEQ_NONINTERF_STEP",
-                                    engine=f"{eng_l1}+{eng_dr}",
-                                    elapsed_s=round(time.monotonic() - t0, 3),
-                                    n_gold_ffs=n_g_ffs,
-                                    n_cand_ffs=len(cand_m.ffs),
-                                    n_proved_eqs=len(fast_eqs),
-                                    detail=f"dual-rail reset NI + 1-step ABC CEC ({len(base_clean)} ctrl + {len(base_unreset)} unreset FFs)",
+                        if ok_l1 and not ok_dr and req_g_x is not None:
+                            rem_g = deadline - time.monotonic()
+                            if rem_g >= 8.0:
+                                ok_dr_g, eng_dr_g = _prove_dualrail_reset_noninterference(
+                                    gate_formal_v=gold_formal_v,
+                                    gate_top=gold_top,
+                                    gold_m=gold_m,
+                                    cand_m=gold_m,
+                                    full_rel=[("G", i, "C", i, 0) for i in range(n_g_ffs)],
+                                    clock_port=clock_port,
+                                    reset_port=reset_port,
+                                    reset_active=reset_active,
+                                    output_masks=masks,
+                                    work_dir=tdir / "dr_gold",
+                                    timeout=min(35.0, rem_g * 0.90),
+                                    required_x_ff_names=req_g_x,
                                 )
-                            if "refuted" in eng_l1:
-                                abc_refuted = True
+                                if ok_dr_g:
+                                    return BijectionOutcome(
+                                        status="equiv",
+                                        rule="SEQ_NONINTERF_STEP",
+                                        engine=f"{eng_l1}+gold_{eng_dr_g}",
+                                        elapsed_s=round(time.monotonic() - t0, 3),
+                                        n_gold_ffs=n_g_ffs,
+                                        n_cand_ffs=len(cand_m.ffs),
+                                        n_proved_eqs=len(fast_eqs),
+                                        detail=f"gold dual-rail reset NI + 1-step ABC CEC ({len(base_clean)} ctrl + {len(base_unreset)} unreset FFs)",
+                                    )
+                        if "refuted" in eng_l1:
+                            abc_refuted = True
+                            sd = _diagnose_step_mismatches_sim(
+                                gold_m, cand_m, fast_eqs,
+                                clock_port=clock_port, reset_port=reset_port, reset_active=reset_active, output_masks=masks,
+                            )
+                            if sd["n_step_ff_mismatches"] or sd["n_po_mismatches"]:
+                                rm = [f"{x['reg']}({x['n_bad_bits']}b)" for x in sd["step_ff_mismatches"][:5]]
+                                pm = [f"{x['port']}({x['n_bad_bits']}b)" for x in sd["po_mismatches"][:5]]
+                                step_diag_note = f"; step_sim_mismatch(ffs={sd['n_step_ff_mismatches']} {rm}, pos={sd['n_po_mismatches']} {pm})"
 
             # 2) If ABC CEC was undecided (not refuted on a 100% map) and unreset data FFs exist
             # (e.g. multiplier + unreset product reg -> k=2..3 induction), try Word-Level Auxiliary k-Induction!
@@ -3492,19 +3813,24 @@ def try_bijection_inductive_proof(
                     u_data.append(eq)
             if u_data and len(ctrl_g_idxs) + len(u_data) >= int(0.80 * n_g_ffs):
                 full_rel = ctrl_eqs + u_data
-                ok_l2, eng_l2 = _prove_dualrail_reset_noninterference(
-                    gate_formal_v=gate_formal_v,
-                    gate_top=gate_top,
-                    gold_m=gold_m,
-                    cand_m=cand_m,
-                    full_rel=full_rel,
-                    clock_port=clock_port,
-                    reset_port=reset_port,
-                    reset_active=reset_active,
-                    output_masks=masks,
-                    work_dir=tdir,
-                    timeout=min(25.0, rem * 0.45),
-                )
+                req_c2 = _unreset_sidecond_names(ctrl_eqs, u_data, gold_m, cand_m, "C")
+                ok_l2 = False
+                eng_l2 = "dr_skip"
+                if req_c2 is not None:
+                    ok_l2, eng_l2 = _prove_dualrail_reset_noninterference(
+                        gate_formal_v=gate_formal_v,
+                        gate_top=gate_top,
+                        gold_m=gold_m,
+                        cand_m=cand_m,
+                        full_rel=full_rel,
+                        clock_port=clock_port,
+                        reset_port=reset_port,
+                        reset_active=reset_active,
+                        output_masks=masks,
+                        work_dir=tdir / "dr_cand_2b",
+                        timeout=min(25.0, rem * 0.45),
+                        required_x_ff_names=req_c2,
+                    )
                 rem2 = deadline - time.monotonic()
                 if ok_l2 and rem2 >= 8.0:
                     ok_l1, eng_l1 = _emit_step_abc_cec_check(
@@ -3542,6 +3868,34 @@ def try_bijection_inductive_proof(
                         base_eqs=ctrl_eqs,
                     )
                     rem3 = deadline - time.monotonic()
+                    req_g2 = _unreset_sidecond_names(ctrl_eqs, u_data, gold_m, cand_m, "G")
+                    if ok_l1 and rem3 >= 8.0 and req_g2 is not None:
+                        ok_l2g, eng_l2g = _prove_dualrail_reset_noninterference(
+                            gate_formal_v=gold_formal_v,
+                            gate_top=gold_top,
+                            gold_m=gold_m,
+                            cand_m=gold_m,
+                            full_rel=[("G", i, "C", i, 0) for i in range(n_g_ffs)],
+                            clock_port=clock_port,
+                            reset_port=reset_port,
+                            reset_active=reset_active,
+                            output_masks=masks,
+                            work_dir=tdir / "dr_gold_2b",
+                            timeout=min(28.0, rem3 * 0.65),
+                            required_x_ff_names=req_g2,
+                        )
+                        if ok_l2g:
+                            return BijectionOutcome(
+                                status="equiv",
+                                rule="SEQ_NONINTERF_STEP",
+                                engine=f"{eng_l1}+gold_{eng_l2g}",
+                                elapsed_s=round(time.monotonic() - t0, 3),
+                                n_gold_ffs=n_g_ffs,
+                                n_cand_ffs=len(cand_m.ffs),
+                                n_proved_eqs=len(full_rel),
+                                detail=f"gold dual-rail NI ({len(ctrl_g_idxs)} ctrl + {len(u_data)} unreset FFs) + 1-step ABC CEC",
+                            )
+                        rem3 = deadline - time.monotonic()
                     if ok_l1 and rem3 >= 6.0:
                         ok_l2b, eng_l2b = _prove_two_copy_reset_noninterference(
                             gold_m,
@@ -3625,9 +3979,13 @@ def try_bijection_inductive_proof(
             for j in range(len(cand_m.ffs))
             if j not in matched_c_set
         ][:6]
+        # Also make sure `step_diag_note` is initialized even if fast-path was skipped
+        # (bound safely right before return)
         unm_note = ""
         if unm_g or unm_c:
             unm_note = f"; unmatched_gold={unm_g}, unmatched_cand={unm_c}"
+        if "step_diag_note" in locals() and step_diag_note:
+            unm_note += step_diag_note
 
         return BijectionOutcome(
             status="unknown",

@@ -449,12 +449,12 @@ def _elab_with_init(
     jpath = work_dir / f"{new_top}.json"
     if formal:
         cmd = (
-            f"{cpref}read_verilog {fflag}-sv {src_v}; hierarchy -check -top {top}; proc; flatten; "
+            f"{cpref}read_verilog {fflag}-sv {src_v}; hierarchy -check -top {top}; proc; flatten -noscopeinfo; "
             f"memory_map; opt_clean; opt_dff -keepdc; rename {top} {new_top}; write_json {jpath}"
         )
     else:
         cmd = (
-            f"{cpref}read_verilog -sv {src_v}; hierarchy -top {top}; proc; flatten; memory_map; "
+            f"{cpref}read_verilog -sv {src_v}; hierarchy -top {top}; proc; flatten -noscopeinfo; memory_map; "
             f"opt_clean; setundef -zero -undriven -init -params; rename {top} {new_top}; write_json {jpath}"
         )
     rc, out, _ = _run_proc(["yosys", "-q", "-p", cmd], work_dir, timeout)
@@ -816,7 +816,7 @@ def _formal_prove(
             [
                 "yosys", "-q", "-p",
                 f"read_verilog -formal -sv {gold_formal} {gate_formal} {tdir/'dp_miter.v'}; "
-                "prep -top dp_miter -flatten; memory_map; async2sync; dffunmap; techmap; setundef -anyseq; "
+                "prep -top dp_miter -flatten; delete t:$scopeinfo; memory_map; async2sync; dffunmap; techmap; setundef -anyseq; "
                 f"aigmap; opt_clean; write_aiger -zinit -map {miter_map} {miter_aig}",
             ],
             tdir, 40.0,
@@ -951,7 +951,7 @@ def _formal_prove(
             ri, _, _ = _run_proc(
                 [
                     "yosys", "-q", "-p",
-                    f"read_verilog -formal -sv {inv_v}; prep -top __dp_miter -flatten; "
+                    f"read_verilog -formal -sv {inv_v}; prep -top __dp_miter -flatten; delete t:$scopeinfo; "
                     "async2sync; dffunmap; techmap; setundef -anyseq; aigmap; opt_clean; "
                     f"write_aiger -zinit -map {inv_map} {inv_aig}",
                 ],
@@ -1521,6 +1521,58 @@ def _cmd_sim_diff(args: argparse.Namespace) -> int:
         return 1
 
 
+def _cmd_step_diff(args: argparse.Namespace) -> int:
+    """Fast (~1-3s) arbitrary-state 1-step bijection & per-register/PO mismatch diagnostic."""
+    cand = Path(args.candidate).resolve()
+    ref = (_ROOT / "netlist.v").resolve()
+    meta = _load_meta()
+    ctop = meta.get("candidate_top") or meta["top"]
+    if not cand.is_file():
+        print(json.dumps({"status": "error", "detail": f"missing file: {cand}"}))
+        return 1
+    state_map_obj = None
+    sm_arg = getattr(args, "state_map", None)
+    sm_path = Path(sm_arg).resolve() if sm_arg else (_ROOT / "state_map.json")
+    if sm_path.is_file():
+        try:
+            state_map_obj = json.loads(sm_path.read_text(encoding="utf-8"))
+        except Exception as exc:
+            print(json.dumps({"status": "error", "detail": f"bad state_map: {exc}"}))
+            return 1
+    with tempfile.TemporaryDirectory(dir=_TMP) as td:
+        tdir = Path(td)
+        try:
+            gold_formal, _ = _ensure_cached_gold(ref, meta)
+        except Exception as exc:
+            print(json.dumps({"status": "error", "detail": str(exc)[-500:]}))
+            return 1
+        gate_formal = tdir / "gate.v"
+        ok_e, err_e = _elab_with_init(
+            cand, top=ctop, new_top="gate", out_v=gate_formal, work_dir=tdir,
+            use_cells=False, formal=True, zero_uninit_ffs=False, timeout=30.0,
+        )
+        if not ok_e:
+            print(json.dumps({"status": "error", "stage": "yosys_elaborate", "detail": err_e}))
+            return 1
+        import _bijection
+        rst = meta.get("reset_port")
+        rst_act = int(meta["reset_active"]) if rst is not None else None
+        diag = _bijection.diagnose_step_bijection(
+            gold_formal_v=gold_formal,
+            gate_formal_v=gate_formal,
+            gold_top="gold",
+            gate_top="gate",
+            clock_port=meta["clock_port"],
+            reset_port=rst,
+            reset_active=rst_act,
+            output_masks=meta.get("output_masks") or None,
+            state_map=state_map_obj,
+            timeout=40.0,
+        )
+        print(json.dumps(diag, indent=2))
+        return 0 if diag.get("status") == "ok" else 1
+
+
 def main() -> int:
     ap = argparse.ArgumentParser(prog="netx_seq.py")
     sub = ap.add_subparsers(dest="cmd", required=True)
@@ -1551,6 +1603,10 @@ def main() -> int:
     p_s.add_argument("--seed", type=int, default=13579)
     p_s.add_argument("--history", type=int, default=12)
 
+    p_sd = sub.add_parser("step-diff", help="Fast (~1-3s) arbitrary-state 1-step per-register/PO mismatch check")
+    p_sd.add_argument("candidate")
+    p_sd.add_argument("--state-map", type=str, default=None, help="Optional JSON mapping gold FF/bus names to candidate reg names")
+
     args = ap.parse_args()
     if args.cmd == "verify":
         return _cmd_verify(args)
@@ -1564,6 +1620,8 @@ def main() -> int:
         return _cmd_table(args)
     if args.cmd == "sim-diff":
         return _cmd_sim_diff(args)
+    if args.cmd == "step-diff":
+        return _cmd_step_diff(args)
     return 2
 
 
