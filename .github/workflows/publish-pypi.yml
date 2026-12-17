@@ -70,6 +70,7 @@ jobs:
               names = zf.namelist()
           assert "netx/skills/netx/SKILL.md" in names, "missing bundled SKILL.md in wheel"
           assert "netx/skills/netx/references/strategy-guide.md" in names, "missing bundled strategy-guide.md in wheel"
+          assert "netx/skills/netx/references/sequential-guide.md" in names, "missing bundled sequential-guide.md in wheel"
           leaked = [n for n in names if n.endswith((".so", ".dylib", ".pyd", ".pyc"))]
           assert not leaked, f"unexpected binary/cache files in wheel: {leaked}"
           print(f"[OK] wheel verified: {wheels[0].name} ({len(names)} entries)")

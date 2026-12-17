@@ -876,7 +876,7 @@ def test_v11_uvx_private_toolchain_and_uninstall() -> None:
         # 2. Private `~/.netx/toolchain` bundle install + discovery (without touching ~/.local)
         src_tc = root / "bundle-src" / "netx-toolchain"
         (src_tc / "bin").mkdir(parents=True)
-        for nm in ("yosys", "yosys-abc", "bitwuzla", "arisca"):
+        for nm in ("yosys", "yosys-abc", "bitwuzla", "iverilog", "vvp", "sby", "arisca"):
             bp = src_tc / "bin" / nm
             bp.write_text("#!/bin/sh\necho ok\n", encoding="utf-8")
             bp.chmod(0o755)

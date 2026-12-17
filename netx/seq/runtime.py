@@ -14,6 +14,7 @@ import re
 import shutil
 import signal
 import subprocess
+import sys
 import threading
 import time
 
@@ -124,6 +125,7 @@ def tool_env(base_env: dict[str, str] | None = None) -> dict[str, str]:
     cur = [p for p in env.get("PATH", "").split(os.pathsep) if p]
     extra = extra_tool_dirs()
     env["PATH"] = os.pathsep.join(list(dict.fromkeys(head + cur + extra)))
+    env.setdefault("NETX_PYTHON", sys.executable)
     return env
 
 

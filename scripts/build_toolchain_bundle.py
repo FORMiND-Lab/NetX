@@ -1,9 +1,11 @@
 #!/usr/bin/env python3
 """Build a trimmed, self-relocating native EDA toolchain bundle for NetX.
 
-Packages ONLY the native binaries NetX uses (`yosys`, `yosys-abc`, `bitwuzla`,
-and precompiled `arisca` + `portfolio.toml`), along with their transitive shared
-libraries, `share/yosys/`, upstream license notices, and `manifest.json`.
+Packages ONLY the native & formal binaries NetX uses (`yosys`, `yosys-abc`,
+`bitwuzla`, `iverilog`, `vvp`, `sby`, `yosys-smtbmc`, and precompiled `arisca`
++ `portfolio.toml`), along with their transitive shared libraries, `lib/ivl/`,
+`share/yosys/` (+ pure-Python `click` for `sby`), upstream license notices,
+and `manifest.json`.
 """
 from __future__ import annotations
 
@@ -18,6 +20,7 @@ import platform
 import re
 import shutil
 import subprocess
+import sys
 import tarfile
 import tempfile
 import urllib.request
@@ -25,7 +28,13 @@ import urllib.request
 ARISCA_REPO = 'https://github.com/LittleBlackCQ/arisca.git'
 ARISCA_REV = 'ba259cd574a38e1770acd5edca18f4658183bb03'
 OSS_CAD_RELEASES_API = 'https://api.github.com/repos/YosysHQ/oss-cad-suite-build/releases?per_page=10'
-OSS_CAD_TOOLS = ('yosys', 'yosys-abc', 'bitwuzla')
+OSS_CAD_NATIVE_TOOLS = ('yosys', 'yosys-abc', 'bitwuzla', 'iverilog', 'vvp')
+OSS_CAD_PYTHON_TOOLS = ('sby', 'yosys-smtbmc')
+OSS_CAD_TOOLS = OSS_CAD_NATIVE_TOOLS + OSS_CAD_PYTHON_TOOLS
+IVL_KEEP_PREFIXES = (
+    'ivl', 'vvp', 'null', 'system.vpi', 'v2005_math.vpi',
+    'v2009.vpi', 'va_math.vpi', 'vpi_debug.vpi', 'include',
+)
 LINUX_CORE_LIB_PREFIXES = (
     'ld-linux', 'libc.so', 'libm.so', 'libdl.so', 'libpthread.so',
     'librt.so', 'libgcc_s.so', 'libstdc++.so', 'libresolv.so',
@@ -171,11 +180,41 @@ def _extract_wrapper_refs(script_path: Path, src_root: Path) -> list[Path]:
     if len(raw) > 65536 or b'\x00' in raw[:1024]:
         return []
     text = raw.decode('utf-8', errors='ignore')
-    return [
-        Path(m.group(0))
-        for m in re.finditer(r'(?:bin|libexec|lib|share)/[A-Za-z0-9._+/=-]+', text)
-        if (src_root / m.group(0)).exists() or (src_root / m.group(0)).is_symlink()
-    ]
+    refs: list[Path] = []
+    for m in re.finditer(r'(?:bin|libexec|lib|share)/[A-Za-z0-9._+/=-]+', text):
+        rel = Path(m.group(0))
+        # Never drag OSS CAD Suite's embedded tabbypy3 / libpython via generic wrapper env vars
+        if rel.name == 'tabbypy3' or 'python' in rel.parts:
+            continue
+        if (src_root / rel).exists() or (src_root / rel).is_symlink():
+            refs.append(rel)
+    return refs
+
+
+def _is_python_script(path: Path) -> bool:
+    try:
+        raw = path.read_bytes()[:2048]
+    except OSError:
+        return False
+    if b'\x00' in raw:
+        return False
+    head = raw.decode('utf-8', errors='ignore')
+    first = head.splitlines()[0] if head else ''
+    return 'python' in first.lower() or ('import ' in head and 'sys.path' in head)
+
+
+def _write_python_tool_wrapper(path: Path, tool: str, comment: str) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(
+        f'#!/bin/sh\n# {comment}\n'
+        'HERE="$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)"\n'
+        'TOP="$(CDPATH= cd -- "$HERE/.." && pwd)"\n'
+        'export PATH="$TOP/../bin:$HERE:$PATH"\n'
+        'export PYTHONPATH="$TOP/share/yosys/python3${PYTHONPATH:+:$PYTHONPATH}"\n'
+        f'exec "${{NETX_PYTHON:-python3}}" "$TOP/libexec/{tool}" "$@"\n',
+        encoding='utf-8',
+    )
+    path.chmod(0o755)
 
 
 def trim_oss_cad_suite(src_root: Path, dst_root: Path, plat: str) -> dict:
@@ -194,15 +233,74 @@ def trim_oss_cad_suite(src_root: Path, dst_root: Path, plat: str) -> dict:
                     if rf2 not in scanned:
                         worklist.append(rf2)
 
-    for tool in OSS_CAD_TOOLS:
-        for sub in ('bin', 'libexec'):
+    for tool in OSS_CAD_NATIVE_TOOLS:
+        for sub in ('bin', 'libexec', 'lib'):
             cand = Path(sub) / tool
             if (src_root / cand).exists() or (src_root / cand).is_symlink():
                 enqueue(cand)
 
+    # Copy Icarus Verilog runtime targets/VPIs and trace ivl/ivlpp wrappers + shared-lib deps
+    ivl_dir = src_root / 'lib' / 'ivl'
+    if ivl_dir.is_dir():
+        for entry in sorted(ivl_dir.iterdir()):
+            if not any(entry.name.startswith(pfx) for pfx in IVL_KEEP_PREFIXES):
+                continue
+            rel = entry.relative_to(src_root)
+            if entry.is_dir() and not entry.is_symlink():
+                _copy_entry(src_root, dst_root, rel, copied)
+            else:
+                enqueue(rel)
+
     for meta in ('VERSION', 'environment', 'share/yosys', 'license', 'share/licenses', 'LICENSE', 'COPYING'):
         if (src_root / meta).exists():
             _copy_entry(src_root, dst_root, Path(meta), copied)
+
+    # Strip precompiled __pycache__ under share/yosys/python3 to keep bundle clean & portable
+    py3_dir = dst_root / 'share' / 'yosys' / 'python3'
+    if py3_dir.is_dir():
+        for pc in list(py3_dir.rglob('__pycache__')):
+            if pc.is_dir():
+                shutil.rmtree(pc, ignore_errors=True)
+
+    # Bundle pure-Python `sby` + `yosys-smtbmc` with bundled `click` (avoids 294 MiB tabbypy3)
+    py_tools_bundled: list[str] = []
+    for pytool in OSS_CAD_PYTHON_TOOLS:
+        src_py = None
+        for cand in (src_root / 'libexec' / pytool, src_root / 'bin' / pytool):
+            if cand.is_file() and _is_python_script(cand):
+                src_py = cand
+                break
+        if src_py is not None:
+            dst_py = dst_root / 'libexec' / pytool
+            dst_py.parent.mkdir(parents=True, exist_ok=True)
+            shutil.copy2(src_py, dst_py)
+            dst_py.chmod(0o755)
+            _write_python_tool_wrapper(
+                dst_root / 'bin' / pytool,
+                pytool,
+                f'netx-toolchain: {pytool} via system python3 + bundled sby/click modules',
+            )
+            py_tools_bundled.append(pytool)
+
+    if py_tools_bundled:
+        click_src = None
+        for sp in sorted((src_root / 'lib').glob('python3*/site-packages/click')):
+            if sp.is_dir():
+                click_src = sp
+                break
+        if click_src is not None:
+            py3_dir.mkdir(parents=True, exist_ok=True)
+            shutil.copytree(
+                click_src,
+                py3_dir / 'click',
+                ignore=shutil.ignore_patterns('__pycache__', '*.pyc', '*.pyo'),
+                dirs_exist_ok=True,
+            )
+            for lic_p in sorted(click_src.parent.glob('click-*.dist-info/*LICENSE*')):
+                if lic_p.is_file():
+                    lic_dst = dst_root / 'share' / 'licenses' / 'click'
+                    lic_dst.mkdir(parents=True, exist_ok=True)
+                    shutil.copy2(lic_p, lic_dst / lic_p.name)
 
     lib_dir = src_root / 'lib'
     if plat.startswith('linux-') and lib_dir.is_dir():
@@ -272,7 +370,7 @@ def verify_bundle(archive_path: Path, *, include_arisca: bool) -> dict:
             tar.extractall(path=ext, filter='data') if hasattr(tarfile, 'data_filter') else tar.extractall(path=ext)
         tc = ext / 'netx-toolchain'
         bin_dir = tc / 'bin'
-        env = {'PATH': '/usr/bin:/bin', 'HOME': str(root)}
+        env = {'PATH': '/usr/bin:/bin', 'HOME': str(root), 'NETX_PYTHON': sys.executable}
         work = root / 'work'
         work.mkdir()
 
@@ -282,7 +380,7 @@ def verify_bundle(archive_path: Path, *, include_arisca: bool) -> dict:
         (work / 'b.v').write_text('module top(input [3:0] a, input [3:0] b, output [4:0] y); assign y = b + a; endmodule\n')
         for s in ('a', 'b'):
             subprocess.run(
-                [yosys, '-Q', '-q', '-p', f'read_verilog -sv {s}.v; hierarchy -check -top top; proc; flatten; techmap; aigmap; write_aiger -symbols {s}.aig'],
+                [yosys, '-Q', '-q', '-p', f'read_verilog -sv {s}.v; hierarchy -check -top top; proc; flatten; techmap; abc -g AND,OR,XOR; aigmap; write_aiger -symbols {s}.aig'],
                 cwd=str(work), env=env, check=True, capture_output=True, text=True,
             )
 
@@ -293,6 +391,58 @@ def verify_bundle(archive_path: Path, *, include_arisca: bool) -> dict:
 
         bw = str(bin_dir / 'bitwuzla')
         versions['bitwuzla'] = subprocess.run([bw, '--version'], env=env, capture_output=True, text=True, check=True).stdout.strip().splitlines()[0]
+
+        # Verify Icarus Verilog (`iverilog` + `vvp` + `null.tgt`) in isolated PATH=/usr/bin:/bin
+        iverilog = str(bin_dir / 'iverilog')
+        vvp = str(bin_dir / 'vvp')
+        versions['iverilog'] = subprocess.run([iverilog, '-V'], env=env, capture_output=True, text=True, check=True).stdout.strip().splitlines()[0]
+        (work / 'cnt.v').write_text(
+            'module cnt(input clk, input rst, output reg [1:0] q);\n'
+            '  always @(posedge clk or posedge rst) if (rst) q <= 2\'d0; else q <= q + 2\'d1;\n'
+            'endmodule\n',
+            encoding='utf-8',
+        )
+        (work / 'tb.v').write_text(
+            '`timescale 1ns/1ps\n'
+            'module tb;\n'
+            '  reg clk = 0, rst = 1; wire [1:0] q;\n'
+            '  cnt dut(.clk(clk), .rst(rst), .q(q));\n'
+            '  initial begin\n'
+            '    #1; clk=1; #1; clk=0; rst=0;\n'
+            '    repeat (3) begin #1; clk=1; #1; clk=0; end\n'
+            '    $display("OK_CNT=%0d", q); $finish;\n'
+            '  end\n'
+            'endmodule\n',
+            encoding='utf-8',
+        )
+        subprocess.run([iverilog, '-g2012', '-t', 'null', 'cnt.v'], cwd=str(work), env=env, check=True, capture_output=True, text=True)
+        subprocess.run([iverilog, '-g2012', '-o', 'cnt.vvp', 'cnt.v', 'tb.v'], cwd=str(work), env=env, check=True, capture_output=True, text=True)
+        r_vvp = subprocess.run([vvp, 'cnt.vvp'], cwd=str(work), env=env, check=True, capture_output=True, text=True)
+        assert 'OK_CNT=3' in r_vvp.stdout, r_vvp.stdout
+        versions['vvp'] = 'vvp'
+
+        # Verify SymbiYosys (`sby` + `yosys-smtbmc` + `bitwuzla`) in isolated PATH=/usr/bin:/bin
+        sby = str(bin_dir / 'sby')
+        versions['sby'] = subprocess.run([sby, '--version'], env=env, capture_output=True, text=True, check=True).stdout.strip().splitlines()[0]
+        (work / 'miter.sv').write_text(
+            'module miter(input clk, input rst);\n'
+            '  reg [1:0] q1 = 2\'d0, q2 = 2\'d0;\n'
+            '  always @(posedge clk) begin\n'
+            '    if (rst) begin q1 <= 2\'d0; q2 <= 2\'d0; end\n'
+            '    else begin q1 <= q1 + 2\'d1; q2 <= {q2[1] ^ q2[0], ~q2[0]}; end\n'
+            '  end\n'
+            '  always @(posedge clk) assert(q1 == q2);\n'
+            'endmodule\n',
+            encoding='utf-8',
+        )
+        (work / 'chk.sby').write_text(
+            '[options]\nmode prove\ndepth 4\n\n[engines]\nsmtbmc bitwuzla\n\n'
+            '[script]\nread_verilog -formal miter.sv\nprep -top miter\n\n[files]\nmiter.sv\n',
+            encoding='utf-8',
+        )
+        r_sby = subprocess.run([sby, '-f', 'chk.sby'], cwd=str(work), env=env, check=True, capture_output=True, text=True)
+        assert 'DONE (PASS' in (r_sby.stdout + r_sby.stderr), r_sby.stdout + r_sby.stderr
+        versions['yosys-smtbmc'] = 'yosys-smtbmc'
 
         if include_arisca:
             arisca = str(bin_dir / 'arisca')
@@ -313,6 +463,7 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument('--out-dir', required=True)
     ap.add_argument('--platform', default=None)
     ap.add_argument('--oss-cad-tarball', default=None)
+    ap.add_argument('--oss-cad-dir', default=None, help='Use an already-extracted local oss-cad-suite directory')
     ap.add_argument('--skip-arisca', action='store_true')
     args = ap.parse_args(argv)
 
@@ -328,29 +479,46 @@ def main(argv: list[str] | None = None) -> int:
         bin_dir.mkdir(parents=True)
         lic_dir.mkdir(parents=True)
 
-        if args.oss_cad_tarball:
-            osscad_tgz = Path(args.oss_cad_tarball).expanduser().resolve()
-            osscad_tag, osscad_asset = 'local', osscad_tgz.name
+        osscad_raw: Path | None = None
+        if args.oss_cad_dir:
+            osscad_src = Path(args.oss_cad_dir).expanduser().resolve()
+            if not osscad_src.is_dir():
+                raise RuntimeError(f'--oss-cad-dir not found: {osscad_src}')
+            osscad_tag, osscad_asset = 'local', osscad_src.name
         else:
-            osscad_tag, osscad_asset, osscad_url = _fetch_oss_cad_release(plat)
-            osscad_tgz = work / osscad_asset
-            _download(osscad_url, osscad_tgz)
+            if args.oss_cad_tarball:
+                osscad_tgz = Path(args.oss_cad_tarball).expanduser().resolve()
+                osscad_tag, osscad_asset = 'local', osscad_tgz.name
+            else:
+                osscad_tag, osscad_asset, osscad_url = _fetch_oss_cad_release(plat)
+                osscad_tgz = work / osscad_asset
+                _download(osscad_url, osscad_tgz)
 
-        osscad_raw = work / 'raw-osscad'
-        osscad_raw.mkdir()
-        with tarfile.open(osscad_tgz, 'r:gz') as tar:
-            _extract_oss_cad(tar, osscad_raw)
-        osscad_src = osscad_raw / 'oss-cad-suite'
+            osscad_raw = work / 'raw-osscad'
+            osscad_raw.mkdir()
+            with tarfile.open(osscad_tgz, 'r:gz') as tar:
+                _extract_oss_cad(tar, osscad_raw)
+            osscad_src = osscad_raw / 'oss-cad-suite'
+
         trim_oss_cad_suite(osscad_src, bundle_root / 'oss-cad-suite', plat)
-        for sdir in (osscad_src / 'license', osscad_src / 'share' / 'licenses'):
+        lic_keywords = ('yosys', 'abc', 'bitwuzla', 'iverilog', 'icarus', 'sby', 'symbiyosys', 'click')
+        for sdir in (
+            osscad_src / 'license',
+            osscad_src / 'share' / 'licenses',
+            bundle_root / 'oss-cad-suite' / 'share' / 'licenses',
+        ):
             if sdir.is_dir():
                 for entry in sorted(sdir.rglob('*')):
-                    if entry.is_file() and any(k in entry.name.lower() for k in ('yosys', 'abc', 'bitwuzla')):
+                    if entry.is_file() and any(k in entry.name.lower() or k in entry.parent.name.lower() for k in lic_keywords):
                         shutil.copy2(entry, lic_dir / entry.name)
-        shutil.rmtree(osscad_raw, ignore_errors=True)
+        if osscad_raw is not None:
+            shutil.rmtree(osscad_raw, ignore_errors=True)
 
+        bundled_tools: list[str] = []
         for tool in OSS_CAD_TOOLS:
-            write_wrapper(bin_dir / tool, f'../oss-cad-suite/bin/{tool}', f'netx-toolchain: {osscad_asset} ({plat})')
+            if (bundle_root / 'oss-cad-suite' / 'bin' / tool).exists():
+                write_wrapper(bin_dir / tool, f'../oss-cad-suite/bin/{tool}', f'netx-toolchain: {osscad_asset} ({plat})')
+                bundled_tools.append(tool)
 
         arisca_info = None
         if not args.skip_arisca:
@@ -372,7 +540,7 @@ def main(argv: list[str] | None = None) -> int:
             'oss_cad_suite_tag': osscad_tag,
             'oss_cad_suite_asset': osscad_asset,
             'arisca_rev': ARISCA_REV if arisca_info else None,
-            'tools': sorted(list(OSS_CAD_TOOLS) + (['arisca'] if arisca_info else [])),
+            'tools': sorted(bundled_tools + (['arisca'] if arisca_info else [])),
         }
         (bundle_root / 'manifest.json').write_text(json.dumps(manifest, indent=2, sort_keys=True) + '\n', encoding='utf-8')
 

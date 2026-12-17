@@ -100,12 +100,12 @@ jobs:
               v*)
                 LATEST_FLAG="--latest"
                 TITLE="NetX $TAG"
-                NOTES_ARGS=(--generate-notes --notes "Prebuilt minimal native EDA toolchain bundles for NetX (\`yosys\`, \`yosys-abc\`, \`bitwuzla\`, and precompiled \`arisca\`) are attached below and installed automatically into \`~/.netx/toolchain\` by \`uvx netx-eda setup\`. Arisca (GPL-3.0) corresponding source: https://github.com/LittleBlackCQ/arisca at commit \`ba259cd574a38e1770acd5edca18f4658183bb03\` (\`git clone --recursive\`).")
+                NOTES_ARGS=(--generate-notes --notes "Prebuilt minimal native EDA toolchain bundles for NetX (\`yosys\`, \`yosys-abc\`, \`bitwuzla\`, \`iverilog\`, \`vvp\`, \`sby\`, and precompiled \`arisca\`) are attached below and installed automatically into \`~/.netx/toolchain\` by \`uvx netx-eda setup\`. Arisca (GPL-3.0) corresponding source: https://github.com/LittleBlackCQ/arisca at commit \`ba259cd574a38e1770acd5edca18f4658183bb03\` (\`git clone --recursive\`).")
                 ;;
               *)
                 LATEST_FLAG="--latest=false"
                 TITLE="NetX Prebuilt EDA Toolchain ($TAG)"
-                NOTES_ARGS=(--notes "Prebuilt minimal native EDA toolchain bundles for NetX (\`yosys\`, \`yosys-abc\`, \`bitwuzla\`, and precompiled \`arisca\`). Installed automatically into \`~/.netx/toolchain\` by \`uvx netx-eda setup\`. Arisca (GPL-3.0) corresponding source: https://github.com/LittleBlackCQ/arisca at commit \`ba259cd574a38e1770acd5edca18f4658183bb03\` (\`git clone --recursive\`).")
+                NOTES_ARGS=(--notes "Prebuilt minimal native EDA toolchain bundles for NetX (\`yosys\`, \`yosys-abc\`, \`bitwuzla\`, \`iverilog\`, \`vvp\`, \`sby\`, and precompiled \`arisca\`). Installed automatically into \`~/.netx/toolchain\` by \`uvx netx-eda setup\`. Arisca (GPL-3.0) corresponding source: https://github.com/LittleBlackCQ/arisca at commit \`ba259cd574a38e1770acd5edca18f4658183bb03\` (\`git clone --recursive\`).")
                 ;;
             esac
             gh release create "$TAG" \
