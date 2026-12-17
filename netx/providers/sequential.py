@@ -620,6 +620,12 @@ def _seq_recover(
             wl_summary = {"skipped": str(exc)[:300]}
 
     dossier_text = dossier_md_p.read_text(encoding="utf-8", errors="replace") if dossier_md_p.is_file() else ""
+    folded_p = adir / "folded_cones.v"
+    folded_inline = None
+    if folded_p.is_file():
+        ftxt = folded_p.read_text(encoding="utf-8", errors="replace")
+        if len(ftxt) <= 12_000 and ftxt.count("\n") <= 260:
+            folded_inline = ftxt
     arch_summary = None
     if arch_map_p.is_file():
         try:
@@ -656,6 +662,7 @@ def _seq_recover(
             for c in cones_idx[:20]
         ],
         "dossier_summary": dossier_text[:8000],
+        "folded_cones_inline": folded_inline,
         "wordlift_summary": wl_summary,
         "arch_summary": arch_summary if arch_summary is not None and len(json.dumps(arch_summary)) <= 8192 else (
             {"keys": list(arch_summary.keys()), "path": str(arch_map_p)} if isinstance(arch_summary, dict) else None
@@ -719,7 +726,11 @@ def _seq_recover(
             res["next_step"] = (
                 "Prelift baseline proved and <=30% cost! Export via export_artifact and optionally optimize up to 3 rounds via check_rtl_rewrite."
                 if qa
-                else "Prelift baseline proved (anchored!). Read dossier_md/folded_cones_v/prelift_v in analysis_dir and refactor into compact behavioral RTL via check_rtl_rewrite (SEQ_TRANS)."
+                else (
+                    "Prelift baseline is proved in the ledger (cost > 30%). Do NOT call export_artifact on prelift.v yet; "
+                    "keep its evidence_id & artifact_sha256 in memory, read dossier_summary / folded_cones_inline (or folded_cones_v), "
+                    "author compact behavioral RTL, and certify via check_rtl_rewrite or check_rtl."
+                )
             )
             return res
 
@@ -832,6 +843,19 @@ def _seq_check_artifact(
             },
             "rtl_cost_audit": audit,
             "quality_accepted": qa,
+            "verifications_completed": [
+                "yosys_elaboration",
+                "iverilog_g2012_cosim_5000_cycles",
+                "unbounded_1_reset_cycle_formal_sec",
+                "pyslang_seq_rtl_cost_audit",
+            ],
+            "next_step": (
+                "PROVED & PASSED (<=30% SeqRTLCost)! All checks (Yosys, iverilog -g2012 co-sim, unbounded 1-reset-cycle SEC, and SeqRTLCost audit) "
+                "are complete. Export via export_artifact; do NOT re-run check_rtl, audit_rtl_cost, iverilog, or yosys afterwards. "
+                "Stop immediately if near-minimal, or run at most 3 cost-cutting check_rtl_rewrite refinements."
+                if qa
+                else "PROVED against original netlist (cost > 30%). Keep evidence_id & artifact_sha256 and reduce cost via check_rtl_rewrite targeting top_cost_lines."
+            ),
             "elapsed_s": round(time.monotonic() - t0, 3),
         }
         if audit.get("quality_warning"):
@@ -1030,6 +1054,20 @@ def _seq_check_rewrite(
             },
             "rtl_cost_audit": audit,
             "quality_accepted": qa,
+            "verifications_completed": [
+                "yosys_elaboration",
+                "iverilog_g2012_cosim_5000_cycles",
+                "unbounded_1_reset_cycle_formal_sec_transitive",
+                "pyslang_seq_rtl_cost_audit",
+            ],
+            "next_step": (
+                "PROVED & PASSED (<=30% SeqRTLCost) transitively against the original netlist via LCF SEQ_TRANS! "
+                "All checks (Yosys, iverilog -g2012 co-sim, unbounded SEC, SeqRTLCost audit) are complete. "
+                "Export via export_artifact and finish immediately (or continue within the 3-attempt refinement cap); "
+                "NEVER re-run check_rtl, audit_rtl_cost, iverilog, or yosys after export_artifact."
+                if qa
+                else "PROVED transitively against original netlist (cost > 30%). Continue reducing cost via check_rtl_rewrite targeting top_cost_lines."
+            ),
             "elapsed_s": round(time.monotonic() - t0, 3),
         }
         if audit.get("quality_warning"):

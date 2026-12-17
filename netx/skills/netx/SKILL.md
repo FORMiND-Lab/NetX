@@ -32,9 +32,9 @@ You have access to the **NetX MCP server** (`netx`). Even on a one-sentence requ
 2. Immediately run the bounded automatic baseline probe:
    `recover_rtl(session_id)` *(defaults to `mode="portfolio"`, `timeout=90s`, `background=False`)*.
    - **Combinational (`circuit_kind == "combinational"`)**: runs arithmetic + weighted + idioms portfolio.
-   - **Sequential (`circuit_kind == "sequential"`)**: runs 0-token structural register grouping, cone folding, and word-level pre-lifting (`dossier.md`, `folded_cones.v`, `prelift.v`, `prelift_state_map.json`, `arch_map.json` under `analysis_dir`), and automatically certifies `prelift.v` as an anchored baseline when feasible.
+   - **Sequential (`circuit_kind == "sequential"`)**: runs 0-token structural register grouping, cone folding, and word-level pre-lifting (`dossier_summary`, `folded_cones_inline` when compact, plus `dossier.md`, `folded_cones.v`, `prelift.v`, `prelift_state_map.json`, `arch_map.json` under `analysis_dir`), and automatically certifies `prelift.v` as an anchored baseline when feasible.
    - **If `status="proved"` and `quality_accepted=True`** (`<= 30%` cost): immediately materialize via `export_artifact(session_id, evidence_id, artifact_sha256, path=<target_file>)`, then inspect `rtl_cost_audit` hotspots and proceed to Step 2.4 (at most 3 optimization refinements).
-   - **If `status="proved"` with `quality_warning` (cost > 30%)**: you already have an anchored proved baseline! Keep its `evidence_id` + `artifact_sha256` and simplify iteratively via `check_rtl_rewrite`.
+   - **If `status="proved"` with `quality_warning` (`quality_accepted=False`, cost > 30%)**: you already have an anchored proved baseline in the ledger! **Do NOT call `export_artifact` on an unaccepted `prelift.v` yet** — simply keep its `evidence_id` + `artifact_sha256` in memory as parent for `check_rtl_rewrite`, read `dossier_summary` + `folded_cones_inline` (or `folded_cones_v`), write clean behavioral RTL directly, and certify it!
    - **If `status="observed"` / `"unknown"`**: move directly to Step 2.2.
 
 ### Step 2.2 — White-Box Analysis & Semantic-First RTL Authoring
@@ -43,7 +43,7 @@ Recover true high-level word-level / microarchitectural semantics (never emit a 
   - **Combinational (`C_ops` / `N_orig_gates`)**: ICCAD'22 Appendix A/B — bitwise `&`, `|`, `^`, `~^`, `~` cost their **output bit width**; word/arithmetic/comparison/shift/logical/reduction ops, `?:`, `if`, bit/part-selects, and primitive gates cost **1**; `case` costs **2 per item**; `{e1,...,ek}` costs `k` (replications expand `N` times); elaborated `for`/`generate` loops, functions, and submodule instances are expanded and charged per occurrence.
   - **Sequential (`SeqRTLCost = C_ops + C_state` / `(N_comb_gates + N_ffs)`)**: uses the same AST operator pricing `C_ops` plus `C_state` (each distinct sequential state variable / register array counts `1` instead of per-bit FFs, while ungrouped 1-bit flip-flops count `1` each). Bit-level glue and expanded constant tables inflate cost — prefer word-level registers, 2D register arrays, arithmetic (`+`, `-`, `*`), shifts, and structured `always @(*)` `if`/`case` control trees.
 - **Combinational analysis tips**: compute per-node input-support bitmasks and fanouts to locate support-restricted control boundaries, carry chains, CSA/adder trees, and barrel shifters.
-- **Sequential analysis tips**: read `dossier.md`, `folded_cones.v`, `arch_map.json`, and `prelift.v` from `recover_rtl`'s `analysis_dir`. Use `invoke` probes (`seq_cone`, `seq_table`, `seq_check_cone`, `seq_sim_diff`, `seq_step_diff`) to decode FSMs, counters, datapaths, and register files in seconds (see [references/sequential-guide.md](references/sequential-guide.md)).
+- **Sequential analysis tips**: read `dossier_summary` and `folded_cones_inline` returned directly by `recover_rtl` first (only open `folded_cones_v` / `arch_map_json` / `prelift_v` on disk when larger than inline). Only read [references/sequential-guide.md](references/sequential-guide.md) or call `invoke` probes (`seq_cone`, `seq_table`, `seq_check_cone`, `seq_sim_diff`, `seq_step_diff`) if you need deeper cone decoding or hit `refuted`/`unknown`.
 
 ### Step 2.3 — Structure-Aware Formal Verification
 Submit candidate RTL via `check_rtl(session_id, verilog_path=<cand.v>)` (or `check_rtl_rewrite` when refactoring an already-proved baseline — **strongly preferred on large sequential designs!**).
@@ -62,15 +62,16 @@ Submit candidate RTL via `check_rtl(session_id, verilog_path=<cand.v>)` (or `che
   - If `check_rtl` or `check_rtl_rewrite` returns `unknown` **twice** on the same candidate architecture/route, switch proof paradigm or deliver the best already-proved artifact.
 
 ### Step 2.4 — Anchor First, Explore Locally & Certify Final Refinements (Max 3 Attempts)
-1. **Anchor first**: immediately materialize your first passing `status="proved"` baseline BEFORE optimizing:
+1. **Anchor first**: immediately materialize your first passing (`quality_accepted=True`, `<= 30%`) `status="proved"` behavioral RTL BEFORE optimizing:
    `export_artifact(session_id, evidence_id, artifact_sha256, path=<target_file>)`
    *(With `protect_proved=True` default, `export_artifact` refuses to overwrite a proved file with an unproved or higher-cost candidate.)*
-2. **Explore freely locally**: inspect `rtl_cost_audit` hotspots and test structural/algorithmic leaps locally with `audit_rtl_cost` and scripts (never certifying dead ends). Stop early on diminishing returns (`< 10%` relative savings or `< 10` operators saved).
+2. **Stop early on diminishing returns**: if your first passing behavioral RTL is already near-minimal (e.g., `<= 25` operators or `>= 90%` reduction with no obvious vectorization/control-lifting gap) or a local refinement saves `< 10%` relative cost and `< 10` operators, **stop immediately**!
 3. **Certify winning leaps via `check_rtl_rewrite`** (at most **3 optimization attempts** after the first passing `<= 30%` baseline):
    - **Automatic control-flow lifting (`refactor_control=True`)**: works on both combinational and sequential baselines in one certified step.
    - **Combinational cross-algorithmic rewrites**: word-level PolynomialRTL / BV-SMT / frontier sweeping run automatically; pass `proof_script_path` (isolated LCF Python kernel `k`) or `strategy` for deep algebraic leaps.
-   - **Sequential rewrites**: `check_rtl_rewrite` discharges `SEQ_TRANS` against the anchored baseline with Reset-NI propagation and mints a chained `SeqCertificate`.
+   - **Sequential rewrites**: `check_rtl_rewrite` discharges `SEQ_TRANS` against the anchored baseline with Reset-NI propagation and mints a chained `SeqCertificate` **transitively proving equivalence against the original netlist**.
    - Immediately `export_artifact` each strictly cheaper `status="proved"` candidate.
+4. **Zero redundant post-export checks**: `check_rtl` and `check_rtl_rewrite` ALREADY execute full Yosys elaboration, `iverilog -g2012` compilation + 5,000-cycle co-simulation (for sequential), unbounded formal equivalence against the original netlist, and exact `rtl_cost_audit` in one call. Once `export_artifact` writes your final proved RTL, **finish immediately** — NEVER re-run `check_rtl`, `audit_rtl_cost`, `iverilog`, `yosys`, or `sha256sum` afterwards!
 
 ---
 

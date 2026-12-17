@@ -28,6 +28,8 @@ def evidence_view(record, read_tool='inspect_evidence'):
 # top-level proof scopes, counterexamples, legal domains and quality stay inline.
 PAGED_PATHS = (
     ('candidate_verilog',),
+    ('verification_hints',),
+    ('artifact_proof', 'certified_cand_ni_ffs'),
 )
 OPERATION_TRACE_PATHS = {
     'check_artifact': (('artifact_proof', 'outputs'),),

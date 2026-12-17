@@ -1,6 +1,6 @@
 # NetX Benchmarks (`v2.0.0`: Combinational + Sequential)
 
-Controlled evaluations comparing **NetX** against external and raw-EDA baselines across both **combinational** (50 circuits × 2 models × 3 arms = 300 runs) and **sequential** (38 solvable industrial circuits × 2 models × 2 arms = 152 runs) gate-level netlist reverse-engineering suites.
+Controlled evaluations comparing **NetX** against external and raw-EDA baselines across both **combinational** (50 circuits × 2 models × 3 arms = 300 runs) and **sequential** (`bench_seq40` 38 solvable industrial circuits × 2 arms + `LOCA-19` 19 circuits × 3 arms = 133 runs on `GPT-6.2-Astra`) gate-level netlist reverse-engineering suites.
 
 ## Part I — Combinational Benchmarks (`ICCAD'22` + `EPFL`, 300 Runs)
 
@@ -165,37 +165,43 @@ NetX prevents all three failure modes architecturally: the untrusted LLM never c
 
 ---
 
-## Part II — Sequential Benchmarks (`bench_seq40`, 38 Solvable Circuits, 152 Runs)
+## Part II — Sequential Benchmarks (`bench_seq40` 38 Circuits + `LOCA-19` 19 Circuits, 133 Runs)
 
-Controlled 152-run evaluation comparing **NetX (`v2.0.0` sequential engine)** vs. **Bare** raw EDA across all **38 solvable industrial sequential circuits** (T1–T5: controllers, UART/SPI/USB, AES/PRESENT/SHA-256, RISC-V cores `Ibex`/`Hazard3`/`PicoRV32`/`SERV`, AXI/PCIe DMA, `CVFPU` FMA, retimed dividers, and blinded perturbed cores; excluding the 2 provably unsolvable benchmark anomalies `T3_07_dana_sha3` and `T4_01_cpu_pipe`; initial combined `OrigCost = 306,152`) on **`GPT-6.2-Astra`** and **`Seed Evolving` (`gpt-5.4`)** (`reasoning=high`, exact rollout token accounting with 0 omissions).
+Controlled evaluation on **`GPT-6.2-Astra`** (`reasoning=high`, isolated `bwrap` + `workspace-write` sandbox, exact `rollout-*.jsonl` token accounting with 0 omissions) across two complementary sequential gate-level netlist suites:
 
-- **Unified Acceptance (`H`)**: Formal unbounded 1-reset-cycle sequential equivalence + `5,000`-cycle 2-state co-simulation **AND** hardened Route B `SeqRTLCost = C_ops + C_state <= 30% * (N_comb_gates + N_ffs)` (`>= 70.0%` reduction). Non-passing circuits fall back to `OrigCost` in Total RTL Cost curves.
+- **`bench_seq40` (38 solvable industrial circuits, `OrigCost = 306,152`, 2 arms: `NetX` vs. `Bare`)**: 5 difficulty tiers (T1 control/UART/arbiters through T4/T5 RISC-V CPU cores `Ibex`/`Hazard3`/`PicoRV32`/`SERV`, AXI/PCIe DMA, `CVFPU` FMA, retimed dividers, and blinded perturbed cores; excluding the 2 provably unsolvable benchmark anomalies `T3_07_dana_sha3` and `T4_01_cpu_pipe`).
+- **`LOCA-19` (19 anonymized circuits, `OrigCost = 17,747`, 3 arms: `NetX v2.0.0` vs. `LOCA` vs. `Bare`)**: ITC'99 (`b01`–`b13`), `updown`, `fifo16x8`, `sasc`, `simple_spi`, `serv`, `systemcdes`, `ss_pcm`, `usb_phy`, `sockit_owm`, and `spi`, comparing unified **NetX `v2.0.0` MCP + Skill** against our faithful reproduction of **LOCA** (*Efe et al., arXiv:2611.25324*) and **Bare** raw EDA under identical `GPT-6.2-Astra (high)` and host LCF verification.
+- **Unified Acceptance (`H`)**: Formal unbounded 1-reset-cycle sequential equivalence + `5,000`-cycle 2-state co-simulation **AND** hardened Route B `SeqRTLCost = C_ops + C_state <= 30% * (N_comb_gates + N_ffs)` (`>= 70.0%` reduction). Non-passing circuits retain `OrigCost` in fallback Total RTL Cost curves.
 
 ### Sequential Total RTL Cost vs. Cumulative Output Tokens
 
 <p align="center">
-  <img src="../figures/benchmarks/cost-vs-tokens-seq38.png" alt="Sequential Total RTL Cost vs Cumulative Output Tokens across 38 solvable circuits" width="900" />
+  <img src="../figures/benchmarks/cost-vs-tokens-seq.png" alt="Sequential Total RTL Cost vs Cumulative Output Tokens across bench_seq40 (38) and LOCA-19 (19)" width="900" />
 </p>
 
 ### Sequential Solved Circuits vs. Output Token Budget (Cactus Plot)
 
 <p align="center">
-  <img src="../figures/benchmarks/cactus-tokens-seq38.png" alt="Sequential Solved Circuits vs Output Token Budget across 38 solvable circuits" width="900" />
+  <img src="../figures/benchmarks/cactus-tokens-seq.png" alt="Sequential Solved Circuits vs Output Token Budget across bench_seq40 (38) and LOCA-19 (19)" width="900" />
 </p>
 
-### Sequential Aggregate Results (38 Solvable Circuits)
+### Sequential Aggregate Results (`GPT-6.2-Astra`, `reasoning=high`)
 
-| Model (`high`) | Arm | Pure `H` (38) | Final Total Cost *(fallback)* | 50%-Solved Output Budget | Output Tok | Total Tok | Mutual-`H` Cost *(W/T/L)* | Mutual-`H` Total Tok | Total Wall |
-| :--- | :--- | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: |
-| **GPT-6.2-Astra** | **NetX** | **38 / 38 (100.0%)** | **27,544 (−91.0%, −80.0% vs Bare)** | **16.6k (2.17×)** | **706.7k (−27.0%)** | **130.45M (−36.5%)** | **14,685 (−50.5%, 23/1/1)** | **75.51M (−38.9%, 21/25W)** | **23,331s (−3.4%)** |
-| GPT-6.2-Astra | Bare | 25 / 38 (65.8%) | 137,835 (−55.0%) | 36.0k | 968.6k | 205.36M | 29,648 *(25)* | 123.62M *(25)* | 24,156s |
-| **Seed Evolving** | **NetX** | **1 / 38 (2.6%)** *(33/38 cand)* | 305,863 (−0.1%) | — | **1.22M (−5.8%)** | **131.59M (−8.6%)** | 23 *(1)* | **66.1k (−96.9%, 32.1×)** | 35,829s |
-| Seed Evolving | Bare | 1 / 38 (2.6%) *(1/38 cand)* | 305,860 (−0.1%) | — | 1.29M | 143.98M | 20 *(1)* | 2.12M *(1)* | 35,252s |
+| Suite (`OrigCost`) | Arm | Native Cert | Strict `H` (`≥70%`) | Total Cost *(H fallback)* | All-Equiv Cost | 50%-Solved Out Budget | Output Tok | Total Tok | Mutual-`H` Cost | Total Wall |
+| :--- | :--- | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: |
+| **`bench_seq40` (38, `306,152`)** | **NetX** | **38 / 38** | **38 / 38 (100.0%)** | **27,544 (−91.0%, −80.0% vs Bare)** | — | **16.6k (2.17×)** | **706.7k (−27.0%)** | **130.45M (−36.5%)** | **14,685 (−50.5%, 23/1/1)** | **23,331s (−3.4%)** |
+| `bench_seq40` (38, `306,152`) | Bare | 0 / 38 | 25 / 38 (65.8%) | 137,835 (−55.0%) | — | 36.0k | 968.6k | 205.36M | 29,648 *(25)* | 24,156s |
+| **`LOCA-19` (19, `17,747`)** | **NetX (`v2.0.0`)** | **19 / 19** | **19 / 19 (100.0%)** | **2,105 (−88.1%, −61.5% vs Bare)** | **2,105 (−88.1%)** | 5.6k *(4.4× vs LOCA)* | 150.0k *(−84.6% vs LOCA)* | 12.29M *(−70.0% vs LOCA)* | **1,072 (−10.4% vs Bare)** | 3,409s *(9.5× vs LOCA)* |
+| `LOCA-19` (19, `17,747`) | LOCA | 0 / 19 | 17 / 19 (89.5%) | 5,433 (−69.4%) | 2,646 (−85.1%) | 24.9k | 973.4k | 40.93M | 1,156 *(17)* | 32,504s |
+| `LOCA-19` (19, `17,747`) | Bare | 0 / 19 | 17 / 19 (89.5%) | 5,474 (−69.2%) | 2,557 (−85.6%) | **4.3k** | **106.4k** | **8.34M** | 1,197 *(17)* | **3,157s** |
+
+*On `LOCA-19`, both `LOCA` and `Bare` stop below the `70%` `SeqRTLCost` bar on the two hardest circuits (`serv`: `62.2%` LOCA / `65.8%` Bare; `systemcdes`: `66.8%` LOCA / `69.5%` Bare), whereas unified **NetX `v2.0.0` MCP** natively certifies **19/19 (100.0%)** and pushes both cleanly past `70%` (`serv` `431/1,539 = −72.0%`; `systemcdes` `602/2,738 = −78.0%`). Even counting all 19 equivalent outputs without fallback penalty, NetX achieves **−17.7% lower RTL cost than Bare (`2,105` vs. `2,557`) and −20.4% lower than LOCA (`2,646`)**, while using **6.5× fewer output tokens**, **3.3× fewer total tokens**, and **9.5× less wall time** than LOCA (and running **−8.8% faster** with **−10.4% lower cost** than Bare across the 17 mutual-`H` circuits).*
 
 ---
 
 ## References
 
 - Wuqian Tang, Fangzhou Liu, Ruijie Wang, TingTing Hwang, Bei Yu, and Chun-Yao Wang, *"RTLREX: LLM-Guided Framework for Exact High-Level RTL Recovery"*, [arXiv:2611.10798](https://arxiv.org/abs/2611.10798), code: [github.com/wuqian-tang/RTLREX](https://github.com/wuqian-tang/RTLREX).
+- M. Efe et al., *"Verified Netlist-to-RTL Recovery with LLM Agents"* (LOCA), [arXiv:2611.25324](https://arxiv.org/abs/2611.25324).
 - EPFL Integrated Systems Laboratory, [*The EPFL Combinational Benchmark Suite*](https://github.com/lsils/benchmarks).
 - IEEE/ACM ICCAD 2022 CAD Contest Problem A: *Gate-Level Netlist Reverse Engineering*.

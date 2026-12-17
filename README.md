@@ -91,15 +91,17 @@ Across 50 combinational circuits (30 ICCAD'22 + 20 anonymized EPFL × 2 models �
   <img src="https://raw.githubusercontent.com/FORMiND-Lab/NetX/main/docs/figures/benchmarks/cost-vs-tokens.png" alt="Total RTL Cost vs Cumulative Output Tokens across 50 circuits" width="900" />
 </p>
 
-### Sequential industrial evaluation (`bench_seq40`, 38 solvable circuits)
+### Sequential evaluation (`bench_seq40` 38 circuits + `LOCA-19` 19 circuits)
 
-Across all **38 solvable sequential circuits** spanning 5 difficulty tiers (T1 control/UART/arbiters through T4/T5 RISC-V CPU cores `Ibex`/`Hazard3`/`PicoRV32`, AXI/PCIe DMA, FPU FMA, retimed dividers, and blinded perturbed cores; initial combined `OrigCost = 306,152`), **NetX (`v2.0.0`)** on `GPT-6.2-Astra` (`reasoning=high`) achieves **100.0% formally verified recovery (`38/38` with `≥ 70%` Route B `SeqRTLCost` reduction)** vs. **`65.8%` (`25/38`)** for Bare raw EDA — cutting final fallback Total RTL Cost by **−80.0%** (`27,544` vs. `137,835`, **5.00×** lower), cutting mutual-pass RTL cost by **−50.5%** (`23W / 1T / 1L`), saving **−27.0%** cumulative output tokens (`706.7k` vs. `968.6k`), saving **−36.5%** cumulative total tokens (`130.5M` vs. `205.4M`, `−74.9M` fewer tokens while solving +13 more circuits), achieving **2.17×** better 50%-solved per-circuit output-token efficiency (`16.6k` vs. `36.0k`), and completing faster end-to-end (`23,331s` vs. `24,156s`, `−3.4%`), with **0 false proofs**.
+Across two sequential suites on `GPT-6.2-Astra` (`reasoning=high`, **0 false proofs**):
+- **`bench_seq40` (38 solvable industrial circuits, T1–T5, `OrigCost = 306,152`)**: **NetX (`v2.0.0`)** achieves **100.0% formally verified recovery (`38/38` with `≥ 70%` Route B `SeqRTLCost` reduction)** vs. **`65.8%` (`25/38`)** for Bare raw EDA — cutting final fallback Total RTL Cost by **−80.0%** (`27,544` vs. `137,835`, **5.00×** lower), cutting mutual-pass RTL cost by **−50.5%** (`23W / 1T / 1L`), saving **−27.0%** output tokens (`706.7k` vs. `968.6k`), saving **−36.5%** total tokens (`130.5M` vs. `205.4M`, `−74.9M` fewer tokens while solving +13 more circuits), achieving **2.17×** better 50%-solved output-token efficiency (`16.6k` vs. `36.0k`), and completing faster end-to-end (`23,331s` vs. `24,156s`, `−3.4%`).
+- **`LOCA-19` (19 anonymized sequential circuits, `OrigCost = 17,747`)**: Unified **NetX `v2.0.0` MCP + Skill** achieves **100.0% native certification & strict `H` (`19/19`)** vs. **`17/19` (`89.5%`)** for both **LOCA** and **Bare** (clearing both `serv` at `−72.0%` and `systemcdes` at `−78.0%`) — reaching the **lowest Total RTL Cost (`2,105`, −88.1%; −61.5% vs. Bare `5,474` and −61.3% vs. LOCA `5,433` fallback, and −17.7% / −20.4% even across all 19 equivalent outputs)** while using **6.5× fewer output tokens (`150.0k` vs. `973.4k`)**, **3.3× fewer total tokens (`12.3M` vs. `40.9M`)**, and **9.5× less wall time (`3,409s` vs. `32,504s`)** than LOCA.
 
 <p align="center">
-  <img src="https://raw.githubusercontent.com/FORMiND-Lab/NetX/main/docs/figures/benchmarks/cost-vs-tokens-seq38.png" alt="Sequential Total RTL Cost vs Cumulative Output Tokens across 38 solvable industrial circuits" width="900" />
+  <img src="https://raw.githubusercontent.com/FORMiND-Lab/NetX/main/docs/figures/benchmarks/cost-vs-tokens-seq.png" alt="Sequential Total RTL Cost vs Cumulative Output Tokens across bench_seq40 (38) and LOCA-19 (19)" width="900" />
 </p>
 
-See [`docs/benchmarks/README.md`](https://github.com/FORMiND-Lab/NetX/blob/main/docs/benchmarks/README.md) for the complete combinational (300-run) and sequential (152-run) benchmark matrices, cactus curves, multi-metric token-efficiency tables, evaluation protocols, and soundness audits.
+See [`docs/benchmarks/README.md`](https://github.com/FORMiND-Lab/NetX/blob/main/docs/benchmarks/README.md) for the complete combinational (300-run) and sequential (133-run) benchmark matrices, cactus curves, multi-metric token-efficiency tables, evaluation protocols, and soundness audits.
 
 ---
 

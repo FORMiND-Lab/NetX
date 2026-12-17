@@ -876,7 +876,7 @@ def main():
     allow_export=os.environ.get('NETX_ALLOW_EXPORT_PATH','').strip().lower() in ('1','true','yes')
     create_server(
         workspace=workspace,
-        response_view=os.environ.get('NETX_RESPONSE_VIEW','compact'),
+        response_view=os.environ.get('NETX_RESPONSE_VIEW','focused'),
         artifact_directory=os.environ.get('NETX_ARTIFACT_DIRECTORY'),
         allow_export_to_path=allow_export,
         toolset=os.environ.get('NETX_MCP_TOOLSET') or None,
