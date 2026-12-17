@@ -1,6 +1,8 @@
-# NetX Benchmarks (`v1.2.0`)
+# NetX Benchmarks (`v2.0.0`: Combinational + Sequential)
 
-Controlled 300-run evaluation comparing **NetX (`v1.2.0`)**, [**RTLREX**](https://github.com/wuqian-tang/RTLREX) ([Tang et al., arXiv:2611.10798](https://arxiv.org/abs/2611.10798)), and a **Bare** raw-EDA baseline across 50 combinational gate-level reverse-engineering circuits and two coding-agent models.
+Controlled evaluations comparing **NetX** against external and raw-EDA baselines across both **combinational** (50 circuits × 2 models × 3 arms = 300 runs) and **sequential** (38 solvable industrial circuits × 2 models × 2 arms = 152 runs) gate-level netlist reverse-engineering suites.
+
+## Part I — Combinational Benchmarks (`ICCAD'22` + `EPFL`, 300 Runs)
 
 ---
 
@@ -160,6 +162,35 @@ Independent trajectory and random-vector simulation auditing across all 300 runs
 | **Partial Output-Bit Proofs** | 4 | Proved only a subset of output cones before stopping, while stdout logs still printed `Networks are equivalent` | `test09` (5/41 bits), `test22`, `epfl_10` (29/128 bits), `epfl_01` (18/64 bits) |
 
 NetX prevents all three failure modes architecturally: the untrusted LLM never constructs the verification miter or writes its own acceptance command; `check_rtl` and `check_rtl_rewrite` always lower or elaborate the full module in an isolated worker, certify every primary output against the immutable original netlist snapshot (or compile LCF kernel steps into a zero-Python static replayable trace in `witnesses.json`), and fail closed on solver `unknown` or timeout.
+
+---
+
+## Part II — Sequential Benchmarks (`bench_seq40`, 38 Solvable Circuits, 152 Runs)
+
+Controlled 152-run evaluation comparing **NetX (`v2.0.0` sequential engine)** vs. **Bare** raw EDA across all **38 solvable industrial sequential circuits** (T1–T5: controllers, UART/SPI/USB, AES/PRESENT/SHA-256, RISC-V cores `Ibex`/`Hazard3`/`PicoRV32`/`SERV`, AXI/PCIe DMA, `CVFPU` FMA, retimed dividers, and blinded perturbed cores; excluding the 2 provably unsolvable benchmark anomalies `T3_07_dana_sha3` and `T4_01_cpu_pipe`; initial combined `OrigCost = 306,152`) on **`GPT-6.2-Astra`** and **`Seed Evolving` (`gpt-5.4`)** (`reasoning=high`, exact rollout token accounting with 0 omissions).
+
+- **Unified Acceptance (`H`)**: Formal unbounded 1-reset-cycle sequential equivalence + `5,000`-cycle 2-state co-simulation **AND** hardened Route B `SeqRTLCost = C_ops + C_state <= 30% * (N_comb_gates + N_ffs)` (`>= 70.0%` reduction). Non-passing circuits fall back to `OrigCost` in Total RTL Cost curves.
+
+### Sequential Total RTL Cost vs. Cumulative Output Tokens
+
+<p align="center">
+  <img src="../figures/benchmarks/cost-vs-tokens-seq38.png" alt="Sequential Total RTL Cost vs Cumulative Output Tokens across 38 solvable circuits" width="900" />
+</p>
+
+### Sequential Solved Circuits vs. Output Token Budget (Cactus Plot)
+
+<p align="center">
+  <img src="../figures/benchmarks/cactus-tokens-seq38.png" alt="Sequential Solved Circuits vs Output Token Budget across 38 solvable circuits" width="900" />
+</p>
+
+### Sequential Aggregate Results (38 Solvable Circuits)
+
+| Model (`high`) | Arm | Pure `H` (38) | Final Total Cost *(fallback)* | 50%-Solved Output Budget | Output Tok | Total Tok | Mutual-`H` Cost *(W/T/L)* | Mutual-`H` Total Tok | Total Wall |
+| :--- | :--- | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: |
+| **GPT-6.2-Astra** | **NetX** | **38 / 38 (100.0%)** | **27,544 (−91.0%, −80.0% vs Bare)** | **16.6k (2.17×)** | **706.7k (−27.0%)** | **130.45M (−36.5%)** | **14,685 (−50.5%, 23/1/1)** | **75.51M (−38.9%, 21/25W)** | **23,331s (−3.4%)** |
+| GPT-6.2-Astra | Bare | 25 / 38 (65.8%) | 137,835 (−55.0%) | 36.0k | 968.6k | 205.36M | 29,648 *(25)* | 123.62M *(25)* | 24,156s |
+| **Seed Evolving** | **NetX** | **1 / 38 (2.6%)** *(33/38 cand)* | 305,863 (−0.1%) | — | **1.22M (−5.8%)** | **131.59M (−8.6%)** | 23 *(1)* | **66.1k (−96.9%, 32.1×)** | 35,829s |
+| Seed Evolving | Bare | 1 / 38 (2.6%) *(1/38 cand)* | 305,860 (−0.1%) | — | 1.29M | 143.98M | 20 *(1)* | 2.12M *(1)* | 35,252s |
 
 ---
 

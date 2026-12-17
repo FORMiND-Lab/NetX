@@ -6,9 +6,167 @@ from netx.contracts.decomposition import MAX_COMPONENT_CONTEXTS, SCHEMA as DECOM
 from netx.contracts.strategy import MAX_RTL_SOURCE_BYTES, STRATEGY_SCHEMA
 
 
-def operations(task):
+def _sequential_operations():
+    seq_strategy_schema = {
+        'type': 'object',
+        'properties': {
+            'state_map': {'type': 'object'},
+            'state_map_path': {'type': 'string', 'minLength': 1, 'maxLength': 4096},
+        },
+        'additionalProperties': False,
+    }
+    return {
+        'overview': {
+            'description': 'Inspect sequential target ports, clock/reset contract, gate/FF counts, and recommended timeouts.',
+            'schema': {'type': 'object', 'properties': {}, 'additionalProperties': False},
+        },
+        'audit_cost': {
+            'description': (
+                'Fast read-only Sequential RTL Cost audit (Route B: SeqRTLCost = C_ops + C_state vs OrigCost = N_comb + N_ffs). '
+                'Returns exact candidate_cost, c_ops, c_state, bit_glue_pct, max_allowed_cost (<=30%), reduction_pct, '
+                'passes_reduction_threshold, top_cost_lines, and quality_warning when above 30%.'
+            ),
+            'schema': {
+                'type': 'object',
+                'properties': {
+                    'verilog': {'type': 'string', 'minLength': 1, 'maxLength': MAX_RTL_SOURCE_BYTES},
+                },
+                'required': ['verilog'],
+                'additionalProperties': False,
+            },
+        },
+        'recover_portfolio': {
+            'description': (
+                'Run 0-token sequential structural analysis (register grouping, cone folding, dossier.md, arch_map.json) '
+                'and word-level pre-lifting (prelift.v + prelift_state_map.json), certifying prelift.v as an anchored baseline when feasible.'
+            ),
+            'schema': {
+                'type': 'object',
+                'properties': {
+                    'abc_timeout': {'type': 'number', 'minimum': 0.001, 'maximum': MAX_PROOF_TIMEOUT},
+                    'certify_baseline': {'type': 'boolean', 'default': True},
+                },
+                'additionalProperties': False,
+            },
+        },
+        'seq_recover': {
+            'description': 'Alias for sequential structural analysis + word-level pre-lifting + optional baseline certification.',
+            'schema': {
+                'type': 'object',
+                'properties': {
+                    'certify_baseline': {'type': 'boolean', 'default': True},
+                },
+                'additionalProperties': False,
+            },
+        },
+        'check_artifact': {
+            'description': (
+                'Verify candidate sequential RTL against the original netlist after 1 reset cycle via NetX LCF sequential kernel '
+                '(5,000-cycle co-sim + 1-step bijection ABC CEC + Dual-Rail X-Barrier NI + Arisca mul-cut + word-level Bitwuzla + rIC3 + ABC dprove/pdr) '
+                'and Route B SeqRTLCost audit. Set sim_only=True for fast syntax/port/1200-cycle co-sim screening (never proved). '
+                'Optional strategy accepts {state_map: {...}} or {state_map_path: "..."}.'
+            ),
+            'schema': {
+                'type': 'object',
+                'properties': {
+                    'verilog': {'type': 'string', 'minLength': 1, 'maxLength': MAX_RTL_SOURCE_BYTES},
+                    'sim_only': {'type': 'boolean', 'default': False},
+                    'strategy': seq_strategy_schema,
+                    'abc_timeout': {'type': 'number', 'minimum': 0.001, 'maximum': MAX_PROOF_TIMEOUT},
+                    'arithmetic_timeout': {'type': 'number', 'minimum': 0, 'maximum': MAX_PROOF_TIMEOUT},
+                },
+                'required': ['verilog'],
+                'additionalProperties': False,
+            },
+        },
+        'check_rewrite': {
+            'description': (
+                'Verify revised sequential RTL against an already-proved same-session baseline via LCF SEQ_TRANS '
+                '(with sound Reset-NI propagation from parent certificate) or deterministic control-flow refactoring (refactor_control=True).'
+            ),
+            'schema': {
+                'type': 'object',
+                'properties': {
+                    'evidence_id': {'type': 'string', 'pattern': '^[0-9a-f]{64}$'},
+                    'artifact_sha256': {'type': 'string', 'pattern': '^[0-9a-f]{64}$'},
+                    'verilog': {'type': 'string', 'minLength': 1, 'maxLength': MAX_RTL_SOURCE_BYTES},
+                    'refactor_control': {'type': 'boolean', 'default': False},
+                    'strategy': seq_strategy_schema,
+                    'abc_timeout': {'type': 'number', 'minimum': 0.001, 'maximum': MAX_PROOF_TIMEOUT},
+                },
+                'required': ['evidence_id', 'artifact_sha256'],
+                'additionalProperties': False,
+            },
+        },
+        'seq_cone': {
+            'description': 'List extracted sequential cones (omit cone_id) or inspect one cone port interface and folded equations.',
+            'schema': {
+                'type': 'object',
+                'properties': {
+                    'cone_id': {'type': 'string', 'minLength': 1, 'maxLength': 256},
+                },
+                'additionalProperties': False,
+            },
+        },
+        'seq_check_cone': {
+            'description': 'Fast (~0.1s) local combinational ABC CEC + Yosys SAT counterexample check against one extracted sequential cone (local probe only; not a whole-design proof).',
+            'schema': {
+                'type': 'object',
+                'properties': {
+                    'cone_id': {'type': 'string', 'minLength': 1, 'maxLength': 256},
+                    'verilog': {'type': 'string', 'minLength': 1, 'maxLength': MAX_RTL_SOURCE_BYTES},
+                },
+                'required': ['cone_id', 'verilog'],
+                'additionalProperties': False,
+            },
+        },
+        'seq_table': {
+            'description': 'Exhaustively extract truth table / hex LUT for a small sequential cone (<=14 input bits).',
+            'schema': {
+                'type': 'object',
+                'properties': {
+                    'cone_id': {'type': 'string', 'minLength': 1, 'maxLength': 256},
+                    'max_inputs': {'type': 'integer', 'minimum': 1, 'maximum': 14, 'default': 8},
+                },
+                'required': ['cone_id'],
+                'additionalProperties': False,
+            },
+        },
+        'seq_sim_diff': {
+            'description': 'Cycle-accurate Icarus Verilog co-simulation returning stimulus and gold-vs-cand trace history up to the first mismatch.',
+            'schema': {
+                'type': 'object',
+                'properties': {
+                    'verilog': {'type': 'string', 'minLength': 1, 'maxLength': MAX_RTL_SOURCE_BYTES},
+                    'cycles': {'type': 'integer', 'minimum': 1, 'maximum': 20000, 'default': 400},
+                    'seed': {'type': 'integer', 'default': 1},
+                    'history': {'type': 'integer', 'minimum': 0, 'maximum': 200, 'default': 16},
+                },
+                'required': ['verilog'],
+                'additionalProperties': False,
+            },
+        },
+        'seq_step_diff': {
+            'description': 'Run 1-step bijection next-state and PO divergence diagnostic pinpointing exact mismatched registers.',
+            'schema': {
+                'type': 'object',
+                'properties': {
+                    'verilog': {'type': 'string', 'minLength': 1, 'maxLength': MAX_RTL_SOURCE_BYTES},
+                    'state_map': {'type': 'object'},
+                    'state_map_path': {'type': 'string', 'minLength': 1, 'maxLength': 4096},
+                },
+                'required': ['verilog'],
+                'additionalProperties': False,
+            },
+        },
+    }
+
+
+def operations(task, circuit_kind='combinational'):
     if task != 'reverse':
         raise ValueError(f'unsupported task: {task!r}')
+    if circuit_kind == 'sequential':
+        return _sequential_operations()
     specs = {s['name']:{'description':s['description'],'schema':dict(s['input_schema'],additionalProperties=False)} for s in op_schemas()}
     # Export and filesystem writes have application-owned alternatives.
     for name in ('state_map','check_candidate'):
@@ -168,8 +326,8 @@ def describe_operations(specs, operation=None, summary=False, include_legacy=Tru
     return specs
 
 
-def validate(task, operation, arguments):
-    specs = operations(task)
+def validate(task, operation, arguments, circuit_kind='combinational'):
+    specs = operations(task, circuit_kind=circuit_kind)
     if operation not in specs:
-        raise ValueError(f'unknown operation {operation!r}; inspect operations for {task}')
+        raise ValueError(f'unknown operation {operation!r}; inspect operations for {task} ({circuit_kind})')
     Draft202012Validator(specs[operation]['schema']).validate(arguments)

@@ -4,13 +4,13 @@
 
 [![License](https://img.shields.io/badge/license-Apache--2.0-blue.svg)](https://github.com/FORMiND-Lab/NetX/blob/main/LICENSE)
 [![PyPI](https://img.shields.io/pypi/v/netx-eda.svg)](https://pypi.org/project/netx-eda/)
-[![Release](https://img.shields.io/badge/release-v1.2.0-brightgreen.svg)](https://github.com/FORMiND-Lab/NetX/releases/latest)
+[![Release](https://img.shields.io/badge/release-v2.0.0-brightgreen.svg)](https://github.com/FORMiND-Lab/NetX/releases/latest)
 [![Python](https://img.shields.io/badge/python-3.10%2B-blue.svg)](https://github.com/FORMiND-Lab/NetX/blob/main/pyproject.toml)
 [![Protocol](https://img.shields.io/badge/protocol-MCP%20%2B%20Skill%20%2B%20CLI-green.svg)](https://github.com/FORMiND-Lab/NetX/blob/main/skills/netx/SKILL.md)
 [![Platforms](https://img.shields.io/badge/platform-Linux%20%7C%20macOS-lightgrey.svg)](https://github.com/FORMiND-Lab/NetX/releases/latest)
 [![PRs Welcome](https://img.shields.io/badge/PRs-welcome-brightgreen.svg)](https://github.com/FORMiND-Lab/NetX#contributing--contact)
 
-> Inspired by the architecture of [REA (Reverse Engineer Anything)](https://github.com/morluto/rea), NetX brings an MCP + CLI + Skill investigation workflow with durable formal evidence to **combinational gate-level netlist reverse engineering**: lifting flattened, unreadable combinational gate-level netlists back into compact, formally verified behavioral RTL, enabling downstream workflows such as **formal verification, hardware security auditing, and functional ECO**.
+> Inspired by the architecture of [REA (Reverse Engineer Anything)](https://github.com/morluto/rea), NetX brings a unified MCP + CLI + Skill investigation workflow with durable formal evidence to **both combinational and sequential gate-level netlist reverse engineering**: automatically detecting circuit type on `open_target` and lifting flattened, unreadable gate-level netlists back into compact, formally verified behavioral RTL, enabling downstream workflows such as **formal verification, hardware security auditing, and functional ECO**.
 
 ---
 
@@ -20,12 +20,12 @@
 uvx netx-eda setup
 ```
 
-Requires [`uv`](https://docs.astral.sh/uv/) (Linux & macOS). `setup` installs missing EDA tools (`yosys`, `yosys-abc`, `bitwuzla`, `arisca`) privately into `~/.netx/toolchain`, detects installed coding agents (Claude Code, Codex CLI, DeepSeek DSH), previews configuration changes, and connects the NetX MCP server + Skill.
+Requires [`uv`](https://docs.astral.sh/uv/) (Linux & macOS). `setup` installs missing EDA tools (`yosys`, `yosys-abc`, `bitwuzla`, `sby`, `iverilog`, `vvp`, `arisca`) privately into `~/.netx/toolchain`, detects installed coding agents (Claude Code, Codex CLI, DeepSeek DSH), previews configuration changes, and connects the NetX MCP server + Skill.
 
-Restart your agent, then ask directly or via `/netx`:
+Restart your agent, then ask directly or via `/netx` (NetX automatically adapts to combinational or sequential netlists):
 
-- *"Recover compact high-level behavioral Verilog from `/path/to/top_primitive.v` and formally prove equivalence."*
-- *"Verify combinational equivalence between `orig.v` and `candidate.v`."*
+- *"Recover compact high-level behavioral Verilog from `/path/to/netlist.v` and formally prove equivalence."*
+- *"Verify combinational or sequential equivalence between `orig.v` and `candidate.v`."*
 - *"Simplify the verified RTL to further reduce operator cost while preserving formal equivalence."*
 
 **Verify & upgrade**:
@@ -49,13 +49,13 @@ Logic synthesis flattens human-readable RTL into opaque graphs of primitive gate
   </picture>
 </p>
 
-1. **Agent calls NetX over MCP**: Your coding agent opens a structural netlist into an isolated local workspace. NetX hashes the untouched netlist snapshot (`original_source_sha256`) into a transactional SQLite evidence ledger.
-2. **White-box structural probing**: Instead of reading raw gate text, the agent queries fan-in cones, frontiers, simulations, algebraic fits, and structural idioms to recover word boundaries and datapath semantics.
-3. **Closed-loop formal verification**: The agent submits candidate RTL (and, when monolithic CEC times out, a declarative proof strategy: `cuts`, `split`, `bridge`, word-level SMT/contracts, or an isolated LCF Python proof script compiled to a replayable static trace). Isolated solver workers (`Yosys`, `ABC`, `Arisca`, `Bitwuzla`, `Z3`, cut-stitching) return one of three outcomes:
-   - `refuted` — minimal care-bit counterexample + UNSAT-core line localization to repair the RTL;
-   - `unknown (timeout)` — structured solver telemetry (`proved outputs`, `cut frontier`, `bit cliff`, `XOR density`) to adjust the proof strategy;
-   - `proved` — formal equivalence certification with source-RTL operator cost hotspots (`pyslang`) to guide further refinement or finalize.
-4. **Immutable proof receipt**: Only whole-artifact formal equivalence checking yields `status = "proved"`, binding `original_source_sha256` to `artifact_sha256` in SQLite. Simulation and heuristic observations (`observed`, `sim_only`, `unknown`) are never treated as proofs.
+1. **Agent calls NetX over MCP**: Your coding agent opens a structural netlist (`.v`, `.sv`, or `.aig`) into an isolated local workspace. NetX automatically detects whether the target is **combinational** or **sequential** (with sibling `cells.v` / `contract.json` or standalone FF pin inference) and hashes the untouched netlist snapshot (`original_source_sha256`) into a transactional SQLite evidence ledger.
+2. **White-box structural probing**: Instead of reading raw gate text, the agent queries fan-in cones, frontiers, simulations, algebraic fits, and structural idioms (for combinational), or 0-token DANA/WordRev register grouping, folded cones, word-level pre-lifting (`prelift.v`), truth tables, and 1-step register diffs (for sequential).
+3. **Closed-loop formal verification**: The agent submits candidate RTL (and optional proof strategies: combinational `cuts`/`split`/`bridge`/word-level SMT/LCF Python `proof_script_path`, or sequential `state_map` & transitive `check_rtl_rewrite` `SEQ_TRANS` with certified Reset-NI propagation). Isolated solver workers (`Yosys`, `ABC`, `Arisca`, `Bitwuzla`, `Z3`, `rIC3`, `Icarus Verilog`) return one of three outcomes:
+   - `refuted` — minimal care-bit counterexample + UNSAT-core line localization (combinational) or cycle-by-cycle `sim_diff` / `step_diff` trace (sequential) to repair the RTL;
+   - `unknown (timeout)` — structured solver telemetry (`proved outputs`, `cut frontier`, `bit cliff`, or sequential bijection `matched/unmatched FFs` & `step:refuted`) to adjust the proof strategy;
+   - `proved` — formal equivalence certification with source-RTL operator cost hotspots (`pyslang`: ICCAD'22 `C_ops` for combinational, Route B `SeqRTLCost = C_ops + C_state` for sequential) to guide further refinement or finalize.
+4. **Immutable proof receipt**: Only whole-artifact formal equivalence checking yields `status = "proved"`, binding `original_source_sha256` to `artifact_sha256` in SQLite (and emitting `witnesses.json` / `seq_certificate.json` on `export_artifact`). Simulation and heuristic observations (`observed`, `sim_only`, `unknown`) are never treated as proofs.
 
 ### LCF-style proof kernel
 
@@ -91,18 +91,24 @@ Across 50 combinational circuits (30 ICCAD'22 + 20 anonymized EPFL × 2 models �
   <img src="https://raw.githubusercontent.com/FORMiND-Lab/NetX/main/docs/figures/benchmarks/cost-vs-tokens.png" alt="Total RTL Cost vs Cumulative Output Tokens across 50 circuits" width="900" />
 </p>
 
-See [`docs/benchmarks/README.md`](https://github.com/FORMiND-Lab/NetX/blob/main/docs/benchmarks/README.md) for the complete 300-run per-circuit matrix, cactus curves, multi-metric token-efficiency tables, evaluation protocol, and soundness audit.
+### Sequential industrial evaluation (`bench_seq40`, 38 solvable circuits)
 
-> **Hardware & runtime note**: All 300 benchmark runs were executed CPU-only on a Linux server (`Debian 12 x86_64`, `2 × AMD EPYC 9Y24`, 192 cores / 384 threads, `1.5 TiB` RAM; `Yosys 0.68+206`, `ABC 1.01`, `Arisca`, `Bitwuzla`). Reported wall-clock times include remote LLM API latency and scale with local core count on parallel cut-DAG and multi-threaded SIMD proofs—expect longer runtimes on laptops for the largest EPFL circuits (e.g. 420k-gate `hyp`, 32-bit `log2`), while formal equivalence guarantees and verified RTL costs remain unchanged. See [`Hardware & Software Environment`](https://github.com/FORMiND-Lab/NetX/blob/main/docs/benchmarks/README.md#hardware--software-environment) for details.
+Across all **38 solvable sequential circuits** spanning 5 difficulty tiers (T1 control/UART/arbiters through T4/T5 RISC-V CPU cores `Ibex`/`Hazard3`/`PicoRV32`, AXI/PCIe DMA, FPU FMA, retimed dividers, and blinded perturbed cores; initial combined `OrigCost = 306,152`), **NetX (`v2.0.0`)** on `GPT-6.2-Astra` (`reasoning=high`) achieves **100.0% formally verified recovery (`38/38` with `≥ 70%` Route B `SeqRTLCost` reduction)** vs. **`65.8%` (`25/38`)** for Bare raw EDA — cutting final fallback Total RTL Cost by **−80.0%** (`27,544` vs. `137,835`, **5.00×** lower), cutting mutual-pass RTL cost by **−50.5%** (`23W / 1T / 1L`), saving **−27.0%** cumulative output tokens (`706.7k` vs. `968.6k`), saving **−36.5%** cumulative total tokens (`130.5M` vs. `205.4M`, `−74.9M` fewer tokens while solving +13 more circuits), achieving **2.17×** better 50%-solved per-circuit output-token efficiency (`16.6k` vs. `36.0k`), and completing faster end-to-end (`23,331s` vs. `24,156s`, `−3.4%`), with **0 false proofs**.
+
+<p align="center">
+  <img src="https://raw.githubusercontent.com/FORMiND-Lab/NetX/main/docs/figures/benchmarks/cost-vs-tokens-seq38.png" alt="Sequential Total RTL Cost vs Cumulative Output Tokens across 38 solvable industrial circuits" width="900" />
+</p>
+
+See [`docs/benchmarks/README.md`](https://github.com/FORMiND-Lab/NetX/blob/main/docs/benchmarks/README.md) for the complete combinational (300-run) and sequential (152-run) benchmark matrices, cactus curves, multi-metric token-efficiency tables, evaluation protocols, and soundness audits.
 
 ---
 
 ## Roadmap
 
-The current release focuses on **combinational gate-level netlist reverse engineering and formal equivalence verification**. The following capabilities are under active development:
+NetX `v2.0.0` unifies **combinational and sequential gate-level netlist reverse engineering and formal equivalence verification** under a single auto-adapting MCP + CLI + Skill workflow. Upcoming directions include:
 
-- **Sequential circuit reverse engineering**: register-boundary analysis, FSM/control-path recovery, and sequential equivalence verification.
 - **Functional ECO**: neuro-symbolic netlist repair and resource-aware patch synthesis built on top of NetX's formal verification primitives.
+- **Multi-clock & SRAM-macro sequential recovery**: black-box memory abstraction and CDC-aware equivalence checking.
 
 ---
 

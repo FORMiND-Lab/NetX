@@ -35,9 +35,13 @@ import threading
 import time
 from typing import Any
 
-from netx.loca.metrics import compare_candidate_rank, count_all_operators
-from netx.loca.resources import check_host_health, resolve_tool, run_safe
-from netx.loca.verify import _rename_verilog_top_module
+from .runtime import (
+    check_host_health,
+    count_all_operators,
+    rename_verilog_top_module as _rename_verilog_top_module,
+    resolve_tool,
+    run_safe,
+)
 from netx.providers.rtl_cost import sequential_source_cost as _ast_source_cost
 
 

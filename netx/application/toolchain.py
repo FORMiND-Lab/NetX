@@ -80,7 +80,11 @@ def fingerprints():
     for name,configured in (('yosys',os.environ.get('NETX_YOSYS','yosys')),
                             ('yosys-abc',os.environ.get('NETX_ABC','yosys-abc')),
                             ('bitwuzla',os.environ.get('NETX_BITWUZLA','bitwuzla')),
-                            ('sby','sby'), ('arisca',os.environ.get('NETX_ARISCA','arisca')),
+                            ('sby',os.environ.get('NETX_SBY','sby')),
+                            ('iverilog',os.environ.get('NETX_IVERILOG','iverilog')),
+                            ('vvp',os.environ.get('NETX_VVP','vvp')),
+                            ('rIC3',os.environ.get('NETX_RIC3','rIC3')),
+                            ('arisca',os.environ.get('NETX_ARISCA','arisca')),
                             ('amulet',os.environ.get('NETX_AMULET','amulet'))):
         path=shutil.which(configured,path=search)
         item={'configured':configured,'path':path}
@@ -97,10 +101,13 @@ def diagnose_environment(workspace=None) -> dict:
     search = _search_path()
     bin_specs = (
         ('yosys', 'NETX_YOSYS', 'yosys', True, 'RTL elaboration and AIG lowering'),
-        ('yosys-abc', 'NETX_ABC', 'yosys-abc', True, 'Combinational equivalence checking (CEC)'),
+        ('yosys-abc', 'NETX_ABC', 'yosys-abc', True, 'Combinational & sequential equivalence checking (CEC / dprove / PDR)'),
+        ('iverilog', 'NETX_IVERILOG', 'iverilog', False, 'Sequential co-simulation and sim-diff compiler (recommended for sequential targets)'),
+        ('vvp', 'NETX_VVP', 'vvp', False, 'Icarus Verilog simulation runtime (recommended for sequential targets)'),
         ('arisca', 'NETX_ARISCA', 'arisca', False, 'Algebraic SCA verifier for wide multipliers/squarers'),
-        ('bitwuzla', 'NETX_BITWUZLA', 'bitwuzla', False, 'Word-level SMT solver for compact RTL-to-RTL bridges'),
-        ('sby', None, 'sby', False, 'Optional sequential/BMC frontend'),
+        ('bitwuzla', 'NETX_BITWUZLA', 'bitwuzla', False, 'Word-level SMT solver for compact RTL-to-RTL bridges and k-induction'),
+        ('rIC3', 'NETX_RIC3', 'rIC3', False, 'Optional fast IC3/PDR engine for sequential equivalence checking'),
+        ('sby', 'NETX_SBY', 'sby', False, 'Optional SymbiYosys sequential/BMC frontend'),
         ('amulet', 'NETX_AMULET', 'amulet', False, 'Optional multiplier verifier'),
     )
     binaries = {}

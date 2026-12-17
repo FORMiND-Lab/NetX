@@ -23,7 +23,7 @@ import random
 import re
 import tempfile
 
-from netx.loca.cones import (
+from .cones import (
     COMB_GATES,
     FF_TYPES,
     _eval_gate,
@@ -33,7 +33,7 @@ from netx.loca.cones import (
     extract_cones,
     FFNode,
 )
-from netx.loca.resources import resolve_tool, run_safe
+from .runtime import resolve_tool, run_safe
 
 
 @dataclass

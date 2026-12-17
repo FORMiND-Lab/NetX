@@ -296,7 +296,7 @@ def _install_oss_cad_suite(tc_dir: Path, *, plat: str | None, log_fn) -> dict:
             _safe_extract_tar(tar, tc_dir, skip_outside_links=True)
 
     installed_bins: list[str] = []
-    for tool in ('yosys', 'yosys-abc', 'bitwuzla', 'sby'):
+    for tool in ('yosys', 'yosys-abc', 'bitwuzla', 'sby', 'iverilog', 'vvp'):
         src = tc_dir / 'oss-cad-suite' / 'bin' / tool
         if src.is_file():
             wrap = bin_dir / tool

@@ -40,7 +40,7 @@ import tempfile
 import time
 from typing import Any
 
-from netx.loca.resources import resolve_tool, run_safe
+from .runtime import resolve_tool, run_safe
 
 
 _MASK64 = (1 << 64) - 1

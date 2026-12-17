@@ -78,6 +78,10 @@ def test_skill_sync() -> None:
             repo / "skills" / "netx" / "references" / "strategy-guide.md",
             repo / "netx" / "skills" / "netx" / "references" / "strategy-guide.md",
         ),
+        (
+            repo / "skills" / "netx" / "references" / "sequential-guide.md",
+            repo / "netx" / "skills" / "netx" / "references" / "sequential-guide.md",
+        ),
     ]
     for a, b in pairs:
         assert a.is_file() and b.is_file(), f"missing skill pair: {a}, {b}"
@@ -1323,6 +1327,190 @@ def run_e2e_smoke(netx_bin: str) -> None:
         assert all(w in res_hyp[1] for w in ("sq_a", "sq_b", "radicand")), list(res_hyp[1])
         print(f"[PASS] e2e nested-genvar named-cut scale check ({len(res_hyp[0].gates)} gates)")
 
+    run_e2e_sequential_smoke(netx_bin)
+
+
+def test_unified_sequential_unit_contracts() -> None:
+    """Unit checks for v2.0.0 unified combinational + sequential contracts (zero EDA needed)."""
+    import importlib
+    from netx.application.registry import operations, validate
+    from netx.application.service import status_of
+    from netx.providers.rtl_cost import sequential_cost_reduction, sequential_source_cost
+    from netx.providers.sequential import detect_circuit_kind
+    from netx.server.mcp import create_server
+
+    # 1. netx.seq is decoupled from research-only netx.loca
+    import netx.seq  # noqa: F401
+    try:
+        importlib.import_module("netx.loca")
+        raise AssertionError("research-only netx.loca must not be bundled in production netx")
+    except ModuleNotFoundError:
+        pass
+
+    # 2. Separate clean operation catalogs per circuit_kind
+    comb_ops = operations("reverse", circuit_kind="combinational")
+    seq_ops = operations("reverse", circuit_kind="sequential")
+    assert "recover_arithmetic" in comb_ops and "seq_cone" not in comb_ops
+    assert {"overview", "audit_cost", "recover_portfolio", "seq_recover", "check_artifact", "check_rewrite",
+            "seq_cone", "seq_check_cone", "seq_table", "seq_sim_diff", "seq_step_diff"} <= set(seq_ops)
+    validate("reverse", "seq_table", {"cone_id": "cone_rg0", "max_inputs": 8}, circuit_kind="sequential")
+
+    # 3. Soundness: local cone check NEVER promotes to whole-design proved
+    assert status_of("seq_check_cone", {"status": "equiv"}) == "observed"
+    assert status_of("seq_check_cone", {"status": "refuted"}) == "refuted"
+    assert status_of("seq_recover", {"status": "proved"}) == "proved"
+
+    # 4. Fast combinational detection (0 Yosys invocations) + sequential AIGER guard
+    with tempfile.TemporaryDirectory(prefix="netx-unit-detect-") as td:
+        tmp = Path(td)
+        comb_v = tmp / "adder4.v"
+        _write_gate_level_adder4(comb_v)
+        assert detect_circuit_kind(comb_v) == {"circuit_kind": "combinational"}
+
+        comb_aig = tmp / "comb.aig"
+        comb_aig.write_bytes(b"aig 2 2 0 1 0\n2\n")
+        assert detect_circuit_kind(comb_aig) == {"circuit_kind": "combinational"}
+
+        seq_aig = tmp / "seq.aig"
+        seq_aig.write_bytes(b"aig 3 1 1 1 1\n4\n6\n")
+        try:
+            detect_circuit_kind(seq_aig)
+            raise AssertionError("sequential AIGER with latches > 0 should raise ValueError")
+        except ValueError as exc:
+            assert "latches" in str(exc).lower()
+
+    # 5. Route B SeqRTLCost unit sanity
+    cnt_rtl = (
+        "module cnt4(input clk, input rst, input en, output reg [3:0] q);\n"
+        "  always @(posedge clk or posedge rst) begin\n"
+        "    if (rst) q <= 4'd0;\n"
+        "    else if (en) q <= q + 4'd1;\n"
+        "  end\n"
+        "endmodule\n"
+    )
+    sc = sequential_source_cost(cnt_rtl, top="cnt4")
+    assert sc["c_state"] == 1 and sc["cost"] == sc["c_ops"] + sc["c_state"]
+    red = sequential_cost_reduction(sc["cost"], orig_gates=40, orig_ffs=4)
+    assert red["original_total_cost"] == 44 and red["passes_reduction_threshold"] is True
+
+    # 6. Unified MCP server initializes cleanly in both core and full toolsets
+    with tempfile.TemporaryDirectory(prefix="netx-unit-mcp-") as td:
+        for ts in ("core", "full"):
+            srv = create_server(workspace=td, allow_export_to_path=True, toolset=ts)
+            assert srv is not None
+    print("[PASS] unified_sequential_unit_contracts")
+
+
+def run_e2e_sequential_smoke(netx_bin: str) -> None:
+    """Self-contained E2E regression for sequential auto-detection, probes, LCF proofs, and CLI."""
+    from netx.application.service import Investigation
+
+    with tempfile.TemporaryDirectory(prefix="netx-ci-seq-e2e-") as td:
+        work = Path(td)
+        ws = work / "ws"
+        # Self-contained sequential netlist (no contract.json / no cells.v: tests full auto-inference!)
+        orig_seq = work / "cnt4.v"
+        orig_seq.write_text(
+            "module cnt4(input clk, input rst, input en, output reg [3:0] q);\n"
+            "  always @(posedge clk or posedge rst) begin\n"
+            "    if (rst) q <= 4'd0;\n"
+            "    else if (en) q <= q + 4'd1;\n"
+            "  end\n"
+            "endmodule\n",
+            encoding="utf-8",
+        )
+        # 1. One-shot CLI `netx open` auto-detects sequential + clock/reset
+        r_cli_open = subprocess.run(
+            [netx_bin, "--workspace", str(ws), "open", str(orig_seq)],
+            capture_output=True, text=True, check=True,
+        )
+        open_doc = json.loads(r_cli_open.stdout)
+        sid = open_doc["session_id"]
+        assert open_doc["status"] == "observed", open_doc
+        assert open_doc["result"]["circuit_kind"] == "sequential", open_doc["result"]
+        assert open_doc["result"]["clock"] == "clk"
+        assert open_doc["result"]["reset"]["name"] == "rst" and open_doc["result"]["reset"]["active"] == 1
+
+        # 2. Investigation API: recover_rtl (Stage-A + wordlift + prelift baseline proof) + probes
+        app = Investigation(ws)
+        ops = app.operations(sid, summary=True)
+        assert {"seq_cone", "seq_check_cone", "seq_table", "seq_sim_diff", "seq_step_diff"} <= set(ops)
+
+        r_rec = app.call({"session_id": sid, "operation": "recover_portfolio", "arguments": {}, "timeout": 60.0})
+        assert r_rec["status"] == "proved", r_rec
+        assert r_rec["result"].get("cone_count", 0) > 0
+        assert Path(r_rec["result"]["analysis_dir"]).is_dir()
+
+        r_cones = app.call({"session_id": sid, "operation": "seq_cone", "arguments": {}, "timeout": 20.0})
+        first_cone = r_cones["result"]["cones"][0]["cone_id"]
+        r_c1 = app.call({"session_id": sid, "operation": "seq_cone", "arguments": {"cone_id": first_cone}, "timeout": 20.0})
+        cone_txt = Path(r_c1["result"]["cone_path"]).read_text(encoding="utf-8")
+        r_cc = app.call({"session_id": sid, "operation": "seq_check_cone", "arguments": {"cone_id": first_cone, "verilog": cone_txt}, "timeout": 20.0})
+        assert r_cc["status"] == "observed" and r_cc["result"]["status"] == "equiv", r_cc
+        r_tbl = app.call({"session_id": sid, "operation": "seq_table", "arguments": {"cone_id": first_cone, "max_inputs": 14}, "timeout": 20.0})
+        assert r_tbl["status"] == "observed" and r_tbl["result"]["entries"] > 0, r_tbl
+
+        # 3. Buggy candidate: sim_only refutes with trace + seq_step_diff pinpoints mismatch
+        buggy = (
+            "module cnt4(input clk, input rst, input en, output reg [3:0] q);\n"
+            "  always @(posedge clk or posedge rst) begin\n"
+            "    if (rst) q <= 4'd0;\n"
+            "    else if (en) q <= q + 4'd2;\n"
+            "  end\n"
+            "endmodule\n"
+        )
+        r_bug = app.call({"session_id": sid, "operation": "check_artifact", "arguments": {"verilog": buggy, "sim_only": True}, "timeout": 30.0})
+        assert r_bug["status"] == "refuted", r_bug
+        r_sd = app.call({"session_id": sid, "operation": "seq_step_diff", "arguments": {"verilog": buggy}, "timeout": 30.0})
+        assert r_sd["status"] == "observed" and r_sd["result"].get("n_po_mismatches", 0) > 0, r_sd
+
+        # 4. Full LCF SEC proof (`SEQ_DIRECT_IND`) -> transitive rewrite (`SEQ_TRANS`) -> protected export
+        good1 = orig_seq.read_text(encoding="utf-8")
+        r_cost = app.call({"session_id": sid, "operation": "audit_cost", "arguments": {"verilog": good1}, "timeout": 20.0})
+        assert r_cost["status"] == "observed" and r_cost["result"]["passes_reduction_threshold"] is True, r_cost
+
+        r_p1 = app.call({"session_id": sid, "operation": "check_artifact", "arguments": {"verilog": good1}, "timeout": 45.0})
+        assert r_p1["status"] == "proved" and r_p1["result"]["quality_accepted"] is True, r_p1
+        ev1 = r_p1["evidence_id"]
+        sha1 = r_p1["result"]["artifact_proof"]["artifact_sha256"]
+        cert1_id = r_p1["result"]["artifact_proof"]["certificate"]["cert_id"]
+
+        good2 = (
+            "module cnt4(input clk, input rst, input en, output reg [3:0] q);\n"
+            "  wire [3:0] nxt = en ? (q + 4'd1) : q;\n"
+            "  always @(posedge clk or posedge rst) begin\n"
+            "    if (rst) q <= 4'd0;\n"
+            "    else q <= nxt;\n"
+            "  end\n"
+            "endmodule\n"
+        )
+        r_rw = app.call({
+            "session_id": sid,
+            "operation": "check_rewrite",
+            "arguments": {"evidence_id": ev1, "artifact_sha256": sha1, "verilog": good2},
+            "timeout": 45.0,
+        })
+        assert r_rw["status"] == "proved", r_rw
+        assert r_rw["result"]["artifact_proof"]["certificate"]["parent_cert_id"] == cert1_id
+
+        # Export proved artifact + seq_certificate.json and verify protect_proved refuses higher-cost overwrite
+        exp_dir = work / "exported"
+        exp_dir.mkdir()
+        r_exp = app.export_artifact(sid, ev1, sha1, exp_dir, filename="recovered.v", protect_proved=True)
+        assert (exp_dir / "recovered.v").is_file() and (exp_dir / "seq_certificate.json").is_file(), r_exp
+        cert_doc = json.loads((exp_dir / "seq_certificate.json").read_text(encoding="utf-8"))
+        assert cert_doc["artifact_sha256"] == sha1 and cert_doc["certificate"]["cert_id"] == cert1_id
+
+        # prelift.v had higher cost than good1 -> protect_proved must refuse overwrite
+        pre_ev = r_rec["evidence_id"]
+        pre_sha = r_rec["result"]["artifact_proof"]["artifact_sha256"]
+        try:
+            app.export_artifact(sid, pre_ev, pre_sha, exp_dir, filename="recovered.v", protect_proved=True)
+            raise AssertionError("protect_proved should have refused overwriting lower-cost proved sequential RTL")
+        except ValueError as exc:
+            assert "lower-cost" in str(exc)
+        print("[PASS] e2e unified sequential auto-detect, probes, LCF SEC/SEQ_TRANS, and protected export")
+
 
 def main() -> int:
     ap = argparse.ArgumentParser(description=__doc__)
@@ -1341,6 +1529,7 @@ def main() -> int:
         test_setup_conflict_preserves_custom_skill()
         test_setup_fails_nonzero_when_required_eda_install_fails()
         test_v11_uvx_private_toolchain_and_uninstall()
+        test_unified_sequential_unit_contracts()
     else:
         run_e2e_smoke(ns.netx_bin)
     return 0

@@ -25,7 +25,8 @@ def status_of(operation,result):
     if status in ('presumed','undecided','unknown','unsolved'):return 'unknown'
     if status=='candidate':return 'candidate'
     if result.get('cec')=='equiv':return 'proved'
-    if operation in ('check','commit','replace','recover','verify_ir','finalize','check_artifact','check_rewrite','pack_weighted_sum','recover_arithmetic','recover_idioms','recover_portfolio') and status in ('equiv','verified','proved'):return 'proved'
+    if operation in ('check','commit','replace','recover','verify_ir','finalize','check_artifact','check_rewrite','pack_weighted_sum','recover_arithmetic','recover_idioms','recover_portfolio','seq_recover') and status in ('equiv','verified','proved'):return 'proved'
+    if operation == 'seq_check_cone' and status in ('equiv', 'verified', 'proved'):return 'observed'
     if result.get('error'):return 'error'
     if result.get('ok') is False:return 'unknown'
     if operation in ('extract','interpolate','fit_linear','fit_comparator','search','search_predicate','decompile','probe_affine','locate','egraph','simplify_expr','try_expr'):
@@ -103,31 +104,51 @@ class Investigation:
             if len(data)>128*1024*1024:raise ValueError('input exceeds 128 MiB')
             files[name]=base64.b64encode(data).decode('ascii')
         if spec.task!='reverse':raise ValueError(f'unsupported task: {spec.task!r}')
-        if path.suffix not in ('.v','.aig','.aag'):raise ValueError('expected structural .v or combinational AIGER')
-        primary='netlist'+path.suffix
+        if path.suffix.lower() not in ('.v','.sv','.aig','.aag'):raise ValueError('expected structural .v/.sv or combinational AIGER')
+        primary='netlist'+path.suffix.lower()
         add(primary,path)
         if spec.structural_view:
-            if path.suffix not in ('.aig','.aag'):raise ValueError('structural_view applies to AIGER targets')
+            if path.suffix.lower() not in ('.aig','.aag'):raise ValueError('structural_view applies to AIGER targets')
             from netx.circuit.structural_view import aiger_structural_view
             words=path.with_suffix('.words')
             text,receipt=aiger_structural_view(path,words.read_text() if words.is_file() else None,timeout=max(1.,timeout))
-            files['source'+path.suffix]=files.pop(primary)
+            files['source'+path.suffix.lower()]=files.pop(primary)
             primary='netlist.v'
             files[primary]=base64.b64encode(text.encode()).decode('ascii')
             files['structural_view.json']=base64.b64encode(json.dumps(receipt,sort_keys=True).encode()).decode('ascii')
-        for name in ('cells.v','contract.json'):
-            if path.with_name(name).is_file():add(name,path.with_name(name))
+        eff_cells_p = Path(spec.cells_path).expanduser().resolve(strict=True) if spec.cells_path else (path.with_name('cells.v') if path.with_name('cells.v').is_file() else None)
+        eff_contract_p = path.with_name('contract.json') if path.with_name('contract.json').is_file() else None
+        if eff_cells_p is not None:
+            add('cells.v', eff_cells_p)
+        if eff_contract_p is not None:
+            add('contract.json', eff_contract_p)
         if path.with_suffix('.words').is_file() and not spec.structural_view:add('netlist.words',path.with_suffix('.words'))
-        target={'task':spec.task,'seed':spec.seed,'primary':primary,'files':files,
+        from netx.providers.sequential import detect_circuit_kind
+
+        det = detect_circuit_kind(
+            path,
+            cells_path=eff_cells_p,
+            contract_path=eff_contract_p,
+            top=spec.top,
+            clock=spec.clock,
+            reset=spec.reset,
+            reset_active=spec.reset_active,
+            timeout=min(60.0, max(10.0, float(timeout))),
+        )
+        circuit_kind = det['circuit_kind']
+        target={'task':spec.task,'circuit_kind':circuit_kind,'seed':spec.seed,'primary':primary,'files':files,
                 'target_digest':digest(files),'implementation':implementation_id(),'tools':tool_versions(),
                 'tool_fingerprints':fingerprints()}
+        if circuit_kind == 'sequential':
+            target['seq_meta'] = det['meta']
         session_id=uuid.uuid4().hex
         self.ledger.create(session_id,target)
         return self.call({'session_id':session_id,'operation':'overview','timeout':float(timeout)})
 
     def operations(self, session_id, operation=None, summary=False, include_legacy=True):
         _,target,_=self.ledger.get(session_id)
-        return describe_operations(operations(target['task']), operation, summary, include_legacy=include_legacy)
+        ckind = target.get('circuit_kind', 'combinational')
+        return describe_operations(operations(target['task'], circuit_kind=ckind), operation, summary, include_legacy=include_legacy)
 
     def _find_reusable_artifact_proof(self, session_id, target, state, arguments):
         """Return a sound same-session proved artifact result for an identical full `check_artifact`."""
@@ -161,9 +182,11 @@ class Investigation:
             'implementation': target['implementation'],
             'tools': target['tools'],
         }
+        ckind = target.get('circuit_kind', 'combinational')
+        expected_scope = 'sequential-all-original-outputs' if ckind == 'sequential' else 'combinational-all-original-outputs'
         eligible_ops = {
             'check_artifact', 'check_rewrite', 'pack_weighted_sum',
-            'recover_arithmetic', 'recover_idioms', 'recover_portfolio', 'recover',
+            'recover_arithmetic', 'recover_idioms', 'recover_portfolio', 'recover', 'seq_recover',
         }
         # Scan same-session immutable evidence newest-first; each record is re-hashed by `ledger.evidence`.
         with self.ledger.connect() as c:
@@ -190,9 +213,9 @@ class Investigation:
             total = res.get('outputs_total')
             if (
                 res.get('artifact_status') != 'proved'
-                or res.get('scope') != 'combinational-all-original-outputs'
+                or res.get('scope') != expected_scope
                 or res.get('original_source_sha256') != source_sha
-                or res.get('legal_domain') != expected_legal
+                or (ckind != 'sequential' and res.get('legal_domain') != expected_legal)
                 or type(total) is not int
                 or total <= 0
                 or res.get('proved_outputs') != total
@@ -215,13 +238,15 @@ class Investigation:
                 'artifact_status': 'proved',
                 'candidate_verilog': verilog,
                 'original_source_sha256': source_sha,
-                'scope': 'combinational-all-original-outputs',
+                'scope': expected_scope,
                 'legal_domain': expected_legal,
                 'outputs_total': total,
                 'proved_outputs': total,
                 'artifact_proof': reused_proof,
                 'proof_reuse': reused_proof['proof_reuse'],
             }
+            if ckind == 'sequential':
+                reused['circuit_kind'] = 'sequential'
             for keep_key in ('rtl_cost_audit', 'proof_input_view', 'quality_accepted', 'quality_warning'):
                 if keep_key in res:
                     reused[keep_key] = res[keep_key]
@@ -251,7 +276,8 @@ class Investigation:
         if target['tool_fingerprints']!=fingerprints():
             raise ValueError('configured toolchain changed; open a fresh session')
         if digest(target['files'])!=target['target_digest']:raise ValueError('target snapshot integrity failure')
-        validate(target['task'],call.operation,call.arguments)
+        ckind = target.get('circuit_kind', 'combinational')
+        validate(target['task'],call.operation,call.arguments,circuit_kind=ckind)
         selected_artifact=None
         component_proofs=[]
         if call.operation=='check_artifact' and call.arguments.get('component_proofs'):
@@ -285,7 +311,7 @@ class Investigation:
             answer = {'result': reused_artifact}
         else:
             with tempfile.TemporaryDirectory(prefix='call-',dir=self.ledger.root) as directory:
-                if call.operation=='recover_portfolio':
+                if call.operation=='recover_portfolio' and ckind != 'sequential':
                     from .reverse_portfolio import result_for_session
 
                     isolated = Investigation(directory)
@@ -312,7 +338,7 @@ class Investigation:
                                 'component_proofs':component_proofs},directory,call.timeout,cancel_event=effective_cancel)
         if answer.get('cancelled'):
             raise RuntimeError(answer.get('reason') or 'request cancelled by client')
-        if call.operation=='recover_portfolio' and (assembled_at if assembled_at is not None else time.monotonic())-started>=call.timeout:
+        if call.operation=='recover_portfolio' and ckind != 'sequential' and (assembled_at if assembled_at is not None else time.monotonic())-started>=call.timeout:
             finished = answer['result']
             answer = {'timeout':True, 'reason':'portfolio result assembly exceeded the deadline',
                       'result':{'status':'unknown', 'portfolio':finished.get('portfolio', {})}}
@@ -364,8 +390,9 @@ class Investigation:
         revision, target, _ = self.ledger.get(spec.session_id)
         if spec.expected_revision is not None and revision != spec.expected_revision:
             raise Conflict('stale expected_revision')
+        ckind = target.get('circuit_kind', 'combinational')
         for item in spec.calls:
-            validate(target['task'], item.operation, item.arguments)
+            validate(target['task'], item.operation, item.arguments, circuit_kind=ckind)
         result = {'execution_status': 'completed', 'planned': len(spec.calls),
                   'completed': 0, 'records': [], 'next_index': None,
                   'input_revision': revision, 'last_committed_revision': revision,
@@ -440,21 +467,26 @@ class Investigation:
                      'hint':'read evidence/result fields with evidence API'}
             if record.get('operation') in ('check_artifact', 'check_rewrite'):
                 source = record['result']
-                for key in ('artifact_status', 'sim_only', 'proof_admission', 'sim_patterns_tested',
+                for key in ('circuit_kind', 'artifact_status', 'sim_only', 'proof_admission', 'sim_patterns_tested',
                             'outputs_total', 'proved_outputs', 'original_source_sha256',
                             'rtl_cost_audit', 'quality_accepted', 'quality_warning', 'budget_warning',
-                            'note', 'fault_localization', 'timeout_telemetry', 'refactor_control'):
+                            'note', 'fault_localization', 'timeout_telemetry', 'refactor_control',
+                            'engine', 'cosim_passed', 'cex_summary', 'detail', 'sim_diff_trace'):
                     if key in source and len(json.dumps(source[key])) <= 16384:
                         omitted[key] = source[key]
                 Investigation._compact_warnings_and_cost(source, omitted)
                 sha = source.get('artifact_proof', {}).get('artifact_sha256')
                 if sha is not None:
                     omitted['artifact_sha256'] = sha
-            if record.get('operation')=='recover_portfolio':
+            if record.get('operation') in ('recover_portfolio', 'seq_recover'):
                 source=record['result']
-                omitted.update({k:source[k] for k in ('artifact_status','proof_input_view','original_source_sha256',
-                                                      'outputs_total','proved_outputs','abstraction','control_profile')
-                                if k in source})
+                omitted.update({k:source[k] for k in ('circuit_kind','artifact_status','proof_input_view','original_source_sha256',
+                                                      'outputs_total','proved_outputs','abstraction','control_profile',
+                                                      'analysis_dir','analysis_files','cone_count','cones_preview',
+                                                      'wordlift_summary','arch_summary','next_step')
+                                if k in source and len(json.dumps(source[k])) <= 16384})
+                if isinstance(source.get('dossier_summary'), str) and source['dossier_summary']:
+                    omitted['dossier_summary'] = source['dossier_summary'][:8000]
                 if isinstance(source.get('reason'), str) and source['reason']:
                     omitted['reason'] = source['reason'][:4096]
                 for name, value in (

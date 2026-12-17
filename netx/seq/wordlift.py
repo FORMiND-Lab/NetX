@@ -37,7 +37,7 @@ from typing import Any
 
 from pysat.solvers import Solver
 
-from netx.loca.cones import (
+from .cones import (
     COMB_GATES,
     FF_TYPES,
     _extract_direct_enable_mux,
@@ -45,7 +45,7 @@ from netx.loca.cones import (
     _gate_inputs,
     _group_flip_flops,
 )
-from netx.loca.resources import resolve_tool, run_safe
+from .runtime import resolve_tool, run_safe
 from netx.providers.rtl_cost import sequential_source_cost
 from netx.seq.analyze import FFNode, _detect_register_arrays
 

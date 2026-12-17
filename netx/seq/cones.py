@@ -24,8 +24,7 @@ import json
 from pathlib import Path
 import tempfile
 
-from .metrics import count_bool_operators
-from .resources import resolve_tool, run_safe
+from .runtime import count_bool_operators, resolve_tool, run_safe
 
 COMB_GATES = {
     "$_BUF_", "$_NOT_", "$_AND_", "$_NAND_", "$_OR_", "$_NOR_",
@@ -1292,6 +1291,78 @@ def assemble_from_cones(
     return full_text
 
 
+def _detect_clk_rst_from_json(
+    mod: dict,
+    clock_hint: str | None = None,
+    reset_hint: str | None = None,
+) -> tuple[str, str | None, int | None]:
+    """Detect single clock port and optional reset port + active polarity from Yosys JSON."""
+    port_bits: dict[int, tuple[str, int]] = {}
+    in_ports: dict[str, list] = {}
+    for pname, pinfo in mod.get("ports", {}).items():
+        if pinfo.get("direction") == "input":
+            in_ports[pname] = pinfo["bits"]
+            for idx, b in enumerate(pinfo["bits"]):
+                if isinstance(b, int):
+                    port_bits[b] = (pname, idx)
+
+    inv_src: dict[int, int] = {}
+    for cell in mod.get("cells", {}).values():
+        if cell["type"] == "$_NOT_":
+            a = cell["connections"]["A"][0]
+            y = cell["connections"]["Y"][0]
+            if isinstance(a, int) and isinstance(y, int):
+                inv_src[y] = a
+
+    clk_votes: dict[str, int] = {}
+    rst_votes: dict[tuple[str, int], int] = {}
+    for cell in mod.get("cells", {}).values():
+        ctype = cell["type"]
+        if not ctype.startswith("$_DFF_"):
+            continue
+        c_bit = cell["connections"]["C"][0]
+        if c_bit in port_bits:
+            clk_votes[port_bits[c_bit][0]] = clk_votes.get(port_bits[c_bit][0], 0) + 1
+        elif c_bit in inv_src and inv_src[c_bit] in port_bits:
+            clk_votes[port_bits[inv_src[c_bit]][0]] = clk_votes.get(port_bits[inv_src[c_bit]][0], 0) + 1
+
+        if "R" in cell["connections"]:
+            r_bit = cell["connections"]["R"][0]
+            pol = 1 if len(ctype) >= 9 and ctype[7] == "P" else 0
+            if r_bit in port_bits:
+                key = (port_bits[r_bit][0], pol)
+                rst_votes[key] = rst_votes.get(key, 0) + 1
+            elif r_bit in inv_src and inv_src[r_bit] in port_bits:
+                key = (port_bits[inv_src[r_bit]][0], 1 - pol)
+                rst_votes[key] = rst_votes.get(key, 0) + 1
+
+    if clock_hint and clock_hint in in_ports:
+        clk_port = clock_hint
+    elif clk_votes:
+        clk_port = max(clk_votes.items(), key=lambda kv: kv[1])[0]
+    else:
+        raise ValueError("Could not detect single clock input port from synthesized design")
+
+    rst_port: str | None = None
+    rst_active: int | None = None
+    if rst_votes:
+        (rst_port, rst_active) = max(rst_votes.items(), key=lambda kv: kv[1])[0]
+    elif reset_hint and reset_hint in in_ports:
+        rst_port = reset_hint
+        rst_active = 1
+        if "n" in reset_hint.lower() and not reset_hint.lower().startswith("rst_i"):
+            rst_active = 0
+    else:
+        for pname in in_ports:
+            low = pname.lower()
+            if low in ("rst", "reset", "rst_n", "reset_n", "rstn", "i_rst", "arst_i", "rst_i"):
+                rst_port = pname
+                rst_active = 0 if low.endswith(("n", "_n")) else 1
+                break
+
+    return clk_port, rst_port, rst_active
+
+
 def extract_cones(
     netlist_path: str | Path,
     *,
@@ -1373,7 +1444,6 @@ def extract_cones(
     mod = data["modules"][top]
 
     # Detect clock / reset if not explicitly provided
-    from .netlist_prep import _detect_clk_rst_from_json
     det_clk, det_rst, det_rst_act = _detect_clk_rst_from_json(mod, clock_port, reset_port)
     clk_name = clock_port or det_clk
     rst_name = reset_port if reset_port is not None else det_rst

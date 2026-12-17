@@ -1,24 +1,52 @@
-"""Memory, storage, and process-group safety guards for LOCA runs.
+"""Process-group, resource-guard, toolchain, and lightweight lexical helpers for `netx.seq`.
 
-Designed for 0-swap hosts where runaway EDA/formal solvers (yosys, abc, sby,
-z3, bitwuzla, iverilog) or unbounded worker fan-out could cause host OOM.
+Unifies EDA binary lookup directly with `netx.application.toolchain` so private
+`~/.netx/toolchain/bin` installs, `NETX_*` overrides, macOS Homebrew, and system
+OSS CAD Suite binaries all work transparently without hardcoded host paths.
 """
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import asdict, dataclass
 import os
 from pathlib import Path
+import re
 import shutil
 import signal
 import subprocess
 import threading
 import time
 
+from netx.application.toolchain import ensure_tool_path, extra_tool_dirs, toolchain_dir
 from netx.verify.resource_guard import disk_snapshot, make_child_preexec, memory_snapshot
 
 LOG_MAX_BYTES = 1024 * 1024  # 1 MiB bounded head+tail log capture
-EDA_BIN_DIR = Path("/opt/oss-cad-suite/bin")
+
+_TOOL_ENV_VARS: dict[str, str] = {
+    "yosys": "NETX_YOSYS",
+    "yosys-abc": "NETX_ABC",
+    "bitwuzla": "NETX_BITWUZLA",
+    "arisca": "NETX_ARISCA",
+    "amulet": "NETX_AMULET",
+    "rIC3": "NETX_RIC3",
+    "iverilog": "NETX_IVERILOG",
+    "vvp": "NETX_VVP",
+    "sby": "NETX_SBY",
+}
+
+_COMMENT_AND_STR_RE = re.compile(
+    r"//[^\n]*|/\*.*?\*/|\"(?:\\.|[^\"\\])*\"",
+    re.DOTALL,
+)
+_ALL_OPS_RE = re.compile(
+    r"<<<|>>>|===|!==|==|!=|<=|>=|<<|>>|&&|\|\||~&|~\||~\^|\^~|\*\*"
+    r"|[&|^~+\-*/%<>!?:]"
+)
+_CASE_ITEM_RE = re.compile(
+    r"^\s*(?:default|(?:[0-9]+'([bBoOdDhH])[0-9a-fA-FxXzZ_?]+|[0-9]+|[A-Za-z_][A-Za-z0-9_$]*)"
+    r"(?:\s*,\s*(?:[0-9]+'[bBoOdDhH][0-9a-fA-FxXzZ_?]+|[0-9]+|[A-Za-z_][A-Za-z0-9_$]*))*)\s*:",
+    re.MULTILINE,
+)
 
 
 class ResourceGuardError(RuntimeError):
@@ -34,6 +62,20 @@ class SafeRunResult:
     timed_out: bool = False
     oom_killed: bool = False
     peak_rss_mb: float = 0.0
+
+
+@dataclass(frozen=True)
+class OperatorMetrics:
+    n_bool_char: int
+    n_bool_bitwise: int
+    n_all_ops: int
+    n_ternary: int
+    n_case_items: int
+    n_nonblocking: int
+    line_count: int
+
+    def to_dict(self) -> dict:
+        return asdict(self)
 
 
 def available_ram_gb() -> float:
@@ -55,11 +97,11 @@ def free_disk_gb(path: str | Path = ".") -> float:
 
 def check_host_health(
     *,
-    min_free_ram_gb: float = 16.0,
-    min_free_disk_gb: float = 50.0,
+    min_free_ram_gb: float = 4.0,
+    min_free_disk_gb: float = 2.0,
     path: str | Path = ".",
 ) -> dict[str, float]:
-    """Verify host RAM and disk headroom before launching work."""
+    """Verify host RAM and disk headroom before launching heavy solver work."""
     ram = available_ram_gb()
     disk = free_disk_gb(path)
     if ram > 0.0 and ram < min_free_ram_gb:
@@ -74,24 +116,31 @@ def check_host_health(
 
 
 def tool_env(base_env: dict[str, str] | None = None) -> dict[str, str]:
-    """Build a clean environment with OSS CAD Suite and NetX tool paths on PATH."""
-    from netx.application.toolchain import extra_tool_dirs
-
+    """Build an environment with NetX private toolchain and standard EDA dirs on PATH."""
+    ensure_tool_path()
     env = dict(os.environ if base_env is None else base_env)
-    extra = [d for d in [str(EDA_BIN_DIR), *extra_tool_dirs()] if Path(d).is_dir()]
+    tc_bin = toolchain_dir() / "bin"
+    head = [str(tc_bin)] if tc_bin.is_dir() else []
     cur = [p for p in env.get("PATH", "").split(os.pathsep) if p]
-    env["PATH"] = os.pathsep.join(list(dict.fromkeys(extra + cur)))
+    extra = extra_tool_dirs()
+    env["PATH"] = os.pathsep.join(list(dict.fromkeys(head + cur + extra)))
     return env
 
 
 def resolve_tool(name: str, env: dict[str, str] | None = None) -> str:
-    """Resolve an EDA binary (yosys, yosys-abc, sby, iverilog, vvp, etc.)."""
+    """Resolve an EDA binary honoring `NETX_*` overrides, `~/.netx/toolchain/bin`, and PATH."""
     if Path(name).is_file():
         return name
     e = tool_env(env)
-    direct = EDA_BIN_DIR / name
-    if direct.is_file():
-        return str(direct)
+    env_var = _TOOL_ENV_VARS.get(name)
+    if env_var:
+        configured = e.get(env_var, "").strip()
+        if configured:
+            if Path(configured).is_file():
+                return configured
+            found_cfg = shutil.which(configured, path=e["PATH"])
+            if found_cfg:
+                return found_cfg
     found = shutil.which(name, path=e["PATH"])
     if found:
         return found
@@ -140,7 +189,7 @@ def kill_session(session_leader_pid: int) -> None:
             os.killpg(pgid, signal.SIGTERM)
         except OSError:
             pass
-    time.sleep(0.25)
+    time.sleep(0.2)
     for pgid in groups:
         try:
             os.killpg(pgid, signal.SIGKILL)
@@ -165,15 +214,22 @@ def run_safe(
     run_env = tool_env(env)
     cmd = list(argv)
     if cmd and not Path(cmd[0]).is_file():
-        resolved = shutil.which(cmd[0], path=run_env["PATH"])
-        if resolved:
-            cmd[0] = resolved
+        try:
+            cmd[0] = resolve_tool(cmd[0], env=run_env)
+        except FileNotFoundError:
+            resolved = shutil.which(cmd[0], path=run_env["PATH"])
+            if resolved:
+                cmd[0] = resolved
 
     t0 = time.monotonic()
+    # Workaround Yosys 0.68 interactive `yosys-abc -s` pipe deadlock when $TMPDIR > ~30 chars.
+    if len(run_env.get("TMPDIR", "")) > 24 and Path("/tmp").is_dir() and os.access("/tmp", os.W_OK):
+        run_env["TMPDIR"] = "/tmp"
     proc = subprocess.Popen(
         cmd,
         cwd=str(work),
         env=run_env,
+        stdin=subprocess.DEVNULL,
         stdout=subprocess.PIPE,
         stderr=subprocess.STDOUT,
         preexec_fn=make_child_preexec(oom_score_adj=oom_score_adj, start_new_session=True),
@@ -263,3 +319,77 @@ def run_safe(
         oom_killed=oom_killed,
         peak_rss_mb=round(peak_rss, 1),
     )
+
+
+def strip_comments_and_strings(verilog: str) -> str:
+    """Remove Verilog // comments, /* ... */ comments, and string literals."""
+    def _repl(match: re.Match[str]) -> str:
+        text = match.group(0)
+        return "\n" * text.count("\n") if text.startswith("/*") else ""
+    return _COMMENT_AND_STR_RE.sub(_repl, verilog)
+
+
+def count_bool_operators(verilog: str) -> dict[str, int]:
+    """Count lexical Boolean operators (&, |, ^, ~) after comment/string stripping."""
+    cleaned = strip_comments_and_strings(verilog)
+    c_and = cleaned.count("&")
+    c_or = cleaned.count("|")
+    c_xor = cleaned.count("^")
+    c_not = cleaned.count("~")
+    char_total = c_and + c_or + c_xor + c_not
+    n_land = len(re.findall(r"&&", cleaned))
+    n_lor = len(re.findall(r"\|\|", cleaned))
+    bitwise_total = char_total - 2 * n_land - 2 * n_lor
+    return {
+        "char_total": char_total,
+        "bitwise_total": bitwise_total,
+        "and": c_and,
+        "or": c_or,
+        "xor": c_xor,
+        "not": c_not,
+        "logical_and": n_land,
+        "logical_or": n_lor,
+    }
+
+
+def count_all_operators(verilog: str) -> OperatorMetrics:
+    """Count lexical Boolean, total, ternary, case-item, and non-empty lines as tie-breakers."""
+    cleaned = strip_comments_and_strings(verilog)
+    b = count_bool_operators(verilog)
+    tokens = _ALL_OPS_RE.findall(cleaned)
+    n_ternary = tokens.count("?")
+    n_nonblocking = tokens.count("<=")
+    n_case_items = 0
+    in_case = 0
+    for ln in cleaned.splitlines():
+        s = ln.strip()
+        if re.match(r"^(?:unique\s+|priority\s+)?case[xz]?\b", s):
+            in_case += 1
+            continue
+        if in_case > 0:
+            if re.match(r"^endcase\b", s):
+                in_case -= 1
+                continue
+            if _CASE_ITEM_RE.match(ln):
+                n_case_items += 1
+    n_colon = tokens.count(":")
+    n_all_ops = len(tokens) - n_colon + n_case_items
+    line_count = sum(1 for ln in cleaned.splitlines() if ln.strip())
+    return OperatorMetrics(
+        n_bool_char=b["char_total"],
+        n_bool_bitwise=b["bitwise_total"],
+        n_all_ops=n_all_ops,
+        n_ternary=n_ternary,
+        n_case_items=n_case_items,
+        n_nonblocking=n_nonblocking,
+        line_count=line_count,
+    )
+
+
+def rename_verilog_top_module(text: str, old_top: str, new_top: str) -> str:
+    """Rename `module <old_top>` header directly in Verilog source without Yosys rewriting."""
+    pat = re.compile(rf"(\bmodule\s+){re.escape(old_top)}(\b)")
+    new_text, count = pat.subn(rf"\1{new_top}\2", text, count=1)
+    if count != 1:
+        raise ValueError(f"Could not find unique top module `{old_top}` to rename")
+    return new_text

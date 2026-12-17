@@ -17,7 +17,7 @@ from netx.server.setup_agent import (
     uninstall_netx,
 )
 
-_VERILOG_PATH_OPS = frozenset({'audit_cost', 'check_artifact', 'check_rewrite'})
+_VERILOG_PATH_OPS = frozenset({'audit_cost', 'check_artifact', 'check_rewrite', 'seq_check_cone', 'seq_sim_diff', 'seq_step_diff'})
 
 
 def _load_json_arg(raw_text, file_path, *, default=None, label='args'):
@@ -95,6 +95,11 @@ def main(argv=None):
     op=commands.add_parser('open');op.add_argument('path');op.add_argument('--task',choices=['reverse'],default='reverse')
     op.add_argument('--seed',type=int,default=0)
     op.add_argument('--structural-view',action='store_true',help='AIGER targets: analyze a primitive-gate Verilog view proved equivalent to the source')
+    op.add_argument('--cells-path',default=None,help='Optional cell-library Verilog file for sequential/standard-cell netlists')
+    op.add_argument('--top',default=None,help='Optional explicit top module name override')
+    op.add_argument('--clock',default=None,help='Optional explicit clock input port override (sequential targets)')
+    op.add_argument('--reset',default=None,help='Optional explicit reset input port override (sequential targets)')
+    op.add_argument('--reset-active',type=int,choices=[0,1],default=None,help='Optional reset active polarity (0 or 1)')
     cp=commands.add_parser('call');cp.add_argument('session_id');cp.add_argument('operation');cp.add_argument('--args',default=None);cp.add_argument('--args-file',default=None,help='Path to JSON file (or "-" for stdin) containing operation arguments');cp.add_argument('--timeout',type=float,default=60);cp.add_argument('--revision',type=int)
     bp=commands.add_parser('batch');bp.add_argument('session_id');bp.add_argument('--calls',default=None);bp.add_argument('--calls-file',default=None,help='Path to JSON file (or "-" for stdin) containing batch calls');bp.add_argument('--timeout',type=float,default=60);bp.add_argument('--revision',type=int)
     catalog=commands.add_parser('operations');catalog.add_argument('session_id');catalog.add_argument('--operation');catalog.add_argument('--summary',action='store_true')
@@ -203,7 +208,12 @@ def main(argv=None):
             print(json.dumps(result,indent=2))
             return 0
         app=Investigation(a.workspace)
-        if a.command=='open':result=app.open({k:getattr(a,k) for k in ('path','task','seed','structural_view')})
+        if a.command=='open':
+            open_req={k:getattr(a,k) for k in ('path','task','seed','structural_view')}
+            for opt_k in ('cells_path','top','clock','reset','reset_active'):
+                if getattr(a,opt_k,None) is not None:
+                    open_req[opt_k]=getattr(a,opt_k)
+            result=app.open(open_req)
         elif a.command=='call':
             call_args=_expand_cli_verilog_path(a.operation,_load_json_arg(a.args,a.args_file,default={},label='args'))
             result=app.call({'session_id':a.session_id,'operation':a.operation,'arguments':call_args,'timeout':a.timeout,'expected_revision':a.revision})
