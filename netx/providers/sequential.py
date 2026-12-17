@@ -455,6 +455,113 @@ def _source_sha(inputs_dir: Path, target: dict[str, Any]) -> str:
     return hashlib.sha256((inputs_dir / target["primary"]).read_bytes()).hexdigest()
 
 
+def _extract_module_header(netlist_p: Path, top: str, cand_top: str, max_chars: int = 4000) -> str | None:
+    """Extract the verbatim Verilog module/port header so agents never need `head netlist.v`."""
+    try:
+        text = netlist_p.read_text(encoding="utf-8", errors="replace")
+    except OSError:
+        return None
+    m = re.search(rf"(?m)^[ \t]*module\s+{re.escape(top)}\b", text)
+    if not m:
+        return None
+    lines = text[m.start():].splitlines()
+    out: list[str] = []
+    seen_header_semi = False
+    total = 0
+    for ln in lines[:160]:
+        st = ln.strip()
+        if not seen_header_semi:
+            out.append(ln)
+            total += len(ln) + 1
+            if ";" in st:
+                seen_header_semi = True
+                # If ANSI port declarations were already inside `module ... (input ...);`, stop right away.
+                if re.search(r"\b(?:input|output|inout)\b", "\n".join(out)):
+                    break
+        else:
+            if not st or st.startswith("//"):
+                continue
+            if re.match(r"^(?:input|output|inout)\b", st):
+                out.append(ln)
+                total += len(ln) + 1
+            else:
+                break
+        if total >= max_chars:
+            return None
+    if not out:
+        return None
+    header = "\n".join(out)
+    if cand_top != top:
+        header = re.sub(rf"\bmodule\s+{re.escape(top)}\b", f"module {cand_top}", header, count=1)
+    return header
+
+
+def _ensure_stage_a(
+    inputs_dir: Path,
+    target: dict[str, Any],
+    seq_root: Path,
+) -> tuple[Path, Path, Path, Path]:
+    """Run (or reuse cached) 0-token Stage-A structural register grouping and cone folding."""
+    meta = target["seq_meta"]
+    rst = meta.get("reset") or {}
+    netlist_p = inputs_dir / target["primary"]
+    cells_p = inputs_dir / "cells.v"
+    cells_arg = cells_p if cells_p.is_file() else None
+
+    adir = seq_root / "analysis"
+    adir.mkdir(parents=True, exist_ok=True)
+    dossier_md_p = adir / "dossier.md"
+    cones_idx_p = adir / "cones" / "index.json"
+    folded_p = adir / "folded_cones.v"
+
+    if not dossier_md_p.is_file() or not cones_idx_p.is_file():
+        dossier = analyze_sequential_netlist(
+            netlist_p,
+            out_dir=adir,
+            top=meta["top"],
+            cand_top=meta["candidate_top"],
+            cells_path=cells_arg,
+            clock_port=meta["clock"],
+            reset_port=rst.get("name"),
+            reset_active=rst.get("active"),
+            max_cone_gates=600,
+        )
+        if not cones_idx_p.is_file():
+            mf_p = Path(dossier.manifest_path)
+            if mf_p.is_file():
+                mf = json.loads(mf_p.read_text(encoding="utf-8"))
+                norm_cones = []
+                for c in (mf.get("cones") or []):
+                    cid = c["cone_id"]
+                    tname = (
+                        f"rg{c['group_id']}"
+                        if c.get("kind") == "reg_group" and c.get("group_id") is not None
+                        else (cid[5:] if cid.startswith("cone_") else cid)
+                    )
+                    in_ports = c.get("input_ports") or c.get("in_ports") or []
+                    norm_cones.append({
+                        "cone_id": cid,
+                        "target_name": tname,
+                        "kind": c.get("kind"),
+                        "out_width": int(c.get("out_width", 1)),
+                        "n_gates": int(c.get("n_gates", 0)),
+                        "in_ports": in_ports,
+                        "verilog_path": c.get("verilog_path"),
+                    })
+                (adir / "cones").mkdir(parents=True, exist_ok=True)
+                cones_idx_p.write_text(json.dumps(norm_cones, indent=2) + "\n", encoding="utf-8")
+    return adir, dossier_md_p, cones_idx_p, folded_p
+
+
+def _read_inline_folded(folded_p: Path, *, max_lines: int = 320, max_chars: int = 18_000) -> str | None:
+    if not folded_p.is_file():
+        return None
+    ftxt = folded_p.read_text(encoding="utf-8", errors="replace")
+    if len(ftxt) <= max_chars and ftxt.count("\n") <= max_lines:
+        return ftxt
+    return None
+
+
 def _seq_overview(
     inputs_dir: Path,
     target: dict[str, Any],
@@ -465,6 +572,9 @@ def _seq_overview(
     meta = target["seq_meta"]
     rec_to = _recommended_seq_timeouts(meta["orig_total_cost"], meta["orig_ffs"])
     rst = meta.get("reset")
+    netlist_p = inputs_dir / target["primary"]
+    mod_hdr = _extract_module_header(netlist_p, meta["top"], meta["candidate_top"])
+
     out: dict[str, Any] = {
         "status": "observed",
         "circuit_kind": "sequential",
@@ -480,14 +590,60 @@ def _seq_overview(
         "orig_ffs": meta["orig_ffs"],
         "orig_total_cost": meta["orig_total_cost"],
         "max_allowed_cost": meta["max_allowed_cost"],
-        "cell_histogram": meta.get("cell_histogram") or {},
+        "cell_histogram": dict(list((meta.get("cell_histogram") or {}).items())[:6]),
         "gold_netlist_sha256": gold.netlist_sha256,
         "recommended_timeouts": rec_to,
-        "next_step": (
-            "Call recover_rtl(session_id) to run 0-token structural register grouping, cone extraction, "
-            "and word-level pre-lifting (prelift.v + dossier + arch_map), then iterate via check_rtl / check_rtl_rewrite."
-        ),
     }
+    if mod_hdr:
+        out["module_header"] = mod_hdr
+
+    # Fast-path Stage-A on small/medium sequential designs (<= 2,500 orig cost & <= 250 FFs):
+    # gives dossier_summary + folded_cones_inline directly inside open_target in ~0.5-1.5s,
+    # letting the agent jump straight to behavioral RTL + check_rtl without an extra recover_rtl turn.
+    fast_path = False
+    if int(meta["orig_total_cost"]) <= 2500 and int(meta["orig_ffs"]) <= 250:
+        try:
+            adir, dossier_md_p, cones_idx_p, folded_p = _ensure_stage_a(inputs_dir, target, seq_root)
+            dossier_text = dossier_md_p.read_text(encoding="utf-8", errors="replace") if dossier_md_p.is_file() else ""
+            folded_inline = _read_inline_folded(folded_p)
+            files_map = {
+                k: str(p)
+                for k, p in (
+                    ("dossier_md", dossier_md_p),
+                    ("folded_cones_v", folded_p),
+                    ("cones_index_json", cones_idx_p),
+                )
+                if p.is_file()
+            }
+            out["fast_path"] = True
+            out["analysis_dir"] = str(adir)
+            out["analysis_files"] = files_map
+            out["dossier_summary"] = dossier_text[:8000]
+            if folded_inline is not None:
+                out["folded_cones_inline"] = folded_inline
+            fast_path = True
+        except Exception:
+            fast_path = False
+
+    if fast_path:
+        if out.get("folded_cones_inline"):
+            out["next_step"] = (
+                "FAST PATH READY: exact module_header, dossier_summary, and all folded_cones_inline are above. "
+                "Skip recover_rtl, head netlist.v, audit_rtl_cost, and sim_only — author clean behavioral Verilog "
+                "directly and call check_rtl(session_id, verilog=<source>), then export_artifact once proved & <=30% cost."
+            )
+        else:
+            out["next_step"] = (
+                "Stage-A dossier_summary and folded_cones_v are ready in analysis_files. Read folded_cones_v (or call "
+                "recover_rtl for prelift.v SEQ_TRANS anchoring), author clean behavioral Verilog using module_header, "
+                "and verify via check_rtl / check_rtl_rewrite."
+            )
+    else:
+        out["fast_path"] = False
+        out["next_step"] = (
+            "Large sequential design: call recover_rtl(session_id) for 0-token structural register grouping, cone folding, "
+            "and prelift.v SEQ_TRANS baseline anchoring (do NOT export prelift.v if quality_accepted=False), then iterate via check_rtl_rewrite."
+        )
     if rst is None:
         out["warning"] = (
             "No explicit async/sync reset pin was auto-detected on flip-flops. If this netlist uses a "
@@ -513,7 +669,7 @@ def _seq_audit_cost(
         "candidate_cost", "c_ops", "c_state", "bit_glue_pct",
         "original_gate_count", "orig_comb_gates", "orig_ffs",
         "max_allowed_cost", "remaining_cost_to_cut", "reduction_pct",
-        "passes_reduction_threshold", "top_cost_lines", "quality_warning",
+        "passes_reduction_threshold", "quality_warning",
     ):
         if k in audit:
             out[k] = audit[k]
@@ -539,52 +695,10 @@ def _seq_recover(
     cells_p = inputs_dir / "cells.v"
     cells_arg = cells_p if cells_p.is_file() else None
 
-    adir = seq_root / "analysis"
-    adir.mkdir(parents=True, exist_ok=True)
-    dossier_md_p = adir / "dossier.md"
-    cones_idx_p = adir / "cones" / "index.json"
+    adir, dossier_md_p, cones_idx_p, folded_p = _ensure_stage_a(inputs_dir, target, seq_root)
     prelift_v_p = adir / "prelift.v"
     prelift_sm_p = adir / "prelift_state_map.json"
     arch_map_p = adir / "arch_map.json"
-
-    # Stage A: 0-token structural register grouping + cone folding (cached per target_digest)
-    if not dossier_md_p.is_file() or not cones_idx_p.is_file():
-        dossier = analyze_sequential_netlist(
-            netlist_p,
-            out_dir=adir,
-            top=meta["top"],
-            cand_top=meta["candidate_top"],
-            cells_path=cells_arg,
-            clock_port=meta["clock"],
-            reset_port=rst_name,
-            reset_active=rst_act,
-            max_cone_gates=600,
-        )
-        # Ensure normalized cones/index.json exists for probes
-        if not cones_idx_p.is_file():
-            mf_p = Path(dossier.manifest_path)
-            if mf_p.is_file():
-                mf = json.loads(mf_p.read_text(encoding="utf-8"))
-                norm_cones = []
-                for c in (mf.get("cones") or []):
-                    cid = c["cone_id"]
-                    tname = (
-                        f"rg{c['group_id']}"
-                        if c.get("kind") == "reg_group" and c.get("group_id") is not None
-                        else (cid[5:] if cid.startswith("cone_") else cid)
-                    )
-                    in_ports = c.get("input_ports") or c.get("in_ports") or []
-                    norm_cones.append({
-                        "cone_id": cid,
-                        "target_name": tname,
-                        "kind": c.get("kind"),
-                        "out_width": int(c.get("out_width", 1)),
-                        "n_gates": int(c.get("n_gates", 0)),
-                        "in_ports": in_ports,
-                        "verilog_path": c.get("verilog_path"),
-                    })
-                (adir / "cones").mkdir(parents=True, exist_ok=True)
-                cones_idx_p.write_text(json.dumps(norm_cones, indent=2) + "\n", encoding="utf-8")
 
     # Stage A+: 0-token structural word-lifting (prelift.v + state_map + arch_map)
     wl_summary: dict[str, Any] = {}
@@ -620,14 +734,9 @@ def _seq_recover(
             wl_summary = {"skipped": str(exc)[:300]}
 
     dossier_text = dossier_md_p.read_text(encoding="utf-8", errors="replace") if dossier_md_p.is_file() else ""
-    folded_p = adir / "folded_cones.v"
-    folded_inline = None
-    if folded_p.is_file():
-        ftxt = folded_p.read_text(encoding="utf-8", errors="replace")
-        if len(ftxt) <= 12_000 and ftxt.count("\n") <= 260:
-            folded_inline = ftxt
+    folded_inline = _read_inline_folded(folded_p)
     arch_summary = None
-    if arch_map_p.is_file():
+    if folded_inline is None and arch_map_p.is_file():
         try:
             arch_summary = json.loads(arch_map_p.read_text(encoding="utf-8"))
         except Exception:
@@ -638,7 +747,7 @@ def _seq_recover(
         k: str(p)
         for k, p in (
             ("dossier_md", dossier_md_p),
-            ("folded_cones_v", adir / "folded_cones.v"),
+            ("folded_cones_v", folded_p),
             ("prelift_v", prelift_v_p),
             ("prelift_state_map_json", prelift_sm_p),
             ("arch_map_json", arch_map_p),
@@ -652,7 +761,14 @@ def _seq_recover(
         "analysis_dir": str(adir),
         "analysis_files": files_map,
         "cone_count": len(cones_idx),
-        "cones_preview": [
+        "dossier_summary": dossier_text[:8000],
+        "wordlift_summary": wl_summary,
+        "elapsed_s": round(time.monotonic() - t0, 3),
+    }
+    if folded_inline is not None:
+        base_payload["folded_cones_inline"] = folded_inline
+    else:
+        base_payload["cones_preview"] = [
             {
                 "cone_id": c["cone_id"],
                 "target": c.get("target_name") or c["cone_id"],
@@ -660,15 +776,12 @@ def _seq_recover(
                 "gates": c["n_gates"],
             }
             for c in cones_idx[:20]
-        ],
-        "dossier_summary": dossier_text[:8000],
-        "folded_cones_inline": folded_inline,
-        "wordlift_summary": wl_summary,
-        "arch_summary": arch_summary if arch_summary is not None and len(json.dumps(arch_summary)) <= 8192 else (
-            {"keys": list(arch_summary.keys()), "path": str(arch_map_p)} if isinstance(arch_summary, dict) else None
-        ),
-        "elapsed_s": round(time.monotonic() - t0, 3),
-    }
+        ]
+        if isinstance(arch_summary, dict):
+            base_payload["arch_summary"] = (
+                arch_summary if len(json.dumps(arch_summary)) <= 6144
+                else {"keys": list(arch_summary.keys()), "path": str(arch_map_p)}
+            )
 
     # Try certifying prelift.v as an anchored proved baseline when budget permits
     rem = timeout - (time.monotonic() - t0)
@@ -699,10 +812,20 @@ def _seq_recover(
         if proof.ok and proof.certificate is not None:
             art_sha = hashlib.sha256(prelift_text.encode("utf-8")).hexdigest()
             qa = bool(audit.get("passes_reduction_threshold"))
+            slim_audit = audit if qa else {
+                k: audit[k]
+                for k in (
+                    "status", "candidate_cost", "c_ops", "c_state",
+                    "original_gate_count", "max_allowed_cost", "reduction_pct",
+                    "passes_reduction_threshold", "quality_warning",
+                )
+                if k in audit
+            }
             res = dict(
                 base_payload,
                 status="proved",
                 artifact_status="proved",
+                is_prelift_scaffold=not qa,
                 scope=SEQ_PROOF_SCOPE,
                 original_source_sha256=_source_sha(inputs_dir, target),
                 candidate_verilog=prelift_text,
@@ -717,18 +840,19 @@ def _seq_recover(
                     "certified_cand_ni_ffs": proof.certified_cand_ni_ffs,
                     "state_map_path": str(prelift_sm_p) if prelift_sm_p.is_file() else None,
                 },
-                rtl_cost_audit=audit,
+                rtl_cost_audit=slim_audit,
                 quality_accepted=qa,
                 elapsed_s=round(time.monotonic() - t0, 3),
             )
-            if audit.get("quality_warning"):
-                res["quality_warning"] = audit["quality_warning"]
+            if slim_audit.get("quality_warning"):
+                res["quality_warning"] = slim_audit["quality_warning"]
             res["next_step"] = (
                 "Prelift baseline proved and <=30% cost! Export via export_artifact and optionally optimize up to 3 rounds via check_rtl_rewrite."
                 if qa
                 else (
-                    "Prelift baseline is proved in the ledger (cost > 30%). Do NOT call export_artifact on prelift.v yet; "
-                    "keep its evidence_id & artifact_sha256 in memory, read dossier_summary / folded_cones_inline (or folded_cones_v), "
+                    "Prelift scaffold is proved in the ledger (is_prelift_scaffold=True, cost > 30%). "
+                    "NEVER call export_artifact on this prelift scaffold — simply keep its evidence_id & artifact_sha256 "
+                    "in memory as parent for check_rtl_rewrite, read dossier_summary / folded_cones_v (or folded_cones_inline), "
                     "author compact behavioral RTL, and certify via check_rtl_rewrite or check_rtl."
                 )
             )

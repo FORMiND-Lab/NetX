@@ -645,7 +645,7 @@ def create_server(workspace=None,response_view='compact',artifact_directory=None
         if reset is not None:req['reset']=reset
         if reset_active is not None:req['reset_active']=int(reset_active)
         eff_timeout=min(600.0,max(10.0,float(timeout if timeout is not None else (300.0 if structural_view else 120.0))))
-        rec=await _dispatch(ctx,'open_target',None,eff_timeout,lambda _ce: app.open(req,timeout=eff_timeout),heavy=False,view_fn=lambda r: r)
+        rec=await _dispatch(ctx,'open_target',None,eff_timeout,lambda _ce: app.open(req,timeout=eff_timeout),heavy=False,view_fn=view)
         _maybe_prewarm_original_aig(app,rec,mcp_log)
         return rec
 

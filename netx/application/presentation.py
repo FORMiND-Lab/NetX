@@ -112,7 +112,8 @@ def focused_view(record, read_tool='inspect_evidence'):
         if not isinstance(value, (str, list, dict)):
             continue
         text = field_text(value)
-        if len(text) <= 4096:
+        thresh = 512 if path == ('candidate_verilog',) else 4096
+        if len(text) <= thresh:
             continue
         pointer = '/' + '/'.join(k.replace('~', '~0').replace('/', '~1') for k in path)
         reference = {'kind': 'retained-result-field', 'omitted': True,
