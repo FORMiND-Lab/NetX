@@ -269,7 +269,7 @@ def detect_circuit_kind(
 
         # Count canonical original combinational gates:
         # - With cells.v (standard-cell/primitive library netlist): count pre-flatten non-DFF instances in top
-        #   so OrigCost matches bench_seq40's exact (N_comb_gates + N_ffs) definition.
+        #   so OrigCost matches the canonical (N_comb_gates + N_ffs) sequential denominator.
         # - Without cells.v: count post-elaboration non-DFF comb cells (falling back to techmap if word-level).
         orig_comb_gates = 0
         if has_cells and pre_json.is_file():
