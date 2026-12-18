@@ -27,7 +27,7 @@ import urllib.request
 
 ARISCA_REPO = 'https://github.com/LittleBlackCQ/arisca.git'
 ARISCA_REV = 'ba259cd574a38e1770acd5edca18f4658183bb03'
-OSS_CAD_RELEASES_API = 'https://api.github.com/repos/YosysHQ/oss-cad-suite-build/releases?per_page=10'
+OSS_CAD_RELEASES_API = 'https://api.github.com/repos/YosysHQ/oss-cad-suite-build/releases?per_page=50'
 OSS_CAD_NATIVE_TOOLS = ('yosys', 'yosys-abc', 'bitwuzla', 'iverilog', 'vvp')
 OSS_CAD_PYTHON_TOOLS = ('sby', 'yosys-smtbmc')
 OSS_CAD_TOOLS = OSS_CAD_NATIVE_TOOLS + OSS_CAD_PYTHON_TOOLS
@@ -68,19 +68,23 @@ def _gh_headers(url: str) -> dict[str, str]:
 
 
 def _fetch_oss_cad_release(plat: str) -> tuple[str, str, str]:
-    req = urllib.request.Request(OSS_CAD_RELEASES_API, headers=_gh_headers(OSS_CAD_RELEASES_API))
-    with urllib.request.urlopen(req, timeout=30.0) as resp:
-        releases = json.loads(resp.read().decode('utf-8'))
-    if isinstance(releases, dict):
-        releases = [releases]
-    for rel in releases:
-        if not isinstance(rel, dict) or rel.get('draft'):
-            continue
-        tag = rel.get('tag_name') or 'latest'
-        for asset in rel.get('assets', []):
-            name = asset.get('name', '')
-            if f'oss-cad-suite-{plat}-' in name and name.endswith('.tgz'):
-                return tag, name, asset['browser_download_url']
+    for page in range(1, 4):
+        url = f'{OSS_CAD_RELEASES_API}&page={page}'
+        req = urllib.request.Request(url, headers=_gh_headers(url))
+        with urllib.request.urlopen(req, timeout=30.0) as resp:
+            releases = json.loads(resp.read().decode('utf-8'))
+        if isinstance(releases, dict):
+            releases = [releases]
+        if not releases:
+            break
+        for rel in releases:
+            if not isinstance(rel, dict) or rel.get('draft'):
+                continue
+            tag = rel.get('tag_name') or 'latest'
+            for asset in rel.get('assets', []):
+                name = asset.get('name', '')
+                if f'oss-cad-suite-{plat}-' in name and name.endswith('.tgz'):
+                    return tag, name, asset['browser_download_url']
     raise RuntimeError(f'No oss-cad-suite-{plat}-*.tgz asset found in recent releases ({OSS_CAD_RELEASES_API})')
 
 
@@ -360,6 +364,16 @@ def write_wrapper(path: Path, rel_target: str, comment: str) -> None:
     path.chmod(0o755)
 
 
+def _run_verify(cmd: list[str], *, env: dict[str, str], cwd: Path | None = None) -> subprocess.CompletedProcess[str]:
+    r = subprocess.run(cmd, cwd=str(cwd) if cwd else None, env=env, capture_output=True, text=True)
+    if r.returncode != 0:
+        raise RuntimeError(
+            f'Bundle verification command failed (rc={r.returncode}): {cmd}\n'
+            f'--- stdout ---\n{r.stdout[-3000:]}\n--- stderr ---\n{r.stderr[-3000:]}'
+        )
+    return r
+
+
 def verify_bundle(archive_path: Path, *, include_arisca: bool) -> dict:
     versions: dict[str, str] = {}
     with tempfile.TemporaryDirectory(prefix='netx-bundle-verify-') as td:
@@ -375,27 +389,27 @@ def verify_bundle(archive_path: Path, *, include_arisca: bool) -> dict:
         work.mkdir()
 
         yosys = str(bin_dir / 'yosys')
-        versions['yosys'] = subprocess.run([yosys, '-V'], env=env, capture_output=True, text=True, check=True).stdout.strip().splitlines()[0]
+        versions['yosys'] = _run_verify([yosys, '-V'], env=env).stdout.strip().splitlines()[0]
         (work / 'a.v').write_text('module top(input [3:0] a, input [3:0] b, output [4:0] y); assign y = a + b; endmodule\n')
         (work / 'b.v').write_text('module top(input [3:0] a, input [3:0] b, output [4:0] y); assign y = b + a; endmodule\n')
         for s in ('a', 'b'):
-            subprocess.run(
-                [yosys, '-Q', '-q', '-p', f'read_verilog -sv {s}.v; hierarchy -check -top top; proc; flatten; techmap; abc -g AND,OR,XOR; aigmap; write_aiger -symbols {s}.aig'],
-                cwd=str(work), env=env, check=True, capture_output=True, text=True,
+            _run_verify(
+                [yosys, '-Q', '-p', f'read_verilog -sv {s}.v; hierarchy -check -top top; proc; flatten; techmap; abc -g AND,OR,XOR; aigmap; write_aiger -symbols {s}.aig'],
+                cwd=work, env=env,
             )
 
         abc = str(bin_dir / 'yosys-abc')
-        r_abc = subprocess.run([abc, '-c', 'cec a.aig b.aig'], cwd=str(work), env=env, check=True, capture_output=True, text=True)
+        r_abc = _run_verify([abc, '-c', 'cec a.aig b.aig'], cwd=work, env=env)
         assert 'Networks are equivalent' in r_abc.stdout, r_abc.stdout
         versions['yosys-abc'] = 'yosys-abc'
 
         bw = str(bin_dir / 'bitwuzla')
-        versions['bitwuzla'] = subprocess.run([bw, '--version'], env=env, capture_output=True, text=True, check=True).stdout.strip().splitlines()[0]
+        versions['bitwuzla'] = _run_verify([bw, '--version'], env=env).stdout.strip().splitlines()[0]
 
         # Verify Icarus Verilog (`iverilog` + `vvp` + `null.tgt`) in isolated PATH=/usr/bin:/bin
         iverilog = str(bin_dir / 'iverilog')
         vvp = str(bin_dir / 'vvp')
-        versions['iverilog'] = subprocess.run([iverilog, '-V'], env=env, capture_output=True, text=True, check=True).stdout.strip().splitlines()[0]
+        versions['iverilog'] = _run_verify([iverilog, '-V'], env=env).stdout.strip().splitlines()[0]
         (work / 'cnt.v').write_text(
             'module cnt(input clk, input rst, output reg [1:0] q);\n'
             '  always @(posedge clk or posedge rst) if (rst) q <= 2\'d0; else q <= q + 2\'d1;\n'
@@ -415,15 +429,15 @@ def verify_bundle(archive_path: Path, *, include_arisca: bool) -> dict:
             'endmodule\n',
             encoding='utf-8',
         )
-        subprocess.run([iverilog, '-g2012', '-t', 'null', 'cnt.v'], cwd=str(work), env=env, check=True, capture_output=True, text=True)
-        subprocess.run([iverilog, '-g2012', '-o', 'cnt.vvp', 'cnt.v', 'tb.v'], cwd=str(work), env=env, check=True, capture_output=True, text=True)
-        r_vvp = subprocess.run([vvp, 'cnt.vvp'], cwd=str(work), env=env, check=True, capture_output=True, text=True)
+        _run_verify([iverilog, '-g2012', '-t', 'null', 'cnt.v'], cwd=work, env=env)
+        _run_verify([iverilog, '-g2012', '-o', 'cnt.vvp', 'cnt.v', 'tb.v'], cwd=work, env=env)
+        r_vvp = _run_verify([vvp, 'cnt.vvp'], cwd=work, env=env)
         assert 'OK_CNT=3' in r_vvp.stdout, r_vvp.stdout
         versions['vvp'] = 'vvp'
 
         # Verify SymbiYosys (`sby` + `yosys-smtbmc` + `bitwuzla`) in isolated PATH=/usr/bin:/bin
         sby = str(bin_dir / 'sby')
-        versions['sby'] = subprocess.run([sby, '--version'], env=env, capture_output=True, text=True, check=True).stdout.strip().splitlines()[0]
+        versions['sby'] = _run_verify([sby, '--version'], env=env).stdout.strip().splitlines()[0]
         (work / 'miter.sv').write_text(
             'module miter(input clk, input rst);\n'
             '  reg [1:0] q1 = 2\'d0, q2 = 2\'d0;\n'
@@ -440,7 +454,7 @@ def verify_bundle(archive_path: Path, *, include_arisca: bool) -> dict:
             '[script]\nread_verilog -formal miter.sv\nprep -top miter\n\n[files]\nmiter.sv\n',
             encoding='utf-8',
         )
-        r_sby = subprocess.run([sby, '-f', 'chk.sby'], cwd=str(work), env=env, check=True, capture_output=True, text=True)
+        r_sby = _run_verify([sby, '-f', 'chk.sby'], cwd=work, env=env)
         assert 'DONE (PASS' in (r_sby.stdout + r_sby.stderr), r_sby.stdout + r_sby.stderr
         versions['yosys-smtbmc'] = 'yosys-smtbmc'
 
@@ -448,9 +462,9 @@ def verify_bundle(archive_path: Path, *, include_arisca: bool) -> dict:
             arisca = str(bin_dir / 'arisca')
             mul1 = work / 'mul1.aag'
             mul1.write_text('aag 3 2 0 1 1\n2\n4\n6\n6 2 4\n', encoding='utf-8')
-            r_ar = subprocess.run(
+            r_ar = _run_verify(
                 [arisca, str(mul1), '--portfolio', '--portfolio-config', str(tc / 'arisca' / 'portfolio.toml'), '--spec', '[1]*[1]'],
-                cwd=str(work), env=env, check=True, capture_output=True, text=True,
+                cwd=work, env=env,
             )
             assert 'Verification success' in (r_ar.stdout + r_ar.stderr)
             versions['arisca'] = f'arisca {ARISCA_REV[:10]}'
