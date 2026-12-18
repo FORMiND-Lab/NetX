@@ -1408,13 +1408,40 @@ def run_e2e_sequential_smoke(netx_bin: str) -> None:
     with tempfile.TemporaryDirectory(prefix="netx-ci-seq-e2e-") as td:
         work = Path(td)
         ws = work / "ws"
-        # Self-contained sequential netlist (no contract.json / no cells.v: tests full auto-inference!)
-        orig_seq = work / "cnt4.v"
+        # Self-contained gate-level sequential netlist (no contract.json / no cells.v: tests full auto-inference!)
+        # Explicit 2-input primitive gates implementing an 8-bit enabled counter with async reset (30+ primitive gates + 8 FFs).
+        orig_seq = work / "cnt8_gates.v"
         orig_seq.write_text(
-            "module cnt4(input clk, input rst, input en, output reg [3:0] q);\n"
+            "module cnt8(input clk, input rst, input en, output reg [7:0] q);\n"
+            "  wire en_n;\n"
+            "  wire [7:0] nxt, a_hi, a_lo, d;\n"
+            "  wire c1, c2, c3, c4, c5, c6;\n"
+            "  not g_enn (en_n, en);\n"
+            "  not g_n0  (nxt[0], q[0]);\n"
+            "  xor g_n1  (nxt[1], q[1], q[0]);\n"
+            "  and g_c1  (c1, q[1], q[0]);\n"
+            "  xor g_n2  (nxt[2], q[2], c1);\n"
+            "  and g_c2  (c2, q[2], c1);\n"
+            "  xor g_n3  (nxt[3], q[3], c2);\n"
+            "  and g_c3  (c3, q[3], c2);\n"
+            "  xor g_n4  (nxt[4], q[4], c3);\n"
+            "  and g_c4  (c4, q[4], c3);\n"
+            "  xor g_n5  (nxt[5], q[5], c4);\n"
+            "  and g_c5  (c5, q[5], c4);\n"
+            "  xor g_n6  (nxt[6], q[6], c5);\n"
+            "  and g_c6  (c6, q[6], c5);\n"
+            "  xor g_n7  (nxt[7], q[7], c6);\n"
+            "  and g_h0 (a_hi[0], en, nxt[0]); and g_l0 (a_lo[0], en_n, q[0]); or g_d0 (d[0], a_hi[0], a_lo[0]);\n"
+            "  and g_h1 (a_hi[1], en, nxt[1]); and g_l1 (a_lo[1], en_n, q[1]); or g_d1 (d[1], a_hi[1], a_lo[1]);\n"
+            "  and g_h2 (a_hi[2], en, nxt[2]); and g_l2 (a_lo[2], en_n, q[2]); or g_d2 (d[2], a_hi[2], a_lo[2]);\n"
+            "  and g_h3 (a_hi[3], en, nxt[3]); and g_l3 (a_lo[3], en_n, q[3]); or g_d3 (d[3], a_hi[3], a_lo[3]);\n"
+            "  and g_h4 (a_hi[4], en, nxt[4]); and g_l4 (a_lo[4], en_n, q[4]); or g_d4 (d[4], a_hi[4], a_lo[4]);\n"
+            "  and g_h5 (a_hi[5], en, nxt[5]); and g_l5 (a_lo[5], en_n, q[5]); or g_d5 (d[5], a_hi[5], a_lo[5]);\n"
+            "  and g_h6 (a_hi[6], en, nxt[6]); and g_l6 (a_lo[6], en_n, q[6]); or g_d6 (d[6], a_hi[6], a_lo[6]);\n"
+            "  and g_h7 (a_hi[7], en, nxt[7]); and g_l7 (a_lo[7], en_n, q[7]); or g_d7 (d[7], a_hi[7], a_lo[7]);\n"
             "  always @(posedge clk or posedge rst) begin\n"
-            "    if (rst) q <= 4'd0;\n"
-            "    else if (en) q <= q + 4'd1;\n"
+            "    if (rst) q <= 8'd0;\n"
+            "    else q <= d;\n"
             "  end\n"
             "endmodule\n",
             encoding="utf-8",
@@ -1430,6 +1457,7 @@ def run_e2e_sequential_smoke(netx_bin: str) -> None:
         assert open_doc["result"]["circuit_kind"] == "sequential", open_doc["result"]
         assert open_doc["result"]["clock"] == "clk"
         assert open_doc["result"]["reset"]["name"] == "rst" and open_doc["result"]["reset"]["active"] == 1
+        assert open_doc["result"]["orig_total_cost"] >= 20, open_doc["result"]
 
         # 2. Investigation API: recover_rtl (Stage-A + wordlift + prelift baseline proof) + probes
         app = Investigation(ws)
@@ -1452,10 +1480,10 @@ def run_e2e_sequential_smoke(netx_bin: str) -> None:
 
         # 3. Buggy candidate: sim_only refutes with trace + seq_step_diff pinpoints mismatch
         buggy = (
-            "module cnt4(input clk, input rst, input en, output reg [3:0] q);\n"
+            "module cnt8(input clk, input rst, input en, output reg [7:0] q);\n"
             "  always @(posedge clk or posedge rst) begin\n"
-            "    if (rst) q <= 4'd0;\n"
-            "    else if (en) q <= q + 4'd2;\n"
+            "    if (rst) q <= 8'd0;\n"
+            "    else if (en) q <= q + 8'd2;\n"
             "  end\n"
             "endmodule\n"
         )
@@ -1465,7 +1493,14 @@ def run_e2e_sequential_smoke(netx_bin: str) -> None:
         assert r_sd["status"] == "observed" and r_sd["result"].get("n_po_mismatches", 0) > 0, r_sd
 
         # 4. Full LCF SEC proof (`SEQ_DIRECT_IND`) -> transitive rewrite (`SEQ_TRANS`) -> protected export
-        good1 = orig_seq.read_text(encoding="utf-8")
+        good1 = (
+            "module cnt8(input clk, input rst, input en, output reg [7:0] q);\n"
+            "  always @(posedge clk or posedge rst) begin\n"
+            "    if (rst) q <= 8'd0;\n"
+            "    else if (en) q <= q + 8'd1;\n"
+            "  end\n"
+            "endmodule\n"
+        )
         r_cost = app.call({"session_id": sid, "operation": "audit_cost", "arguments": {"verilog": good1}, "timeout": 20.0})
         assert r_cost["status"] == "observed" and r_cost["result"]["passes_reduction_threshold"] is True, r_cost
 
@@ -1476,10 +1511,10 @@ def run_e2e_sequential_smoke(netx_bin: str) -> None:
         cert1_id = r_p1["result"]["artifact_proof"]["certificate"]["cert_id"]
 
         good2 = (
-            "module cnt4(input clk, input rst, input en, output reg [3:0] q);\n"
-            "  wire [3:0] nxt = en ? (q + 4'd1) : q;\n"
+            "module cnt8(input clk, input rst, input en, output reg [7:0] q);\n"
+            "  wire [7:0] nxt = en ? (q + 8'd1) : q;\n"
             "  always @(posedge clk or posedge rst) begin\n"
-            "    if (rst) q <= 4'd0;\n"
+            "    if (rst) q <= 8'd0;\n"
             "    else q <= nxt;\n"
             "  end\n"
             "endmodule\n"

@@ -288,17 +288,49 @@ def detect_circuit_kind(
                 for c in non_state
             )
             if has_word_cells:
+                # Re-elaborate directly from Verilog (avoiding fragile `write_json -> read_json -> techmap`
+                # round-trips across Yosys versions) so coarse word cells ($add/$mul/$mux) lower cleanly.
                 tm_json = tdir / "tm.json"
+                tm_ys = (
+                    " ".join(reads)
+                    + f" {hier}; proc; flatten -noscopeinfo; memory_map; opt_clean; opt_dff -keepdc; "
+                    + f"techmap; simplemap; opt_clean; write_json {tm_json}"
+                )
                 r_tm = run_safe(
-                    [yosys, "-q", "-p", f"read_json {post_json}; techmap; opt_clean; write_json {tm_json}"],
+                    [yosys, "-q", "-p", tm_ys],
                     cwd=tdir, timeout=min(30.0, timeout), mem_limit_mb=4096.0,
                 )
                 if r_tm.returncode == 0 and tm_json.is_file():
-                    tm_mod = (json.loads(tm_json.read_text(encoding="utf-8")).get("modules") or {}).get(top_name, {})
-                    orig_comb_gates = sum(
-                        1 for c in (tm_mod.get("cells") or {}).values()
+                    tm_mods = json.loads(tm_json.read_text(encoding="utf-8")).get("modules") or {}
+                    tm_mod = tm_mods.get(top_name) or (next(iter(tm_mods.values())) if tm_mods else {})
+                    tm_non_state = [
+                        c for c in (tm_mod.get("cells") or {}).values()
                         if c.get("type") != "$scopeinfo" and not _is_state_cell(c.get("type", ""))
+                    ]
+                    still_word = any(
+                        c.get("type", "").startswith("$") and not c.get("type", "").startswith("$_")
+                        for c in tm_non_state
                     )
+                    if still_word:
+                        # Pure-C++ AIG lowering fallback if any coarse `$` cells remain after techmap
+                        aig_json = tdir / "aig.json"
+                        aig_ys = (
+                            " ".join(reads)
+                            + f" {hier}; proc; flatten -noscopeinfo; memory_map; opt_clean; opt_dff -keepdc; "
+                            + f"techmap; simplemap; aigmap; opt_clean; write_json {aig_json}"
+                        )
+                        r_aig = run_safe(
+                            [yosys, "-q", "-p", aig_ys],
+                            cwd=tdir, timeout=min(30.0, timeout), mem_limit_mb=4096.0,
+                        )
+                        if r_aig.returncode == 0 and aig_json.is_file():
+                            aig_mods = json.loads(aig_json.read_text(encoding="utf-8")).get("modules") or {}
+                            aig_mod = aig_mods.get(top_name) or (next(iter(aig_mods.values())) if aig_mods else {})
+                            tm_non_state = [
+                                c for c in (aig_mod.get("cells") or {}).values()
+                                if c.get("type") != "$scopeinfo" and not _is_state_cell(c.get("type", ""))
+                            ]
+                    orig_comb_gates = len(tm_non_state)
             if orig_comb_gates == 0:
                 orig_comb_gates = len(non_state)
 
