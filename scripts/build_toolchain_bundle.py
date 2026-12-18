@@ -243,6 +243,16 @@ def trim_oss_cad_suite(src_root: Path, dst_root: Path, plat: str) -> dict:
             if (src_root / cand).exists() or (src_root / cand).is_symlink():
                 enqueue(cand)
 
+    # Yosys's internal `abc` pass spawns `<yosys-exe-dir>/../lib/yosys-abc` (which on Linux OSS CAD Suite
+    # is a `../bin/yosys-abc` symlink that Python 3.10's backported tarfile.data_filter can strip).
+    # Materialize `lib/yosys-abc` as a real self-relocating POSIX wrapper so it survives all tar extractors.
+    if (dst_root / 'bin' / 'yosys-abc').exists():
+        lib_abc = dst_root / 'lib' / 'yosys-abc'
+        lib_abc.parent.mkdir(parents=True, exist_ok=True)
+        if lib_abc.exists() or lib_abc.is_symlink():
+            lib_abc.unlink()
+        write_wrapper(lib_abc, '../bin/yosys-abc', 'netx-toolchain: yosys internal abc helper')
+
     # Copy Icarus Verilog runtime targets/VPIs and trace ivl/ivlpp wrappers + shared-lib deps
     ivl_dir = src_root / 'lib' / 'ivl'
     if ivl_dir.is_dir():
