@@ -29,7 +29,20 @@ def main():
     try:
         if target['task'] != 'reverse':
             raise ValueError(f"unsupported task: {target['task']!r}")
-        if op=='audit_cost':
+        if target.get('circuit_kind') == 'sequential':
+            from netx.providers.sequential import dispatch_sequential_operation
+
+            result = dispatch_sequential_operation(
+                op,
+                args,
+                inputs_dir=inputs,
+                target=target,
+                verify_cache_dir=request.get('verify_cache_dir') or str(root / '_cache'),
+                selected_artifact=request.get('selected_artifact'),
+                deadline_monotonic=request.get('worker_deadline_monotonic'),
+            )
+            answer = {'result': result, 'state': state}
+        elif op=='audit_cost':
             from netx.providers.rtl_cost import audit_source_cost
             result=audit_source_cost(inputs/target['primary'],args['verilog'])
         else:

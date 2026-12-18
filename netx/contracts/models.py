@@ -1,7 +1,7 @@
 from typing import Literal
 from pydantic import BaseModel, ConfigDict, Field
 
-# Combinational gate-level netlist reverse engineering.
+# Combinational and sequential gate-level netlist reverse engineering.
 TASKS = ('reverse',)
 
 
@@ -16,6 +16,12 @@ class OpenTarget(BaseModel):
     seed: int = 0
     # Reverse AIGER targets only: analyze a proved primitive-gate Verilog view.
     structural_view: bool = False
+    # Optional sequential overrides (auto-detected from netlist/contract.json when omitted).
+    cells_path: str | None = None
+    top: str | None = None
+    clock: str | None = None
+    reset: str | None = None
+    reset_active: Literal[0, 1] | None = None
 
 
 class Call(BaseModel):

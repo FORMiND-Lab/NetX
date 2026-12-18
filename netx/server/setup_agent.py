@@ -52,7 +52,7 @@ def _mcp_launch_spec(workspace: str | None = None, *, allow_export_path: bool = 
     ws = diag['workspace']
     env: dict[str, str] = {
         'NETX_WORKSPACE': ws,
-        'NETX_RESPONSE_VIEW': 'compact',
+        'NETX_RESPONSE_VIEW': 'focused',
         'NETX_MCP_TOOLSET': 'core',
     }
     if allow_export_path:

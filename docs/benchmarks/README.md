@@ -1,6 +1,8 @@
-# NetX Benchmarks (`v1.2.0`)
+# NetX Benchmarks (`v2.0.0`: Combinational + Sequential)
 
-Controlled 300-run evaluation comparing **NetX (`v1.2.0`)**, [**RTLREX**](https://github.com/wuqian-tang/RTLREX) ([Tang et al., arXiv:2611.10798](https://arxiv.org/abs/2611.10798)), and a **Bare** raw-EDA baseline across 50 combinational gate-level reverse-engineering circuits and two coding-agent models.
+Controlled evaluations comparing **NetX** against external and raw-EDA baselines across both **combinational** (50 circuits × 2 models × 3 arms = 300 runs) and **sequential** (`Seq-38` 38 industrial circuits × 2 arms + `LOCA-19` 19 circuits × 3 arms = 133 runs on `GPT-6.2-Astra`) gate-level netlist reverse-engineering suites.
+
+## Part I — Combinational Benchmarks (`ICCAD'22` + `EPFL`, 300 Runs)
 
 ---
 
@@ -163,8 +165,69 @@ NetX prevents all three failure modes architecturally: the untrusted LLM never c
 
 ---
 
+## Part II — Sequential Benchmarks (`Seq-38` + `LOCA-19`, 133 Runs)
+
+Controlled evaluation on **`GPT-6.2-Astra`** (`reasoning=high`, isolated `bwrap` + `workspace-write` sandbox, exact `rollout-*.jsonl` token accounting with 0 omissions) across two complementary sequential gate-level netlist suites:
+
+- **`Seq-38` (38 industrial circuits, `OrigCost = 306,152`, 2 arms: `NetX` vs. `Bare`)**: Stratified across 5 difficulty tiers (T1–T5), combining circuits drawn from published hardware reverse-engineering / RTL benchmarks (**DANA**, **Dr. RTL**, **IWLS'05**, **RealBench**, **MachSuite**, **RTLMeter**) and industrial open-source RTL repositories (**OpenHW**, **lowRISC**, **NVDLA**, **Vortex**, **Hazard3**, **SERV**, **PicoRV32**, **Corundum**, **Alex Forencich**, **ZipCPU**, **Secworks**), plus retimed/one-hot and blind functional-mutant stress tests (see complete circuit-by-circuit provenance below).
+- **`LOCA-19` (19 anonymized circuits, `OrigCost = 17,747`, 3 arms: `NetX v2.0.0` vs. `LOCA` vs. `Bare`)**: Comprises 9 **ITC'99** controllers (`b01`, `b04`, `b05`, `b07`, `b09`, `b10`, `b11`, `b12`, `b13`), 6 **IWLS'05 / OpenCores** IPs (`sasc`, `simple_spi`, `spi`, `ss_pcm`, `systemcdes`, `usb_phy`), 2 **LOCA** generated sequential benchmarks (`updown`, `fifo16x8`), and 2 open-source cores evaluated in LOCA (`serv`, `sockit_owm`).
+  - **LOCA Baseline Reproduction Note**: Because **LOCA** (*Ahmet Efe, Recep Bugra Uludag, and Ulya R. Karpuzcu, "Verified Netlist-to-RTL Recovery with LLM Agents", [arXiv:2611.25324](https://arxiv.org/abs/2611.25324), Nov 2026*) has **not released public open-source code**, our `LOCA` arm is an in-house faithful reproduction implemented strictly following Sections III–IV of the paper (Stage A deterministic structural register grouping & next-state cone splitting at `> 600` gates; Stage B parallel per-cone LLM rewriting with combinational CEC / sequential SEC fallback and up to 2 counterexample retries; Stage C hierarchical block assembly, up to 8 iterative merging rounds, cross-design cleanup, minimum-operator candidate selection, and whole-design SEC + co-simulation) under the identical `GPT-6.2-Astra (high)` model and isolated verification harness. Our reproduction achieves `19/19 (100%)` under LOCA's original lifting criterion (`equiv` + `R > 60%`), matching or exceeding the paper's best reported results.
+- **Unified Acceptance (`H`)**: Formal unbounded 1-reset-cycle sequential equivalence + `5,000`-cycle 2-state co-simulation **AND** hardened Route B `SeqRTLCost = C_ops + C_state <= 30% * (N_comb_gates + N_ffs)` (`>= 70.0%` reduction). Non-passing circuits retain `OrigCost` in fallback Total RTL Cost curves.
+
+### Sequential Total RTL Cost vs. Cumulative Output Tokens
+
+<p align="center">
+  <img src="../figures/benchmarks/cost-vs-tokens-seq.png" alt="Sequential Total RTL Cost vs Cumulative Output Tokens across Seq-38 (38) and LOCA-19 (19)" width="900" />
+</p>
+
+### Sequential Solved Circuits vs. Output Token Budget (Cactus Plot)
+
+<p align="center">
+  <img src="../figures/benchmarks/cactus-tokens-seq.png" alt="Sequential Solved Circuits vs Output Token Budget across Seq-38 (38) and LOCA-19 (19)" width="900" />
+</p>
+
+### Sequential Aggregate Results (`GPT-6.2-Astra`, `reasoning=high`)
+
+| Suite (`OrigCost`) | Arm | Native Cert | Strict `H` (`≥70%`) | Total Cost *(H fallback)* | All-Equiv Cost | 50%-Solved Out Budget | Output Tok | Total Tok | Mutual-`H` Cost | Total Wall |
+| :--- | :--- | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: |
+| **`Seq-38` (38, `306,152`)** | **NetX** | **38 / 38** | **38 / 38 (100.0%)** | **27,544 (−91.0%, −80.0% vs Bare)** | — | **16.6k (2.17×)** | **706.7k (−27.0%)** | **130.45M (−36.5%)** | **14,685 (−50.5%, 23/1/1)** | **23,331s (−3.4%)** |
+| `Seq-38` (38, `306,152`) | Bare | 0 / 38 | 25 / 38 (65.8%) | 137,835 (−55.0%) | — | 36.0k | 968.6k | 205.36M | 29,648 *(25)* | 24,156s |
+| **`LOCA-19` (19, `17,747`)** | **NetX (`v2.0.0`)** | **19 / 19** | **19 / 19 (100.0%)** | **2,335 (−86.8%, −57.3% vs Bare)** | **2,335 (−86.8%)** | 4.9k *(5.1× vs LOCA)* | 108.4k *(−88.9% vs LOCA)* | **6.12M (−26.6% vs Bare)** | **1,143 (−4.5% vs Bare)** | **2,497s (−20.9% vs Bare)** |
+| `LOCA-19` (19, `17,747`) | LOCA *(reproduced)* | 0 / 19 | 17 / 19 (89.5%) | 5,433 (−69.4%) | 2,646 (−85.1%) | 24.9k | 973.4k | 40.93M | 1,156 *(17)* | 32,504s |
+| `LOCA-19` (19, `17,747`) | Bare | 0 / 19 | 17 / 19 (89.5%) | 5,474 (−69.2%) | 2,557 (−85.6%) | **4.3k** | **106.4k** | 8.34M | 1,197 *(17)* | 3,157s |
+
+*On `LOCA-19`, both `LOCA` (reproduced) and `Bare` stop below the `70%` `SeqRTLCost` bar on the two hardest circuits (`serv`: `62.2%` LOCA / `65.8%` Bare; `systemcdes`: `66.8%` LOCA / `69.5%` Bare), whereas unified **NetX `v2.0.0` MCP** natively certifies **19/19 (100.0%)** and clears both (`serv` `457/1,539 = −70.3%`; `systemcdes` `735/2,738 = −73.2%`) — cutting **total tokens by −26.6% vs. Bare (`6.12M` vs. `8.34M`) and −85.0% (`6.7×`) vs. LOCA (`40.93M`)**, cutting **wall time by −20.9% vs. Bare (`2,497s` vs. `3,157s`) and −92.3% (`13.0×`) vs. LOCA (`32,504s`)**, and even across the 17 mutual-`H` circuits beating Bare on **every single metric** (`−4.5%` cost `1,143` vs. `1,197`, `−12.5%` output tokens `72.4k` vs. `82.7k`, `−45.7%` total tokens `3.88M` vs. `7.15M`, and `−33.8%` wall time `1,703s` vs. `2,572s`).*
+
+### Provenance of All 38 `Seq-38` Sequential Circuits
+
+Every circuit in `Seq-38` is flattened, anonymized, and preflight-checked for 1-reset-cycle determinism (`OrigCost = N_comb_gates + N_ffs`). All 38 circuits originate from the following published benchmarks and open-source hardware projects:
+
+| Source Paper / Benchmark / Project | Count | Circuits (`case_id` → original module / transformation) |
+| :--- | :---: | :--- |
+| **DANA / HAL Benchmarks** *(Albartus et al., IACR TCHES 2020; `LSI_10K` ASIC standard cells)* | **4** | `T2_01_dana_present` (`present_synopsys`), `T2_02_dana_open8` (`Open8_synopsys`), `T4_07_dana_ibex` (`ibex_synopsys`), and blind semantic-perturbation variant `T5_08_blind_ibex_pert` |
+| **Dr. RTL** *(Fang et al., arXiv:2604.14989, 2026; `hkust-zhiyao/Dr_RTL`)* | **3** | `T1_01_controller` (`control_unit`), `T1_05_pcie_ctrl` (`pcie`/`top`), `T4_06_arm_cpu2` (`risclite_mx`) |
+| **IWLS 2005 / OpenCores** *(Albrecht, IWLS 2005; also used in LOCA)* | **3** | `T2_03_systemcdes` (`des`), `T2_04_loca_spi` (`spi_top`), `T3_04_systemcaes` (`aes`) |
+| **OpenHW Group & PULP Platform** *(`cva6`, `cv32e40p`, `cvfpu`, `iDMA`)* | **5** | `T3_01_cva6_serdiv` (`serdiv`), `T3_05_cv32_alu` (`cv32e40p_alu`), `T3_06_cvfpu_fma` (`fpnew_fma_multi`), `T4_02_idma_axi` (`idma_backend_rw_axi`), and blind functional mutant `T5_07_blind_alu_mut` |
+| **lowRISC (`OpenTitan` & `Ibex`)** | **2** | `T2_05_spi_chal` (`opentitan` `spi_host` closed wrapper), `T2_07_ibex_chal` (`ibex` `ibex_multdiv_slow` closed wrapper) |
+| **Alex Forencich RTL & Corundum** *(`verilog-uart`/`axis`/`axi`/`pcie`, `corundum`)* | **6** | `T1_04_os_uart` (`verilog-uart`), `T1_06_os_axis_arb` (`axis_arb_mux`), `T4_03_dma_chal` (`axi_dma_rd`), `T4_04_tx_engine` (`corundum` `tx_engine`), `T4_09_pcie_axi_m` (`pcie_axi_master`), and retimed + one-hot `T5_03_retime_uart` |
+| **NVIDIA NVDLA** *(`nvdla/hw`)* | **2** | `T3_02_nvdla_mul` (`nvdla_cdp_mul`), and retimed Dadda pipeline `T5_05_retime_nvdla` (`nvdla_cdp_mul_int`) |
+| **Verilator RTLMeter / XiangShan** *(`verilator/rtlmeter`)* | **2** | `T2_08_xs_axi4_frag` (`AXI4Fragmenter`), and blind functional mutant `T5_06_blind_frag_mut` |
+| **RealBench / Nuclei E203** *(`IPRC-DIP/RealBench`)* | **1** | `T3_03_e203_alu` (`e203_exu_alu`) |
+| **MachSuite (HLS)** *(Reagen et al., IISWC 2014; `breagen/MachSuite`)* | **1** | `T4_08_spmv_hls` (`spmv`) |
+| **Vortex GPGPU** *(`vortexgpgpu/vortex`)* | **1** | `T3_08_vortex_md` (`VX_alu_muldiv`) |
+| **Other Open-Source RISC-V / Crypto / Peripheral IPs** | **6** | `T2_06_usb_sie` (`freecores/usbhostslave`), `T4_05_serv_rf` (`olofk/serv` `serv_rf_top`), `T4_10_hazard3_cpu` (`Wren6991/Hazard3` `hazard3_cpu_1port`), `T5_01_os_sha256` (`secworks/sha256`), `T5_02_os_picorv32_pcpi` (`YosysHQ/picorv32` `fast_mul+div`), and retimed + one-hot `T5_04_retime_zipdiv` (`ZipCPU` `div`) |
+| **NetX Hard-Pilot Constructed Sequential Units** | **2** | `T1_02_packet_chal` (`packet` retry FSM), `T1_03_accum_chal` (`accumulator` early-exit datapath) |
+
+---
+
 ## References
 
 - Wuqian Tang, Fangzhou Liu, Ruijie Wang, TingTing Hwang, Bei Yu, and Chun-Yao Wang, *"RTLREX: LLM-Guided Framework for Exact High-Level RTL Recovery"*, [arXiv:2611.10798](https://arxiv.org/abs/2611.10798), code: [github.com/wuqian-tang/RTLREX](https://github.com/wuqian-tang/RTLREX).
+- Ahmet Efe, Recep Bugra Uludag, and Ulya R. Karpuzcu, *"Verified Netlist-to-RTL Recovery with LLM Agents"* (**LOCA**), [arXiv:2611.25324](https://arxiv.org/abs/2611.25324), Nov. 2026 *(no public code released; faithfully reproduced from the paper)*.
+- Nils Albartus, Max Hoffmann, Sebastian Temme, Leonid Azriel, and Christof Paar, *"DANA: Universal Dataflow Analysis for Gate-Level Netlist Reverse Engineering"*, IACR Transactions on Cryptographic Hardware and Embedded Systems (TCHES), vol. 2020, no. 4, pp. 309–336, 2020, [DOI:10.13154/tches.v2020.i4.309-336](https://doi.org/10.13154/tches.v2020.i4.309-336), benchmarks: [github.com/emsec/hal-benchmarks](https://github.com/emsec/hal-benchmarks).
+- Wenji Fang, Yao Lu, Shang Liu, Jing Wang, Ziyan Guo, Junxian He, Fengbin Tu, and Zhiyao Xie, *"Dr. RTL: Autonomous Agentic RTL Optimization through Tool-Grounded Self-Improvement"*, [arXiv:2604.14989](https://arxiv.org/abs/2604.14989), Apr. 2026, benchmarks: [github.com/hkust-zhiyao/Dr_RTL](https://github.com/hkust-zhiyao/Dr_RTL).
+- Fulvio Corno, Matteo Sonza Reorda, and Giovanni Squillero, *"RT-level ITC'99 benchmarks and first ATPG results"*, IEEE Design & Test of Computers, vol. 17, no. 3, pp. 44–53, 2000.
+- Christoph Albrecht, *"IWLS 2005 Benchmarks"*, International Workshop on Logic & Synthesis (IWLS), 2005.
+- Brandon Reagen, Robert Adolf, Yakun Sophia Shao, Gu-Yeon Wei, and David Brooks, *"MachSuite: Benchmarks for Accelerator Design and Customized Architectures"*, IEEE International Symposium on Workload Characterization (IISWC), pp. 110–119, 2014.
 - EPFL Integrated Systems Laboratory, [*The EPFL Combinational Benchmark Suite*](https://github.com/lsils/benchmarks).
 - IEEE/ACM ICCAD 2022 CAD Contest Problem A: *Gate-Level Netlist Reverse Engineering*.

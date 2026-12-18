@@ -1,8 +1,8 @@
 """Private EDA toolchain installer for NetX (`netx install-tools`).
 
-Installs missing EDA binaries (`yosys`, `yosys-abc`, `bitwuzla`, `arisca`) into
-NetX's private toolchain directory (`~/.netx/toolchain`, overridable via
-`NETX_TOOLCHAIN_DIR` or `--toolchain-dir`).
+Installs missing EDA binaries (`yosys`, `yosys-abc`, `bitwuzla`, `iverilog`,
+`vvp`, `sby`, `arisca`) into NetX's private toolchain directory
+(`~/.netx/toolchain`, overridable via `NETX_TOOLCHAIN_DIR` or `--toolchain-dir`).
 
 Strategy:
   1. Download verified prebuilt `netx-toolchain-<platform>.tar.gz` from GitHub Releases
@@ -30,6 +30,7 @@ import urllib.request
 from netx import __version__
 from netx.application.toolchain import diagnose_environment, ensure_tool_path, toolchain_dir
 
+CORE_EDA_TOOLS = ('yosys', 'yosys-abc', 'bitwuzla', 'iverilog', 'vvp', 'sby')
 ARISCA_REPO = 'https://github.com/LittleBlackCQ/arisca.git'
 ARISCA_REV = 'ba259cd574a38e1770acd5edca18f4658183bb03'
 OSS_CAD_RELEASE_API = 'https://api.github.com/repos/YosysHQ/oss-cad-suite-build/releases?per_page=10'
@@ -296,7 +297,7 @@ def _install_oss_cad_suite(tc_dir: Path, *, plat: str | None, log_fn) -> dict:
             _safe_extract_tar(tar, tc_dir, skip_outside_links=True)
 
     installed_bins: list[str] = []
-    for tool in ('yosys', 'yosys-abc', 'bitwuzla', 'sby'):
+    for tool in ('yosys', 'yosys-abc', 'bitwuzla', 'sby', 'yosys-smtbmc', 'iverilog', 'vvp'):
         src = tc_dir / 'oss-cad-suite' / 'bin' / tool
         if src.is_file():
             wrap = bin_dir / tool
@@ -384,7 +385,7 @@ def install_eda_tools(
         ensure_tool_path()
         before = diagnose_environment()
         bins = before['binaries']
-        have_eda = all(bins.get(t, {}).get('available') for t in ('yosys', 'yosys-abc', 'bitwuzla'))
+        have_eda = all(bins.get(t, {}).get('available') for t in CORE_EDA_TOOLS)
         have_arisca = bool(bins.get('arisca', {}).get('available'))
 
         def _log(msg: str) -> None:
@@ -419,13 +420,13 @@ def install_eda_tools(
 
         ensure_tool_path()
         mid = diagnose_environment()['binaries']
-        have_eda = all(mid.get(t, {}).get('available') for t in ('yosys', 'yosys-abc', 'bitwuzla'))
+        have_eda = all(mid.get(t, {}).get('available') for t in CORE_EDA_TOOLS)
         have_arisca = bool(mid.get('arisca', {}).get('available'))
 
         if not skip_eda:
             if have_eda:
                 if 'prebuilt_bundle' not in actions or actions['prebuilt_bundle'].get('status') != 'installed':
-                    _log('Reusing existing yosys, yosys-abc, and bitwuzla.')
+                    _log('Reusing existing EDA binaries (yosys, yosys-abc, bitwuzla, iverilog, vvp, sby).')
                     actions['oss_cad_suite'] = {'status': 'reused'}
             else:
                 try:

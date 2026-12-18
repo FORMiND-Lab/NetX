@@ -4,8 +4,8 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "netx-eda"
-version = "1.2.0"
-description = "From netlists to semantics: formal combinational gate-level netlist reverse engineering for LLMs and EDA workflows"
+version = "2.0.0"
+description = "From netlists to semantics: formal combinational and sequential gate-level netlist reverse engineering for LLMs and EDA workflows"
 readme = "README.md"
 license = "Apache-2.0"
 authors = [

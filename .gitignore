@@ -24,6 +24,7 @@ refer/
 .venv
 benchmarks/epfl/cases/
 docs/
+papers/
 exp/
 benchmarks/
 tests/

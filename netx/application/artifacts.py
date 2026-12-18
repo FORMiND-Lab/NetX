@@ -264,18 +264,22 @@ def rewrite_input(ledger,session_id,evidence_id,artifact_sha256):
     source_sha=hashlib.sha256(base64.b64decode(target['files'][target['primary']])).hexdigest()
     total = result.get('outputs_total')
     if (target['task']!='reverse'
-            or record['operation'] not in ('check_artifact','check_rewrite','pack_weighted_sum','recover_arithmetic','recover_idioms','recover_portfolio')
+            or record['operation'] not in ('check_artifact','check_rewrite','pack_weighted_sum','recover_arithmetic','recover_idioms','recover_portfolio','seq_recover')
             or record['status']!='proved' or result.get('artifact_status')!='proved'
-            or result.get('scope')!='combinational-all-original-outputs'
+            or result.get('scope') not in ('combinational-all-original-outputs', 'sequential-all-original-outputs')
             or result.get('original_source_sha256')!=source_sha
-            or 'legal_domain' not in result
+            or (result.get('scope') == 'combinational-all-original-outputs' and 'legal_domain' not in result)
             or type(total) is not int or total<=0 or result.get('proved_outputs')!=total
             or proof.get('status')!='proved' or proof.get('artifact_sha256')!=artifact_sha256):
         raise ValueError('rewrite requires an authenticated complete original-source artifact proof')
-    return revision,{'verilog':text,'artifact_sha256':artifact_sha256,'source_sha256':source_sha,
-                     'legal_domain':result['legal_domain'],'evidence_id':record['evidence_id'],
-                     'revision':record['revision'],'outputs_total':total,
-                     'proof_input_view':result.get('proof_input_view')}
+    out={'verilog':text,'artifact_sha256':artifact_sha256,'source_sha256':source_sha,
+         'legal_domain':result.get('legal_domain', {}),'evidence_id':record['evidence_id'],
+         'revision':record['revision'],'outputs_total':total,
+         'proof_input_view':result.get('proof_input_view')}
+    if result.get('scope') == 'sequential-all-original-outputs':
+        out['certificate'] = proof.get('certificate')
+        out['certified_cand_ni_ffs'] = proof.get('certified_cand_ni_ffs')
+    return revision,out
 
 
 def _validate_export_filename(filename: str) -> str:
@@ -378,24 +382,35 @@ def export_artifact(
                     )
     files={name:data}
     if task=='reverse':
-        hints=_hints(record,artifact_sha256,include_decomposition,ledger=ledger)
-        if hints is not None:files['witnesses.json']=hints
-        if (record['operation']=='recover_portfolio' and record['status']=='proved' and include_decomposition
-                and record['result'].get('portfolio', {}).get('selected_strategy')=='shifted-hierarchy'):
-            from .partitioning import partition_jobs
+        if target.get('circuit_kind') == 'sequential':
+            cert = ((record.get('result') or {}).get('artifact_proof') or {}).get('certificate')
+            if isinstance(cert, dict):
+                cert_envelope = {
+                    'artifact_sha256': artifact_sha256,
+                    'original_source_sha256': (record.get('result') or {}).get('original_source_sha256'),
+                    'evidence_id': evidence_id,
+                    'certificate': cert,
+                }
+                files['seq_certificate.json'] = (json.dumps(cert_envelope, indent=2, sort_keys=True) + '\n').encode('utf-8')
+        else:
+            hints=_hints(record,artifact_sha256,include_decomposition,ledger=ledger)
+            if hints is not None:files['witnesses.json']=hints
+            if (record['operation']=='recover_portfolio' and record['status']=='proved' and include_decomposition
+                    and record['result'].get('portfolio', {}).get('selected_strategy')=='shifted-hierarchy'):
+                from .partitioning import partition_jobs
 
-            trials=record['result']['portfolio']['strategy_trials']
-            selected=[trial for trial in trials
-                      if trial['strategy']=='shifted-hierarchy' and trial['status']=='proved']
-            if hints is None or len(selected)!=1:
-                raise ValueError('expected a proved hierarchy with decomposition and one partition plan')
-            plan=selected[0]['partition_plan']
-            partition_jobs(plan,artifact_sha256,json.loads(hints)['decomposition'])
-            plan_bytes=json.dumps(plan,sort_keys=True,ensure_ascii=False).encode()
-            if len(plan_bytes)>65536:
-                raise ValueError('partition plan exceeds65536 bytes')
-            files['partition_plan.json']=plan_bytes
-    _install(directory,files,deadline,task=='reverse')
+                trials=record['result']['portfolio']['strategy_trials']
+                selected=[trial for trial in trials
+                          if trial['strategy']=='shifted-hierarchy' and trial['status']=='proved']
+                if hints is None or len(selected)!=1:
+                    raise ValueError('expected a proved hierarchy with decomposition and one partition plan')
+                plan=selected[0]['partition_plan']
+                partition_jobs(plan,artifact_sha256,json.loads(hints)['decomposition'])
+                plan_bytes=json.dumps(plan,sort_keys=True,ensure_ascii=False).encode()
+                if len(plan_bytes)>65536:
+                    raise ValueError('partition plan exceeds65536 bytes')
+                files['partition_plan.json']=plan_bytes
+    _install(directory,files,deadline,task=='reverse' and target.get('circuit_kind')!='sequential')
     return {'status':'observed','proof_admission':False,'session_id':session_id,
             'target_digest':target['target_digest'],'source_evidence_id':evidence_id,
             'source_revision':record['revision'],'observed_session_revision':revision,

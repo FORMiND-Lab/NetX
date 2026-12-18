@@ -19,6 +19,7 @@ _HEAVY_OPERATIONS = frozenset({
     'check_artifact', 'check_rewrite', 'recover_portfolio', 'recover_arithmetic',
     'recover_idioms', 'recover', 'prove_component_chunk',
     'propose_shifted_hierarchy', 'pack_weighted_sum', 'verify_ir', 'finalize',
+    'seq_recover', 'seq_step_diff',
 })
 _PREWARM_LOCK = threading.Lock()
 _PREWARM_INFLIGHT: set[tuple[str, str]] = set()
@@ -38,6 +39,8 @@ def _maybe_prewarm_original_aig(app: Investigation, record: dict, logger: loggin
         return
     session_id = record.get('session_id')
     result = record.get('result') or {}
+    if result.get('circuit_kind') == 'sequential':
+        return
     gates = result.get('gates')
     top_name = result.get('case') or 'top'
     if not isinstance(session_id, str) or not isinstance(gates, int) or gates < _PREWARM_MIN_GATES:
@@ -496,39 +499,35 @@ async def _run_with_progress(
 
 
 _CORE_INSTRUCTIONS = (
-    'NetX neuro-symbolic combinational RTL reverse-engineering and formal equivalence verification server.\n'
+    'NetX neuro-symbolic combinational & sequential gate-level RTL reverse-engineering and formal equivalence verification server.\n'
     'Core soundness rules: candidate, observed, sim_only, pending, and unknown results are NEVER proofs; only status="proved" '
     'certifies equivalence. Every call records immutable evidence; use expected_revision to guard concurrent edits.\n'
-    'Default Reverse-RTL workflow (4 steps, even on a one-sentence request):\n'
-    '1. Call open_target(path=...) first to inspect ports, gate_histogram, max_depth, and recommended_timeouts.\n'
-    '2. Run a bounded automatic baseline probe: recover_rtl(session_id) (defaults to mode="portfolio", timeout=90s).\n'
-    '   - If status="proved" and quality_accepted=True (cost <=30% of original primitive gates): immediately materialize via '
+    'Default Reverse-RTL workflow (4 steps, auto-adapts to combinational or sequential targets):\n'
+    '1. Call open_target(path=...) first — NetX automatically detects circuit_kind ("combinational" or "sequential"), ports, '
+    'clock/reset (for sequential), gate/FF counts, max_allowed_cost (<=30%), and recommended_timeouts.\n'
+    '2. Run the bounded automatic baseline probe: recover_rtl(session_id) (defaults to mode="portfolio", timeout=90s).\n'
+    '   - Combinational: runs arithmetic + weighted + idioms portfolio.\n'
+    '   - Sequential: runs 0-token structural register grouping, cone extraction, word-level pre-lifting (dossier.md, folded_cones.v, '
+    'prelift.v, prelift_state_map.json, arch_map.json), and certifies prelift.v as an anchored baseline when feasible.\n'
+    '   - If status="proved" and quality_accepted=True (cost <=30%): immediately materialize via '
     'export_artifact(session_id, evidence_id, artifact_sha256, path=<target_file>).\n'
     '   - If status="proved" with cost >30% (quality_warning): save as baseline and simplify via check_rtl_rewrite.\n'
-    '   - If status="unknown": move directly to white-box analysis and write high-level behavioral RTL.\n'
-    '3. Verify handwritten RTL via check_rtl(session_id, verilog_path=...) — pick the verification route from the high-level '
-    'structure you authored: use direct check_rtl for single-stage/control/structurally-close RTL, or pass strategy '
-    '({cuts:[...]}, {split:{controls:[...]}}, or {bridge:{verilog:...}}) upfront when you already know the RTL is a deep '
-    'multi-stage arithmetic pipeline, narrow-control dispatched datapath, or structurally far from the netlist (proving a '
-    'structurally aligned baseline first and refactoring via check_rtl_rewrite is often much faster). Do NOT run a mandatory '
-    'audit_rtl_cost -> sim_only -> full 3-call sequence; keep background=False by default, only poll_job(wait_seconds=45) on '
-    'status="pending", and combine your semantic understanding with timeout_telemetry if unknown.\n'
+    '   - If status="observed"/"unknown": inspect analysis_dir/cones (seq_cone, seq_table, seq_check_cone) or white-box netlist and author behavioral RTL.\n'
+    '3. Verify handwritten RTL via check_rtl(session_id, verilog_path=...) — auto-routes to combinational CEC/SCA/cuts/split/bridge '
+    'or sequential LCF 1-reset-cycle SEC (co-sim + 1-step bijection ABC CEC + Dual-Rail X-Barrier NI + Arisca mul-cut + word-level Bitwuzla + rIC3 + ABC dprove/pdr). '
+    'For sequential targets, pass strategy={"state_map_path": "..."} when reusing a state map, or use invoke("seq_sim_diff"/"seq_step_diff") on mismatches/unknowns.\n'
     '4. Always deliver proved RTL via export_artifact BEFORE optimizing (protected against overwriting a lower-cost proved file). '
-    'After saving your first proved passing baseline (<=30% cost), you may freely explore cheaper algorithms locally using audit_rtl_cost '
-    'and your own simulation/SMT scripts without certifying intermediate dead ends, then certify your winning lower-cost candidate(s) via '
-    'check_rtl_rewrite (at most 3 optimization certification attempts; a proved check_rtl_rewrite is already a full transitive certificate '
-    'ready for export_artifact—do not redundantly re-run check_rtl on the same file). '
-    'check_rtl_rewrite automatically runs word-level PolynomialRTL, multi-solver BV-SMT (bitwuzla/z3/cvc5), and word-level frontier sweeping '
-    'before AIG bit-blasting; for cross-algorithmic rewrites, pass proof_script_path (an isolated Python LCF tactic script calling NetX '
-    'trusted kernel `k.bv`/`k.eval`/`k.math`/`k.signals`) or declarative strategy ({cuts, split, bridge, proof}). '
-    'Enforce a 2-strike circuit-breaker: if check_rtl or check_rtl_rewrite returns unknown twice on the same candidate architecture/route, '
-    'switch proof paradigm or stop cleanly and deliver the best already-proved artifact.'
+    'After saving your first proved passing baseline (<=30% cost), explore locally using audit_rtl_cost and certify winning lower-cost '
+    'candidates via check_rtl_rewrite (at most 3 optimization certification attempts; supports combinational word-level SMT/LCF proof_script '
+    'or sequential LCF SEQ_TRANS with Reset-NI propagation, plus refactor_control=True for both). '
+    'Enforce a 2-strike circuit-breaker: if check_rtl or check_rtl_rewrite returns unknown twice on the same route, switch paradigm or deliver the best already-proved artifact.'
 )
 
 _SERVER_INSTRUCTIONS = (
     _CORE_INSTRUCTIONS
-    + '\nFull-toolset extras: operations(session_id, summary=True) lists stable symbolic ops (pass include_legacy=True for legacy ops), '
-    'and invoke/invoke_batch expose expert overlay ops (replace, focus, define, cone, frontier, simulate).'
+    + '\nFull-toolset extras: operations(session_id, summary=True) lists available operations for this session '
+    '(combinational overlay ops like cone/frontier/simulate, or sequential probes seq_cone/seq_check_cone/seq_table/seq_sim_diff/seq_step_diff), '
+    'and invoke/invoke_batch execute them.'
 )
 
 
@@ -571,11 +570,31 @@ def _recommended_timeouts(app: Investigation, session_id: str) -> dict:
         for item in items:
             if item.get('operation') == 'overview':
                 rec = (item.get('result') or {}).get('recommended_timeouts')
-                if isinstance(rec, dict) and 'abc_timeout' in rec:
-                    return rec
+                if isinstance(rec, dict):
+                    if 'abc_timeout' in rec:
+                        return rec
+                    if 'proof_timeout' in rec:
+                        pt = float(rec['proof_timeout'])
+                        return {
+                            'abc_timeout': pt,
+                            'arithmetic_timeout': pt,
+                            'outer_timeout': float(rec.get('outer_timeout', pt + 60.0)),
+                            'cold_first_call_extra_s': 0.0,
+                        }
     except Exception:
         pass
     return default
+
+
+def _expand_invoke_verilog_path(operation: str, arguments: dict) -> dict:
+    if operation not in ('audit_cost', 'check_artifact', 'check_rewrite', 'seq_check_cone', 'seq_sim_diff', 'seq_step_diff'):
+        return arguments
+    if not isinstance(arguments, dict) or 'verilog_path' not in arguments:
+        return arguments
+    out = dict(arguments)
+    vpath = out.pop('verilog_path')
+    out['verilog'] = _read_verilog_arg(out.get('verilog'), vpath)
+    return out
 
 
 def create_server(workspace=None,response_view='compact',artifact_directory=None,allow_export_to_path=False,max_concurrent_proofs:int|None=None,sync_wait_cap_s:float|None=None,toolset:str|None=None):
@@ -617,23 +636,28 @@ def create_server(workspace=None,response_view='compact',artifact_directory=None
             return diag
 
     @server.tool()
-    async def open_target(path:str,task:str='reverse',seed:int=0,structural_view:bool=False,timeout:float|None=None,ctx:Context|None=None)->dict:
-        """Snapshot a combinational gate-level netlist target (.v or .aig) and bind a reverse-engineering session. Returns session_id, overview (ports, gate_histogram, max_depth, recommended_timeouts), and next-step guidance. structural_view=true analyzes an AIGER target through a primitive-gate Verilog view proved equivalent to it (defaults to 300s timeout)."""
+    async def open_target(path:str,task:str='reverse',seed:int=0,structural_view:bool=False,cells_path:str|None=None,top:str|None=None,clock:str|None=None,reset:str|None=None,reset_active:int|None=None,timeout:float|None=None,ctx:Context|None=None)->dict:
+        """Snapshot a combinational or sequential gate-level netlist target (.v, .sv, or .aig) and bind a reverse-engineering session. Automatically detects circuit_kind ("combinational" or "sequential") and sibling cells.v/contract.json; optional cells_path/top/clock/reset/reset_active override sequential auto-inference. Returns session_id, overview, and next-step guidance."""
         req=dict(path=path,task=task,seed=seed,structural_view=structural_view)
+        if cells_path is not None:req['cells_path']=cells_path
+        if top is not None:req['top']=top
+        if clock is not None:req['clock']=clock
+        if reset is not None:req['reset']=reset
+        if reset_active is not None:req['reset_active']=int(reset_active)
         eff_timeout=min(600.0,max(10.0,float(timeout if timeout is not None else (300.0 if structural_view else 120.0))))
-        rec=await _dispatch(ctx,'open_target',None,eff_timeout,lambda _ce: app.open(req,timeout=eff_timeout),heavy=False,view_fn=lambda r: r)
+        rec=await _dispatch(ctx,'open_target',None,eff_timeout,lambda _ce: app.open(req,timeout=eff_timeout),heavy=False,view_fn=view)
         _maybe_prewarm_original_aig(app,rec,mcp_log)
         return rec
 
     @server.tool()
     async def audit_rtl_cost(session_id:str,verilog:str|None=None,verilog_path:str|None=None,ctx:Context|None=None)->dict:
-        """Fast (<0.5s warm) source-RTL operator cost audit against the opened target (denominator = original primitive gate count). Pass verilog_path (preferred) or inline verilog. Use when actively trimming cost; check_rtl already includes cost audit."""
+        """Fast source-RTL operator cost audit against the opened target (combinational: ICCAD'22 C_ops / N_gates; sequential: Route B SeqRTLCost = (C_ops + C_state) / (N_comb + N_ffs)). Pass verilog_path (preferred) or inline verilog."""
         text=_read_verilog_arg(verilog,verilog_path)
         return await _dispatch(ctx,'audit_cost',session_id,60.0,lambda ce: app.call(dict(session_id=session_id,operation='audit_cost',arguments={'verilog':text},timeout=60.0),cancel_event=ce),heavy=False)
 
     @server.tool()
     async def check_rtl(session_id:str,verilog:str|None=None,verilog_path:str|None=None,sim_only:bool=False,strategy:dict|None=None,witnesses:dict[str,str]|None=None,abc_timeout:float|None=None,arithmetic_timeout:float|None=None,timeout:float|None=None,expected_revision:int|None=None,background:bool=False,ctx:Context|None=None)->dict:
-        """Verify closed combinational candidate RTL against every original output. Pass verilog_path (preferred) or inline verilog. Full mode (sim_only=False) already runs CEX replay, multi-density simulation, source-RTL operator cost audit, and formal proof in one call (auto-applies recommended_timeouts when omitted). Keep background=False so fast proofs return immediately; only poll_job when status='pending' is returned. Optional untrusted strategy supports {cuts:[...]}, {split:{controls:[...]}}, or {bridge:{verilog:...}}."""
+        """Verify candidate combinational or sequential RTL against every original output (auto-dispatches by session circuit_kind). Pass verilog_path (preferred) or inline verilog. Full mode (sim_only=False) runs co-sim/simulation, source-RTL operator cost audit, and unbounded formal equivalence proof in one call. Optional strategy supports combinational {cuts, split, bridge} or sequential {state_map, state_map_path}."""
         text=_read_verilog_arg(verilog,verilog_path)
         rec_to=await anyio.to_thread.run_sync(lambda: _recommended_timeouts(app,session_id))
         if sim_only:
@@ -661,7 +685,7 @@ def create_server(workspace=None,response_view='compact',artifact_directory=None
 
     @server.tool()
     async def check_rtl_rewrite(session_id:str,evidence_id:str,artifact_sha256:str,verilog:str|None=None,verilog_path:str|None=None,refactor_control:bool=False,strategy:dict|None=None,proof_script:str|None=None,proof_script_path:str|None=None,abc_timeout:float=60.0,timeout:float=180.0,expected_revision:int|None=None,background:bool=False,ctx:Context|None=None)->dict:
-        """Verify simplified candidate RTL against an already-proved same-session baseline (evidence_id + artifact_sha256) by transitivity. A proved result is already a complete certificate ready for export_artifact (no redundant check_rtl needed). Automatically runs word-level PolynomialRTL, multi-solver BV-SMT (bitwuzla/z3/cvc5), and word-level frontier sweeping BEFORE AIG bit-blasting. Set refactor_control=True (verilog optional) to deterministically lift flat concatenated muxes and shared-guard `?:`/`&&`/`||` chains into certified latch-free `always @* if/else` blocks in one step. For cross-algorithmic rewrites, pass proof_script_path or declarative strategy ({cuts, split, bridge, proof}). Pass verilog_path (preferred) or inline verilog."""
+        """Verify simplified combinational or sequential RTL against an already-proved same-session baseline (evidence_id + artifact_sha256) by transitivity (combinational PolynomialRTL/BV-SMT/LCF proof_script or sequential LCF SEQ_TRANS with Reset-NI propagation). Set refactor_control=True (verilog optional) for 0-token certified control-flow lifting. Pass verilog_path (preferred) or inline verilog."""
         args={'evidence_id':evidence_id,'artifact_sha256':artifact_sha256,'abc_timeout':abc_timeout}
         if refactor_control:
             args['refactor_control']=True
@@ -681,7 +705,7 @@ def create_server(workspace=None,response_view='compact',artifact_directory=None
 
     @server.tool()
     async def recover_rtl(session_id:str,mode:str='portfolio',abc_timeout:float=20.0,timeout:float=90.0,expected_revision:int|None=None,background:bool=False,ctx:Context|None=None)->dict:
-        """Run automatic bounded RTL recovery on an opened reverse target (fast first-step probe; defaults to mode='portfolio', timeout=90s). mode='portfolio' (recommended: arithmetic + weighted + idioms), 'idioms' (decoders/mux/shifts/popcount/LUTs), or 'arithmetic' (exact polynomial arithmetic). Returns proved candidate, cost audit, evidence_id, and artifact_sha256 ready for export_artifact or check_rtl_rewrite."""
+        """Run automatic bounded RTL recovery on an opened target (defaults to mode='portfolio', timeout=90s). Combinational targets run arithmetic + weighted + idioms portfolio; sequential targets run 0-token structural register grouping, cone folding, word-level pre-lifting (dossier/cones/prelift.v), and optional baseline certification."""
         op_map={'idioms':'recover_idioms','arithmetic':'recover_arithmetic','portfolio':'recover_portfolio'}
         if mode not in op_map:
             raise ValueError("mode must be one of 'portfolio', 'idioms', or 'arithmetic'")
@@ -731,12 +755,13 @@ def create_server(workspace=None,response_view='compact',artifact_directory=None
 
         @server.tool()
         async def invoke(session_id:str,operation:str,arguments:dict,timeout:float=60.0,expected_revision:int|None=None,background:bool=False,ctx:Context|None=None)->dict:
-            """Execute a validated symbolic operation with a hard deadline and atomic snapshot commit. Set background=True (or poll returned status='pending') for long operations."""
-            is_heavy=operation in _HEAVY_OPERATIONS and not (operation=='check_artifact' and bool((arguments or {}).get('sim_only')))
+            """Execute a validated symbolic or sequential probe operation with a hard deadline and atomic snapshot commit. Supports verilog_path expansion for seq_check_cone/seq_sim_diff/seq_step_diff."""
+            eff_args = _expand_invoke_verilog_path(operation, arguments)
+            is_heavy=operation in _HEAVY_OPERATIONS and not (operation=='check_artifact' and bool((eff_args or {}).get('sim_only')))
             enqueued=time.monotonic()
             return await _dispatch(
                 ctx,f'invoke({operation})',session_id,float(timeout),
-                lambda ce: app.call(dict(session_id=session_id,operation=operation,arguments=arguments,timeout=max(1.0,float(timeout)-(time.monotonic()-enqueued)),expected_revision=expected_revision),cancel_event=ce),
+                lambda ce: app.call(dict(session_id=session_id,operation=operation,arguments=eff_args,timeout=max(1.0,float(timeout)-(time.monotonic()-enqueued)),expected_revision=expected_revision),cancel_event=ce),
                 heavy=is_heavy,background=background,
             )
 
@@ -746,11 +771,16 @@ def create_server(workspace=None,response_view='compact',artifact_directory=None
             Stop on unknown/refuted/error; committed prefixes remain. Each item has
             its own evidence, not a batch proof. No dynamic references or branching.
             """
-            is_heavy=any(isinstance(c,dict) and c.get('operation') in _HEAVY_OPERATIONS for c in (calls or []))
+            eff_calls=[
+                ({**c,'arguments':_expand_invoke_verilog_path(c.get('operation',''),c['arguments'])}
+                 if isinstance(c,dict) and 'arguments' in c else c)
+                for c in (calls or [])
+            ]
+            is_heavy=any(isinstance(c,dict) and c.get('operation') in _HEAVY_OPERATIONS for c in eff_calls)
             enqueued=time.monotonic()
             return await _dispatch(
                 ctx,'invoke_batch',session_id,float(timeout),
-                lambda ce: app.batch(dict(session_id=session_id,calls=calls,timeout=max(1.0,float(timeout)-(time.monotonic()-enqueued)),expected_revision=expected_revision),cancel_event=ce),
+                lambda ce: app.batch(dict(session_id=session_id,calls=eff_calls,timeout=max(1.0,float(timeout)-(time.monotonic()-enqueued)),expected_revision=expected_revision),cancel_event=ce),
                 heavy=is_heavy,background=background,view_fn=view_batch,
             )
 
@@ -846,7 +876,7 @@ def main():
     allow_export=os.environ.get('NETX_ALLOW_EXPORT_PATH','').strip().lower() in ('1','true','yes')
     create_server(
         workspace=workspace,
-        response_view=os.environ.get('NETX_RESPONSE_VIEW','compact'),
+        response_view=os.environ.get('NETX_RESPONSE_VIEW','focused'),
         artifact_directory=os.environ.get('NETX_ARTIFACT_DIRECTORY'),
         allow_export_to_path=allow_export,
         toolset=os.environ.get('NETX_MCP_TOOLSET') or None,
