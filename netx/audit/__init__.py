@@ -15,6 +15,7 @@ from .verify import (
     audit_cone_behavior,
     audit_equiv_subcircuit,
     audit_export_gates,
+    audit_trigger_witness,
 )
 
 __all__ = [
@@ -28,6 +29,7 @@ __all__ = [
     "audit_cone_behavior",
     "audit_equiv_subcircuit",
     "audit_export_gates",
+    "audit_trigger_witness",
     "build_audit_dossier",
     "parse_gate_netlist",
 ]

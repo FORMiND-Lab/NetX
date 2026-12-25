@@ -1619,11 +1619,13 @@ def test_audit_trojan_unit_contracts() -> None:
         async def _check_mcp():
             r1 = _unwrap(await srv.call_tool("audit_netlist", {"path": str(neg_p)}))
             r2 = _unwrap(await srv.call_tool("audit_batch", {"audit_id": r1["audit_id"], "calls": [{"op": "cone", "targets": ["dout"]}]}))
+            r_wit = _unwrap(await srv.call_tool("audit_trigger_witness", {"audit_id": r1["audit_id"], "trigger_net": "dout[0]", "target_value": 1, "max_cycles": 6}))
             r3 = _unwrap(await srv.call_tool("audit_export_gates", {"audit_id": r1["audit_id"], "verdict": "NO_TROJAN", "output_path": str(out_txt)}))
-            return r1, r2, r3
+            return r1, r2, r_wit, r3
 
-        r1, r2, r3 = asyncio.run(_check_mcp())
+        r1, r2, r_wit, r3 = asyncio.run(_check_mcp())
         assert r1["circuit_kind"] == "sequential" and r2["n_calls"] == 1
+        assert r_wit["status"] == "sat" and r_wit["verified_on_graph"] is True
         assert r3["verdict"] == "NO_TROJAN" and out_txt.read_text(encoding="utf-8") == "NO_TROJAN\n"
         # Exercise audit_batch_calls directly as well
         assert audit_batch_calls(g_pos, [{"op": "cone", "targets": ["n2"]}])["n_calls"] == 1

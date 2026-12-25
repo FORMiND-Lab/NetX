@@ -17,6 +17,7 @@ from netx.audit import (
     audit_cone_behavior as _audit_cone_behavior,
     audit_equiv_subcircuit as _audit_equiv_subcircuit,
     audit_export_gates as _audit_export_gates,
+    audit_trigger_witness as _audit_trigger_witness,
 )
 from netx.domain.identity import implementation_id
 from netx.domain.unknowns import RecordUnknown, UpdateUnknown, Status
@@ -528,8 +529,8 @@ _CORE_INSTRUCTIONS = (
     'candidates via check_rtl_rewrite (at most 3 optimization certification attempts; supports combinational word-level SMT/LCF proof_script '
     'or sequential LCF SEQ_TRANS with Reset-NI propagation, plus refactor_control=True for both). '
     'Enforce a 2-strike circuit-breaker: if check_rtl or check_rtl_rewrite returns unknown twice on the same route, switch paradigm or deliver the best already-proved artifact.\n'
-    'Hardware Security / Trojan Audit workflow (zero-name-loss original-gate provenance, no whole-circuit prelift bloat): '
-    'audit_netlist(path=...) -> audit_batch(...) / audit_cone(...) / audit_equiv(...) -> audit_export_gates(...).'
+    'Hardware Security / Trojan Audit workflow (zero-name-loss original-gate provenance, no whole-circuit prelift bloat, supports both reference-guided & golden-free open-set auditing): '
+    'audit_netlist(path=...) -> audit_batch(...) / audit_cone(...) / audit_equiv(...) / audit_trigger_witness(...) -> audit_export_gates(...).'
 )
 
 _SERVER_INSTRUCTIONS = (
@@ -924,12 +925,25 @@ def create_server(workspace=None,response_view='compact',artifact_directory=None
 
     @server.tool()
     async def audit_batch(audit_id:str,calls:list[dict],timeout:float=60.0,ctx:Context|None=None)->dict:
-        """Execute 1–16 planned `cone` (`audit_cone`) and/or `equiv` (`audit_equiv`) checks in ONE single tool call to minimize turns and token overhead. Each item needs `op` ('cone' or 'equiv'), `targets`, optional `label`, and the usual arguments for that op."""
+        """Execute 1–16 planned `cone` (`audit_cone`), `equiv` (`audit_equiv`), and/or `witness` (`audit_trigger_witness`) checks in ONE single tool call to minimize turns and token overhead. Each item needs `op` ('cone', 'equiv', or 'witness'), `targets` (or `trigger_net` for 'witness'), optional `label`, and the usual arguments for that op."""
         eff_to=min(180.0,max(5.0,float(timeout)))
         def _do(_ce):
             sess=audits.get(audit_id)
             return _audit_batch_calls(sess.graph,calls,timeout_s=eff_to)
         return await _dispatch(ctx,'audit_batch',None,eff_to,_do,heavy=True,background=False,view_fn=lambda r: r)
+
+    @server.tool()
+    async def audit_trigger_witness(audit_id:str,trigger_net:str,target_value:int=1,max_cycles:int=16,reset_signal:str|None=None,reset_active:int|None=None,comb_only:bool=False,timeout:float=30.0,ctx:Context|None=None)->dict:
+        """Formally synthesize a cycle-accurate trigger activation witness (`yosys` + `btormc` BMC, independently self-verified on `GateGraph`), estimate trigger rareness, and compute exact forward differential payload impact (`affected_po_buses`, `xor_flip_when_active`, `forced_when_active`, `affected_seq_sinks`) for any candidate trigger net or gate instance."""
+        eff_to=min(180.0,max(5.0,float(timeout)))
+        def _do(_ce):
+            sess=audits.get(audit_id)
+            return _audit_trigger_witness(
+                sess.graph,trigger_net,target_value=target_value,max_cycles=max_cycles,
+                reset_signal=reset_signal,reset_active=reset_active,comb_only=comb_only,
+                timeout_s=eff_to,
+            )
+        return await _dispatch(ctx,'audit_trigger_witness',None,eff_to,_do,heavy=True,background=False,view_fn=lambda r: r)
 
     @server.tool()
     async def audit_export_gates(audit_id:str,verdict:str='TROJANED',targets:list[str]|None=None,stop_nets:list[str]|None=None,include_dffs:bool=False,trojan_regs:list[str]|None=None,include_async_ctrl:bool=True,exclude_alias_bufs:bool=True,exclude_shared_fanout:bool=False,exclude_gates:list[str]|None=None,extra_gates:list[str]|None=None,output_path:str|None=None)->dict:

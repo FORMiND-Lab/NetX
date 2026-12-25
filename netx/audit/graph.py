@@ -1,9 +1,15 @@
-"""Exact original-gate provenance graph (`GateGraph`) and vectorized bit-parallel simulator."""
+"""Exact original-gate provenance graph (`GateGraph`) and vectorized bit-parallel simulator.
+
+Supports both Verilog built-in primitives (`and`, `or`, `nand`, `nor`, `xor`, `xnor`, `not`, `buf`)
+and technology-neutral named-pin cell libraries (`AND2`, `OR2`, `NAND2`, `NOR2`, `XOR2`, `XNOR2`,
+`NOT`, `BUF`, `dff`, `DFF_PN0`/`DFF_PN1`/`DFF_PP0`/`DFF_PP1`/`DFF_P`, and `dlatch`/`DLATCH_*`),
+with O(|G|) bitmask Register Dependency Graph (RDG) construction scaling smoothly to 200k+ gates.
+"""
 
 from __future__ import annotations
 
 from collections import defaultdict, deque
-from dataclasses import dataclass, field
+from dataclasses import dataclass
 from pathlib import Path
 import re
 from typing import Iterable
@@ -27,13 +33,17 @@ _PRIM_RE = re.compile(
     rf"^(and|or|nand|nor|xor|xnor|not|buf)\s+({_IDENT_PAT})\s*\((.*)\)\s*$",
     re.S,
 )
+# Allow optional Verilog parameter override `#(...)` between cell type and instance name (e.g. Ibex DFF_PN0 #(.INIT(...)) g0 (...))
 _INST_RE = re.compile(
-    rf"^([A-Za-z_]\w*)\s+({_IDENT_PAT})\s*\((.*)\)\s*$",
+    rf"^([A-Za-z_]\w*)\s*(?:#\s*\([^;]*?\)\s*)?({_IDENT_PAT})\s*\((.*)\)\s*$",
     re.S,
 )
 _ASSIGN_RE = re.compile(r"^assign\s+([^=]+?)\s*=\s*(.+)$", re.S)
 _NAMED_PIN_RE = re.compile(r"\.([A-Za-z_]\w*)\s*\(\s*([^()]*?)\s*\)")
 _BIT_REF_RE = re.compile(rf"^({_IDENT_PAT})\[(\d+)\]$")
+
+# Map named-pin combinational cell prefixes to canonical primitive kinds
+_NAMED_COMB_RE = re.compile(r"^(AND|OR|NAND|NOR|XOR|XNOR|NOT|INV|BUF)\d*(?:_X\d+)?$", re.I)
 
 
 @dataclass(frozen=True)
@@ -60,30 +70,37 @@ class PortDecl:
 @dataclass(frozen=True)
 class Gate:
     name: str
-    kind: str  # primitive kind or "dff"
+    kind: str  # primitive kind, "dff", or "dlatch"
     output: str
-    inputs: tuple[str, ...]  # positional inputs for prim; (D,) for dff
+    inputs: tuple[str, ...]  # positional inputs for prim; (D,) for dff/dlatch
     raw_line: str
-    # DFF-specific pins (empty for combinational gates)
-    ck: str = ""
-    rn: str = ""
-    sn: str = ""
+    # Sequential-specific pins (empty for combinational gates)
+    ck: str = ""  # clock for dff; enable EN for dlatch
+    rn: str = ""  # active-low async reset
+    sn: str = ""  # active-low async set
     qn: str = ""
     cell_type: str = ""
 
+    @property
+    def is_seq(self) -> bool:
+        return self.kind in ("dff", "dlatch")
+
     def all_input_nets(self, include_clock: bool = False) -> tuple[str, ...]:
-        if self.kind != "dff":
-            return self.inputs
-        nets: list[str] = []
-        if self.inputs:
-            nets.extend(self.inputs)
-        if self.rn and self.rn not in CONST_NETS:
-            nets.append(self.rn)
-        if self.sn and self.sn not in CONST_NETS:
-            nets.append(self.sn)
-        if include_clock and self.ck and self.ck not in CONST_NETS:
-            nets.append(self.ck)
-        return tuple(nets)
+        if self.kind == "dff":
+            nets: list[str] = list(self.inputs)
+            if self.rn and self.rn not in CONST_NETS:
+                nets.append(self.rn)
+            if self.sn and self.sn not in CONST_NETS:
+                nets.append(self.sn)
+            if include_clock and self.ck and self.ck not in CONST_NETS:
+                nets.append(self.ck)
+            return tuple(nets)
+        if self.kind == "dlatch":
+            nets = list(self.inputs)
+            if self.ck and self.ck not in CONST_NETS:
+                nets.append(self.ck)
+            return tuple(nets)
+        return self.inputs
 
 
 @dataclass
@@ -163,8 +180,11 @@ def _split_statements(verilog_text: str) -> list[str]:
     return stmts
 
 
-def _extract_dff_pins(pins: dict[str, str]) -> tuple[str, str, str, str, str, str] | None:
+def _extract_dff_pins(ctype: str, pins: dict[str, str]) -> tuple[str, str, str, str, str, str] | None:
     """Return (Q, D, CK, RN, SN, QN) if named pins represent a D flip-flop."""
+    cu = ctype.upper()
+    if "LATCH" in cu:
+        return None
     up = {k.upper(): v for k, v in pins.items()}
     d = up.get("D") or up.get("DATA")
     q = up.get("Q")
@@ -174,7 +194,46 @@ def _extract_dff_pins(pins: dict[str, str]) -> tuple[str, str, str, str, str, st
         return None
     rn = up.get("RN") or up.get("RST_N") or up.get("RSTN") or up.get("CDN") or up.get("CLR_N") or "1'b1"
     sn = up.get("SN") or up.get("SET_N") or up.get("SETN") or up.get("SDN") or up.get("PRE_N") or "1'b1"
+    # Handle technology-neutral Yosys/Ibex cell naming: DFF_PN0(.R(rn)) resets to 0, DFF_PN1(.R(sn)) sets to 1!
+    r_pin = up.get("R") or up.get("RST")
+    if r_pin:
+        if "PN1" in cu or "SN" in cu:
+            sn = r_pin
+        else:
+            rn = r_pin
     return (_norm_net(q or qn), _norm_net(d), _norm_net(ck), _norm_net(rn), _norm_net(sn), _norm_net(qn) if qn else "")
+
+
+def _extract_dlatch_pins(ctype: str, pins: dict[str, str]) -> tuple[str, str, str] | None:
+    """Return (Q, D, EN) if named pins represent a level-sensitive D latch."""
+    cu = ctype.upper()
+    if "LATCH" not in cu:
+        return None
+    up = {k.upper(): v for k, v in pins.items()}
+    d = up.get("D") or up.get("DATA")
+    q = up.get("Q")
+    en = up.get("EN") or up.get("E") or up.get("G") or up.get("GATE") or ""
+    if not d or not q or not en:
+        return None
+    return (_norm_net(q), _norm_net(d), _norm_net(en))
+
+
+def _extract_named_comb_pins(ctype: str, pins: dict[str, str]) -> tuple[str, str, tuple[str, ...]] | None:
+    """Return (kind, output, inputs) for technology-neutral named-pin combinational cells (AND2, OR2, NOT, BUF, ...)."""
+    m = _NAMED_COMB_RE.match(ctype)
+    if not m:
+        return None
+    base = m.group(1).lower()
+    kind = "not" if base == "inv" else base
+    up = {k.upper(): v for k, v in pins.items()}
+    out = up.get("Y") or up.get("Z") or up.get("ZN") or up.get("Q") or up.get("O") or up.get("OUT")
+    if not out:
+        return None
+    out_keys = {"Y", "Z", "ZN", "Q", "O", "OUT"}
+    in_items = [(k, _norm_net(v)) for k, v in sorted(up.items()) if k not in out_keys]
+    if not in_items:
+        return None
+    return (kind, _norm_net(out), tuple(v for _, v in in_items))
 
 
 class GateGraph:
@@ -223,8 +282,10 @@ class GateGraph:
         self.driver: dict[str, str] = {}
         self.sinks: dict[str, list[str]] = defaultdict(list)
         self.dff_names: list[str] = []
+        self.latch_names: list[str] = []
         self.comb_names: list[str] = []
         self.dff_q_set: set[str] = set()
+        self.latch_q_set: set[str] = set()
 
         for gname in gate_order:
             g = gates[gname]
@@ -235,16 +296,33 @@ class GateGraph:
                 self.dff_q_set.add(g.output)
                 for s in g.all_input_nets(include_clock=False):
                     self.sinks[s].append(gname)
+                if g.ck and g.ck not in CONST_NETS and g.ck not in self.pi_bit_set:
+                    self.sinks[g.ck].append(gname)
+            elif g.kind == "dlatch":
+                self.latch_names.append(gname)
+                self.latch_q_set.add(g.output)
+                for s in g.all_input_nets(include_clock=False):
+                    self.sinks[s].append(gname)
             else:
                 self.comb_names.append(gname)
                 for s in g.inputs:
                     if s not in CONST_NETS:
                         self.sinks[s].append(gname)
 
+        self.seq_names: list[str] = self.dff_names + self.latch_names
+        self.seq_q_set: set[str] = self.dff_q_set | self.latch_q_set
         self.clocks: list[str] = sorted({gates[d].ck for d in self.dff_names if gates[d].ck})
         self.clock_set: set[str] = set(self.clocks)
         self.alias_buf_set: set[str] = self._classify_alias_bufs()
         self.topo_comb: list[str] = self._toposort_comb()
+
+        # O(|G|) single-pass bitmask Register Dependency Graph + combinational depth
+        self.dff_index: dict[str, int] = {d: i for i, d in enumerate(self.dff_names)}
+        self.dff_q_to_idx: dict[str, int] = {gates[d].output: i for i, d in enumerate(self.dff_names)}
+        self.net_dff_mask: dict[str, int] = {}
+        self.net_comb_depth: dict[str, int] = {}
+        self._compute_fast_masks_and_depth()
+
         self.reg_group_by_name: dict[str, RegisterGroup] = {}
         self.reg_group_by_q: dict[str, RegisterGroup] = {}
         self.register_groups: list[RegisterGroup] = self._build_register_groups()
@@ -255,16 +333,49 @@ class GateGraph:
 
     @property
     def is_sequential(self) -> bool:
-        return len(self.dff_names) > 0
+        return len(self.dff_names) > 0 or len(self.latch_names) > 0
+
+    def _compute_fast_masks_and_depth(self) -> None:
+        """Single O(|G|) topological pass computing exact 1-cycle DFF support bitmasks and combinational depth."""
+        masks: dict[str, int] = {}
+        depths: dict[str, int] = {"1'b0": 0, "1'b1": 0}
+        for net in self.pi_bits:
+            masks[net] = 0
+            depths[net] = 0
+        for i, dname in enumerate(self.dff_names):
+            q = self.gates[dname].output
+            masks[q] = 1 << i
+            depths[q] = 0
+        for lname in self.latch_names:
+            q = self.gates[lname].output
+            masks[q] = 0
+            depths[q] = 0
+
+        gates = self.gates
+        alias = self.alias_buf_set
+        for gname in self.topo_comb:
+            g = gates[gname]
+            m = 0
+            md = 0
+            for inp in g.inputs:
+                im = masks.get(inp)
+                if im:
+                    m |= im
+                id_ = depths.get(inp, 0)
+                if id_ > md:
+                    md = id_
+            masks[g.output] = m
+            # Pure top-level PO buf (or 1-input pass-through buf driving a PO directly) adds 0 logical depth
+            if gname in alias or (g.kind == "buf" and g.output in self.po_bit_set):
+                depths[g.output] = md
+            else:
+                depths[g.output] = md + 1
+
+        self.net_dff_mask = masks
+        self.net_comb_depth = depths
 
     def _classify_alias_bufs(self) -> set[str]:
-        """Classify pure top-level PO wire-alias/replication `buf` gates.
-
-        In flattened Verilog netlists without `assign`, synthesis tools emit:
-          - `buf g(po_bit, pi_bit_or_const)` for pass-through/constant PO ties;
-          - `buf g(po_bit_a, po_bit_b)` for fanout replication of an already-exposed PO bit.
-        Internal logic buffers (`buf(po, internal_wire)` or `buf(internal, ...)`) are NOT alias bufs.
-        """
+        """Classify pure top-level PO wire-alias/replication `buf` gates."""
         alias: set[str] = set()
         for gname in self.comb_names:
             g = self.gates[gname]
@@ -300,13 +411,12 @@ class GateGraph:
                 if indeg[v] == 0:
                     q.append(v)
         if len(order) < len(self.comb_names):
-            # Append any cyclic leftovers deterministically
             seen = set(order)
             order.extend(g for g in self.comb_names if g not in seen)
         return order
 
     def _build_register_groups(self) -> list[RegisterGroup]:
-        """Group DFFs by declared vector bus name, and cluster scalar DFFs by structural affinity."""
+        """Group DFFs by declared vector bus name, and cluster scalar DFFs in O(|G|) via precomputed bitmasks."""
         bus_buckets: dict[str, list[tuple[int, str, str]]] = defaultdict(list)
         scalars: list[str] = []
         for gname in self.dff_names:
@@ -337,19 +447,26 @@ class GateGraph:
                 )
             )
 
-        # Group scalar DFFs that share clock + reset/set and lie in a coupled next-state component
+        # Group scalar DFFs via O(|DFF|) bitmask lookup (instead of O(|DFF|*|G|) cone traversals!)
         if scalars:
-            scalar_q = {self.gates[d].output: d for d in scalars}
+            scalar_idx_set = {self.dff_index[d] for d in scalars}
+            scalar_mask = 0
+            for si in scalar_idx_set:
+                scalar_mask |= 1 << si
             adj: dict[str, set[str]] = defaultdict(set)
             for d in scalars:
                 g = self.gates[d]
-                cone = self.extract_cone([g.inputs[0]], include_dffs=False)
-                for s in cone.support_nets:
-                    if s in scalar_q and scalar_q[s] != d:
-                        other = scalar_q[s]
-                        if self.gates[other].ck == g.ck:
-                            adj[d].add(other)
-                            adj[other].add(d)
+                d_mask = self.net_dff_mask.get(g.inputs[0], 0) & scalar_mask
+                my_i = self.dff_index[d]
+                d_mask &= ~(1 << my_i)
+                while d_mask:
+                    lsb = d_mask & -d_mask
+                    oi = lsb.bit_length() - 1
+                    other = self.dff_names[oi]
+                    if self.gates[other].ck == g.ck:
+                        adj[d].add(other)
+                        adj[other].add(d)
+                    d_mask ^= lsb
             seen: set[str] = set()
             sc_idx = 0
             for d in scalars:
@@ -405,7 +522,6 @@ class GateGraph:
                     break
             if not tok:
                 continue
-            # Slice syntax: bus[hi:lo]
             ms = re.match(r"^([A-Za-z_\\]\S*?)\[\s*(\d+)\s*:\s*(\d+)\s*\]$", tok)
             if ms:
                 base, hi, lo = ms.group(1), int(ms.group(2)), int(ms.group(3))
@@ -462,12 +578,7 @@ class GateGraph:
         target_dff_qs: Iterable[str] | None = None,
         include_async_ctrl: bool = True,
     ) -> ConeProvenance:
-        """Trace exact original-gate backward cone from `targets` stopping at PIs, DFFs, or `stop_nets`.
-
-        When `include_dffs=True`, traversal crosses all DFFs encountered (unless in `stop_nets`).
-        When `target_dff_qs` is provided, traversal steps into those specific DFFs (collecting their
-        D/RN/SN cones) while stopping at all other host DFF Q boundaries.
-        """
+        """Trace exact original-gate backward cone from `targets` stopping at PIs, DFFs/latches, or `stop_nets`."""
         t_nets = self.expand_targets(targets)
         stop_set = set(self.expand_targets(stop_nets or ()))
         allow_dff_q = set(self.expand_targets(target_dff_qs or ()))
@@ -492,20 +603,22 @@ class GateGraph:
                 supports.add(net)
                 continue
             g = self.gates[drv]
-            if g.kind == "dff":
-                can_enter = include_dffs or (net in allow_dff_q) or (net in t_nets and include_dffs)
+            if g.kind in ("dff", "dlatch"):
+                can_enter = include_dffs or (net in allow_dff_q)
                 if not can_enter:
                     supports.add(net)
                     continue
                 if drv not in dff_gates:
                     dff_gates.add(drv)
-                    # Traverse D pin and optionally RN/SN pins
                     in_pins = list(g.inputs)
-                    if include_async_ctrl:
+                    if g.kind == "dff" and include_async_ctrl:
                         if g.rn and g.rn not in CONST_NETS:
                             in_pins.append(g.rn)
                         if g.sn and g.sn not in CONST_NETS:
                             in_pins.append(g.sn)
+                    elif g.kind == "dlatch":
+                        if g.ck and g.ck not in CONST_NETS:
+                            in_pins.append(g.ck)
                     for inp in in_pins:
                         if inp in stop_set:
                             supports.add(inp)
@@ -555,8 +668,10 @@ class GateGraph:
         overrides: dict[str, np.ndarray] | None = None,
     ) -> dict[str, np.ndarray]:
         """Bit-parallel uint64 evaluation of the combinational DAG (or a topologically ordered subset)."""
-        sample = next(iter(source_vals.values()))
-        n_words = sample.shape[0]
+        sample = next(iter(source_vals.values()), None)
+        if sample is None and overrides:
+            sample = next(iter(overrides.values()), None)
+        n_words = int(sample.shape[0]) if sample is not None else 1
         zero = np.zeros(n_words, dtype=np.uint64)
         ones = np.full(n_words, np.uint64(0xFFFFFFFFFFFFFFFF), dtype=np.uint64)
 
@@ -611,6 +726,32 @@ class GateGraph:
         return vals
 
     def sub_topo(self, gate_set: set[str]) -> list[str]:
+        if len(gate_set) < 256 and len(self.topo_comb) > 4096:
+            # Fast local Kahn toposort avoids scanning 180k gates when cone has only 50 gates!
+            indeg: dict[str, int] = {}
+            adj: dict[str, list[str]] = defaultdict(list)
+            for gname in gate_set:
+                g = self.gates[gname]
+                deg = 0
+                for inp in g.inputs:
+                    drv = self.driver.get(inp)
+                    if drv is not None and drv in gate_set:
+                        adj[drv].append(gname)
+                        deg += 1
+                indeg[gname] = deg
+            q = deque(g for g in gate_set if indeg[g] == 0)
+            order: list[str] = []
+            while q:
+                u = q.popleft()
+                order.append(u)
+                for v in adj[u]:
+                    indeg[v] -= 1
+                    if indeg[v] == 0:
+                        q.append(v)
+            if len(order) < len(gate_set):
+                seen = set(order)
+                order.extend(g for g in gate_set if g not in seen)
+            return order
         return [g for g in self.topo_comb if g in gate_set]
 
     def eval_cone_exhaustive(
@@ -682,7 +823,6 @@ def parse_gate_netlist(path: str | Path) -> GateGraph:
                     t = tok.strip()
                     if not t:
                         continue
-                    # Support ANSI-style headers as well as non-ANSI port lists
                     md = _DECL_RE.match(t)
                     if md:
                         d, msb_s, lsb_s, rest = md.group(1), md.group(2), md.group(3), md.group(4)
@@ -759,7 +899,7 @@ def parse_gate_netlist(path: str | Path) -> GateGraph:
             ctype, gname, args_s = mi.group(1), mi.group(2), mi.group(3)
             pins = {k: v.strip() for k, v in _NAMED_PIN_RE.findall(args_s)}
             if pins:
-                dff_p = _extract_dff_pins(pins)
+                dff_p = _extract_dff_pins(ctype, pins)
                 if dff_p is not None:
                     q, d, ck, rn, sn, qn = dff_p
                     g = Gate(
@@ -772,6 +912,35 @@ def parse_gate_netlist(path: str | Path) -> GateGraph:
                         rn=rn,
                         sn=sn,
                         qn=qn,
+                        cell_type=ctype,
+                    )
+                    gates[gname] = g
+                    gate_order.append(gname)
+                    continue
+                lat_p = _extract_dlatch_pins(ctype, pins)
+                if lat_p is not None:
+                    q, d, en = lat_p
+                    g = Gate(
+                        name=gname,
+                        kind="dlatch",
+                        output=q,
+                        inputs=(d,),
+                        raw_line=s + ";",
+                        ck=en,
+                        cell_type=ctype,
+                    )
+                    gates[gname] = g
+                    gate_order.append(gname)
+                    continue
+                comb_p = _extract_named_comb_pins(ctype, pins)
+                if comb_p is not None:
+                    kind, out, ins = comb_p
+                    g = Gate(
+                        name=gname,
+                        kind=kind,
+                        output=out,
+                        inputs=ins,
+                        raw_line=s + ";",
                         cell_type=ctype,
                     )
                     gates[gname] = g

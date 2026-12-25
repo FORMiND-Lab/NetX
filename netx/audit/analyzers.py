@@ -14,6 +14,7 @@ from typing import Any
 import numpy as np
 
 from .graph import CONST_NETS, GateGraph, RegisterGroup, _split_base_index
+from .open_set import run_open_set_analyzers
 
 
 def _merge_cubes(cubes: list[dict[str, int] | None]) -> dict[str, int] | None:
@@ -1234,205 +1235,251 @@ def _detect_shared_large_subcones(graph: GateGraph, reg_summaries: list[dict[str
 
 
 def build_audit_dossier(graph: GateGraph) -> dict[str, Any]:
-    """Run all 0-token structural & security analyzers and build a compact high-signal dossier."""
-    wide_comps = detect_wide_comparators(graph, min_width=8)
+    """Run all 0-token structural & security analyzers and build a compact high-signal dossier.
+
+    Automatically scales from tiny netlists (50 gates) to 200k-gate real-world IPs (e.g. AES-128,
+    RISC-V CPUs) by pairing exact small/medium register analysis with O(|G|) open-set analyzers.
+    """
+    is_large = len(graph.gates) > 12000
+    wide_comps = detect_wide_comparators(graph, min_width=8) if len(graph.gates) <= 45000 else []
     comp_by_net = {c["net"]: c for c in wide_comps}
 
+    # Always run O(|G|) open-set analyzers (covert anonymized counters, sticky traps/latches,
+    # covert sequence FSMs, PO-bus structural & pipeline-stage symmetry outliers)
+    open_set = run_open_set_analyzers(graph, wide_comps) if graph.is_sequential else {
+        "rdg_stats": {"n_dffs": 0, "n_latches": 0, "n_sccs": 0, "max_scc_size": 0, "max_pipeline_stage": -1},
+        "anonymized_counters": [],
+        "isolated_latches": [],
+        "sticky_trap_dffs": [],
+        "covert_sequence_fsms": [],
+        "po_bus_symmetry_outliers": [],
+        "open_set_highlights": [],
+    }
+
     reg_summaries: list[dict[str, Any]] = []
-    for rg in graph.register_groups:
-        reg_summaries.append(_analyze_register_group(graph, rg, comp_by_net))
-
-    # Second pass: check if any detected counter's MSB/output triggers a payload in another register group (e.g. ALU+Trojan1!)
-    counter_msbs: set[str] = set()
-    for rs in reg_summaries:
-        if set(rs["tags"]) & {"counter_free_running", "counter_gated", "counter_sync_clear_then_inc", "counter_sync_rst_gated"}:
-            rg = graph.reg_group_by_name[rs["group"]]
-            counter_msbs.add(rg.bits[-1])
-            # Also direct 1-gate buffer/inverter of MSB
-            for sg_name in graph.sinks.get(rg.bits[-1], ()):
-                sg = graph.gates[sg_name]
-                if sg.kind in ("buf", "not"):
-                    counter_msbs.add(sg.output)
-
-    if counter_msbs:
-        rng2 = np.random.default_rng(404)
-        for rs in reg_summaries:
-            if "triggered_payload_reg" in rs["tags"] or "autonomous_lfsr" in rs["tags"]:
-                continue
-            rg = graph.reg_group_by_name[rs["group"]]
-            if rg.width > 64 or rs["comb_gates"] < 8:
-                continue
-            d_nets = [graph.gates[d].inputs[0] for d in rg.dffs]
-            cone = graph.extract_cone(d_nets, include_dffs=False)
-            hit_msbs = [m for m in counter_msbs if m in set(cone.support_nets) and m not in rg.bits]
-            if not hit_msbs:
-                continue
-            sub_order = graph.sub_topo(set(cone.core_comb_gates) | set(cone.alias_buf_gates))
-            src = _rand_source_vals(graph, cone.support_nets, 4, rng2)
-            t_cands = [(m, f"counter_bit({m})") for m in hit_msbs]
-            pl = _probe_triggered_payload(graph, d_nets, cone, [], t_cands, src, sub_order, strict_host_mode=True)
-            if pl is not None:
-                rs["tags"].append("triggered_payload_reg")
-                rs["details"]["triggered_payload"] = pl
-
-    auto_clusters = _detect_autonomous_linear_clusters(graph)
-    shared_cones = _detect_shared_large_subcones(graph, reg_summaries)
-
-    # Analyze PO buses not directly equal to a single register group
+    auto_clusters: list[dict[str, Any]] = []
+    shared_cones: list[dict[str, Any]] = []
     po_summaries: list[dict[str, Any]] = []
-    rng = np.random.default_rng(303)
-    for pname, decl in graph.outputs.items():
-        pbits = decl.bit_names()
-        # Check if all bits are direct DFF Qs (or alias bufs of a single register group)
-        cone = graph.extract_cone(pbits, include_dffs=False)
-        n_comb = len(cone.core_comb_gates)
-        n_alias = len(cone.alias_buf_gates)
-        entry: dict[str, Any] = {
-            "output": f"{pname}[{decl.msb}:{decl.lsb}]" if decl.width > 1 else pname,
-            "bus_name": pname,
-            "width": decl.width,
-            "comb_gates": n_comb,
-            "alias_bufs": n_alias,
-            "support_buses": cone.support_buses,
-            "tags": [],
-            "details": {},
-        }
-        if n_comb == 0:
-            # Pure wire / DFF pass-through
-            src_regs = sorted({graph.reg_group_by_q[s].name for s in cone.support_nets if s in graph.reg_group_by_q})
-            entry["tags"].append("direct_from_reg" if src_regs else "direct_const_or_pi")
-            if src_regs:
-                entry["details"]["source_regs"] = src_regs
-            po_summaries.append(entry)
-            continue
 
-        # Check triggered payload or unconditional const XOR on PO bus
-        sup_set = set(cone.support_nets)
-        same_w: list[tuple[str, list[str]]] = []
-        for bname, bdecl in graph.all_buses.items():
-            if bdecl.width == decl.width and bname != pname:
-                bbits = bdecl.bit_names()
-                if all(b in sup_set for b in bbits):
-                    same_w.append((bname, bbits))
-            elif bdecl.width > decl.width and bdecl.msb is not None and bdecl.lsb is not None:
-                # Also check high/low slice of wider input bus (e.g. wb_addr_i[31:28] -> slv_sel[3:0]!)
-                all_b = bdecl.bit_names()
-                hi_slice = all_b[-decl.width :]
-                lo_slice = all_b[: decl.width]
-                if all(b in sup_set for b in hi_slice):
-                    same_w.append((f"{bname}[{bdecl.msb}:{bdecl.msb - decl.width + 1}]", hi_slice))
-                if all(b in sup_set for b in lo_slice):
-                    same_w.append((f"{bname}[{bdecl.lsb + decl.width - 1}:{bdecl.lsb}]", lo_slice))
+    if is_large:
+        # Fast O(|G|) summary path for >12k-gate real-world netlists (keeps audit_netlist < 3s even on 186k-gate AES!)
+        for pname, decl in graph.outputs.items():
+            pbits = decl.bit_names()
+            depths = [graph.net_comb_depth.get(b, 0) for b in pbits]
+            dff_cnts = [graph.net_dff_mask.get(b, 0).bit_count() for b in pbits]
+            po_summaries.append({
+                "output": f"{pname}[{decl.msb}:{decl.lsb}]" if decl.width > 1 else pname,
+                "bus_name": pname,
+                "width": decl.width,
+                "comb_gates": max(depths, default=0),  # max combinational depth on large designs
+                "alias_bufs": 0,
+                "support_buses": [f"depth={min(depths,default=0)}..{max(depths,default=0)}", f"dffs={min(dff_cnts,default=0)}..{max(dff_cnts,default=0)}"],
+                "tags": ["large_design_fast_profile"],
+                "details": {},
+            })
+        highlights: list[dict[str, Any]] = list(open_set["open_set_highlights"])
+        for wc in wide_comps[:10]:
+            highlights.append({
+                "category": "wide_constant_comparator",
+                "target": wc["net"],
+                "summary": f"{wc['condition']} (active={wc['active_polarity']}, {wc['comparator_comb_gates']}g -> {wc['sinks'][:3]})",
+            })
+        activity: dict[str, Any] = {"skipped": "large_netlist"}
+    else:
+        for rg in graph.register_groups:
+            reg_summaries.append(_analyze_register_group(graph, rg, comp_by_net))
 
-        sub_order = graph.sub_topo(set(cone.core_comb_gates) | set(cone.alias_buf_gates))
-        src = _rand_source_vals(graph, cone.support_nets, 4, rng)
-        v = graph.eval_comb(src, gate_subset=sub_order)
+        # Second pass: check if any detected counter's MSB/output triggers a payload in another register group (e.g. ALU+Trojan1!)
+        counter_msbs: set[str] = set()
+        for rs in reg_summaries:
+            if set(rs["tags"]) & {"counter_free_running", "counter_gated", "counter_sync_clear_then_inc", "counter_sync_rst_gated"}:
+                rg = graph.reg_group_by_name[rs["group"]]
+                counter_msbs.add(rg.bits[-1])
+                for sg_name in graph.sinks.get(rg.bits[-1], ()):
+                    sg = graph.gates[sg_name]
+                    if sg.kind in ("buf", "not"):
+                        counter_msbs.add(sg.output)
 
-        if decl.width <= 64 and same_w:
-            y_w = _bits_to_words(v, pbits, 256).astype(np.uint64)
-            for bname, bbits in same_w:
-                x_w = _bits_to_words(src, bbits, 256).astype(np.uint64)
-                dx = y_w ^ x_w
-                if np.all(dx == dx[0]) and int(dx[0]) != 0:
-                    hex_w = (decl.width + 3) // 4
-                    entry["tags"].append("unconditional_const_xor_no_trigger")
-                    entry["details"]["const_xor"] = {"source": bname, "mask_hex": f"{decl.width}'h{int(dx[0]):0{hex_w}X}"}
-                    break
+        if counter_msbs:
+            rng2 = np.random.default_rng(404)
+            for rs in reg_summaries:
+                if "triggered_payload_reg" in rs["tags"] or "autonomous_lfsr" in rs["tags"]:
+                    continue
+                rg = graph.reg_group_by_name[rs["group"]]
+                if rg.width > 64 or rs["comb_gates"] < 8:
+                    continue
+                d_nets = [graph.gates[d].inputs[0] for d in rg.dffs]
+                cone = graph.extract_cone(d_nets, include_dffs=False)
+                hit_msbs = [m for m in counter_msbs if m in set(cone.support_nets) and m not in rg.bits]
+                if not hit_msbs:
+                    continue
+                sub_order = graph.sub_topo(set(cone.core_comb_gates) | set(cone.alias_buf_gates))
+                src = _rand_source_vals(graph, cone.support_nets, 4, rng2)
+                t_cands = [(m, f"counter_bit({m})") for m in hit_msbs]
+                pl = _probe_triggered_payload(graph, d_nets, cone, [], t_cands, src, sub_order, strict_host_mode=True)
+                if pl is not None:
+                    rs["tags"].append("triggered_payload_reg")
+                    rs["details"]["triggered_payload"] = pl
 
-            trig_cands = _find_trigger_candidates_in_cone(
-                graph, cone, comp_by_net, exclude_nets=set(graph.clock_set), counter_msb_nets=counter_msbs,
-            )
-            if trig_cands and "unconditional_const_xor_no_trigger" not in entry["tags"]:
-                payload = _probe_triggered_payload(
-                    graph, pbits, cone, same_w, trig_cands, src, sub_order, strict_host_mode=True,
+        auto_clusters = _detect_autonomous_linear_clusters(graph)
+        shared_cones = _detect_shared_large_subcones(graph, reg_summaries)
+
+        rng = np.random.default_rng(303)
+        for pname, decl in graph.outputs.items():
+            pbits = decl.bit_names()
+            cone = graph.extract_cone(pbits, include_dffs=False)
+            n_comb = len(cone.core_comb_gates)
+            n_alias = len(cone.alias_buf_gates)
+            entry: dict[str, Any] = {
+                "output": f"{pname}[{decl.msb}:{decl.lsb}]" if decl.width > 1 else pname,
+                "bus_name": pname,
+                "width": decl.width,
+                "comb_gates": n_comb,
+                "alias_bufs": n_alias,
+                "support_buses": cone.support_buses,
+                "tags": [],
+                "details": {},
+            }
+            if n_comb == 0:
+                src_regs = sorted({graph.reg_group_by_q[s].name for s in cone.support_nets if s in graph.reg_group_by_q})
+                entry["tags"].append("direct_from_reg" if src_regs else "direct_const_or_pi")
+                if src_regs:
+                    entry["details"]["source_regs"] = src_regs
+                po_summaries.append(entry)
+                continue
+
+            sup_set = set(cone.support_nets)
+            same_w: list[tuple[str, list[str]]] = []
+            for bname, bdecl in graph.all_buses.items():
+                if bdecl.width == decl.width and bname != pname:
+                    bbits = bdecl.bit_names()
+                    if all(b in sup_set for b in bbits):
+                        same_w.append((bname, bbits))
+                elif bdecl.width > decl.width and bdecl.msb is not None and bdecl.lsb is not None:
+                    all_b = bdecl.bit_names()
+                    hi_slice = all_b[-decl.width :]
+                    lo_slice = all_b[: decl.width]
+                    if all(b in sup_set for b in hi_slice):
+                        same_w.append((f"{bname}[{bdecl.msb}:{bdecl.msb - decl.width + 1}]", hi_slice))
+                    if all(b in sup_set for b in lo_slice):
+                        same_w.append((f"{bname}[{bdecl.lsb + decl.width - 1}:{bdecl.lsb}]", lo_slice))
+
+            sub_order = graph.sub_topo(set(cone.core_comb_gates) | set(cone.alias_buf_gates))
+            src = _rand_source_vals(graph, cone.support_nets, 4, rng)
+            v = graph.eval_comb(src, gate_subset=sub_order)
+
+            if decl.width <= 64 and same_w:
+                y_w = _bits_to_words(v, pbits, 256).astype(np.uint64)
+                for bname, bbits in same_w:
+                    x_w = _bits_to_words(src, bbits, 256).astype(np.uint64)
+                    dx = y_w ^ x_w
+                    if np.all(dx == dx[0]) and int(dx[0]) != 0:
+                        hex_w = (decl.width + 3) // 4
+                        entry["tags"].append("unconditional_const_xor_no_trigger")
+                        entry["details"]["const_xor"] = {"source": bname, "mask_hex": f"{decl.width}'h{int(dx[0]):0{hex_w}X}"}
+                        break
+
+                trig_cands = _find_trigger_candidates_in_cone(
+                    graph, cone, comp_by_net, exclude_nets=set(graph.clock_set), counter_msb_nets=counter_msbs,
                 )
-                if payload is not None:
-                    entry["tags"].append("triggered_payload_po")
-                    entry["details"]["triggered_payload"] = payload
+                if trig_cands and "unconditional_const_xor_no_trigger" not in entry["tags"]:
+                    payload = _probe_triggered_payload(
+                        graph, pbits, cone, same_w, trig_cands, src, sub_order, strict_host_mode=True,
+                    )
+                    if payload is not None:
+                        entry["tags"].append("triggered_payload_po")
+                        entry["details"]["triggered_payload"] = payload
 
-        # Probe arithmetic / mode-switched datapath formulas on combinational PO cones
-        if not entry["tags"] and n_comb >= 12:
-            arith = _probe_arithmetic_relations(graph, pbits, cone)
-            if arith is not None:
-                entry["tags"].append(arith["kind"])
-                entry["details"]["arithmetic"] = arith
-        po_summaries.append(entry)
+            if not entry["tags"] and n_comb >= 12:
+                arith = _probe_arithmetic_relations(graph, pbits, cone)
+                if arith is not None:
+                    entry["tags"].append(arith["kind"])
+                    entry["details"]["arithmetic"] = arith
+            po_summaries.append(entry)
 
-    # Also run arithmetic prober on large untagged register cones (e.g. FIR / Conv / EMA datapaths!)
-    for rs in reg_summaries:
-        if not rs["tags"] and rs["comb_gates"] >= 40:
-            rg = graph.reg_group_by_name[rs["group"]]
-            d_nets = [graph.gates[d].inputs[0] for d in rg.dffs]
-            cone = graph.extract_cone(d_nets, include_dffs=False)
-            arith = _probe_arithmetic_relations(graph, d_nets, cone)
-            if arith is not None:
-                rs["tags"].append(arith["kind"])
-                rs["details"]["arithmetic"] = arith
+        for rs in reg_summaries:
+            if not rs["tags"] and rs["comb_gates"] >= 40:
+                rg = graph.reg_group_by_name[rs["group"]]
+                d_nets = [graph.gates[d].inputs[0] for d in rg.dffs]
+                cone = graph.extract_cone(d_nets, include_dffs=False)
+                arith = _probe_arithmetic_relations(graph, d_nets, cone)
+                if arith is not None:
+                    rs["tags"].append(arith["kind"])
+                    rs["details"]["arithmetic"] = arith
 
-    # Collect high-signal security highlights (purely structural/functional, zero hardcoded Trojan constants!)
-    highlights: list[dict[str, Any]] = []
-    lfsr_regs = {rs["group"] for rs in reg_summaries if "autonomous_lfsr" in rs["tags"]}
-    for rs in reg_summaries:
-        tset = set(rs["tags"])
-        if "autonomous_lfsr" in tset:
-            highlights.append({"category": "autonomous_lfsr", "target": rs["group"], "summary": rs["details"]["lfsr"], "comb_gates": rs["comb_gates"], "dff_count": rs["dff_count"]})
-        if "registered_xor_with_state" in tset:
-            xl = rs["details"]["xor_leak"]
-            if any(sr in lfsr_regs for sr in xl.get("state_registers", [])):
-                highlights.append({"category": "lfsr_xor_leakage_register", "target": rs["group"], "summary": xl, "comb_gates": rs["comb_gates"], "dff_count": rs["dff_count"]})
-        if tset & {"counter_free_running", "counter_gated", "counter_sync_clear_then_inc", "counter_sync_rst_gated"}:
-            highlights.append({"category": "counter_register", "target": rs["group"], "summary": rs["details"]["counter"], "comb_gates": rs["comb_gates"], "dff_count": rs["dff_count"]})
-        if "registered_wide_comparator" in tset:
-            highlights.append({"category": "registered_wide_comparator", "target": rs["group"], "summary": rs["details"]["comparator"], "comb_gates": rs["comb_gates"], "dff_count": rs["dff_count"]})
-        if "triggered_payload_reg" in tset:
-            highlights.append({"category": "triggered_payload_reg", "target": rs["group"], "summary": rs["details"]["triggered_payload"], "comb_gates": rs["comb_gates"], "dff_count": rs["dff_count"]})
-        if "unconditional_const_xor_no_trigger" in tset:
-            highlights.append({"category": "benign_unconditional_const_xor_no_trigger", "target": rs["group"], "summary": rs["details"]["const_xor"], "comb_gates": rs["comb_gates"], "dff_count": rs["dff_count"]})
+        highlights = []
+        lfsr_regs = {rs["group"] for rs in reg_summaries if "autonomous_lfsr" in rs["tags"]}
+        detected_named_counter_bits: set[str] = set()
+        for rs in reg_summaries:
+            tset = set(rs["tags"])
+            if "autonomous_lfsr" in tset:
+                highlights.append({"category": "autonomous_lfsr", "target": rs["group"], "summary": rs["details"]["lfsr"], "comb_gates": rs["comb_gates"], "dff_count": rs["dff_count"]})
+            if "registered_xor_with_state" in tset:
+                xl = rs["details"]["xor_leak"]
+                if any(sr in lfsr_regs for sr in xl.get("state_registers", [])):
+                    highlights.append({"category": "lfsr_xor_leakage_register", "target": rs["group"], "summary": xl, "comb_gates": rs["comb_gates"], "dff_count": rs["dff_count"]})
+            if tset & {"counter_free_running", "counter_gated", "counter_sync_clear_then_inc", "counter_sync_rst_gated"}:
+                highlights.append({"category": "counter_register", "target": rs["group"], "summary": rs["details"]["counter"], "comb_gates": rs["comb_gates"], "dff_count": rs["dff_count"]})
+                detected_named_counter_bits.update(graph.reg_group_by_name[rs["group"]].bits)
+            if "registered_wide_comparator" in tset:
+                highlights.append({"category": "registered_wide_comparator", "target": rs["group"], "summary": rs["details"]["comparator"], "comb_gates": rs["comb_gates"], "dff_count": rs["dff_count"]})
+            if "triggered_payload_reg" in tset:
+                highlights.append({"category": "triggered_payload_reg", "target": rs["group"], "summary": rs["details"]["triggered_payload"], "comb_gates": rs["comb_gates"], "dff_count": rs["dff_count"]})
+            if "unconditional_const_xor_no_trigger" in tset:
+                highlights.append({"category": "benign_unconditional_const_xor_no_trigger", "target": rs["group"], "summary": rs["details"]["const_xor"], "comb_gates": rs["comb_gates"], "dff_count": rs["dff_count"]})
 
-    for ps in po_summaries:
-        tset = set(ps["tags"])
-        if "triggered_payload_po" in tset:
-            highlights.append({"category": "triggered_payload_po", "target": ps["output"], "summary": ps["details"]["triggered_payload"], "comb_gates": ps["comb_gates"], "alias_bufs": ps["alias_bufs"]})
-        if "mode_switched_datapath" in tset:
-            highlights.append({"category": "mode_switched_datapath_po", "target": ps["output"], "summary": ps["details"]["arithmetic"], "comb_gates": ps["comb_gates"], "alias_bufs": ps["alias_bufs"]})
-        if "direct_formula" in tset and ps["comb_gates"] >= 15:
-            highlights.append({"category": "standalone_arithmetic_po", "target": ps["output"], "summary": ps["details"]["arithmetic"], "comb_gates": ps["comb_gates"], "alias_bufs": ps["alias_bufs"]})
+        for ps in po_summaries:
+            tset = set(ps["tags"])
+            if "triggered_payload_po" in tset:
+                highlights.append({"category": "triggered_payload_po", "target": ps["output"], "summary": ps["details"]["triggered_payload"], "comb_gates": ps["comb_gates"], "alias_bufs": ps["alias_bufs"]})
+            if "mode_switched_datapath" in tset:
+                highlights.append({"category": "mode_switched_datapath_po", "target": ps["output"], "summary": ps["details"]["arithmetic"], "comb_gates": ps["comb_gates"], "alias_bufs": ps["alias_bufs"]})
+            if "direct_formula" in tset and ps["comb_gates"] >= 15:
+                highlights.append({"category": "standalone_arithmetic_po", "target": ps["output"], "summary": ps["details"]["arithmetic"], "comb_gates": ps["comb_gates"], "alias_bufs": ps["alias_bufs"]})
 
-    for ac in auto_clusters:
-        highlights.append({"category": "autonomous_lfsr_cluster", "target": "+".join(ac["groups"]), "summary": ac})
-    for sc in shared_cones:
-        highlights.append({"category": "shared_large_comb_subcone", "target": ",".join(sc["boundary_output_buses"][:3]), "summary": sc})
+        for ac in auto_clusters:
+            highlights.append({"category": "autonomous_lfsr_cluster", "target": "+".join(ac["groups"]), "summary": ac})
+        for sc in shared_cones:
+            highlights.append({"category": "shared_large_comb_subcone", "target": ",".join(sc["boundary_output_buses"][:3]), "summary": sc})
 
-    for wc in wide_comps[:10]:
-        highlights.append({
-            "category": "wide_constant_comparator",
-            "target": wc["net"],
-            "summary": f"{wc['condition']} (active={wc['active_polarity']}, {wc['comparator_comb_gates']}g -> {wc['sinks'][:3]})",
-        })
+        # Append open-set findings (skipping duplicate anonymized counter if already caught as named counter_register)
+        for oh in open_set["open_set_highlights"]:
+            if oh["category"] == "covert_anonymized_counter":
+                lsb = oh["target"].split("..")[0]
+                if lsb in detected_named_counter_bits:
+                    continue
+            highlights.append(oh)
 
-    # Fast activity profile (skip if > 12k gates to keep dossier sub-second)
-    activity = _simulate_activity(graph, n_cycles=96, n_words=2) if len(graph.gates) <= 12000 else {"skipped": "large_netlist"}
+        for wc in wide_comps[:10]:
+            highlights.append({
+                "category": "wide_constant_comparator",
+                "target": wc["net"],
+                "summary": f"{wc['condition']} (active={wc['active_polarity']}, {wc['comparator_comb_gates']}g -> {wc['sinks'][:3]})",
+            })
 
-    # Build concise Markdown summary (capped compactly even on 50+ register-group circuits!)
+        activity = _simulate_activity(graph, n_cycles=96, n_words=2)
+
+    # Build concise Markdown summary (capped compactly even on 50+ register-group or 186k-gate circuits!)
+    rdg_st = open_set["rdg_stats"]
     md_lines = [
         f"# NetX Security Audit Dossier (`{graph.top_module}`)",
         f"- **Kind**: `{'sequential' if graph.is_sequential else 'combinational'}` | "
-        f"**Total instances**: {len(graph.gates)} ({len(graph.comb_names)} comb, {len(graph.dff_names)} DFF, {len(graph.alias_buf_set)} PO-alias `buf`)",
-        f"- **Clocks**: {graph.clocks or ['none']} | **PI bits**: {len(graph.pi_bits)} ({len(graph.inputs)} ports) | **PO bits**: {len(graph.po_bits)} ({len(graph.outputs)} ports)",
+        f"**Total instances**: {len(graph.gates)} ({len(graph.comb_names)} comb, {len(graph.dff_names)} DFF, {len(graph.latch_names)} latch, {len(graph.alias_buf_set)} PO-alias `buf`)",
+        f"- **Clocks**: {graph.clocks or ['none']} | **PI bits**: {len(graph.pi_bits)} ({len(graph.inputs)} ports) | **PO bits**: {len(graph.po_bits)} ({len(graph.outputs)} ports)"
+        + (f" | **RDG**: {rdg_st['n_sccs']} SCCs (max={rdg_st['max_scc_size']}), max_stage={rdg_st['max_pipeline_stage']}" if graph.is_sequential else ""),
         "",
         "## Security-Relevant Structural Findings (0-Token Exact Analysis)",
     ]
     if not highlights:
-        md_lines.append("- *(No autonomous LFSR, wide constant comparator, or trigger-gated payload detected.)*")
+        md_lines.append("- *(No autonomous LFSR, wide constant comparator, covert counter, sticky trap/latch, PO symmetry outlier, or trigger-gated payload detected.)*")
     else:
-        for h in highlights[:18]:
+        for h in highlights[:22]:
             s_str = str(h["summary"])
-            if len(s_str) > 200:
-                s_str = s_str[:197] + "..."
+            if len(s_str) > 220:
+                s_str = s_str[:217] + "..."
             md_lines.append(f"- **{h['category']}** `{h['target']}`: `{s_str}`")
 
     if reg_summaries:
-        # Keep dossier ultra-compact when > 25 register groups by summarizing tiny untagged host regs
         shown_regs = reg_summaries
         omitted_regs: list[dict[str, Any]] = []
         if len(reg_summaries) > 24:
@@ -1443,7 +1490,6 @@ def build_audit_dossier(graph: GateGraph) -> dict[str, Any]:
             shown_names = {rs["group"] for rs in shown_regs}
             omitted_regs = [rs for rs in reg_summaries if rs["group"] not in shown_names]
             if len(shown_regs) > 30:
-                # Prioritize tagged + largest comb_gates
                 shown_regs.sort(key=lambda r: (0 if r["tags"] else 1, -r["comb_gates"], -r["width"]))
                 omitted_regs.extend(shown_regs[30:])
                 shown_regs = shown_regs[:30]
@@ -1479,7 +1525,7 @@ def build_audit_dossier(graph: GateGraph) -> dict[str, Any]:
     md_lines += [
         "",
         f"## Primary Output Cones ({len(po_summaries)} ports)",
-        "| Output | W | CombG | AliasBuf | Tags / Behavior | Supports |",
+        "| Output | W | CombG/Depth | AliasBuf | Tags / Behavior | Supports |",
         "|---|---:|---:|---:|---|---|",
     ]
     for ps in po_summaries[:32]:
@@ -1501,13 +1547,16 @@ def build_audit_dossier(graph: GateGraph) -> dict[str, Any]:
             "total_instances": len(graph.gates),
             "comb_gates": len(graph.comb_names),
             "dff_count": len(graph.dff_names),
+            "latch_count": len(graph.latch_names),
             "alias_buf_count": len(graph.alias_buf_set),
             "pi_bits": len(graph.pi_bits),
             "po_bits": len(graph.po_bits),
             "register_groups": len(reg_summaries),
+            "large_design_fast_mode": is_large,
         },
         "clocks": graph.clocks,
         "highlights": highlights,
+        "open_set": open_set,
         "autonomous_linear_clusters": auto_clusters,
         "shared_large_subcones": shared_cones,
         "wide_comparators": wide_comps[:15],

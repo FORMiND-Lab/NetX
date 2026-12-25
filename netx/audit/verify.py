@@ -950,6 +950,7 @@ def audit_batch_calls(
     equiv_indices: list[tuple[int, dict[str, Any]]] = []
 
     # 1. Execute instant in-memory `cone` queries first
+    witness_indices: list[tuple[int, dict[str, Any]]] = []
     for idx, item in enumerate(calls):
         if not isinstance(item, dict):
             results[idx] = {"index": idx, "status": "error", "error": "call item must be an object"}
@@ -971,37 +972,56 @@ def audit_batch_calls(
                 results[idx] = {"index": idx, "label": lbl, "op": "cone", "status": "error", "error": str(exc)}
         elif op in ("equiv", "audit_equiv"):
             equiv_indices.append((idx, item))
+        elif op in ("witness", "trigger_witness", "audit_trigger_witness"):
+            witness_indices.append((idx, item))
         else:
-            results[idx] = {"index": idx, "label": lbl, "status": "error", "error": f"unsupported op {op!r}; use 'cone' or 'equiv'"}
+            results[idx] = {"index": idx, "label": lbl, "status": "error", "error": f"unsupported op {op!r}; use 'cone', 'equiv', or 'witness'"}
 
-    # 2. Execute `equiv` calls with bounded concurrency <= 2 (AGENTS.md §4 safety)
-    if equiv_indices:
-        def _run_eq(pair: tuple[int, dict[str, Any]]) -> tuple[int, dict[str, Any]]:
-            idx, item = pair
+    # 2. Execute `equiv` and `witness` calls with bounded concurrency <= 2 (AGENTS.md §4 safety)
+    heavy_jobs: list[tuple[str, int, dict[str, Any]]] = (
+        [("equiv", idx, item) for idx, item in equiv_indices]
+        + [("witness", idx, item) for idx, item in witness_indices]
+    )
+    if heavy_jobs:
+        def _run_heavy(triple: tuple[str, int, dict[str, Any]]) -> tuple[int, dict[str, Any]]:
+            kind, idx, item = triple
             lbl = item.get("label") or f"#{idx}"
             rem = deadline - time.monotonic()
             if rem <= 1.0:
-                return idx, {"index": idx, "label": lbl, "op": "equiv", "result": {"status": "unknown", "reason": "batch_timeout"}}
-            item_to = min(rem, float(item.get("timeout") or 18.0))
+                return idx, {"index": idx, "label": lbl, "op": kind, "result": {"status": "unknown", "reason": "batch_timeout"}}
+            item_to = min(rem, float(item.get("timeout") or 20.0))
             try:
-                r = audit_equiv_subcircuit(
-                    graph,
-                    list(item.get("targets") or ()),
-                    stop_nets=item.get("stop_nets"),
-                    reference_verilog=item.get("reference_verilog"),
-                    reference_path=item.get("reference_path"),
-                    reference_top=item.get("reference_top"),
-                    port_bindings=item.get("port_bindings"),
-                    output_binding=item.get("output_binding"),
-                    mode_split_bits=item.get("mode_split_bits"),
-                    timeout_s=max(3.0, item_to),
-                )
-                return idx, {"index": idx, "label": lbl, "op": "equiv", "result": r}
+                if kind == "equiv":
+                    r = audit_equiv_subcircuit(
+                        graph,
+                        list(item.get("targets") or ()),
+                        stop_nets=item.get("stop_nets"),
+                        reference_verilog=item.get("reference_verilog"),
+                        reference_path=item.get("reference_path"),
+                        reference_top=item.get("reference_top"),
+                        port_bindings=item.get("port_bindings"),
+                        output_binding=item.get("output_binding"),
+                        mode_split_bits=item.get("mode_split_bits"),
+                        timeout_s=max(3.0, item_to),
+                    )
+                else:
+                    tnet = str(item.get("trigger_net") or (item.get("targets") or [""])[0])
+                    r = audit_trigger_witness(
+                        graph,
+                        tnet,
+                        target_value=int(item.get("target_value", 1)),
+                        max_cycles=int(item.get("max_cycles", 16)),
+                        reset_signal=item.get("reset_signal"),
+                        reset_active=item.get("reset_active"),
+                        comb_only=bool(item.get("comb_only", False)),
+                        timeout_s=max(3.0, item_to),
+                    )
+                return idx, {"index": idx, "label": lbl, "op": kind, "result": r}
             except Exception as exc:
-                return idx, {"index": idx, "label": lbl, "op": "equiv", "status": "error", "error": str(exc)}
+                return idx, {"index": idx, "label": lbl, "op": kind, "status": "error", "error": str(exc)}
 
         with concurrent.futures.ThreadPoolExecutor(max_workers=2) as ex:
-            for idx, rec in ex.map(_run_eq, equiv_indices):
+            for idx, rec in ex.map(_run_heavy, heavy_jobs):
                 results[idx] = rec
 
     final_res = [r for r in results if r is not None]
@@ -1122,6 +1142,931 @@ def audit_export_gates(
         "gates_preview": ordered[:20],
         "written_path": written,
     }
+
+
+_RESET_NAME_RE = re.compile(
+    r"^(?:sys_)?(?:a?rst|s?rst|reset|pon_rst|por_rst|n?rst)(?:_[nbl]|_?n|_?l|_low|_n_i|_l_i|_i)?$",
+    re.I,
+)
+_RESET_LOW_SUFFIX_RE = re.compile(r"(?:_n|_l|_b|_low|_n_i|_l_i|_b_i|^n_?rst)$", re.I)
+
+
+def _detect_physical_reset(
+    graph: GateGraph,
+    dff_names: list[str],
+) -> tuple[str | None, int | None, str]:
+    """Infer primary reset PI and active polarity (0 or 1) from physical DFF RN/SN pins first."""
+    candidates = dff_names or list(graph.dff_names)
+    counts: dict[tuple[str, int], int] = {}
+    n_with_async = 0
+    for dname in candidates:
+        g = graph.gates[dname]
+        if g.kind != "dff":
+            continue
+        for pin in (g.rn, g.sn):
+            if not pin or pin in CONST_NETS:
+                continue
+            n_with_async += 1
+            if pin in graph.pi_bit_set:
+                counts[(pin, 0)] = counts.get((pin, 0), 0) + 1
+            else:
+                drv = graph.driver.get(pin)
+                if drv is not None:
+                    dg = graph.gates[drv]
+                    if dg.kind == "not" and len(dg.inputs) == 1 and dg.inputs[0] in graph.pi_bit_set:
+                        counts[(dg.inputs[0], 1)] = counts.get((dg.inputs[0], 1), 0) + 1
+                    elif dg.kind == "buf" and len(dg.inputs) == 1 and dg.inputs[0] in graph.pi_bit_set:
+                        counts[(dg.inputs[0], 0)] = counts.get((dg.inputs[0], 0), 0) + 1
+
+    if counts:
+        (best_pi, best_pol), best_cnt = max(counts.items(), key=lambda kv: kv[1])
+        if best_cnt >= 2 or (best_cnt >= 1 and best_cnt * 2 >= max(1, n_with_async)):
+            return best_pi, best_pol, "async_pin"
+
+    # Fallback: synchronous reset PI — verify TRUE physical polarity functionally on cone DFFs
+    # (never guess active-high vs active-low from port name alone: e.g., AES-128 uses active-low `rst`!).
+    sync_dffs = [d for d in candidates if graph.gates[d].kind == "dff"]
+    if sync_dffs:
+        sample_dffs = sync_dffs[:64]
+        d_pins = [graph.gates[d].inputs[0] for d in sample_dffs]
+        cone = graph.extract_cone(d_pins, include_dffs=False)
+        comb_set = set(cone.core_comb_gates) | set(cone.alias_buf_gates)
+        if len(comb_set) <= 8_000:
+            order = graph.sub_topo(comb_set)
+            rng = np.random.default_rng(20250429)
+            nw = 2
+            zero = np.zeros(nw, dtype=np.uint64)
+            ones = np.full(nw, np.uint64(0xFFFFFFFFFFFFFFFF), dtype=np.uint64)
+            base_src = {s: rng.integers(0, 1 << 64, size=nw, dtype=np.uint64) for s in cone.support_nets}
+            for pi in graph.pi_bits:
+                if not _RESET_NAME_RE.match(pi) or pi not in cone.support_nets:
+                    continue
+                v0 = graph.eval_comb(base_src, gate_subset=order, overrides={pi: zero})
+                v1 = graph.eval_comb(base_src, gate_subset=order, overrides={pi: ones})
+                const_at_0 = sum(1 for dp in d_pins if np.all(v0.get(dp, zero) == 0) or np.all(v0.get(dp, zero) == ones))
+                const_at_1 = sum(1 for dp in d_pins if np.all(v1.get(dp, zero) == 0) or np.all(v1.get(dp, zero) == ones))
+                thresh = max(1, int(0.5 * len(d_pins)))
+                if const_at_0 >= thresh and const_at_0 > const_at_1:
+                    return pi, 0, "sync_func_check"
+                if const_at_1 >= thresh and const_at_1 > const_at_0:
+                    return pi, 1, "sync_func_check"
+
+    return None, None, "none"
+
+
+def _forward_payload_impact(
+    graph: GateGraph,
+    tnet: str,
+    target_value: int,
+    *,
+    max_fwd_comb: int = 8_000,
+    max_eval_comb: int = 12_000,
+    n_words: int = 16,
+) -> dict[str, Any]:
+    """Measure exact differential forward impact (trigger=inactive vs trigger=active) on POs and seq sinks."""
+    fwd_comb: set[str] = set()
+    fwd_pos: set[str] = set()
+    fwd_seq_sinks: list[tuple[str, str, str]] = []  # (gate_name, pin_kind, pin_net)
+    seen_seq: set[tuple[str, str]] = set()
+    visited: set[str] = {tnet}
+    queue: list[str] = [tnet]
+    truncated = False
+
+    if tnet in graph.po_bit_set:
+        fwd_pos.add(tnet)
+
+    qi = 0
+    while qi < len(queue):
+        net = queue[qi]
+        qi += 1
+        for sg in graph.sinks.get(net, ()):
+            g = graph.gates[sg]
+            if g.kind == "dff":
+                if g.inputs and g.inputs[0] == net and (sg, "D") not in seen_seq:
+                    seen_seq.add((sg, "D"))
+                    fwd_seq_sinks.append((sg, "D", net))
+                if g.rn == net and (sg, "RN") not in seen_seq:
+                    seen_seq.add((sg, "RN"))
+                    fwd_seq_sinks.append((sg, "RN", net))
+                if g.sn == net and (sg, "SN") not in seen_seq:
+                    seen_seq.add((sg, "SN"))
+                    fwd_seq_sinks.append((sg, "SN", net))
+                if g.ck == net and (sg, "CK") not in seen_seq:
+                    seen_seq.add((sg, "CK"))
+                    fwd_seq_sinks.append((sg, "CK", net))
+            elif g.kind == "dlatch":
+                if g.inputs and g.inputs[0] == net and (sg, "D") not in seen_seq:
+                    seen_seq.add((sg, "D"))
+                    fwd_seq_sinks.append((sg, "D", net))
+                if g.ck == net and (sg, "EN") not in seen_seq:
+                    seen_seq.add((sg, "EN"))
+                    fwd_seq_sinks.append((sg, "EN", net))
+            else:
+                if sg not in fwd_comb:
+                    if len(fwd_comb) >= max_fwd_comb:
+                        truncated = True
+                        continue
+                    fwd_comb.add(sg)
+                    out = g.output
+                    if out in graph.po_bit_set:
+                        fwd_pos.add(out)
+                    if out not in visited:
+                        visited.add(out)
+                        queue.append(out)
+
+    if not fwd_pos and not fwd_seq_sinks:
+        return {
+            "truncated": truncated,
+            "n_fwd_comb_gates": len(fwd_comb),
+            "affected_po_bits": [],
+            "affected_po_buses": [],
+            "affected_seq_sinks": [],
+        }
+
+    eval_targets = sorted(fwd_pos) + sorted({pn for _, _, pn in fwd_seq_sinks if pn != tnet})
+    eval_cone = graph.extract_cone(eval_targets, stop_nets=[tnet], include_dffs=False)
+    side_approx = False
+    if len(eval_cone.core_comb_gates) + len(eval_cone.alias_buf_gates) <= max_eval_comb:
+        eval_gate_set = set(eval_cone.core_comb_gates) | set(eval_cone.alias_buf_gates)
+        eval_supports = set(eval_cone.support_nets)
+    else:
+        eval_gate_set = set(fwd_comb)
+        eval_supports = set()
+        for gn in fwd_comb:
+            for inp in graph.gates[gn].inputs:
+                if inp not in CONST_NETS and inp != tnet:
+                    drv = graph.driver.get(inp)
+                    if drv is None or drv not in fwd_comb:
+                        eval_supports.add(inp)
+        side_approx = True
+
+    eval_order = graph.sub_topo(eval_gate_set)
+    rng = np.random.default_rng(20250421)
+    src_vals = {
+        s: rng.integers(0, 1 << 64, size=n_words, dtype=np.uint64)
+        for s in sorted(eval_supports)
+        if s != tnet
+    }
+    zero = np.zeros(n_words, dtype=np.uint64)
+    ones = np.full(n_words, np.uint64(0xFFFFFFFFFFFFFFFF), dtype=np.uint64)
+    v_inact = zero if target_value == 1 else ones
+    v_act = ones if target_value == 1 else zero
+
+    vals_inact = graph.eval_comb(src_vals, gate_subset=eval_order, overrides={tnet: v_inact})
+    vals_act = graph.eval_comb(src_vals, gate_subset=eval_order, overrides={tnet: v_act})
+    total_bits = float(n_words * 64)
+
+    def _stats(net: str) -> dict[str, Any]:
+        a = vals_inact.get(net, v_inact if net == tnet else zero)
+        b = vals_act.get(net, v_act if net == tnet else zero)
+        diff = a ^ b
+        nd = sum(int(w).bit_count() for w in diff)
+        return {
+            "diff_rate": round(nd / total_bits, 4),
+            "xor_flip_when_active": bool(np.all(diff == ones)),
+            "forced_0_when_active": bool(np.all(b == 0) and not np.all(a == 0)),
+            "forced_1_when_active": bool(np.all(b == ones) and not np.all(a == ones)),
+        }
+
+    po_widths = {name: pd.width for name, pd in graph.outputs.items()}
+    affected_po_bits: list[dict[str, Any]] = []
+    bus_agg: dict[str, dict[str, Any]] = {}
+    for po in sorted(fwd_pos):
+        st = _stats(po)
+        if st["diff_rate"] > 0.0:
+            affected_po_bits.append({"po": po, **st})
+            base, _ = _split_base_index(po)
+            ent = bus_agg.setdefault(
+                base,
+                {
+                    "bus": base,
+                    "bus_width": po_widths.get(base, 1),
+                    "affected_bits": [],
+                    "xor_flip_bits": [],
+                    "forced_bits": [],
+                    "max_diff_rate": 0.0,
+                },
+            )
+            ent["affected_bits"].append(po)
+            if st["xor_flip_when_active"]:
+                ent["xor_flip_bits"].append(po)
+            if st["forced_0_when_active"] or st["forced_1_when_active"]:
+                ent["forced_bits"].append(po)
+            ent["max_diff_rate"] = max(ent["max_diff_rate"], st["diff_rate"])
+
+    affected_po_buses: list[dict[str, Any]] = []
+    for ent in sorted(bus_agg.values(), key=lambda x: (-x["max_diff_rate"], len(x["affected_bits"]), x["bus"])):
+        affected_po_buses.append({
+            "bus": ent["bus"],
+            "bus_width": ent["bus_width"],
+            "n_affected_bits": len(ent["affected_bits"]),
+            "affected_bits": ent["affected_bits"][:16],
+            "max_diff_rate": ent["max_diff_rate"],
+            "xor_flip_bits": ent["xor_flip_bits"][:8],
+            "forced_bits": ent["forced_bits"][:8],
+        })
+
+    affected_seq: list[dict[str, Any]] = []
+    for sg, pin_kind, pin_net in fwd_seq_sinks:
+        st = _stats(pin_net)
+        if st["diff_rate"] > 0.0:
+            affected_seq.append({
+                "gate": sg,
+                "kind": graph.gates[sg].kind,
+                "q_net": graph.gates[sg].output,
+                "pin": pin_kind,
+                **st,
+            })
+    affected_seq.sort(key=lambda x: (-x["diff_rate"], x["q_net"]))
+
+    return {
+        "truncated": truncated,
+        "side_inputs_approximated": side_approx,
+        "n_fwd_comb_gates": len(fwd_comb),
+        "n_affected_po_bits": len(affected_po_bits),
+        "affected_po_buses": affected_po_buses[:16],
+        "affected_po_bits": affected_po_bits[:24],
+        "n_affected_seq_sinks": len(affected_seq),
+        "affected_seq_sinks": affected_seq[:16],
+    }
+
+
+def _latch_is_transparent(graph: GateGraph, latch_gates: list[str]) -> dict[str, bool]:
+    out: dict[str, bool] = {}
+    for lg in latch_gates:
+        g = graph.gates[lg]
+        deps_cone = graph.extract_cone([g.inputs[0], g.ck], include_dffs=False)
+        out[lg] = g.output not in deps_cone.support_nets
+    return out
+
+
+def _step_seq_cone(
+    graph: GateGraph,
+    comb_order: list[str],
+    dff_gates: list[str],
+    latch_gates: list[str],
+    primary_clocks: set[str],
+    state_q: dict[str, np.ndarray],
+    prev_ck: dict[str, np.ndarray],
+    pi_vals: dict[str, np.ndarray],
+    n_words: int,
+    latch_transparent: dict[str, bool] | None = None,
+) -> tuple[dict[str, np.ndarray], dict[str, np.ndarray], dict[str, np.ndarray]]:
+    """Advance sequential cone by 1 clock cycle (handles sync DFF, derived-clock DFF, and dlatch)."""
+    zero = np.zeros(n_words, dtype=np.uint64)
+    ones = np.full(n_words, np.uint64(0xFFFFFFFFFFFFFFFF), dtype=np.uint64)
+    src = dict(pi_vals)
+    src.update(state_q)
+    vals = graph.eval_comb(src, gate_subset=comb_order)
+
+    # Transparent update pass ONLY for acyclic latches (matching formal SV model!)
+    if latch_gates:
+        ltrans = latch_transparent if latch_transparent is not None else {lg: True for lg in latch_gates}
+        changed = False
+        next_latch_q: dict[str, np.ndarray] = {}
+        for lg in latch_gates:
+            if not ltrans.get(lg, True):
+                continue
+            g = graph.gates[lg]
+            en = vals.get(g.ck, ones if g.ck in ("1'b1", "1") else zero)
+            dv = vals.get(g.inputs[0], ones if g.inputs[0] in ("1'b1", "1") else zero)
+            cur = state_q[g.output]
+            new_q = (en & dv) | ((~en) & cur)
+            next_latch_q[g.output] = new_q
+            if not np.array_equal(new_q, cur):
+                changed = True
+        if changed:
+            src2 = dict(pi_vals)
+            src2.update(state_q)
+            src2.update(next_latch_q)
+            vals = graph.eval_comb(src2, gate_subset=comb_order)
+    else:
+        next_latch_q = {}
+
+    next_q: dict[str, np.ndarray] = dict(state_q)
+    next_prev_ck: dict[str, np.ndarray] = dict(prev_ck)
+    for lg in latch_gates:
+        g = graph.gates[lg]
+        en = vals.get(g.ck, ones if g.ck in ("1'b1", "1") else zero)
+        dv = vals.get(g.inputs[0], ones if g.inputs[0] in ("1'b1", "1") else zero)
+        next_q[g.output] = (en & dv) | ((~en) & state_q[g.output])
+
+    for dg in dff_gates:
+        g = graph.gates[dg]
+        rn_v = ones if (not g.rn or g.rn in ("1'b1", "1")) else (zero if g.rn in ("1'b0", "0") else vals.get(g.rn, ones))
+        sn_v = ones if (not g.sn or g.sn in ("1'b1", "1")) else (zero if g.sn in ("1'b0", "0") else vals.get(g.sn, ones))
+        dv = ones if g.inputs[0] in ("1'b1", "1") else (zero if g.inputs[0] in ("1'b0", "0") else vals.get(g.inputs[0], zero))
+        if not g.ck or g.ck in primary_clocks or g.ck in CONST_NETS:
+            upd = dv
+        else:
+            ck_v = vals.get(g.ck, zero)
+            pck = prev_ck.get(dg, zero)
+            rise = ck_v & (~pck)
+            upd = (rise & dv) | ((~rise) & state_q[g.output])
+            next_prev_ck[dg] = ck_v
+        # Priority: !RN -> 0, else !SN -> 1, else upd
+        q_next = rn_v & ((~sn_v) | upd)
+        next_q[g.output] = q_next
+
+    return vals, next_q, next_prev_ck
+
+
+def _init_seq_state(
+    graph: GateGraph,
+    dff_gates: list[str],
+    latch_gates: list[str],
+    n_words: int,
+) -> tuple[dict[str, np.ndarray], dict[str, np.ndarray]]:
+    zero = np.zeros(n_words, dtype=np.uint64)
+    ones = np.full(n_words, np.uint64(0xFFFFFFFFFFFFFFFF), dtype=np.uint64)
+    state_q: dict[str, np.ndarray] = {}
+    prev_ck: dict[str, np.ndarray] = {}
+    for dg in dff_gates:
+        g = graph.gates[dg]
+        if (not g.rn or g.rn in ("1'b1", "1")) and (g.sn and g.sn not in ("1'b1", "1")):
+            state_q[g.output] = ones.copy()
+        else:
+            state_q[g.output] = zero.copy()
+        prev_ck[dg] = zero.copy()
+    for lg in latch_gates:
+        state_q[graph.gates[lg].output] = zero.copy()
+    return state_q, prev_ck
+
+
+def _simulate_cone_rareness(
+    graph: GateGraph,
+    tnet: str,
+    target_value: int,
+    comb_order: list[str],
+    dff_gates: list[str],
+    latch_gates: list[str],
+    primary_clocks: set[str],
+    active_pi_bits: list[str],
+    reset_sig: str | None,
+    reset_active: int | None,
+    *,
+    n_cycles: int = 256,
+    n_words: int = 1,
+) -> dict[str, Any]:
+    """Run 64 parallel random multi-cycle simulations on the extracted backward cone."""
+    rng = np.random.default_rng(20250422)
+    zero = np.zeros(n_words, dtype=np.uint64)
+    ones = np.full(n_words, np.uint64(0xFFFFFFFFFFFFFFFF), dtype=np.uint64)
+    state_q, prev_ck = _init_seq_state(graph, dff_gates, latch_gates, n_words)
+
+    total_hits = 0
+    first_hit: int | None = None
+    start_check = 1 if (reset_sig is not None and reset_active is not None) else 0
+    for cyc in range(n_cycles):
+        pi_vals: dict[str, np.ndarray] = {}
+        for p in active_pi_bits:
+            if p == reset_sig and reset_active is not None:
+                val = reset_active if cyc == 0 else (1 - reset_active)
+                pi_vals[p] = ones if val == 1 else zero
+            else:
+                pi_vals[p] = rng.integers(0, 1 << 64, size=n_words, dtype=np.uint64)
+        vals, state_q, prev_ck = _step_seq_cone(
+            graph, comb_order, dff_gates, latch_gates, primary_clocks, state_q, prev_ck, pi_vals, n_words
+        )
+        if cyc >= start_check:
+            tv = vals.get(tnet, zero)
+            hit_mask = tv if target_value == 1 else (~tv)
+            cnt = sum(int(w).bit_count() for w in hit_mask)
+            if cnt > 0:
+                total_hits += cnt
+                if first_hit is None:
+                    first_hit = cyc
+    total_samples = (n_cycles - start_check) * n_words * 64
+    return {
+        "simulated_cycles": total_samples,
+        "hits": total_hits,
+        "hit_rate": round(total_hits / max(1, total_samples), 6),
+        "first_hit_cycle": first_hit,
+    }
+
+
+def _emit_witness_sv(
+    graph: GateGraph,
+    tnet: str,
+    target_value: int,
+    comb_order: list[str],
+    dff_gates: list[str],
+    latch_gates: list[str],
+    primary_clocks: set[str],
+    free_inputs: list[str],
+    reset_sig: str | None,
+    reset_active: int | None,
+    *,
+    is_sequential: bool,
+) -> tuple[str, dict[str, str]]:
+    """Emit collision-free formal SystemVerilog for `yosys write_btor` + `btormc`."""
+    net_to_sv: dict[str, str] = {"1'b0": "1'b0", "1'd0": "1'b0", "0": "1'b0", "1'h0": "1'b0",
+                                 "1'b1": "1'b1", "1'd1": "1'b1", "1": "1'b1", "1'h1": "1'b1"}
+    sv_to_input: dict[str, str] = {}
+    ports = ["input wire __sys_clk"]
+    for idx, inp in enumerate(free_inputs):
+        sv_name = f"__pi_{idx}"
+        net_to_sv[inp] = sv_name
+        sv_to_input[sv_name] = inp
+        ports.append(f"input wire {sv_name}")
+
+    w_counter = 0
+
+    def _get_sv(net: str) -> str:
+        nonlocal w_counter
+        if net in net_to_sv:
+            return net_to_sv[net]
+        sv_name = f"w_{w_counter}"
+        w_counter += 1
+        net_to_sv[net] = sv_name
+        return sv_name
+
+    # Pre-assign all sequential Q nets and comb output nets
+    seq_q_nets: set[str] = set()
+    for dg in dff_gates:
+        q = graph.gates[dg].output
+        seq_q_nets.add(q)
+        _get_sv(q)
+    for lg in latch_gates:
+        q = graph.gates[lg].output
+        seq_q_nets.add(q)
+        _get_sv(q)
+    for cg in comb_order:
+        _get_sv(graph.gates[cg].output)
+    _get_sv(tnet)
+
+    lines: list[str] = [f"module __witness_top ({', '.join(ports)});"]
+
+    # Declare DFF registers with power-on / async-set reset values
+    for dg in dff_gates:
+        g = graph.gates[dg]
+        q_sv = _get_sv(g.output)
+        init_bit = "1'b1" if ((not g.rn or g.rn in ("1'b1", "1")) and (g.sn and g.sn not in ("1'b1", "1"))) else "1'b0"
+        lines.append(f"  reg {q_sv} = {init_bit};")
+        if g.ck and g.ck not in primary_clocks and g.ck not in CONST_NETS:
+            lines.append(f"  reg __pck_{q_sv} = 1'b0;")
+
+    # Declare dlatch storage registers + check whether latch is acyclic for transparent modeling
+    comb_gate_set = set(comb_order)
+    latch_transparent: dict[str, bool] = {}
+    for lg in latch_gates:
+        g = graph.gates[lg]
+        q_sv = _get_sv(g.output)
+        # Check if g.output is in the backward comb cone of g.inputs[0] or g.ck
+        deps_cone = graph.extract_cone([g.inputs[0], g.ck], include_dffs=False)
+        is_cyclic = g.output in deps_cone.support_nets
+        latch_transparent[lg] = not is_cyclic
+        lines.append(f"  reg __lq_{q_sv} = 1'b0;")
+        if is_cyclic:
+            lines.append(f"  wire {q_sv} = __lq_{q_sv};")
+        else:
+            lines.append(f"  wire {q_sv};")
+
+    # Emit combinational gates in topological order
+    for cg in comb_order:
+        g = graph.gates[cg]
+        out_sv = _get_sv(g.output)
+        ins_sv = [_get_sv(x) for x in g.inputs]
+        k = g.kind
+        if k == "not":
+            expr = f"(~{ins_sv[0]})"
+        elif k == "buf":
+            expr = ins_sv[0]
+        elif k == "and":
+            expr = "(" + " & ".join(ins_sv) + ")"
+        elif k == "nand":
+            expr = "~(" + " & ".join(ins_sv) + ")"
+        elif k == "or":
+            expr = "(" + " | ".join(ins_sv) + ")"
+        elif k == "nor":
+            expr = "~(" + " | ".join(ins_sv) + ")"
+        elif k == "xor":
+            expr = "(" + " ^ ".join(ins_sv) + ")"
+        elif k == "xnor":
+            expr = "~(" + " ^ ".join(ins_sv) + ")"
+        else:
+            expr = "1'b0"
+        lines.append(f"  wire {out_sv} = {expr};")
+
+    # Connect transparent latches (after comb expressions are defined)
+    for lg in latch_gates:
+        g = graph.gates[lg]
+        q_sv = _get_sv(g.output)
+        en_sv = _get_sv(g.ck) if g.ck else "1'b1"
+        d_sv = _get_sv(g.inputs[0])
+        if latch_transparent[lg]:
+            lines.append(f"  assign {q_sv} = ({en_sv}) ? ({d_sv}) : __lq_{q_sv};")
+        lines.append(f"  always @(posedge __sys_clk) if ({en_sv}) __lq_{q_sv} <= ({d_sv});")
+
+    # Emit DFF transitions
+    for dg in dff_gates:
+        g = graph.gates[dg]
+        q_sv = _get_sv(g.output)
+        d_sv = _get_sv(g.inputs[0])
+        has_rn = bool(g.rn and g.rn not in ("1'b1", "1"))
+        has_sn = bool(g.sn and g.sn not in ("1'b1", "1"))
+        rn_sv = _get_sv(g.rn) if has_rn else "1'b1"
+        sn_sv = _get_sv(g.sn) if has_sn else "1'b1"
+        derived_ck = bool(g.ck and g.ck not in primary_clocks and g.ck not in CONST_NETS)
+        lines.append("  always @(posedge __sys_clk) begin")
+        if derived_ck:
+            ck_sv = _get_sv(g.ck)
+            lines.append(f"    __pck_{q_sv} <= {ck_sv};")
+        conds: list[str] = []
+        if has_rn:
+            conds.append(f"if (!{rn_sv}) {q_sv} <= 1'b0;")
+        if has_sn:
+            conds.append(f"if (!{sn_sv}) {q_sv} <= 1'b1;")
+        if derived_ck:
+            ck_sv = _get_sv(g.ck)
+            upd = f"if ({ck_sv} && !__pck_{q_sv}) {q_sv} <= {d_sv};"
+        else:
+            upd = f"{q_sv} <= {d_sv};"
+        if conds:
+            lines.append("    " + " else ".join(conds) + f" else {upd}")
+        else:
+            lines.append(f"    {upd}")
+        lines.append("  end")
+
+    # Reset constraint (cycle 0 reset active, cycles >= 1 reset inactive) & property assertion
+    trig_sv = _get_sv(tnet)
+    trig_expr = trig_sv if target_value == 1 else f"(~{trig_sv})"
+    lines.append(f"  wire __trig_hit = {trig_expr};")
+    force_reset = bool(is_sequential and reset_sig is not None and reset_active is not None and reset_sig in net_to_sv)
+    if force_reset:
+        rst_sv = net_to_sv[reset_sig]
+        act_lit = f"1'b{int(reset_active)}"
+        inact_lit = f"1'b{1 - int(reset_active)}"
+        lines.append("  reg __init_done = 1'b0;")
+        lines.append("  always @(posedge __sys_clk) __init_done <= 1'b1;")
+        lines.append(f"  always @(*) assume(__init_done ? ({rst_sv} == {inact_lit}) : ({rst_sv} == {act_lit}));")
+        lines.append("  always @(posedge __sys_clk) if (__init_done) assert(!__trig_hit);")
+    elif is_sequential:
+        lines.append("  always @(posedge __sys_clk) assert(!__trig_hit);")
+    else:
+        lines.append("  always @(*) assert(!__trig_hit);")
+    lines.append("endmodule\n")
+    return "\n".join(lines), sv_to_input
+
+
+def _parse_btormc_witness(stdout: str, sv_to_input: dict[str, str]) -> list[dict[str, int]]:
+    """Parse `btormc` `@<cycle>` input frames into a list of `{orig_input_net: 0|1}` dicts."""
+    frames: dict[int, dict[str, int]] = {}
+    cur_cyc: int | None = None
+    for raw in stdout.splitlines():
+        line = raw.strip()
+        if not line or line == ".":
+            continue
+        if line.startswith("@"):
+            try:
+                cur_cyc = int(line[1:])
+                frames.setdefault(cur_cyc, {})
+            except ValueError:
+                cur_cyc = None
+            continue
+        if cur_cyc is None or line.startswith("#") or line in ("sat", "unsat") or line.startswith("b"):
+            continue
+        parts = line.split()
+        if len(parts) < 3:
+            continue
+        bit_str = parts[1]
+        sym = parts[2].split("@", 1)[0]
+        if sym in sv_to_input and bit_str in ("0", "1"):
+            frames[cur_cyc][sv_to_input[sym]] = int(bit_str)
+    if not frames:
+        return []
+    max_c = max(frames.keys())
+    return [frames.get(c, {}) for c in range(max_c + 1)]
+
+
+def _format_trace_frames(
+    graph: GateGraph,
+    raw_frames: list[dict[str, int]],
+    *,
+    is_cut: bool,
+) -> list[dict[str, Any]]:
+    """Assemble bit-level witness frames into human-readable & replayable PI bus hex values."""
+    pi_decls_by_name = dict(graph.inputs)
+    out_frames: list[dict[str, Any]] = []
+    for cyc, vals in enumerate(raw_frames):
+        bus_bits: dict[str, dict[int, int]] = {}
+        scalar_pis: dict[str, int] = {}
+        state_assign: dict[str, int] = {}
+        for net, bit in sorted(vals.items()):
+            if net in graph.pi_bit_set:
+                base, idx = _split_base_index(net)
+                if idx is not None and base in pi_decls_by_name:
+                    bus_bits.setdefault(base, {})[idx] = bit
+                else:
+                    scalar_pis[net] = bit
+            elif is_cut:
+                state_assign[net] = bit
+        buses_hex: dict[str, str] = {}
+        for bname, bmap in sorted(bus_bits.items()):
+            pd = pi_decls_by_name[bname]
+            w = pd.width
+            lsb = min(pd.msb, pd.lsb) if (pd.msb is not None and pd.lsb is not None) else 0
+            acc = 0
+            for idx, bval in bmap.items():
+                if bval:
+                    acc |= 1 << (idx - lsb)
+            hex_digits = (w + 3) // 4
+            buses_hex[f"{bname}[{pd.msb}:{pd.lsb}]"] = f"0x{acc:0{hex_digits}x}"
+        frame_rec: dict[str, Any] = {"cycle": cyc}
+        if scalar_pis:
+            frame_rec["scalar_pis"] = scalar_pis
+        if buses_hex:
+            frame_rec["buses"] = buses_hex
+        if state_assign:
+            frame_rec["state_inputs"] = state_assign
+        out_frames.append(frame_rec)
+    return out_frames
+
+
+def audit_trigger_witness(
+    graph: GateGraph,
+    trigger_net: str,
+    *,
+    target_value: int = 1,
+    max_cycles: int = 16,
+    reset_signal: str | None = None,
+    reset_active: int | None = None,
+    comb_only: bool = False,
+    timeout_s: float = 30.0,
+) -> dict[str, Any]:
+    """Formally synthesize a cycle-accurate trigger activation witness (`yosys` + `btormc`),
+    estimate trigger rareness, and measure exact forward differential payload impact.
+
+    Soundness contract:
+      - `status == "sat"` with `verified_on_graph == True` certifies an exact activation trace
+        (either reset-reachable `scope="sequential"`, combinational `scope="combinational"`, or
+        boundary-state-cut `scope="combinational_cut_over_state"` explicitly labeled).
+      - `status == "unsat_globally"` / `"unsat_within_bound"` certifies unreachability within
+        the stated cycle bound (never faked).
+      - `status == "unknown"` honestly reports solver timeouts or tool failures.
+    """
+    t0 = time.monotonic()
+    tok = _strip_target_prefix(trigger_net)
+    # Gracefully accept dossier display format like "g255 (n15)"
+    m_disp = re.fullmatch(r"([A-Za-z_]\w*)\s*\(\s*([^()\s]+)\s*\)", tok)
+    if m_disp:
+        g_cand, n_cand = m_disp.group(1), m_disp.group(2)
+        tok = n_cand if (n_cand in graph.driver or n_cand in graph.pi_bit_set or n_cand in graph.po_bit_set) else g_cand
+    if tok in graph.gates:
+        tnet = graph.gates[tok].output
+    else:
+        expanded = graph.expand_targets([tok])
+        if len(expanded) != 1:
+            raise ValueError(f"trigger_net must resolve to a single bit net or gate name, got {trigger_net!r} -> {expanded[:5]}")
+        tnet = expanded[0]
+    if tnet not in graph.driver and tnet not in graph.pi_bit_set and tnet not in graph.po_bit_set:
+        raise ValueError(f"Unknown net {tnet!r} in netlist")
+    tval = 1 if int(target_value) != 0 else 0
+    eff_max_cycles = max(0, min(256, int(max_cycles)))
+
+    # 1. Exact forward differential payload impact (always fast & informative)
+    payload = _forward_payload_impact(graph, tnet, tval)
+
+    # 2. Backward cone extraction (sequential vs combinational cut fallback)
+    MAX_SEQ_COMB = 35_000
+    MAX_SEQ_DFFS = 2_500
+    is_seq_circuit = bool(graph.seq_names)
+    want_seq = is_seq_circuit and (not comb_only)
+    scope = "combinational"
+    scope_note: str | None = None
+
+    if want_seq:
+        seq_cone = graph.extract_cone([tnet], include_dffs=True, include_async_ctrl=True)
+        n_sc = len(seq_cone.core_comb_gates) + len(seq_cone.alias_buf_gates)
+        n_sd = len(seq_cone.core_dff_gates)
+        if n_sc <= MAX_SEQ_COMB and n_sd <= MAX_SEQ_DFFS:
+            cone = seq_cone
+            scope = "sequential"
+        else:
+            cone = graph.extract_cone([tnet], include_dffs=False)
+            scope = "combinational_cut_over_state"
+            scope_note = (
+                f"Full sequential backward cone ({n_sc} comb gates, {n_sd} seq cells) exceeded cap "
+                f"({MAX_SEQ_COMB}/{MAX_SEQ_DFFS}); solved combinational trigger satisfiability over boundary state variables."
+            )
+    else:
+        cone = graph.extract_cone([tnet], include_dffs=False)
+        scope = "combinational_cut_over_state" if is_seq_circuit else "combinational"
+
+    comb_gates = set(cone.core_comb_gates) | set(cone.alias_buf_gates)
+    comb_order = graph.sub_topo(comb_gates)
+    dff_gates = [gn for gn in cone.core_dff_gates if graph.gates[gn].kind == "dff"]
+    latch_gates = [gn for gn in cone.core_dff_gates if graph.gates[gn].kind == "dlatch"]
+    primary_clocks = {
+        g.ck for g in graph.gates.values()
+        if g.kind == "dff" and g.ck and g.ck in graph.pi_bit_set
+    }
+
+    # Include any derived clock nets whose drivers are inside or outside the cone
+    extra_clock_cones = False
+    if scope == "sequential":
+        derived_cks = [
+            graph.gates[dg].ck for dg in dff_gates
+            if graph.gates[dg].ck and graph.gates[dg].ck not in primary_clocks and graph.gates[dg].ck not in CONST_NETS
+        ]
+        if derived_cks:
+            ck_cone = graph.extract_cone(derived_cks, include_dffs=True, include_async_ctrl=True)
+            if (len(comb_gates) + len(ck_cone.core_comb_gates) <= MAX_SEQ_COMB
+                    and len(cone.core_dff_gates) + len(ck_cone.core_dff_gates) <= MAX_SEQ_DFFS):
+                comb_gates |= set(ck_cone.core_comb_gates) | set(ck_cone.alias_buf_gates)
+                comb_order = graph.sub_topo(comb_gates)
+                all_seq = set(cone.core_dff_gates) | set(ck_cone.core_dff_gates)
+                dff_gates = sorted(gn for gn in all_seq if graph.gates[gn].kind == "dff")
+                latch_gates = sorted(gn for gn in all_seq if graph.gates[gn].kind == "dlatch")
+                extra_clock_cones = True
+
+    # Collect all free inputs (PIs + boundary state nets if cut)
+    driven_inside = {graph.gates[gn].output for gn in comb_gates} | {graph.gates[gn].output for gn in dff_gates} | {graph.gates[gn].output for gn in latch_gates}
+    free_input_set: set[str] = set()
+    for cg in comb_order:
+        for inp in graph.gates[cg].inputs:
+            if inp not in CONST_NETS and inp not in driven_inside:
+                free_input_set.add(inp)
+    for dg in dff_gates:
+        g = graph.gates[dg]
+        for pin in (g.inputs[0], g.rn, g.sn, g.ck):
+            if pin and pin not in CONST_NETS and pin not in driven_inside and pin not in primary_clocks:
+                free_input_set.add(pin)
+    for lg in latch_gates:
+        g = graph.gates[lg]
+        for pin in (g.inputs[0], g.ck):
+            if pin and pin not in CONST_NETS and pin not in driven_inside:
+                free_input_set.add(pin)
+    if tnet not in driven_inside and tnet not in CONST_NETS:
+        free_input_set.add(tnet)
+    free_inputs = sorted(free_input_set)
+
+    # Auto-detect reset polarity unless explicitly provided (pass reset_signal="" to disable reset enforcement)
+    eff_reset_sig: str | None = None
+    eff_reset_pol: int | None = None
+    reset_source = "disabled"
+    if scope == "sequential":
+        if reset_signal == "":
+            reset_source = "disabled_by_caller"
+        elif reset_signal is not None:
+            eff_reset_sig = reset_signal
+            eff_reset_pol = int(reset_active) if reset_active is not None else (0 if _RESET_LOW_SUFFIX_RE.search(reset_signal) else 1)
+            reset_source = "explicit"
+        else:
+            eff_reset_sig, eff_reset_pol, reset_source = _detect_physical_reset(graph, dff_gates)
+            if reset_active is not None and eff_reset_sig is not None:
+                eff_reset_pol = int(reset_active)
+        if eff_reset_sig is not None and eff_reset_sig not in free_input_set:
+            eff_reset_sig = None
+            eff_reset_pol = None
+            reset_source = "not_in_cone"
+
+    # 3. Fast random rareness simulation
+    rareness: dict[str, Any] | None = None
+    if len(comb_order) <= 15_000 and (len(dff_gates) + len(latch_gates)) <= 1_500:
+        if scope == "sequential":
+            rareness = _simulate_cone_rareness(
+                graph, tnet, tval, comb_order, dff_gates, latch_gates,
+                primary_clocks, free_inputs, eff_reset_sig, eff_reset_pol,
+            )
+        else:
+            rng = np.random.default_rng(20250423)
+            nw = 64
+            src = {s: rng.integers(0, 1 << 64, size=nw, dtype=np.uint64) for s in free_inputs}
+            vals = graph.eval_comb(src, gate_subset=comb_order)
+            tv = vals.get(tnet, np.zeros(nw, dtype=np.uint64))
+            hit_mask = tv if tval == 1 else (~tv)
+            hits = sum(int(w).bit_count() for w in hit_mask)
+            rareness = {"simulated_samples": nw * 64, "hits": hits, "hit_rate": round(hits / (nw * 64), 6)}
+
+    # 4. Formal BMC (`yosys` -> `btor2` -> `btormc`)
+    cone_stats = {
+        "comb_gates": len(comb_order),
+        "dff_gates": len(dff_gates),
+        "latch_gates": len(latch_gates),
+        "free_inputs": len(free_inputs),
+        "derived_clock_expanded": extra_clock_cones,
+    }
+    sv_text, sv_to_input = _emit_witness_sv(
+        graph, tnet, tval, comb_order, dff_gates, latch_gates, primary_clocks,
+        free_inputs, eff_reset_sig, eff_reset_pol, is_sequential=(scope == "sequential"),
+    )
+    eff_k = eff_max_cycles if scope == "sequential" else 0
+    if scope == "sequential" and eff_reset_sig is not None:
+        eff_k = max(1, eff_k)
+
+    status = "unknown"
+    reason: str | None = None
+    witness_trace: list[dict[str, Any]] | None = None
+    witness_cycles: int | None = None
+    verified_on_graph = False
+
+    with tempfile.TemporaryDirectory(prefix="netx-witness-") as td:
+        td_p = Path(td)
+        sv_path = td_p / "witness.sv"
+        btor_path = td_p / "witness.btor2"
+        sv_path.write_text(sv_text, encoding="utf-8")
+
+        ys_script = (
+            f"read_verilog -formal -sv {sv_path}; "
+            f"hierarchy -top __witness_top; proc; flatten; async2sync; dffunmap; opt_clean; "
+            f"setundef -undriven -init -expose; write_btor -s {btor_path}"
+        )
+        ys_to = min(max(5.0, float(timeout_s) * 0.45), 60.0)
+        rc_y, out_y, err_y, to_y = _run_guarded(["yosys", "-q", "-p", ys_script], timeout_s=ys_to, cwd=td)
+        if to_y:
+            status, reason = "unknown", "yosys_timeout"
+        elif rc_y != 0 or not btor_path.is_file():
+            status, reason = "unknown", f"yosys_failed(rc={rc_y}): {(err_y or out_y).strip()[-240:]}"
+        else:
+            btor_text = btor_path.read_text(encoding="utf-8", errors="replace")
+            has_bad = any(ln.split()[1] == "bad" for ln in btor_text.splitlines() if len(ln.split()) >= 2)
+            if not has_bad:
+                status = "unsat_globally"
+                reason = "trigger_structurally_constant_inactive"
+            else:
+                rem_to = max(3.0, float(timeout_s) - (time.monotonic() - t0))
+                rc_b, out_b, err_b, to_b = _run_guarded(
+                    ["btormc", "--kmax", str(eff_k), str(btor_path)],
+                    timeout_s=rem_to,
+                    cwd=td,
+                )
+                if to_b:
+                    status, reason = "unknown", f"btormc_timeout(kmax={eff_k})"
+                elif rc_b != 0:
+                    status, reason = "unknown", f"btormc_failed(rc={rc_b}): {(err_b or out_b).strip()[-240:]}"
+                else:
+                    stripped = out_b.strip()
+                    if not stripped:
+                        status = "unsat_within_bound"
+                        reason = f"no_activation_within_{eff_k}_cycles"
+                    elif stripped.startswith("sat"):
+                        raw_frames = _parse_btormc_witness(out_b, sv_to_input)
+                        # Independent GateGraph self-verification + exact cycle trimming
+                        hit_cycle: int | None = None
+                        if raw_frames:
+                            zero1 = np.zeros(1, dtype=np.uint64)
+                            one1 = np.ones(1, dtype=np.uint64)
+                            if scope == "sequential":
+                                ltrans = _latch_is_transparent(graph, latch_gates) if latch_gates else None
+                                st_q, p_ck = _init_seq_state(graph, dff_gates, latch_gates, 1)
+                                start_c = 1 if (eff_reset_sig is not None and eff_reset_pol is not None) else 0
+                                for c_idx, frame in enumerate(raw_frames):
+                                    pv = {inp: (one1 if frame.get(inp, 0) else zero1) for inp in free_inputs}
+                                    vals, st_q, p_ck = _step_seq_cone(
+                                        graph, comb_order, dff_gates, latch_gates, primary_clocks,
+                                        st_q, p_ck, pv, 1, latch_transparent=ltrans,
+                                    )
+                                    bit_now = int(vals.get(tnet, zero1)[0]) & 1
+                                    if c_idx >= start_c and bit_now == tval:
+                                        hit_cycle = c_idx
+                                        break
+                            else:
+                                pv = {inp: (one1 if raw_frames[0].get(inp, 0) else zero1) for inp in free_inputs}
+                                vals = graph.eval_comb(pv, gate_subset=comb_order)
+                                if (int(vals.get(tnet, zero1)[0]) & 1) == tval:
+                                    hit_cycle = 0
+
+                        if hit_cycle is not None:
+                            verified_on_graph = True
+                            trimmed = raw_frames[: hit_cycle + 1]
+                            witness_cycles = hit_cycle
+                        else:
+                            trimmed = raw_frames
+                            witness_cycles = max(0, len(raw_frames) - 1)
+                        witness_trace = _format_trace_frames(
+                            graph, trimmed, is_cut=(scope == "combinational_cut_over_state")
+                        )
+                        status = "sat"
+                    else:
+                        status, reason = "unknown", f"unexpected_btormc_output: {stripped[:160]}"
+
+    out: dict[str, Any] = {
+        "trigger_net": tnet,
+        "target_value": tval,
+        "status": status,
+        "scope": scope,
+        "max_cycles": eff_k,
+        "verified_on_graph": verified_on_graph,
+        "reset": {"signal": eff_reset_sig, "active": eff_reset_pol, "source": reset_source},
+        "cone_stats": cone_stats,
+        "rareness": rareness,
+        "payload_impact": payload,
+        "elapsed_s": round(time.monotonic() - t0, 3),
+    }
+    if scope_note:
+        out["note"] = scope_note
+    if reason:
+        out["reason"] = reason
+    if witness_trace is not None:
+        out["witness_cycles"] = witness_cycles
+        # Keep MCP response compact if witness is very long (>32 cycles)
+        if len(witness_trace) > 36:
+            out["witness_trace"] = witness_trace[:16] + witness_trace[-16:]
+            out["witness_trace_truncated"] = len(witness_trace)
+        else:
+            out["witness_trace"] = witness_trace
+    return out
 
 
 @dataclass
