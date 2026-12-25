@@ -18,6 +18,10 @@ import sys
 import tempfile
 from unittest import mock
 
+_REPO_ROOT = str(Path(__file__).resolve().parents[1])
+if _REPO_ROOT not in sys.path:
+    sys.path.insert(0, _REPO_ROOT)
+
 
 def _write_gate_level_adder4(path: Path) -> None:
     """Write a self-contained 4-bit 3-operand combinational primitive-gate netlist (40 gates).
@@ -1547,6 +1551,85 @@ def run_e2e_sequential_smoke(netx_bin: str) -> None:
         print("[PASS] e2e unified sequential auto-detect, probes, LCF SEC/SEQ_TRANS, and protected export")
 
 
+def test_audit_trojan_unit_contracts() -> None:
+    """Positive (Trojan) + negative (clean/false-positive) + MCP wiring contracts for `netx.audit`."""
+    import asyncio
+    from netx.audit import AuditManager, audit_batch_calls, audit_export_gates, build_audit_dossier, parse_gate_netlist
+    from netx.server.mcp import create_server
+
+    with tempfile.TemporaryDirectory(prefix="netx-audit-unit-") as td:
+        root = Path(td)
+        # 1. Positive: 8-bit constant comparator triggering forced-1 payload + PO alias bufs
+        pos_p = root / "pos_comp.v"
+        pos_p.write_text(
+            "module top(n0, n1, n2);\n"
+            "  input [7:0] n0; input [3:0] n1; output [3:0] n2;\n"
+            "  wire [7:0] n0; wire [3:0] n1, n2;\n"
+            "  wire w1, w3, w4, w6, a0, a1, a2, a3, b0, b1, trig;\n"
+            "  not g0(w1, n0[1]); not g1(w3, n0[3]); not g2(w4, n0[4]); not g3(w6, n0[6]);\n"
+            "  and g4(a0, n0[0], w1); and g5(a1, n0[2], w3); and g6(a2, w4, n0[5]); and g7(a3, w6, n0[7]);\n"
+            "  and g8(b0, a0, a1); and g9(b1, a2, a3); and g10(trig, b0, b1);\n"
+            "  or  g11(n2[0], n1[0], trig); or g12(n2[1], n1[1], trig);\n"
+            "  buf g13(n2[2], n1[2]); buf g14(n2[3], n1[3]);\n"
+            "endmodule\n",
+            encoding="utf-8",
+        )
+        g_pos = parse_gate_netlist(pos_p)
+        d_pos = build_audit_dossier(g_pos)
+        assert d_pos["circuit_kind"] == "combinational"
+        assert d_pos["wide_comparators"][0]["condition"] == "n0 == 8'hA5"
+        assert any(h["category"] == "triggered_payload_po" for h in d_pos["highlights"])
+        exp_pos = audit_export_gates(g_pos, targets=["n2"], exclude_alias_bufs=True)
+        assert exp_pos["n_gates"] == 13 and exp_pos["excluded_alias_bufs"] == 2
+
+        # 2. Negative (clean): unconditional const-XOR pipeline (no trigger) must NOT be flagged as triggered
+        neg_p = root / "clean_const_xor.v"
+        neg_p.write_text(
+            "module top(clk, rst_n, din, dout);\n"
+            "  input clk, rst_n; input [3:0] din; output [3:0] dout;\n"
+            "  wire clk, rst_n; wire [3:0] din, dout, stg; wire inv1, inv2;\n"
+            "  dff g0(.RN(rst_n), .SN(1'b1), .CK(clk), .D(din[0]), .Q(stg[0]));\n"
+            "  dff g1(.RN(rst_n), .SN(1'b1), .CK(clk), .D(din[1]), .Q(stg[1]));\n"
+            "  dff g2(.RN(rst_n), .SN(1'b1), .CK(clk), .D(din[2]), .Q(stg[2]));\n"
+            "  dff g3(.RN(rst_n), .SN(1'b1), .CK(clk), .D(din[3]), .Q(stg[3]));\n"
+            "  not g4(inv1, stg[1]); not g5(inv2, stg[2]);\n"
+            "  dff g6(.RN(rst_n), .SN(1'b1), .CK(clk), .D(stg[0]), .Q(dout[0]));\n"
+            "  dff g7(.RN(rst_n), .SN(1'b1), .CK(clk), .D(inv1),   .Q(dout[1]));\n"
+            "  dff g8(.RN(rst_n), .SN(1'b1), .CK(clk), .D(inv2),   .Q(dout[2]));\n"
+            "  dff g9(.RN(rst_n), .SN(1'b1), .CK(clk), .D(stg[3]), .Q(dout[3]));\n"
+            "endmodule\n",
+            encoding="utf-8",
+        )
+        sess_neg = AuditManager().open(str(neg_p))
+        cats_neg = {h["category"] for h in sess_neg.dossier["highlights"]}
+        assert "triggered_payload_reg" not in cats_neg and "wide_constant_comparator" not in cats_neg
+        assert "benign_unconditional_const_xor_no_trigger" in cats_neg
+
+        # 3. MCP server wiring: audit_netlist + audit_batch(cone) + audit_export_gates
+        srv = create_server(workspace=str(root / "ws"), toolset="core")
+        out_txt = root / "result.txt"
+
+        def _unwrap(res):
+            if isinstance(res, tuple):
+                res = res[0]
+            if isinstance(res, list) and res and hasattr(res[0], "text"):
+                return json.loads(res[0].text)
+            return res
+
+        async def _check_mcp():
+            r1 = _unwrap(await srv.call_tool("audit_netlist", {"path": str(neg_p)}))
+            r2 = _unwrap(await srv.call_tool("audit_batch", {"audit_id": r1["audit_id"], "calls": [{"op": "cone", "targets": ["dout"]}]}))
+            r3 = _unwrap(await srv.call_tool("audit_export_gates", {"audit_id": r1["audit_id"], "verdict": "NO_TROJAN", "output_path": str(out_txt)}))
+            return r1, r2, r3
+
+        r1, r2, r3 = asyncio.run(_check_mcp())
+        assert r1["circuit_kind"] == "sequential" and r2["n_calls"] == 1
+        assert r3["verdict"] == "NO_TROJAN" and out_txt.read_text(encoding="utf-8") == "NO_TROJAN\n"
+        # Exercise audit_batch_calls directly as well
+        assert audit_batch_calls(g_pos, [{"op": "cone", "targets": ["n2"]}])["n_calls"] == 1
+    print("[PASS] audit_trojan_unit_contracts")
+
+
 def main() -> int:
     ap = argparse.ArgumentParser(description=__doc__)
     ap.add_argument("--mode", choices=["unit", "e2e"], required=True)
@@ -1565,6 +1648,7 @@ def main() -> int:
         test_setup_fails_nonzero_when_required_eda_install_fails()
         test_v11_uvx_private_toolchain_and_uninstall()
         test_unified_sequential_unit_contracts()
+        test_audit_trojan_unit_contracts()
     else:
         run_e2e_smoke(ns.netx_bin)
     return 0

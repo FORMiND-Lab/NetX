@@ -2,11 +2,12 @@
 name: netx
 description: >-
   Neuro-symbolic combinational and sequential gate-level RTL reverse engineering, formal equivalence verification,
-  and RTL cost simplification using the NetX MCP server.
+  RTL cost simplification, and Hardware Trojan security auditing using the NetX MCP server.
   Use whenever the user asks to recover/decompile/reverse-engineer a combinational or sequential gate-level netlist (.v, .sv, or .aig)
   into compact behavioral Verilog ("帮我恢复这个网表", "反编译网表", "recover RTL", "reverse engineer netlist"),
   formally verify equivalence between two combinational or sequential Verilog modules ("验证等价性", "CEC", "SEC", "check equivalence"),
-  or simplify / cut operator cost of RTL while preserving formal equivalence ("化简 RTL", "降低算子成本").
+  simplify / cut operator cost of RTL while preserving formal equivalence ("化简 RTL", "降低算子成本"),
+  or audit a gate-level netlist for Hardware Trojans and localize Trojan gates ("硬件木马检测", "木马定位", "Trojan audit", "detect Hardware Trojan").
 ---
 
 # NetX — Unified Combinational & Sequential Reverse Engineering & Verification Skill
@@ -20,6 +21,7 @@ You have access to the **NetX MCP server** (`netx`). Even on a one-sentence requ
 | Recover / decompile a combinational or sequential `.v`/`.sv`/`.aig` netlist | `open_target(path=...)` → `recover_rtl(session_id)` |
 | Verify two combinational or sequential Verilog files are equivalent | `open_target(path=<ref.v>)` → `check_rtl(session_id, verilog_path=<cand.v>)` |
 | Simplify an already-verified RTL to lower operator cost | `check_rtl_rewrite(session_id, evidence_id, artifact_sha256, verilog_path=...)` |
+| Audit a gate-level netlist for Hardware Trojans / localize Trojan gates | `audit_netlist(path=...)` → `audit_batch` / `audit_cone` / `audit_equiv` → `audit_export_gates` (see [references/trojan-audit-guide.md](references/trojan-audit-guide.md)) |
 
 ---
 
