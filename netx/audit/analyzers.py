@@ -1246,15 +1246,7 @@ def build_audit_dossier(graph: GateGraph) -> dict[str, Any]:
 
     # Always run O(|G|) open-set analyzers (covert anonymized counters, sticky traps/latches,
     # covert sequence FSMs, PO-bus structural & pipeline-stage symmetry outliers)
-    open_set = run_open_set_analyzers(graph, wide_comps) if graph.is_sequential else {
-        "rdg_stats": {"n_dffs": 0, "n_latches": 0, "n_sccs": 0, "max_scc_size": 0, "max_pipeline_stage": -1},
-        "anonymized_counters": [],
-        "isolated_latches": [],
-        "sticky_trap_dffs": [],
-        "covert_sequence_fsms": [],
-        "po_bus_symmetry_outliers": [],
-        "open_set_highlights": [],
-    }
+    open_set = run_open_set_analyzers(graph, wide_comps)
 
     reg_summaries: list[dict[str, Any]] = []
     auto_clusters: list[dict[str, Any]] = []
@@ -1475,8 +1467,8 @@ def build_audit_dossier(graph: GateGraph) -> dict[str, Any]:
     else:
         for h in highlights[:22]:
             s_str = str(h["summary"])
-            if len(s_str) > 220:
-                s_str = s_str[:217] + "..."
+            if len(s_str) > 340:
+                s_str = s_str[:337] + "..."
             md_lines.append(f"- **{h['category']}** `{h['target']}`: `{s_str}`")
 
     if reg_summaries:

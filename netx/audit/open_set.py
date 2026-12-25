@@ -694,19 +694,543 @@ def detect_po_bus_symmetry_outliers(graph: GateGraph, rdg: RDGAnalysis) -> list[
     return outliers
 
 
+def _kahn_acyclic_comb(graph: GateGraph) -> tuple[set[str], list[str]]:
+    """Run exact Kahn's algorithm on combinational gates to separate acyclic DAG gates from combinational cycles."""
+    comb_set = set(graph.comb_names)
+    indeg: dict[str, int] = {}
+    for gn in graph.comb_names:
+        c = 0
+        for inp in graph.gates[gn].inputs:
+            drv = graph.driver.get(inp)
+            if drv in comb_set:
+                c += 1
+        indeg[gn] = c
+    kq = deque(gn for gn, d in indeg.items() if d == 0)
+    popped: set[str] = set()
+    while kq:
+        u = kq.popleft()
+        popped.add(u)
+        for sg in graph.sinks.get(graph.gates[u].output, ()):
+            if sg in comb_set:
+                indeg[sg] -= 1
+                if indeg[sg] == 0:
+                    kq.append(sg)
+    cyclic = [gn for gn in graph.comb_names if gn not in popped]
+    return popped, cyclic
+
+
+def _compute_po_observable_gates(graph: GateGraph) -> set[str]:
+    """O(|G|) reverse BFS from all Primary Outputs across combinational + sequential cells."""
+    po_obs: set[str] = set()
+    q = deque(graph.po_bits)
+    seen_n: set[str] = set(graph.po_bits)
+    while q:
+        net = q.popleft()
+        drv = graph.driver.get(net)
+        if drv is None or drv in po_obs:
+            continue
+        po_obs.add(drv)
+        gg = graph.gates[drv]
+        for inp in gg.all_input_nets(include_clock=False):
+            if inp not in CONST_NETS and inp not in seen_n:
+                seen_n.add(inp)
+                q.append(inp)
+        if gg.kind == "dff" and gg.ck and gg.ck not in CONST_NETS and gg.ck not in graph.pi_bit_set and gg.ck not in seen_n:
+            seen_n.add(gg.ck)
+            q.append(gg.ck)
+    return po_obs
+
+
+def detect_combinational_cycles(
+    graph: GateGraph,
+    cyclic_gates: list[str],
+    po_obs: set[str],
+) -> list[dict[str, Any]]:
+    """Detect combinational feedback loops & Ring-Oscillator side-channel Trojans via iterative Tarjan SCC."""
+    if not cyclic_gates:
+        return []
+    cyc_set = set(cyclic_gates)
+    adj = {
+        gn: [sg for sg in graph.sinks.get(graph.gates[gn].output, ()) if sg in cyc_set]
+        for gn in cyclic_gates
+    }
+    idx_c = 0
+    indices: dict[str, int] = {}
+    low: dict[str, int] = {}
+    on_s: set[str] = set()
+    st: list[str] = []
+    sccs: list[list[str]] = []
+
+    for root in cyclic_gates:
+        if root in indices:
+            continue
+        cs = [(root, iter(adj[root]))]
+        indices[root] = low[root] = idx_c
+        idx_c += 1
+        st.append(root)
+        on_s.add(root)
+        while cs:
+            v, it = cs[-1]
+            try:
+                w = next(it)
+                if w not in indices:
+                    indices[w] = low[w] = idx_c
+                    idx_c += 1
+                    st.append(w)
+                    on_s.add(w)
+                    cs.append((w, iter(adj[w])))
+                elif w in on_s:
+                    if indices[w] < low[v]:
+                        low[v] = indices[w]
+            except StopIteration:
+                cs.pop()
+                if low[v] == indices[v]:
+                    comp: list[str] = []
+                    while True:
+                        w = st.pop()
+                        on_s.remove(w)
+                        comp.append(w)
+                        if w == v:
+                            break
+                    if len(comp) >= 2 or v in adj[v]:
+                        sccs.append(comp)
+                if cs:
+                    p = cs[-1][0]
+                    if low[v] < low[p]:
+                        low[p] = low[v]
+
+    findings: list[dict[str, Any]] = []
+    for comp in sccs:
+        cset = set(comp)
+        n_inv = sum(1 for gn in comp if graph.gates[gn].kind in ("not", "nand", "nor", "xnor"))
+        ext_in = sorted({
+            inp for gn in comp for inp in graph.gates[gn].inputs
+            if inp not in CONST_NETS and graph.driver.get(inp) not in cset
+        })
+        reaches_po = any(gn in po_obs for gn in comp)
+        findings.append({
+            "n_gates": len(comp),
+            "n_inverting": n_inv,
+            "odd_inversion": (n_inv % 2 == 1),
+            "reaches_po": reaches_po,
+            "sample_net": graph.gates[comp[0]].output,
+            "external_modulating_nets": ext_in[:8],
+            "gates": sorted(comp),
+        })
+    return findings
+
+
+def detect_dead_sink_side_channel_leakage(
+    graph: GateGraph,
+    rdg: RDGAnalysis,
+    po_obs: set[str],
+    cyclic_gate_set: set[str],
+) -> list[dict[str, Any]]:
+    """Detect non-PO-observable active switching-load clusters & PRNG/NLFSR power side-channel Trojans (e.g., MOLES)."""
+    dead_all = [gn for gn in graph.gate_order if gn not in po_obs and gn not in cyclic_gate_set]
+    if not dead_all:
+        return []
+    dead_set = set(dead_all)
+    und: dict[str, set[str]] = defaultdict(set)
+    for gn in dead_all:
+        for inp in graph.gates[gn].all_input_nets(include_clock=False):
+            drv = graph.driver.get(inp)
+            if drv in dead_set:
+                und[gn].add(drv)
+                und[drv].add(gn)
+
+    findings: list[dict[str, Any]] = []
+    vis: set[str] = set()
+    for gn in dead_all:
+        if gn in vis:
+            continue
+        comp: list[str] = []
+        dq = deque([gn])
+        vis.add(gn)
+        while dq:
+            u = dq.popleft()
+            comp.append(u)
+            for w in und[u]:
+                if w not in vis:
+                    vis.add(w)
+                    dq.append(w)
+        d_dffs = sorted(x for x in comp if graph.gates[x].kind == "dff")
+        d_comb = sorted(x for x in comp if graph.gates[x].kind != "dff")
+        load_dffs = [x for x in d_dffs if not graph.sinks.get(graph.gates[x].output)]
+        # Require active dead switching load (>= 6 dead DFFs including >= 4 zero-fanout capacitive load DFFs)
+        if len(d_dffs) < 6 or len(load_dffs) < 4:
+            continue
+        leaked_host = sorted({
+            inp for x in comp for inp in graph.gates[x].all_input_nets(include_clock=False)
+            if inp not in CONST_NETS and inp not in graph.pi_bit_set and graph.driver.get(inp) in po_obs
+        })
+        # Identify feedback PRNG/NLFSR SCCs inside this dead component
+        d_dff_ids = {graph.dff_index[d] for d in d_dffs if d in graph.dff_index}
+        prng_scc_sizes = sorted(
+            (len(c) for c in rdg.sccs if len(c) >= 4 and all(i in d_dff_ids for i in c)),
+            reverse=True,
+        )
+        findings.append({
+            "n_dead_dffs": len(d_dffs),
+            "n_dead_comb": len(d_comb),
+            "n_load_dffs": len(load_dffs),
+            "prng_scc_sizes": prng_scc_sizes[:4],
+            "leaked_host_nets": leaked_host[:12],
+            "load_q_nets": [graph.gates[d].output for d in load_dffs],
+            "all_dead_q_nets": [graph.gates[d].output for d in d_dffs],
+            "n_total_gates": len(comp),
+        })
+    return findings
+
+
+def detect_rare_internal_trigger_payloads(
+    graph: GateGraph,
+    rdg: RDGAnalysis,
+    popped_comb: set[str],
+    po_obs: set[str],
+) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
+    """Detect embedded rare-internal-net combinational & single-exit sequential XOR/XNOR payload injections.
+
+    Grounded in universal digital-hardware invariants:
+      - Half-adder / carry-chain filter: skips `XOR(a, b)` sharing a sibling carry gate (`len(sinks(a) & sinks(b)) >= 2`).
+      - Counter-MSB self-loop filter: skips self-incrementing counter MSB XORs feeding their own DFF D-pin.
+      - Single-exit dominator cluster: exact fixed-point pruning of backward DFFs from payload gate `g_pay`
+        retaining ONLY DFFs whose forward combinational closure is dominated by `g_pay` (0 external host/PO exits!).
+    """
+    if len(graph.gates) > 35_000:
+        return [], []
+
+    acyc_order = [gn for gn in graph.topo_comb if gn in popped_comb]
+    if not acyc_order:
+        return [], []
+
+    rng = np.random.default_rng(20250501)
+    nw = 64  # 4,096 bit-parallel samples
+    srcs: dict[str, np.ndarray] = {}
+    for p in graph.pi_bits:
+        if p not in graph.clock_set:
+            srcs[p] = rng.integers(0, 1 << 64, size=nw, dtype=np.uint64)
+    for d in graph.dff_names:
+        srcs[graph.gates[d].output] = rng.integers(0, 1 << 64, size=nw, dtype=np.uint64)
+    for l in graph.latch_names:
+        srcs[graph.gates[l].output] = rng.integers(0, 1 << 64, size=nw, dtype=np.uint64)
+    vals = graph.eval_comb(srcs, gate_subset=acyc_order)
+    tot = float(nw * 64)
+    p1: dict[str, float] = {net: sum(int(w).bit_count() for w in arr) / tot for net, arr in vals.items()}
+
+    def _rprob(net: str) -> float:
+        v = p1.get(net, 0.5)
+        return min(v, 1.0 - v)
+
+    def _demorgan_conj_leaves(root_net: str, want_val: int, max_gates: int = 32) -> tuple[dict[str, int], set[str]]:
+        leaves: dict[str, int] = {}
+        used_gates: set[str] = set()
+        stack: list[tuple[str, int]] = [(root_net, want_val)]
+        while stack:
+            net, pol = stack.pop()
+            if net in CONST_NETS:
+                continue
+            drv = graph.driver.get(net)
+            if drv is None or drv not in popped_comb or len(used_gates) >= max_gates:
+                leaves[net] = pol
+                continue
+            gg = graph.gates[drv]
+            k = gg.kind
+            if k == "buf":
+                used_gates.add(drv)
+                stack.append((gg.inputs[0], pol))
+            elif k == "not":
+                used_gates.add(drv)
+                stack.append((gg.inputs[0], 1 - pol))
+            elif k == "and" and pol == 1:
+                used_gates.add(drv)
+                for x in gg.inputs:
+                    stack.append((x, 1))
+            elif k == "nand" and pol == 0:
+                used_gates.add(drv)
+                for x in gg.inputs:
+                    stack.append((x, 1))
+            elif k == "nor" and pol == 1:
+                used_gates.add(drv)
+                for x in gg.inputs:
+                    stack.append((x, 0))
+            elif k == "or" and pol == 0:
+                used_gates.add(drv)
+                for x in gg.inputs:
+                    stack.append((x, 0))
+            else:
+                leaves[net] = pol
+        return leaves, used_gates
+
+    def _find_dominated_seq_cluster(seed_dff_idx: int, pay_gate: str) -> tuple[list[str], set[str]]:
+        """Exact fixed-point extraction of the covert DFF cluster `C` (containing `seed_dff_idx`)
+        whose entire forward combinational closure exits ONLY through `pay_gate` (0 external DFF/PO exits).
+
+        Note: An embedded sequential Trojan injected into a host loop lies inside the host's global RDG SCC
+        until `pay_gate` is cut; therefore we seed from low-out-degree 1-hop RDG predecessors (`succ <= 8`)
+        and let exact fixed-point forward pruning isolate the `pay_gate`-dominated cluster!"""
+        cand_ids: set[int] = {seed_dff_idx}
+        pm0 = rdg.pred_masks[seed_dff_idx]
+        for w in _iter_set_bits(pm0):
+            if rdg.succ_masks[w].bit_count() <= 8:
+                cand_ids.add(w)
+        if len(cand_ids) < 2 or len(cand_ids) > 64:
+            return [], set()
+
+        # Fixed-point prune: remove any DFF `u` in `cand_ids` whose forward comb cone reaches any PO or DFF outside `cand_ids`!
+        changed = True
+        while changed and len(cand_ids) >= 2:
+            changed = False
+            cand_names = {graph.dff_names[i] for i in cand_ids}
+            to_drop: set[int] = set()
+            for u in list(cand_ids):
+                qn = graph.gates[graph.dff_names[u]].output
+                fq = deque([qn])
+                fseen = {qn}
+                leaked = False
+                steps = 0
+                while fq and not leaked:
+                    net = fq.popleft()
+                    if net in graph.po_bit_set:
+                        leaked = True
+                        break
+                    for sg in graph.sinks.get(net, ()):
+                        if sg == pay_gate:
+                            continue
+                        sgg = graph.gates[sg]
+                        if sgg.kind in ("dff", "dlatch"):
+                            if sg not in cand_names:
+                                leaked = True
+                                break
+                        else:
+                            steps += 1
+                            if steps > 80:
+                                leaked = True
+                                break
+                            if sgg.output not in fseen:
+                                fseen.add(sgg.output)
+                                fq.append(sgg.output)
+                if leaked:
+                    to_drop.add(u)
+            if to_drop:
+                cand_ids -= to_drop
+                changed = True
+
+        if seed_dff_idx not in cand_ids or not (2 <= len(cand_ids) <= 10):
+            return [], set()
+        # Must contain at least one stateful loop (counter / FSM) besides the output FF!
+        has_cyc = any(
+            ((rdg.pred_masks[u] >> u) & 1) or len(rdg.sccs[rdg.scc_id[u]]) >= 2
+            for u in cand_ids
+            if u != seed_dff_idx
+        )
+        if not has_cyc:
+            return [], set()
+
+        cl_names = sorted(graph.dff_names[i] for i in cand_ids)
+        cl_set = set(cl_names)
+        # Collect forward combinational closure inside cluster up to `pay_gate`
+        fq = deque(graph.gates[d].output for d in cl_names)
+        fseen = set(fq)
+        fwd_comb: set[str] = set()
+        hit_pay = False
+        while fq:
+            net = fq.popleft()
+            for sg in graph.sinks.get(net, ()):
+                if sg == pay_gate:
+                    hit_pay = True
+                    continue
+                sgg = graph.gates[sg]
+                if sgg.kind not in ("dff", "dlatch"):
+                    fwd_comb.add(sg)
+                    if sgg.output not in fseen:
+                        fseen.add(sgg.output)
+                        fq.append(sgg.output)
+        if not hit_pay:
+            return [], set()
+        return cl_names, fwd_comb
+
+    comb_findings: list[dict[str, Any]] = []
+    seq_findings: list[dict[str, Any]] = []
+
+    for gn in acyc_order:
+        if gn not in po_obs:
+            continue
+        gg = graph.gates[gn]
+        if gg.kind not in ("xor", "xnor") or len(gg.inputs) != 2:
+            continue
+        a, b = gg.inputs
+        # Half-adder / carry-chain invariant: skip pairs sharing a sibling carry gate!
+        if len(set(graph.sinks.get(a, ())) & set(graph.sinks.get(b, ()))) >= 2:
+            continue
+        pa, pb = _rprob(a), _rprob(b)
+
+        for trig, host, pt, ph in ((a, b, pa, pb), (b, a, pb, pa)):
+            if len(graph.sinks.get(trig, ())) != 1:
+                continue
+            drv_t = graph.driver.get(trig)
+            if drv_t is None or graph.gates[drv_t].kind in ("dff", "dlatch"):
+                continue
+            rval = 1 if p1.get(trig, 0.5) < 0.5 else 0
+            leaves, tree_g = _demorgan_conj_leaves(trig, rval)
+            if len(leaves) < 4 or len(tree_g) > 28:
+                continue
+
+            # Signature B: Single-exit `gn`-dominated covert sequential cluster (2..10 DFFs) -> XOR/XNOR payload
+            seq_hit = False
+            if graph.dff_names and host not in CONST_NETS:
+                for ln in leaves:
+                    ld = graph.driver.get(ln)
+                    if ld and graph.gates[ld].kind == "dff" and len(graph.sinks.get(ln, ())) <= 3:
+                        cl_dffs, fwd_c = _find_dominated_seq_cluster(graph.dff_index[ld], gn)
+                        if cl_dffs:
+                            cl_qs = [graph.gates[d].output for d in cl_dffs]
+                            ext_trig_leaves = sorted(x for x in leaves if x not in set(cl_qs))
+                            seq_findings.append({
+                                "payload_gate": gn,
+                                "payload_out": gg.output,
+                                "host_sibling_net": host,
+                                "trigger_net": trig,
+                                "trigger_active": rval,
+                                "cluster_dffs": cl_dffs,
+                                "cluster_q_nets": cl_qs,
+                                "external_trigger_leaves": ext_trig_leaves[:12],
+                                "n_cluster_dffs": len(cl_dffs),
+                                "n_est_comb_gates": len(fwd_c | tree_g | {gn}),
+                            })
+                            seq_hit = True
+                            break
+            if seq_hit:
+                break
+
+            # Signature A: Pure combinational wide rare-internal-net conjunction -> exclusive-fanout XOR/XNOR payload
+            if not (ph >= 0.008 and len(leaves) >= 6 and len(tree_g) >= 3 and pt <= 0.01):
+                continue
+            # Counter-MSB self-loop filter
+            is_host_self_loop = False
+            if host in graph.dff_q_set:
+                host_dff = graph.driver[host]
+                hd = graph.gates[host_dff].inputs[0]
+                if hd == gg.output:
+                    is_host_self_loop = True
+                else:
+                    for sg in graph.sinks.get(gg.output, ()):
+                        if sg == host_dff or graph.gates[sg].output == hd:
+                            is_host_self_loop = True
+                            break
+                        for sg2 in graph.sinks.get(graph.gates[sg].output, ()):
+                            if sg2 == host_dff or graph.gates[sg2].output == hd:
+                                is_host_self_loop = True
+                                break
+            if is_host_self_loop:
+                continue
+
+            n_comb_leaves = sum(
+                1 for ln in leaves
+                if (ld := graph.driver.get(ln)) is not None and graph.gates[ld].kind not in ("dff", "dlatch")
+            )
+            n_rare_leaves = sum(
+                1 for ln, lp in leaves.items()
+                if (p1.get(ln, 0.5) if lp == 1 else 1.0 - p1.get(ln, 0.5)) <= 0.40
+            )
+            if n_comb_leaves >= 2 or n_rare_leaves >= 3 or len(leaves) >= 8:
+                comb_findings.append({
+                    "payload_gate": gn,
+                    "payload_out": gg.output,
+                    "host_sibling_net": host,
+                    "trigger_net": trig,
+                    "trigger_active": rval,
+                    "p_trigger_comb": round(pt, 5),
+                    "n_trigger_leaves": len(leaves),
+                    "trigger_leaves": sorted(leaves.keys())[:16],
+                    "n_trigger_tree_gates": len(tree_g) + 1,
+                })
+                break
+
+    return comb_findings[:8], seq_findings[:8]
+
+
 def run_open_set_analyzers(
     graph: GateGraph,
     wide_comps: list[dict[str, Any]],
 ) -> dict[str, Any]:
-    """Run all 4 O(|G|) Golden-Free / Open-Set architectural security analyzers."""
-    rdg = compute_rdg_analysis(graph)
-    counters = detect_anonymized_counters(graph, rdg)
-    traps = detect_sticky_traps_and_latches(graph, rdg)
-    sticky_q = {t["q_net"] for t in traps["sticky_trap_dffs"]} | {l["q_net"] for l in traps["isolated_latches"]}
-    seq_fsms = detect_covert_sequence_fsms(graph, rdg, wide_comps, sticky_q)
-    po_outliers = detect_po_bus_symmetry_outliers(graph, rdg)
+    """Run all O(|G|) Golden-Free / Open-Set architectural & side-channel security analyzers."""
+    popped_comb, cyclic_gates = _kahn_acyclic_comb(graph)
+    cyclic_gate_set = set(cyclic_gates)
+    po_obs = _compute_po_observable_gates(graph)
+    ring_oscs = detect_combinational_cycles(graph, cyclic_gates, po_obs)
+
+    if graph.is_sequential:
+        rdg = compute_rdg_analysis(graph)
+        counters = detect_anonymized_counters(graph, rdg)
+        traps = detect_sticky_traps_and_latches(graph, rdg)
+        sticky_q = {t["q_net"] for t in traps["sticky_trap_dffs"]} | {l["q_net"] for l in traps["isolated_latches"]}
+        seq_fsms = detect_covert_sequence_fsms(graph, rdg, wide_comps, sticky_q)
+        po_outliers = detect_po_bus_symmetry_outliers(graph, rdg)
+        dead_leaks = detect_dead_sink_side_channel_leakage(graph, rdg, po_obs, cyclic_gate_set)
+    else:
+        rdg = RDGAnalysis(n_dffs=0, pred_masks=[], succ_masks=[], scc_id=[], sccs=[], stage=[])
+        counters = []
+        traps = {"isolated_latches": [], "sticky_trap_dffs": []}
+        seq_fsms = []
+        po_outliers = []
+        dead_leaks = []
+
+    rare_comb_pays, rare_seq_pays = detect_rare_internal_trigger_payloads(graph, rdg, popped_comb, po_obs)
 
     highlights: list[dict[str, Any]] = []
+    # High-priority side-channel & embedded rare-trigger findings first
+    for ro in ring_oscs:
+        highlights.append({
+            "category": "combinational_ring_oscillator",
+            "target": f"{ro['sample_net']} ({ro['n_gates']}g)",
+            "summary": {
+                "n_gates": ro["n_gates"],
+                "odd_inversion": ro["odd_inversion"],
+                "reaches_po": ro["reaches_po"],
+                "external_modulating_nets": ro["external_modulating_nets"],
+            },
+        })
+    for dl in dead_leaks:
+        highlights.append({
+            "category": "dead_sink_side_channel_leakage",
+            "target": f"{dl['n_dead_dffs']}ff+{dl['n_dead_comb']}g (loads={dl['n_load_dffs']})",
+            "summary": {
+                "n_dead_dffs": dl["n_dead_dffs"],
+                "n_dead_comb": dl["n_dead_comb"],
+                "n_load_dffs": dl["n_load_dffs"],
+                "prng_scc_sizes": dl["prng_scc_sizes"],
+                "leaked_host_nets": dl["leaked_host_nets"],
+                "all_dead_q_nets": dl["all_dead_q_nets"],
+            },
+        })
+    for sp in rare_seq_pays:
+        highlights.append({
+            "category": "rare_internal_seq_payload",
+            "target": f"{sp['payload_gate']} ({sp['payload_out']})",
+            "summary": {
+                "host_sibling_net": sp["host_sibling_net"],
+                "trigger_net": sp["trigger_net"],
+                "trigger_active": sp["trigger_active"],
+                "cluster_q_nets": sp["cluster_q_nets"],
+                "external_trigger_leaves": sp["external_trigger_leaves"],
+                "n_est_comb_gates": sp["n_est_comb_gates"],
+            },
+        })
+    for cp in rare_comb_pays:
+        highlights.append({
+            "category": "rare_internal_comb_payload",
+            "target": f"{cp['payload_gate']} ({cp['payload_out']})",
+            "summary": {
+                "host_sibling_net": cp["host_sibling_net"],
+                "trigger_net": cp["trigger_net"],
+                "trigger_active": cp["trigger_active"],
+                "p_trigger_comb": cp["p_trigger_comb"],
+                "n_trigger_leaves": cp["n_trigger_leaves"],
+                "trigger_leaves": cp["trigger_leaves"],
+                "n_trigger_tree_gates": cp["n_trigger_tree_gates"],
+            },
+        })
     for c in counters:
         if c["is_covert_candidate"]:
             highlights.append({
@@ -767,6 +1291,10 @@ def run_open_set_analyzers(
             "max_scc_size": max((len(c) for c in rdg.sccs), default=0),
             "max_pipeline_stage": max((s for s in rdg.stage if s >= 0), default=-1),
         },
+        "ring_oscillators": ring_oscs,
+        "dead_sink_leakages": dead_leaks,
+        "rare_comb_payloads": rare_comb_pays,
+        "rare_seq_payloads": rare_seq_pays,
         "anonymized_counters": counters,
         "isolated_latches": traps["isolated_latches"],
         "sticky_trap_dffs": traps["sticky_trap_dffs"],

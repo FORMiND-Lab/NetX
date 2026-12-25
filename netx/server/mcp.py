@@ -892,6 +892,7 @@ def create_server(workspace=None,response_view='compact',artifact_directory=None
                 'stats':d['stats'],
                 'clocks':d['clocks'],
                 'n_highlights':len(d['highlights']),
+                'highlights':d['highlights'][:25],
                 'activity':d['activity'],
                 'dossier_markdown':d['dossier_markdown'],
             }
