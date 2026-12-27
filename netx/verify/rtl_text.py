@@ -9,6 +9,8 @@ import shutil
 import subprocess
 import tempfile
 import time
+from collections.abc import Callable
+from dataclasses import dataclass
 from .cec import YOSYS
 from .power import CONSTANT_POWER_MAP
 from netx.circuit.aiger import parse_aiger
@@ -1064,11 +1066,20 @@ def lower_primitive_original_text(
     return parse_aiger(str(aig_path))
 
 
-def lower_text(text,aig_path,timeout,top='top',*,max_source_bytes=MAX_SOURCE_BYTES,use_fast_alu=True):
+@dataclass
+class ReplayFrontend:
+    """Use fresh lowering, exact symbol checks and the caller's limited process group."""
+    ports: dict
+    run_yosys: Callable[[list[str], Path], tuple[int, bytes]]
+
+
+def lower_text(text,aig_path,timeout,top='top',*,max_source_bytes=MAX_SOURCE_BYTES,use_fast_alu=True,
+               replay: ReplayFrontend | None = None):
     """Reject state/undef/undriven/multi-driver/black-box logic before accepting an AIG.
 
     Caller owns the hard process-group deadline. Individual frontend steps
     share this local timeout; no source paths or scripts come from the caller.
+    Capturing the elaborated ports forces fresh, uncached lowering for replay.
     """
     from .cache import load_cached_aig, store_cached_aig
     from .elaborate import write_yosys_maps
@@ -1081,7 +1092,7 @@ def lower_text(text,aig_path,timeout,top='top',*,max_source_bytes=MAX_SOURCE_BYT
         'rtl_sha256': hashlib.sha256(text.encode()).hexdigest(),
         **({} if use_fast_alu else {'fast_alu': False}),
     }
-    if load_cached_aig('rtl_aig', cache_payload, Path(aig_path)):
+    if replay is None and load_cached_aig('rtl_aig', cache_payload, Path(aig_path)):
         try:
             return parse_aiger(str(aig_path))
         except (OSError, ValueError):
@@ -1090,7 +1101,16 @@ def lower_text(text,aig_path,timeout,top='top',*,max_source_bytes=MAX_SOURCE_BYT
     def execute(script,cwd):
         left=deadline-time.monotonic()
         if left<=0:raise TimeoutError('RTL frontend deadline')
-        try:subprocess.run([YOSYS,'-Q','-q','-p',script],cwd=cwd,check=True,capture_output=True,timeout=left)
+        command = [YOSYS, '-Q', '-q', '-p', script]
+        if replay is not None:
+            try:
+                rc, _ = replay.run_yosys(command, cwd)
+            except RuntimeError as exc:
+                raise ValueError(f'RTL frontend: {exc}') from exc
+            if rc != 0:
+                raise ValueError(f'RTL frontend exited {rc}')
+            return
+        try:subprocess.run(command,cwd=cwd,check=True,capture_output=True,timeout=left)
         except subprocess.TimeoutExpired as exc:
             raise TimeoutError('RTL frontend deadline') from exc
         except subprocess.CalledProcessError as exc:
@@ -1125,7 +1145,8 @@ def lower_text(text,aig_path,timeout,top='top',*,max_source_bytes=MAX_SOURCE_BYT
     # errors BEFORE any optimization (`check_drivers=True`); Stage 2 runs exact
     # bit-level `check -assert` after `techmap`, `{opt_step}`, and `aigmap`.
     tail = f'hierarchy -check -top {top}; {_COMB_PROC}; flatten -noscopeinfo; setattr -unset src; write_json design.json'
-    with tempfile.TemporaryDirectory(prefix='netx-rtl-text-') as directory:
+    scratch = Path(aig_path).parent if replay is not None else None
+    with tempfile.TemporaryDirectory(prefix='netx-rtl-text-', dir=scratch) as directory:
         root = Path(directory)
         design = root / 'design.json'
         (root / 'candidate.v').write_text(text)
@@ -1158,7 +1179,9 @@ def lower_text(text,aig_path,timeout,top='top',*,max_source_bytes=MAX_SOURCE_BYT
                 raise
         if isinstance(elab_design, dict) and rewrite_const_table_shifts(elab_design):
             design.write_text(json.dumps(elab_design))
-        if isinstance(elab_design, dict) and top in (elab_design.get('modules') or {}):
+        if replay is not None:
+            replay.ports.update(elab_design['modules'][top]['ports'])
+        elif isinstance(elab_design, dict) and top in (elab_design.get('modules') or {}):
             from .elaborate import _cache_stage1_wmod
             _cache_stage1_wmod(cache_payload['rtl_sha256'], top, elab_design['modules'][top], elab_design)
 
@@ -1169,6 +1192,12 @@ def lower_text(text,aig_path,timeout,top='top',*,max_source_bytes=MAX_SOURCE_BYT
             'alumacc t:$add t:$sub t:$neg t:$lt t:$le t:$gt t:$ge; techmap -map fast_alu.v; '
             if use_fast_alu else ''
         )
+        if replay is not None and any(
+            c['type'] == '$mul' for c in elab_design['modules'][top]['cells'].values()
+        ):
+            from .array_mul import UNSIGNED_ARRAY_MAP
+            (root / 'mul.v').write_text(UNSIGNED_ARRAY_MAP)
+            alu_step = 'techmap -autoproc -map mul.v; opt_expr; ' + alu_step
         # When Stage 1 proved every port, wire, driver, and cell is strictly 2-state AND
         # every elaborated cell is total over 2-state inputs (no $div/$mod/$pow/$shift/$eqx),
         # validate Stage-2 primitive closure via `stat -json` on large designs instead of
@@ -1210,5 +1239,8 @@ def lower_text(text,aig_path,timeout,top='top',*,max_source_bytes=MAX_SOURCE_BYT
             validate_json(design, _PRIMITIVES, 'mapped', check_netnames=False, check_drivers=False)
         aig_bytes = (root / 'candidate.aig').read_bytes()
         Path(aig_path).write_bytes(aig_bytes)
-        store_cached_aig('rtl_aig', cache_payload, aig_bytes, {'top': top})
+        if replay is None:
+            store_cached_aig('rtl_aig', cache_payload, aig_bytes, {'top': top})
+    if replay is not None:
+        return parse_aiger(str(aig_path), strict_symbols=True)
     return parse_aiger(str(aig_path))

@@ -31,3 +31,8 @@ tests/
 scripts/eco21_run.py
 scripts/eco_2017.py
 scripts/eco_best.py
+
+# Ship the trusted checker regression suite.
+!/tests/
+/tests/*
+!/tests/test_tcb.py

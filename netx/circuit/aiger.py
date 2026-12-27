@@ -25,13 +25,16 @@ def _decode(f) -> int:
         shift += 7
 
 
-def parse_aiger(path: str, word_spec: str | None = None) -> Netlist:
+def parse_aiger(path: str, word_spec: str | None = None, *, strict_symbols: bool = False) -> Netlist:
     with open(path, "rb") as f:
         header = f.readline().decode().split()
         fmt, nums = header[0], [int(x) for x in header[1:]]
         M, I, L, O, A = nums[:5]
         if L:
             raise ValueError("sequential AIGER not supported")
+        if strict_symbols and (word_spec is not None or fmt != "aig" or len(nums) != 5
+                               or min(I, O, A) < 0 or M != I + A):
+            raise ValueError("expected closed binary AIGER with embedded symbols")
         nl = Netlist(name="aig")
         # net id per AIG variable (1..M); var 0 is constant
         var_net = [0] * (M + 1)
@@ -75,6 +78,8 @@ def parse_aiger(path: str, word_spec: str | None = None) -> Netlist:
                 d1 = _decode(f)
                 r0 = lhs - d0
                 r1 = r0 - d1
+                if strict_symbols and not 0 <= r1 <= r0 < lhs:
+                    raise ValueError("invalid AIGER fanin")
                 ands.append((lhs, r0, r1))
         else:
             raise ValueError(f"not an AIGER file: {fmt}")
@@ -84,9 +89,19 @@ def parse_aiger(path: str, word_spec: str | None = None) -> Netlist:
         for line in f.read().decode(errors="replace").splitlines():
             m = re.match(r"^([ilo])(\d+) (.*)$", line)
             if m:
+                if strict_symbols and m.group(1) + m.group(2) in sym:
+                    raise ValueError("duplicate AIGER symbol")
                 sym[m.group(1) + m.group(2)] = m.group(3)
             elif line.strip() == "c":
                 break
+            elif strict_symbols:
+                raise ValueError("invalid AIGER symbol")
+
+        if strict_symbols:
+            if any(not 0 <= lit <= 2 * M + 1 for lit in out_lits):
+                raise ValueError("invalid AIGER output")
+            if sym.keys() != {f"i{i}" for i in range(I)} | {f"o{i}" for i in range(O)}:
+                raise ValueError("incomplete AIGER symbols")
 
     for lhs, r0, r1 in ands:
         nl.add_gate("and", var_net[lhs >> 1], (lit_net(r0), lit_net(r1)))
@@ -113,9 +128,13 @@ def parse_aiger(path: str, word_spec: str | None = None) -> Netlist:
             if base not in words:
                 words[base] = {}
                 order.append(base)
+            if strict_symbols and bit in words[base]:
+                raise ValueError("duplicate AIGER port bit")
             words[base][bit] = n
         out = []
         for base in order:
+            if strict_symbols and sorted(words[base]) != list(range(len(words[base]))):
+                raise ValueError("sparse AIGER bus")
             bits = [words[base][b] for b in sorted(words[base])]
             out.append(Word(base, bits, is_input))
         return out

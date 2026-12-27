@@ -1,0 +1,10 @@
+name = "netx"
+version = "0.1.0"
+defaultTargets = ["NetX", "netx-check"]
+
+[[lean_lib]]
+name = "NetX"
+
+[[lean_exe]]
+name = "netx-check"
+root = "Main"

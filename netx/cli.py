@@ -59,6 +59,8 @@ def main(argv=None):
     p.add_argument('-V','--version',action='version',version=f'%(prog)s {__version__}')
     p.add_argument('--workspace',default=None)
     commands=p.add_subparsers(dest='command',required=True)
+    from netx.tcb.__main__ import arguments as tcb_arguments, execute as tcb_execute
+    tcb_arguments(commands.add_parser("tcb", help="Generate or replay Lean combinational certificates"))
     commands.add_parser('doctor',help='Check local EDA binaries and Python dependencies')
     it_cmd=commands.add_parser('install-tools',help='Install missing EDA binaries (yosys, yosys-abc, bitwuzla, iverilog, vvp, sby, arisca) privately into ~/.netx/toolchain')
     it_cmd.add_argument('--toolchain-dir',default=None,help='Private toolchain directory (default: ~/.netx/toolchain)')
@@ -112,6 +114,8 @@ def main(argv=None):
     uq=commands.add_parser('unknown-registry');uq.add_argument('session_id');uq.add_argument('--status');uq.add_argument('--offset',type=int,default=0);uq.add_argument('--limit',type=int,default=50);uq.add_argument('--history',action='store_true')
     commands.add_parser('sessions')
     a=p.parse_args(argv)
+    if a.command == 'tcb':
+        return tcb_execute(a)
     try:
         if a.command=='doctor':
             result=diagnose_environment(a.workspace)

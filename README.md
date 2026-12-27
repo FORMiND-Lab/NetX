@@ -14,6 +14,14 @@
 
 ---
 
+## Independent certification on the tcb branch
+
+Use `netx tcb prove original.v recovered.v proof.nxc` for a final
+combinational equivalence certificate. Replay with `netx tcb check` on
+the same sources and bundle. [Build instructions and trust boundary](lean/README.md)
+cover the pinned Lean checker, SAT and algebraic evidence, and programmable
+proof plans. The existing investigation and export commands remain separate.
+
 ## Quick start
 
 ```sh
