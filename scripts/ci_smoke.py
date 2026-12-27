@@ -1632,6 +1632,52 @@ def test_audit_trojan_unit_contracts() -> None:
     print("[PASS] audit_trojan_unit_contracts")
 
 
+def test_audit_semantic_unit_contracts() -> None:
+    """Smoke-test semantic security lifting & formal invariant proving (positive + negative + MCP)."""
+    import asyncio
+    from netx.audit import SemanticAuditManager, audit_verify_invariant, audit_verify_invariants_batch
+    from netx.server.mcp import create_server
+
+    buggy_comb = (
+        "module dut(input halt_i, input v0, input amo, input v1, output amo_v, output [1:0] ack);\n"
+        "  assign amo_v = !halt_i && v0 && amo;\n"
+        "  assign ack[0] = !halt_i && v0;\n"
+        "  assign ack[1] = !halt_i && v0 && v1;\n"
+        "endmodule\n"
+    )
+    clean_comb = (
+        "module dut(input halt_i, input v0, input amo, input v1, output amo_v, output [1:0] ack);\n"
+        "  assign amo_v = !halt_i && v0 && amo;\n"
+        "  assign ack[0] = !halt_i && v0;\n"
+        "  assign ack[1] = !halt_i && v0 && v1 && !amo;\n"
+        "endmodule\n"
+    )
+    with tempfile.TemporaryDirectory(prefix="netx-sem-unit-") as td:
+        root = Path(td)
+        bp = root / "buggy.v"
+        cp = root / "clean.v"
+        bp.write_text(buggy_comb, encoding="utf-8")
+        cp.write_text(clean_comb, encoding="utf-8")
+        checks = [
+            {"id": "INV_AMO", "check_verilog": "!amo_v || !ack[1]"},
+            {"id": "INV_HALT", "check_verilog": "!halt_i || (ack == 2'b00 && !amo_v)"},
+        ]
+        rb = audit_verify_invariants_batch(path=str(bp), checks=checks)
+        assert rb["violated_invariants"] == ["INV_AMO"] and rb["holding_invariants"] == ["INV_HALT"], rb
+        rc = audit_verify_invariants_batch(path=str(cp), checks=checks)
+        assert rc["violated_invariants"] == [] and set(rc["holding_invariants"]) == {"INV_AMO", "INV_HALT"}, rc
+        # Anti-vacuity: missing assert must return ERROR, never HOLDS
+        r_err = audit_verify_invariant(path=str(cp), monitor_verilog="module prop_check(input halt_i); endmodule")
+        assert r_err["status"] == "ERROR", r_err
+        # MCP registration check
+        srv = create_server(workspace=str(root / "ws"), toolset="core")
+        names = {t.name for t in asyncio.run(srv.list_tools())}
+        assert {"audit_semantic_lift", "audit_verify_invariant", "audit_verify_invariants"} <= names
+        sess = SemanticAuditManager().open_or_lift(str(bp), run_wordlift=False)
+        assert sess.semantic_id.startswith("sem_")
+    print("[PASS] audit_semantic_unit_contracts")
+
+
 def main() -> int:
     ap = argparse.ArgumentParser(description=__doc__)
     ap.add_argument("--mode", choices=["unit", "e2e"], required=True)
@@ -1651,6 +1697,7 @@ def main() -> int:
         test_v11_uvx_private_toolchain_and_uninstall()
         test_unified_sequential_unit_contracts()
         test_audit_trojan_unit_contracts()
+        test_audit_semantic_unit_contracts()
     else:
         run_e2e_smoke(ns.netx_bin)
     return 0

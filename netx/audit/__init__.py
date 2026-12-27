@@ -8,6 +8,13 @@ modifying NetX's combinational/sequential reverse-engineering pipeline.
 
 from .graph import Gate, GateGraph, PortDecl, RegisterGroup, parse_gate_netlist
 from .analyzers import build_audit_dossier
+from .semantic import (
+    DesignInterface,
+    SemanticAuditManager,
+    SemanticAuditSession,
+    audit_verify_invariant,
+    audit_verify_invariants_batch,
+)
 from .verify import (
     AuditManager,
     AuditSession,
@@ -21,15 +28,20 @@ from .verify import (
 __all__ = [
     "AuditManager",
     "AuditSession",
+    "DesignInterface",
     "Gate",
     "GateGraph",
     "PortDecl",
     "RegisterGroup",
+    "SemanticAuditManager",
+    "SemanticAuditSession",
     "audit_batch_calls",
     "audit_cone_behavior",
     "audit_equiv_subcircuit",
     "audit_export_gates",
     "audit_trigger_witness",
+    "audit_verify_invariant",
+    "audit_verify_invariants_batch",
     "build_audit_dossier",
     "parse_gate_netlist",
 ]
