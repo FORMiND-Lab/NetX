@@ -15,8 +15,12 @@ NetX extends its MCP server with a **zero-name-loss hardware security auditing w
 - **Formal cone-level equivalence certification**: Discharges candidate host and Trojan sub-circuit equations directly against original DFF data pins and primary outputs via ABC CEC / SAT before exporting exact Trojan gate sets.
 
 <p align="center">
-  <img src="../figures/applications/trojan-demo-showcase.png" alt="NetX Hardware Security Auditing showcase on ICCAD 2025 Problem A design0: 336-gate netlist localized to exact 71-gate Trojan0 boundary with formal ABC CEC proof" width="920" />
+  <a href="../demo/trojan.html">
+    <img src="../figures/applications/trojan-demo-showcase.png" alt="NetX Hardware Security Auditing showcase on ICCAD 2025 Problem A design28: 74-primitive netlist localized via Yosys+Graphviz IEEE schematic to exact 38-gate constant-pruned Trojan8 boundary with ABC CEC proof (F1=1.00 vs Bare 0.00)" width="920" />
+  </a>
 </p>
+
+> **Interactive Walkthrough**: Open [`docs/demo/trojan.html`](../demo/trojan.html) to explore the full 5-step Yosys + Graphviz IEEE-gate schematic walkthrough on `ICCAD'25 design28` (`74` primitives, `3` DFFs → exact `38`-gate constant-pruned `Trojan8` boundary, `ABC CEC 0.214s`, `0` shared fanout, **`F1 = 1.0000`** vs. Bare-LLM `NO_TROJAN`, `0.00 / 3.00` pts), complete with live sequential `Clk ↑` simulation, cone isolation, real `0.01s` CEX refutation on `n58`, and a draggable Before / After schematic curtain.
 
 ---
 

@@ -1,0 +1,1201 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>NetX — Hardware Trojan Audit Walkthrough (ICCAD'25 design28)</title>
+<style>
+  :root {
+    --paper: #FFFFFF;
+    --subtle: #FAFAFA;
+    --panel: #F4F4F5;
+    --ink: #18181B;
+    --ink2: #3F3F46;
+    --muted: #71717A;
+    --rule: #E4E4E7;
+    --rule-strong: #18181B;
+
+    /* Physical signal + Trojan audit semantics */
+    --sig-hi: #15803D;
+    --sig-pulse: #22C55E;
+    --sig-lo: #D4D4D8;
+    --sig-err: #DC2626;
+    --sig-err-soft: #FCA5A5;
+    --sig-err-bg: #FEF2F2;
+    --sig-err-pulse: #EF4444;
+    --sig-warn: #B45309;
+
+    --mono: ui-monospace, "SFMono-Regular", "DejaVu Sans Mono", Menlo, Consolas, monospace;
+    --sans: "Inter", -apple-system, BlinkMacSystemFont, "Segoe UI", Helvetica, Arial, sans-serif;
+  }
+
+  * { box-sizing: border-box; }
+  html, body { margin: 0; padding: 0; background: var(--paper); color: var(--ink); }
+  body { font-family: var(--sans); font-size: 13.5px; line-height: 1.5; -webkit-font-smoothing: antialiased; }
+  .mono { font-family: var(--mono); }
+
+  .page { max-width: 1420px; margin: 0 auto; padding: 18px 24px 36px; }
+
+  header {
+    display: flex; flex-wrap: wrap; justify-content: space-between; align-items: baseline;
+    gap: 12px; padding-bottom: 12px; border-bottom: 1.5px solid var(--rule-strong);
+  }
+  .title-row { display: flex; align-items: baseline; gap: 10px; flex-wrap: wrap; }
+  h1 { margin: 0; font-size: 17px; font-weight: 700; letter-spacing: -0.02em; }
+  .case-tag { font-family: var(--mono); font-size: 12px; color: var(--muted); }
+  .spec-line { display: flex; gap: 18px; flex-wrap: wrap; font-size: 12px; color: var(--muted); }
+  .spec-line b { color: var(--ink); font-family: var(--mono); font-weight: 600; }
+  .spec-line b.trj { color: var(--sig-err); }
+  .spec-line b.ok { color: var(--sig-hi); }
+
+  /* Flat editorial underline tab stepper */
+  .tabs {
+    display: flex; flex-wrap: wrap; gap: 0; border-bottom: 1px solid var(--rule);
+    margin-bottom: 0;
+  }
+  .tab-btn {
+    background: transparent; border: none; border-bottom: 2px solid transparent;
+    margin-bottom: -1px; padding: 10px 16px 9px 0; margin-right: 16px;
+    cursor: pointer; font-family: var(--sans); font-size: 12.5px; font-weight: 500;
+    color: var(--muted); display: inline-flex; align-items: center; gap: 7px;
+    transition: color .12s, border-color .12s;
+  }
+  .tab-btn:hover { color: var(--ink); }
+  .tab-btn.active { color: var(--ink); font-weight: 600; border-bottom-color: var(--rule-strong); }
+  .tab-btn.active.err { border-bottom-color: var(--sig-err); }
+  .tab-num { font-family: var(--mono); font-size: 11px; color: #A1A1AA; }
+  .tab-btn.active .tab-num { color: var(--ink); }
+  .dot-ind { width: 6px; height: 6px; border-radius: 50%; display: inline-block; }
+
+  .workspace {
+    display: grid; grid-template-columns: minmax(0, 1.62fr) minmax(365px, 1fr);
+    border-bottom: 1px solid var(--rule);
+  }
+  @media (max-width: 1060px) { .workspace { grid-template-columns: 1fr; } }
+
+  .left-col { border-right: 1px solid var(--rule); display: flex; flex-direction: column; }
+  @media (max-width: 1060px) { .left-col { border-right: none; border-bottom: 1px solid var(--rule); } }
+  .right-col { display: flex; flex-direction: column; background: var(--paper); }
+
+  /* Flat schematic toolbar */
+  .toolbar {
+    display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 8px;
+    padding: 8px 14px 8px 0; border-bottom: 1px solid var(--rule);
+  }
+  .seg { display: inline-flex; align-items: center; gap: 2px; flex-wrap: wrap; }
+  .tbtn {
+    background: transparent; color: var(--ink2); border: 1px solid transparent;
+    border-radius: 3px; padding: 4px 8px; font-size: 12px; font-weight: 500; cursor: pointer;
+    font-family: var(--sans); white-space: nowrap;
+  }
+  .tbtn:hover { background: var(--panel); color: var(--ink); }
+  .tbtn.active { background: var(--ink); color: #FFFFFF; }
+  .tbtn.outline { border-color: var(--rule); }
+  .tbtn.outline:hover { border-color: var(--ink); background: transparent; }
+  .tbtn.clk-btn { border-color: #BBF7D0; color: var(--sig-hi); font-family: var(--mono); font-weight: 600; }
+  .tbtn.clk-btn:hover { border-color: var(--sig-hi); background: #F0FDF4; }
+  .tbtn.cex-btn { border-color: var(--rule); color: var(--sig-err); }
+  .tbtn.cex-btn:hover { border-color: var(--sig-err); background: #FEF2F2; }
+  .sep { width: 1px; height: 14px; background: var(--rule); margin: 0 5px; }
+
+  /* Compact single-row signal stimulation strip */
+  .sim-strip {
+    display: flex; flex-wrap: nowrap; gap: 14px; align-items: center; justify-content: flex-start;
+    padding: 8px 14px 8px 0; border-bottom: 1px solid var(--rule); background: var(--paper);
+    overflow-x: auto;
+  }
+  .buses { display: flex; flex-wrap: nowrap; gap: 14px; align-items: center; }
+  .bus { display: inline-flex; align-items: center; gap: 5px; white-space: nowrap; }
+  .bus-lbl { font-family: var(--mono); font-size: 11px; font-weight: 600; color: var(--ink); }
+  .bus-sub { font-family: var(--mono); font-size: 10px; color: var(--muted); }
+  .bus-dec { font-family: var(--mono); font-size: 11px; color: var(--muted); min-width: 16px; text-align: right; }
+  input[type="range"] { width: 54px; height: 3px; accent-color: var(--ink); cursor: pointer; }
+  .bits { display: inline-flex; gap: 1px; }
+  .bit {
+    width: 18px; height: 18px; border: 1px solid var(--rule); border-radius: 2px;
+    background: var(--paper); color: var(--muted); font-family: var(--mono);
+    font-size: 10.5px; font-weight: 600; cursor: pointer; padding: 0; line-height: 16px;
+  }
+  .bit:hover { border-color: var(--ink); }
+  .bit.hi { background: var(--sig-hi); color: #FFFFFF; border-color: var(--sig-hi); }
+  .bit.err { background: var(--sig-err); color: #FFFFFF; border-color: var(--sig-err); }
+  .dff-pill {
+    font-family: var(--mono); font-size: 10.5px; font-weight: 600; padding: 1px 6px;
+    border: 1px solid var(--rule); border-radius: 2px; background: var(--paper);
+    color: var(--muted); cursor: pointer; line-height: 16px;
+  }
+  .dff-pill:hover { border-color: var(--ink); }
+  .dff-pill.hi { background: #F0FDF4; border-color: var(--sig-hi); color: var(--sig-hi); }
+
+  /* Floating output status overlay */
+  .out-overlay {
+    position: absolute; bottom: 10px; right: 12px; z-index: 6;
+    font-family: var(--mono); font-size: 11px; padding: 4px 10px;
+    background: rgba(255,255,255,0.96); border: 1px solid var(--rule); border-radius: 2px;
+    display: inline-flex; align-items: center; gap: 10px; pointer-events: none;
+  }
+  .out-overlay.err { border-color: #FECACA; background: rgba(254,242,242,0.96); }
+  .out-ok { color: var(--sig-hi); font-weight: 600; }
+  .out-trj { color: var(--sig-err); font-weight: 700; }
+  .out-dim { color: var(--muted); }
+
+  .note-overlay {
+    position: absolute; bottom: 10px; left: 12px; z-index: 5;
+    font-family: var(--mono); font-size: 10px; padding: 3px 8px;
+    background: rgba(255,255,255,0.92); border: 1px solid var(--rule); border-radius: 2px;
+    color: var(--muted); pointer-events: none;
+  }
+
+  /* Drafting-paper schematic viewport */
+  .viewport {
+    position: relative; height: 555px; background-color: #FFFFFF;
+    background-image: radial-gradient(#E4E4E7 1px, transparent 1px);
+    background-size: 18px 18px;
+    overflow: hidden; user-select: none;
+  }
+  .viewport svg { width: 100%; height: 100%; display: block; cursor: grab; }
+  .viewport svg:active { cursor: grabbing; }
+
+  /* Split Curtain (Before / After) */
+  .curtain-wrap { position: relative; width: 100%; height: 100%; overflow: hidden; }
+  .curtain-layer { position: absolute; inset: 0; }
+  .curtain-after {
+    background-color: #FFFFFF;
+    background-image: radial-gradient(#E4E4E7 1px, transparent 1px);
+    background-size: 18px 18px;
+    clip-path: inset(0 0 0 var(--split, 48%));
+  }
+  .curtain-handle {
+    position: absolute; top: 0; bottom: 0; left: var(--split, 48%); width: 1.5px;
+    background: var(--ink); cursor: ew-resize; z-index: 10;
+  }
+  .curtain-knob {
+    position: absolute; top: 50%; left: 50%; transform: translate(-50%, -50%);
+    width: 24px; height: 24px; border-radius: 3px; background: var(--ink); color: #FFFFFF;
+    display: grid; place-items: center; font-size: 11px; font-weight: 600;
+  }
+  .curtain-lbl {
+    position: absolute; top: 10px; padding: 2px 7px; font-family: var(--mono);
+    font-size: 10.5px; font-weight: 600; pointer-events: none; z-index: 5;
+    background: rgba(255,255,255,0.94); border: 1px solid var(--rule); color: var(--ink2);
+  }
+  .curtain-lbl.left { left: 10px; }
+  .curtain-lbl.right { right: 10px; color: var(--sig-err); border-color: #FECACA; }
+
+  /* Bottom cone filter & legend */
+  .foot-strip {
+    display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 10px;
+    padding: 8px 14px 8px 0; border-top: 1px solid var(--rule); font-size: 11.5px; color: var(--muted);
+  }
+  .legend { display: inline-flex; gap: 12px; align-items: center; flex-wrap: wrap; }
+  .sw { display: inline-block; width: 14px; height: 2px; vertical-align: middle; margin-right: 4px; }
+  .sw-dash { display: inline-block; width: 14px; height: 0; border-top: 2px dashed var(--sig-hi); vertical-align: middle; margin-right: 4px; }
+
+  /* Right Inspector */
+  .inspector { padding: 16px 0 16px 20px; display: flex; flex-direction: column; gap: 13px; flex: 1; }
+  @media (max-width: 1060px) { .inspector { padding: 16px 0; } }
+  .ins-head { display: flex; justify-content: space-between; align-items: baseline; gap: 8px; }
+  .ins-head h2 { margin: 0; font-size: 14px; font-weight: 700; color: var(--ink); }
+  .status-tag {
+    font-family: var(--mono); font-size: 10.5px; font-weight: 700; letter-spacing: 0.03em;
+    padding: 1px 6px; border-radius: 2px; border: 1px solid var(--rule); color: var(--ink2); white-space: nowrap;
+  }
+  .status-tag.ok { color: var(--sig-hi); border-color: #86EFAC; background: #F0FDF4; }
+  .status-tag.err { color: var(--sig-err); border-color: #FECACA; background: #FEF2F2; }
+
+  .ins-desc { margin: 0; font-size: 12.5px; color: var(--ink2); line-height: 1.55; }
+  .ins-desc code { font-family: var(--mono); font-size: 11.5px; background: var(--panel); padding: 1px 4px; border-radius: 2px; }
+
+  .code-wrap { border-top: 1px solid var(--rule); border-bottom: 1px solid var(--rule); background: var(--subtle); }
+  .code-hdr {
+    display: flex; justify-content: space-between; padding: 5px 10px;
+    border-bottom: 1px solid var(--rule); font-family: var(--mono); font-size: 11px; color: var(--muted);
+  }
+  pre.code {
+    margin: 0; padding: 8px 0; overflow-x: auto; font-family: var(--mono);
+    font-size: 11px; line-height: 1.52; max-height: 225px; color: var(--ink);
+  }
+  .cl { display: block; padding: 0 10px; border-left: 2.5px solid transparent; }
+  .cl-no { color: #A1A1AA; margin-right: 10px; user-select: none; }
+  .cl.err { border-left-color: var(--sig-err); background: #FEF2F2; color: #991B1B; font-weight: 600; }
+  .cl.ok  { border-left-color: var(--sig-hi); background: #F0FDF4; color: #14532D; font-weight: 600; }
+
+  .kv { width: 100%; border-collapse: collapse; font-size: 12px; }
+  .kv tr { border-bottom: 1px solid #F4F4F5; }
+  .kv tr:last-child { border-bottom: none; }
+  .kv td { padding: 4px 0; vertical-align: top; }
+  .kv td:first-child { color: var(--muted); padding-right: 10px; white-space: nowrap; }
+  .kv td:last-child { text-align: right; font-family: var(--mono); font-size: 11.2px; color: var(--ink); word-break: break-word; }
+
+  .bars { display: flex; flex-direction: column; gap: 6px; }
+  .bar-r { display: grid; grid-template-columns: 92px 1fr 70px; align-items: center; gap: 8px; font-size: 11.5px; }
+  .bar-tr { height: 6px; background: var(--panel); border-radius: 1px; overflow: hidden; }
+  .bar-fl { height: 100%; }
+
+  .cmp-box {
+    display: grid; grid-template-columns: 1fr 1fr; gap: 8px;
+    border: 1px solid var(--rule); border-radius: 3px; padding: 8px 10px; background: var(--subtle);
+    font-size: 11.5px;
+  }
+  .cmp-col h4 { margin: 0 0 4px; font-size: 11px; font-family: var(--mono); text-transform: uppercase; letter-spacing: 0.03em; }
+  .cmp-col p { margin: 0; font-family: var(--mono); font-size: 11px; line-height: 1.5; color: var(--ink2); }
+
+  .nav-bar {
+    margin-top: auto; padding-top: 12px; border-top: 1px solid var(--rule);
+    display: flex; justify-content: space-between; align-items: center;
+  }
+
+  .tooltip {
+    position: fixed; pointer-events: none; z-index: 60; display: none;
+    background: #18181B; color: #FAFAFA; padding: 6px 9px; border-radius: 3px;
+    font-family: var(--mono); font-size: 11px; line-height: 1.45; max-width: 300px;
+  }
+
+  /* Schematic SVG wire flow animations */
+  .wire-path { transition: stroke .15s ease, stroke-width .15s ease, opacity .15s ease; }
+  .wire-flow {
+    fill: none; pointer-events: none; stroke-linecap: round;
+    stroke-dasharray: 6 20; opacity: 0; transition: opacity .18s ease;
+  }
+  .wire-flow.active-hi {
+    opacity: 0.92; stroke: var(--sig-pulse); stroke-width: 2.1;
+    animation: flowPulse 1.05s linear infinite;
+  }
+  .wire-flow.active-trj {
+    opacity: 0.95; stroke: var(--sig-err-pulse); stroke-width: 2.2;
+    animation: flowPulse 0.85s linear infinite;
+  }
+  .wire-flow.active-lo {
+    opacity: 0.36; stroke: #A1A1AA; stroke-width: 1.15;
+    stroke-dasharray: 3 23;
+    animation: flowPulse 2.1s linear infinite;
+  }
+  .wire-flow.active-cex {
+    opacity: 1; stroke: var(--sig-err-pulse); stroke-width: 2.8;
+    stroke-dasharray: 7 14;
+    animation: flowAlert 0.55s linear infinite;
+  }
+  .rtl-flow {
+    fill: none; pointer-events: none; stroke-linecap: round;
+    stroke-dasharray: 9 21;
+    animation: flowRtl 0.95s linear infinite;
+  }
+  .flow-paused .wire-flow, .flow-paused .rtl-flow {
+    animation-play-state: paused !important;
+    opacity: 0 !important;
+  }
+  @keyframes flowPulse { from { stroke-dashoffset: 26; } to { stroke-dashoffset: 0; } }
+  @keyframes flowAlert { from { stroke-dashoffset: 21; } to { stroke-dashoffset: 0; } }
+  @keyframes flowRtl   { from { stroke-dashoffset: 30; } to { stroke-dashoffset: 0; } }
+
+  .gate-node { cursor: pointer; transition: opacity .16s ease; }
+  .gate-node:hover .gate-body { stroke-width: 2.2; }
+  .gate-node.firing .gate-body { stroke: var(--sig-hi) !important; stroke-width: 2.4 !important; fill: #DCFCE7 !important; }
+  .gate-node.firing.trj-node .gate-body { stroke: var(--sig-err) !important; fill: #FEE2E2 !important; }
+  .dimmed { opacity: 0.11 !important; }
+  .cex-wire { stroke: #DC2626 !important; stroke-width: 2.4 !important; stroke-opacity: 1 !important; }
+</style>
+</head>
+<body>
+<div class="page">
+  <header>
+    <div class="title-row">
+      <h1>NetX</h1>
+      <span class="case-tag">ICCAD'25 Problem A / design28 · Constant-Pruned Trojan8 Localization</span>
+    </div>
+    <div class="spec-line">
+      <span>Verdict <b class="trj">TROJANED (38/74)</b></span>
+      <span>Gate F1 <b class="ok">1.000 (0 FP · 0 FN)</b></span>
+      <span>ABC CEC <b>0.214s</b></span>
+      <span>vs Bare-LLM <b class="ok">3.00 vs 0.00</b></span>
+    </div>
+  </header>
+
+  <nav class="tabs" id="tabs">
+    <button class="tab-btn active" data-step="0" onclick="setStep(0)"><span class="tab-num">01</span>Ingest Netlist</button>
+    <button class="tab-btn" data-step="1" onclick="setStep(1)"><span class="tab-num">02</span>Cone Probe</button>
+    <button class="tab-btn" data-step="2" onclick="setStep(2)"><span class="tab-num">03</span><i class="dot-ind" style="background:var(--sig-err)"></i>Refute (CEX)</button>
+    <button class="tab-btn" data-step="3" onclick="setStep(3)"><span class="tab-num">04</span><i class="dot-ind" style="background:var(--sig-hi)"></i>Certify Boundary</button>
+    <button class="tab-btn" data-step="4" onclick="setStep(4)"><span class="tab-num">05</span><i class="dot-ind" style="background:var(--sig-hi)"></i>Export &amp; Diff</button>
+  </nav>
+
+  <div class="workspace">
+    <!-- LEFT: Yosys + Graphviz dot IEEE-Gate Schematic Viewport -->
+    <div class="left-col">
+      <div class="toolbar">
+        <div class="seg">
+          <button class="tbtn active" id="viewGateBtn" onclick="setView('gate')">Gate Netlist (63/74)</button>
+          <button class="tbtn" id="viewCurtainBtn" onclick="setView('curtain')">Before / After</button>
+          <span class="sep"></span>
+          <button class="tbtn active" id="flowBtn" onclick="toggleFlow()">Flow</button>
+          <button class="tbtn outline" onclick="runWave()">▶ Wave</button>
+          <button class="tbtn outline" onclick="resetZoom()">Fit</button>
+        </div>
+        <div class="seg">
+          <button class="tbtn clk-btn" onclick="stepClock()" title="Advance rising clock edge on n0 for DFFs g40, g30, g48">Clk ↑</button>
+          <button class="tbtn cex-btn" onclick="loadCex()">Inject CEX (a=4, c=2, A=1)</button>
+        </div>
+      </div>
+
+      <div class="sim-strip">
+        <div class="buses">
+          <div class="bus">
+            <span class="bus-lbl">a</span><span class="bus-sub">{n4,n5}</span>
+            <input type="range" id="s_a" min="0" max="15" value="13" oninput="setOperand('a',+this.value)"/>
+            <span class="bus-dec" id="v_a">13</span>
+            <div class="bits" id="b_a"></div>
+          </div>
+          <div class="bus">
+            <span class="bus-lbl">c</span><span class="bus-sub">{n2,n3}</span>
+            <input type="range" id="s_c" min="0" max="3" value="2" oninput="setOperand('c',+this.value)"/>
+            <span class="bus-dec" id="v_c">2</span>
+            <div class="bits" id="b_c"></div>
+          </div>
+          <div class="bus">
+            <span class="bus-lbl">rst</span><span class="bus-sub">n1</span>
+            <button class="bit" id="b_rst" onclick="toggleRst()">0</button>
+          </div>
+          <div class="bus">
+            <span class="bus-lbl">DFFs</span>
+            <button class="dff-pill hi" id="d_A" onclick="toggleDff('A')" title="Toggle g40 sticky flag A = n14[0]">A=1</button>
+            <button class="dff-pill" id="d_T" onclick="toggleDff('T')" title="Toggle g30 host toggle n6">n6=0</button>
+            <button class="dff-pill hi" id="d_D" onclick="toggleDff('D')" title="Toggle g48 delayed status n8[6]">D=1</button>
+          </div>
+        </div>
+      </div>
+
+      <div class="viewport" id="canvasShell">
+        <div class="curtain-wrap" id="curtainWrap" style="--split:48%">
+          <div class="curtain-layer" id="gateLayer">
+            <svg id="gateSvg"></svg>
+          </div>
+          <div class="curtain-layer curtain-after" id="afterLayer" style="display:none">
+            <svg id="rtlSvg" viewBox="0 0 960 540" preserveAspectRatio="xMidYMid meet"></svg>
+          </div>
+          <div class="curtain-lbl left" id="tagLeft" style="display:none">BEFORE · 74 primitives (63 active IEEE gates)</div>
+          <div class="curtain-lbl right" id="tagRight" style="display:none">AFTER · Trojan8 (38g) vs Clean Host (36g)</div>
+          <div class="note-overlay" id="noteOverlay">Yosys + dot · 63 active shown (+11 tied-0 BUFs)</div>
+          <div class="out-overlay" id="outReadout"></div>
+          <div class="curtain-handle" id="curtainHandle" style="display:none">
+            <div class="curtain-knob">⇄</div>
+          </div>
+        </div>
+      </div>
+
+      <div class="foot-strip">
+        <div class="seg">
+          <span style="margin-right:6px">Cone:</span>
+          <button class="tbtn active" data-cone="ALL" onclick="setCone('ALL')">All (63)</button>
+          <button class="tbtn" data-cone="TROJAN" onclick="setCone('TROJAN')">Trojan8 (38)</button>
+          <button class="tbtn" data-cone="N10" onclick="setCone('N10')">n10 (30)</button>
+          <button class="tbtn" data-cone="CARRY" onclick="setCone('CARRY')">n13[4],n58 (32)</button>
+          <button class="tbtn" data-cone="HOST" onclick="setCone('HOST')">Host (25)</button>
+        </div>
+        <div class="legend">
+          <span><i class="sw" style="background:var(--sig-hi)"></i>Host 1</span>
+          <span><i class="sw" style="background:var(--sig-lo)"></i>0 (LOW)</span>
+          <span><i class="sw" style="background:var(--sig-err)"></i>Trojan8 / CEX</span>
+          <span><i class="sw-dash"></i>DFF feedback</span>
+        </div>
+      </div>
+    </div>
+
+    <!-- RIGHT: Datasheet Evidence Inspector -->
+    <div class="right-col">
+      <div class="inspector" id="panelBody"></div>
+    </div>
+  </div>
+</div>
+
+<div class="tooltip" id="tooltip"></div>
+
+<script>
+const DATA = {"net":{"pis":[{"id":"PI_n4_1","kind":"PI","port":"n4","bit":1,"label":"n4[1]","level":0},{"id":"PI_n4_0","kind":"PI","port":"n4","bit":0,"label":"n4[0]","level":0},{"id":"PI_n5_1","kind":"PI","port":"n5","bit":1,"label":"n5[1]","level":0},{"id":"PI_n5_0","kind":"PI","port":"n5","bit":0,"label":"n5[0]","level":0},{"id":"PI_n2","kind":"PI","port":"n2","bit":0,"label":"n2","level":0},{"id":"PI_n3","kind":"PI","port":"n3","bit":0,"label":"n3","level":0},{"id":"PI_n1","kind":"PI","port":"n1","bit":0,"label":"n1","level":0}],"gates":[{"id":"G_g0","name":"g0","kind":"GATE","gate_type":"NAND","in_wires":["n49","n5[0]"],"out_wire":"n51","is_trojan":true,"is_const0_buf":false,"is_alias_buf":false,"level":7},{"id":"G_g1","name":"g1","kind":"GATE","gate_type":"NOT","in_wires":["n17"],"out_wire":"n18","is_trojan":false,"is_const0_buf":false,"is_alias_buf":false,"level":15},{"id":"G_g2","name":"g2","kind":"GATE","gate_type":"NAND","in_wires":["n44","n33"],"out_wire":"n48","is_trojan":true,"is_const0_buf":false,"is_alias_buf":false,"level":7},{"id":"G_g3","name":"g3","kind":"GATE","gate_type":"NAND","in_wires":["n55","n50"],"out_wire":"n56","is_trojan":true,"is_const0_buf":false,"is_alias_buf":false,"level":11},{"id":"G_g4","name":"g4","kind":"GATE","gate_type":"XNOR","in_wires":["n30","n2"],"out_wire":"n41","is_trojan":true,"is_const0_buf":false,"is_alias_buf":false,"level":2},{"id":"G_g5","name":"g5","kind":"GATE","gate_type":"NOR","in_wires":["n19","n1"],"out_wire":"n20","is_trojan":false,"is_const0_buf":false,"is_alias_buf":false,"level":17},{"id":"G_g6","name":"g6","kind":"GATE","gate_type":"NAND","in_wires":["n31","n4[0]"],"out_wire":"n37","is_trojan":true,"is_const0_buf":false,"is_alias_buf":false,"level":3},{"id":"G_g7","name":"g7","kind":"GATE","gate_type":"XNOR","in_wires":["n57","n45"],"out_wire":"n13[4]","is_trojan":true,"is_const0_buf":false,"is_alias_buf":false,"level":13},{"id":"G_g8","name":"g8","kind":"GATE","gate_type":"NOR","in_wires":["n51","n27"],"out_wire":"n52","is_trojan":true,"is_const0_buf":false,"is_alias_buf":false,"level":8},{"id":"G_g9","name":"g9","kind":"GATE","gate_type":"NAND","in_wires":["n36","n5[1]"],"out_wire":"n42","is_trojan":true,"is_const0_buf":false,"is_alias_buf":false,"level":5},{"id":"G_g10","name":"g10","kind":"GATE","gate_type":"BUF","in_wires":["n8[6]"],"out_wire":"n8[0]","is_trojan":false,"is_const0_buf":false,"is_alias_buf":true,"level":1},{"id":"G_g11","name":"g11","kind":"GATE","gate_type":"NOT","in_wires":["n23"],"out_wire":"n11[0]","is_trojan":false,"is_const0_buf":false,"is_alias_buf":false,"level":15},{"id":"G_g12","name":"g12","kind":"GATE","gate_type":"NAND","in_wires":["n36","n4[1]"],"out_wire":"n40","is_trojan":true,"is_const0_buf":false,"is_alias_buf":false,"level":5},{"id":"G_g13","name":"g13","kind":"GATE","gate_type":"NOR","in_wires":["n25","n58"],"out_wire":"n11[1]","is_trojan":false,"is_const0_buf":false,"is_alias_buf":false,"level":15},{"id":"G_g14","name":"g14","kind":"GATE","gate_type":"NOR","in_wires":["n53","n29"],"out_wire":"n55","is_trojan":true,"is_const0_buf":false,"is_alias_buf":false,"level":10},{"id":"G_g15","name":"g15","kind":"GATE","gate_type":"NOT","in_wires":["n32"],"out_wire":"n33","is_trojan":true,"is_const0_buf":false,"is_alias_buf":false,"level":2},{"id":"G_g16","name":"g16","kind":"GATE","gate_type":"NOR","in_wires":["n57","n34"],"out_wire":"n58","is_trojan":true,"is_const0_buf":false,"is_alias_buf":false,"level":13},{"id":"G_g17","name":"g17","kind":"GATE","gate_type":"OR","in_wires":["n31","n28"],"out_wire":"n35","is_trojan":true,"is_const0_buf":false,"is_alias_buf":false,"level":3},{"id":"G_g18","name":"g18","kind":"GATE","gate_type":"NAND","in_wires":["n36","n4[0]"],"out_wire":"n39","is_trojan":true,"is_const0_buf":false,"is_alias_buf":false,"level":5},{"id":"G_g19","name":"g19","kind":"GATE","gate_type":"BUF","in_wires":["n8[6]"],"out_wire":"n8[3]","is_trojan":false,"is_const0_buf":false,"is_alias_buf":true,"level":1},{"id":"G_g21","name":"g21","kind":"GATE","gate_type":"NOT","in_wires":["n30"],"out_wire":"n31","is_trojan":true,"is_const0_buf":false,"is_alias_buf":false,"level":2},{"id":"G_g22","name":"g22","kind":"GATE","gate_type":"NAND","in_wires":["n47","n42"],"out_wire":"n49","is_trojan":true,"is_const0_buf":false,"is_alias_buf":false,"level":6},{"id":"G_g24","name":"g24","kind":"GATE","gate_type":"NAND","in_wires":["n31","n5[1]"],"out_wire":"n38","is_trojan":true,"is_const0_buf":false,"is_alias_buf":false,"level":3},{"id":"G_g25","name":"g25","kind":"GATE","gate_type":"NOR","in_wires":["n52","n43"],"out_wire":"n53","is_trojan":true,"is_const0_buf":false,"is_alias_buf":false,"level":9},{"id":"G_g26","name":"g26","kind":"GATE","gate_type":"NAND","in_wires":["n56","n48"],"out_wire":"n57","is_trojan":true,"is_const0_buf":false,"is_alias_buf":false,"level":12},{"id":"G_g28","name":"g28","kind":"GATE","gate_type":"XNOR","in_wires":["n44","n32"],"out_wire":"n50","is_trojan":true,"is_const0_buf":false,"is_alias_buf":false,"level":7},{"id":"G_g29","name":"g29","kind":"GATE","gate_type":"NOT","in_wires":["n14[0]"],"out_wire":"n15","is_trojan":false,"is_const0_buf":false,"is_alias_buf":false,"level":1},{"id":"G_g30","name":"g30","kind":"DFF","gate_type":"DFF","in_wires":["n16"],"out_wire":"n6","ck":"n0","role":"n6 (toggle)","short_tag":"n6","is_trojan":false,"is_const0_buf":false,"is_alias_buf":false,"level":0},{"id":"G_g31","name":"g31","kind":"GATE","gate_type":"BUF","in_wires":["n8[6]"],"out_wire":"n9[1]","is_trojan":false,"is_const0_buf":false,"is_alias_buf":true,"level":1},{"id":"G_g32","name":"g32","kind":"GATE","gate_type":"NOT","in_wires":["n35"],"out_wire":"n36","is_trojan":true,"is_const0_buf":false,"is_alias_buf":false,"level":4},{"id":"G_g33","name":"g33","kind":"GATE","gate_type":"XOR","in_wires":["n42","n46"],"out_wire":"n10[1]","is_trojan":true,"is_const0_buf":false,"is_alias_buf":false,"level":6},{"id":"G_g34","name":"g34","kind":"GATE","gate_type":"XOR","in_wires":["n54","n29"],"out_wire":"n10[2]","is_trojan":true,"is_const0_buf":false,"is_alias_buf":false,"level":10},{"id":"G_g35","name":"g35","kind":"GATE","gate_type":"NAND","in_wires":["n41","n5[0]"],"out_wire":"n46","is_trojan":true,"is_const0_buf":false,"is_alias_buf":false,"level":3},{"id":"G_g36","name":"g36","kind":"GATE","gate_type":"NAND","in_wires":["n21","n22"],"out_wire":"n24","is_trojan":false,"is_const0_buf":false,"is_alias_buf":false,"level":13},{"id":"G_g37","name":"g37","kind":"GATE","gate_type":"NAND","in_wires":["n41","n4[1]"],"out_wire":"n45","is_trojan":true,"is_const0_buf":false,"is_alias_buf":false,"level":3},{"id":"G_g38","name":"g38","kind":"GATE","gate_type":"NOR","in_wires":["n35","n26"],"out_wire":"n10[0]","is_trojan":true,"is_const0_buf":false,"is_alias_buf":false,"level":4},{"id":"G_g39","name":"g39","kind":"GATE","gate_type":"NAND","in_wires":["n40","n37"],"out_wire":"n44","is_trojan":true,"is_const0_buf":false,"is_alias_buf":false,"level":6},{"id":"G_g40","name":"g40","kind":"DFF","gate_type":"DFF","in_wires":["n20"],"out_wire":"n14[0]","ck":"n0","role":"A (sticky flag)","short_tag":"A","is_trojan":false,"is_const0_buf":false,"is_alias_buf":false,"level":0},{"id":"G_g41","name":"g41","kind":"GATE","gate_type":"NOR","in_wires":["n30","n27"],"out_wire":"n34","is_trojan":true,"is_const0_buf":false,"is_alias_buf":false,"level":2},{"id":"G_g42","name":"g42","kind":"GATE","gate_type":"NOR","in_wires":["n10[3]","n10[2]"],"out_wire":"n21","is_trojan":false,"is_const0_buf":false,"is_alias_buf":false,"level":12},{"id":"G_g43","name":"g43","kind":"GATE","gate_type":"BUF","in_wires":["n8[6]"],"out_wire":"n9[2]","is_trojan":false,"is_const0_buf":false,"is_alias_buf":true,"level":1},{"id":"G_g44","name":"g44","kind":"GATE","gate_type":"NAND","in_wires":["n4[1]","n24"],"out_wire":"n25","is_trojan":false,"is_const0_buf":false,"is_alias_buf":false,"level":14},{"id":"G_g45","name":"g45","kind":"GATE","gate_type":"XNOR","in_wires":["n52","n43"],"out_wire":"n54","is_trojan":true,"is_const0_buf":false,"is_alias_buf":false,"level":9},{"id":"G_g46","name":"g46","kind":"GATE","gate_type":"NOR","in_wires":["n14[0]","n3"],"out_wire":"n28","is_trojan":true,"is_const0_buf":false,"is_alias_buf":false,"level":1},{"id":"G_g48","name":"g48","kind":"DFF","gate_type":"DFF","in_wires":["n14[0]"],"out_wire":"n8[6]","ck":"n0","role":"D (status delay)","short_tag":"D","is_trojan":false,"is_const0_buf":false,"is_alias_buf":false,"level":0},{"id":"G_g52","name":"g52","kind":"GATE","gate_type":"NOR","in_wires":["n18","n14[0]"],"out_wire":"n19","is_trojan":false,"is_const0_buf":false,"is_alias_buf":false,"level":16},{"id":"G_g53","name":"g53","kind":"GATE","gate_type":"BUF","in_wires":["n8[6]"],"out_wire":"n8[5]","is_trojan":false,"is_const0_buf":false,"is_alias_buf":true,"level":1},{"id":"G_g54","name":"g54","kind":"GATE","gate_type":"NOR","in_wires":["n15","n6"],"out_wire":"n16","is_trojan":false,"is_const0_buf":false,"is_alias_buf":false,"level":2},{"id":"G_g55","name":"g55","kind":"GATE","gate_type":"XOR","in_wires":["n55","n50"],"out_wire":"n10[3]","is_trojan":true,"is_const0_buf":false,"is_alias_buf":false,"level":11},{"id":"G_g56","name":"g56","kind":"GATE","gate_type":"BUF","in_wires":["n8[6]"],"out_wire":"n9[0]","is_trojan":false,"is_const0_buf":false,"is_alias_buf":true,"level":1},{"id":"G_g57","name":"g57","kind":"GATE","gate_type":"NAND","in_wires":["n4[0]","n2"],"out_wire":"n32","is_trojan":true,"is_const0_buf":false,"is_alias_buf":false,"level":1},{"id":"G_g58","name":"g58","kind":"GATE","gate_type":"BUF","in_wires":["n8[6]"],"out_wire":"n9[4]","is_trojan":false,"is_const0_buf":false,"is_alias_buf":true,"level":1},{"id":"G_g59","name":"g59","kind":"GATE","gate_type":"BUF","in_wires":["n8[6]"],"out_wire":"n9[5]","is_trojan":false,"is_const0_buf":false,"is_alias_buf":true,"level":1},{"id":"G_g60","name":"g60","kind":"GATE","gate_type":"NAND","in_wires":["n39","n38"],"out_wire":"n43","is_trojan":true,"is_const0_buf":false,"is_alias_buf":false,"level":6},{"id":"G_g61","name":"g61","kind":"GATE","gate_type":"NOR","in_wires":["n10[1]","n10[0]"],"out_wire":"n22","is_trojan":false,"is_const0_buf":false,"is_alias_buf":false,"level":7},{"id":"G_g62","name":"g62","kind":"GATE","gate_type":"NAND","in_wires":["n24","n2"],"out_wire":"n17","is_trojan":false,"is_const0_buf":false,"is_alias_buf":false,"level":14},{"id":"G_g63","name":"g63","kind":"GATE","gate_type":"NAND","in_wires":["n24","n13[4]"],"out_wire":"n23","is_trojan":false,"is_const0_buf":false,"is_alias_buf":false,"level":14},{"id":"G_g66","name":"g66","kind":"GATE","gate_type":"NOT","in_wires":["n5[0]"],"out_wire":"n26","is_trojan":true,"is_const0_buf":false,"is_alias_buf":false,"level":1},{"id":"G_g67","name":"g67","kind":"GATE","gate_type":"NAND","in_wires":["n14[0]","n3"],"out_wire":"n30","is_trojan":true,"is_const0_buf":false,"is_alias_buf":false,"level":1},{"id":"G_g69","name":"g69","kind":"GATE","gate_type":"NOT","in_wires":["n46"],"out_wire":"n47","is_trojan":true,"is_const0_buf":false,"is_alias_buf":false,"level":4},{"id":"G_g71","name":"g71","kind":"GATE","gate_type":"NOT","in_wires":["n2"],"out_wire":"n27","is_trojan":true,"is_const0_buf":false,"is_alias_buf":false,"level":1},{"id":"G_g72","name":"g72","kind":"GATE","gate_type":"NAND","in_wires":["n5[1]","n2"],"out_wire":"n29","is_trojan":true,"is_const0_buf":false,"is_alias_buf":false,"level":1},{"id":"G_g73","name":"g73","kind":"GATE","gate_type":"BUF","in_wires":["n8[6]"],"out_wire":"n8[4]","is_trojan":false,"is_const0_buf":false,"is_alias_buf":true,"level":1}],"pos":[{"id":"PO_n10_3","kind":"PO","port":"n10","bit":3,"label":"n10[3]","is_trojan_po":true},{"id":"PO_n10_2","kind":"PO","port":"n10","bit":2,"label":"n10[2]","is_trojan_po":true},{"id":"PO_n10_1","kind":"PO","port":"n10","bit":1,"label":"n10[1]","is_trojan_po":true},{"id":"PO_n10_0","kind":"PO","port":"n10","bit":0,"label":"n10[0]","is_trojan_po":true},{"id":"PO_n11_1","kind":"PO","port":"n11","bit":1,"label":"n11[1]","is_trojan_po":false},{"id":"PO_n11_0","kind":"PO","port":"n11","bit":0,"label":"n11[0]","is_trojan_po":false},{"id":"PO_n6","kind":"PO","port":"n6","bit":0,"label":"n6","is_trojan_po":false},{"id":"PO_n8_6","kind":"PO","port":"n8","bit":6,"label":"n8[6]","is_trojan_po":false},{"id":"PO_n8_5","kind":"PO","port":"n8","bit":5,"label":"n8[5]","is_trojan_po":false},{"id":"PO_n8_4","kind":"PO","port":"n8","bit":4,"label":"n8[4]","is_trojan_po":false},{"id":"PO_n8_3","kind":"PO","port":"n8","bit":3,"label":"n8[3]","is_trojan_po":false},{"id":"PO_n8_0","kind":"PO","port":"n8","bit":0,"label":"n8[0]","is_trojan_po":false},{"id":"PO_n9_5","kind":"PO","port":"n9","bit":5,"label":"n9[5]","is_trojan_po":false},{"id":"PO_n9_4","kind":"PO","port":"n9","bit":4,"label":"n9[4]","is_trojan_po":false},{"id":"PO_n9_2","kind":"PO","port":"n9","bit":2,"label":"n9[2]","is_trojan_po":false},{"id":"PO_n9_1","kind":"PO","port":"n9","bit":1,"label":"n9[1]","is_trojan_po":false},{"id":"PO_n9_0","kind":"PO","port":"n9","bit":0,"label":"n9[0]","is_trojan_po":false}],"edges":[{"idx":0,"src":"G_g22","dst":"G_g0","pin":0,"wire":"n49","feedback":false},{"idx":1,"src":"PI_n5_0","dst":"G_g0","pin":1,"wire":"n5[0]","feedback":false},{"idx":2,"src":"G_g62","dst":"G_g1","pin":0,"wire":"n17","feedback":false},{"idx":3,"src":"G_g39","dst":"G_g2","pin":0,"wire":"n44","feedback":false},{"idx":4,"src":"G_g15","dst":"G_g2","pin":1,"wire":"n33","feedback":false},{"idx":5,"src":"G_g14","dst":"G_g3","pin":0,"wire":"n55","feedback":false},{"idx":6,"src":"G_g28","dst":"G_g3","pin":1,"wire":"n50","feedback":false},{"idx":7,"src":"G_g67","dst":"G_g4","pin":0,"wire":"n30","feedback":false},{"idx":8,"src":"PI_n2","dst":"G_g4","pin":1,"wire":"n2","feedback":false},{"idx":9,"src":"G_g52","dst":"G_g5","pin":0,"wire":"n19","feedback":false},{"idx":10,"src":"PI_n1","dst":"G_g5","pin":1,"wire":"n1","feedback":false},{"idx":11,"src":"G_g21","dst":"G_g6","pin":0,"wire":"n31","feedback":false},{"idx":12,"src":"PI_n4_0","dst":"G_g6","pin":1,"wire":"n4[0]","feedback":false},{"idx":13,"src":"G_g26","dst":"G_g7","pin":0,"wire":"n57","feedback":false},{"idx":14,"src":"G_g37","dst":"G_g7","pin":1,"wire":"n45","feedback":false},{"idx":15,"src":"G_g0","dst":"G_g8","pin":0,"wire":"n51","feedback":false},{"idx":16,"src":"G_g71","dst":"G_g8","pin":1,"wire":"n27","feedback":false},{"idx":17,"src":"G_g32","dst":"G_g9","pin":0,"wire":"n36","feedback":false},{"idx":18,"src":"PI_n5_1","dst":"G_g9","pin":1,"wire":"n5[1]","feedback":false},{"idx":19,"src":"G_g48","dst":"G_g10","pin":0,"wire":"n8[6]","feedback":false},{"idx":20,"src":"G_g63","dst":"G_g11","pin":0,"wire":"n23","feedback":false},{"idx":21,"src":"G_g32","dst":"G_g12","pin":0,"wire":"n36","feedback":false},{"idx":22,"src":"PI_n4_1","dst":"G_g12","pin":1,"wire":"n4[1]","feedback":false},{"idx":23,"src":"G_g44","dst":"G_g13","pin":0,"wire":"n25","feedback":false},{"idx":24,"src":"G_g16","dst":"G_g13","pin":1,"wire":"n58","feedback":false},{"idx":25,"src":"G_g25","dst":"G_g14","pin":0,"wire":"n53","feedback":false},{"idx":26,"src":"G_g72","dst":"G_g14","pin":1,"wire":"n29","feedback":false},{"idx":27,"src":"G_g57","dst":"G_g15","pin":0,"wire":"n32","feedback":false},{"idx":28,"src":"G_g26","dst":"G_g16","pin":0,"wire":"n57","feedback":false},{"idx":29,"src":"G_g41","dst":"G_g16","pin":1,"wire":"n34","feedback":false},{"idx":30,"src":"G_g21","dst":"G_g17","pin":0,"wire":"n31","feedback":false},{"idx":31,"src":"G_g46","dst":"G_g17","pin":1,"wire":"n28","feedback":false},{"idx":32,"src":"G_g32","dst":"G_g18","pin":0,"wire":"n36","feedback":false},{"idx":33,"src":"PI_n4_0","dst":"G_g18","pin":1,"wire":"n4[0]","feedback":false},{"idx":34,"src":"G_g48","dst":"G_g19","pin":0,"wire":"n8[6]","feedback":false},{"idx":35,"src":"G_g67","dst":"G_g21","pin":0,"wire":"n30","feedback":false},{"idx":36,"src":"G_g69","dst":"G_g22","pin":0,"wire":"n47","feedback":false},{"idx":37,"src":"G_g9","dst":"G_g22","pin":1,"wire":"n42","feedback":false},{"idx":38,"src":"G_g21","dst":"G_g24","pin":0,"wire":"n31","feedback":false},{"idx":39,"src":"PI_n5_1","dst":"G_g24","pin":1,"wire":"n5[1]","feedback":false},{"idx":40,"src":"G_g8","dst":"G_g25","pin":0,"wire":"n52","feedback":false},{"idx":41,"src":"G_g60","dst":"G_g25","pin":1,"wire":"n43","feedback":false},{"idx":42,"src":"G_g3","dst":"G_g26","pin":0,"wire":"n56","feedback":false},{"idx":43,"src":"G_g2","dst":"G_g26","pin":1,"wire":"n48","feedback":false},{"idx":44,"src":"G_g39","dst":"G_g28","pin":0,"wire":"n44","feedback":false},{"idx":45,"src":"G_g57","dst":"G_g28","pin":1,"wire":"n32","feedback":false},{"idx":46,"src":"G_g40","dst":"G_g29","pin":0,"wire":"n14[0]","feedback":false},{"idx":47,"src":"G_g54","dst":"G_g30","pin":0,"wire":"n16","feedback":false},{"idx":48,"src":"G_g48","dst":"G_g31","pin":0,"wire":"n8[6]","feedback":false},{"idx":49,"src":"G_g17","dst":"G_g32","pin":0,"wire":"n35","feedback":false},{"idx":50,"src":"G_g9","dst":"G_g33","pin":0,"wire":"n42","feedback":false},{"idx":51,"src":"G_g35","dst":"G_g33","pin":1,"wire":"n46","feedback":false},{"idx":52,"src":"G_g45","dst":"G_g34","pin":0,"wire":"n54","feedback":false},{"idx":53,"src":"G_g72","dst":"G_g34","pin":1,"wire":"n29","feedback":false},{"idx":54,"src":"G_g4","dst":"G_g35","pin":0,"wire":"n41","feedback":false},{"idx":55,"src":"PI_n5_0","dst":"G_g35","pin":1,"wire":"n5[0]","feedback":false},{"idx":56,"src":"G_g42","dst":"G_g36","pin":0,"wire":"n21","feedback":false},{"idx":57,"src":"G_g61","dst":"G_g36","pin":1,"wire":"n22","feedback":false},{"idx":58,"src":"G_g4","dst":"G_g37","pin":0,"wire":"n41","feedback":false},{"idx":59,"src":"PI_n4_1","dst":"G_g37","pin":1,"wire":"n4[1]","feedback":false},{"idx":60,"src":"G_g17","dst":"G_g38","pin":0,"wire":"n35","feedback":false},{"idx":61,"src":"G_g66","dst":"G_g38","pin":1,"wire":"n26","feedback":false},{"idx":62,"src":"G_g12","dst":"G_g39","pin":0,"wire":"n40","feedback":false},{"idx":63,"src":"G_g6","dst":"G_g39","pin":1,"wire":"n37","feedback":false},{"idx":64,"src":"G_g5","dst":"G_g40","pin":0,"wire":"n20","feedback":true},{"idx":65,"src":"G_g67","dst":"G_g41","pin":0,"wire":"n30","feedback":false},{"idx":66,"src":"G_g71","dst":"G_g41","pin":1,"wire":"n27","feedback":false},{"idx":67,"src":"G_g55","dst":"G_g42","pin":0,"wire":"n10[3]","feedback":false},{"idx":68,"src":"G_g34","dst":"G_g42","pin":1,"wire":"n10[2]","feedback":false},{"idx":69,"src":"G_g48","dst":"G_g43","pin":0,"wire":"n8[6]","feedback":false},{"idx":70,"src":"PI_n4_1","dst":"G_g44","pin":0,"wire":"n4[1]","feedback":false},{"idx":71,"src":"G_g36","dst":"G_g44","pin":1,"wire":"n24","feedback":false},{"idx":72,"src":"G_g8","dst":"G_g45","pin":0,"wire":"n52","feedback":false},{"idx":73,"src":"G_g60","dst":"G_g45","pin":1,"wire":"n43","feedback":false},{"idx":74,"src":"G_g40","dst":"G_g46","pin":0,"wire":"n14[0]","feedback":false},{"idx":75,"src":"PI_n3","dst":"G_g46","pin":1,"wire":"n3","feedback":false},{"idx":76,"src":"G_g40","dst":"G_g48","pin":0,"wire":"n14[0]","feedback":false},{"idx":77,"src":"G_g1","dst":"G_g52","pin":0,"wire":"n18","feedback":false},{"idx":78,"src":"G_g40","dst":"G_g52","pin":1,"wire":"n14[0]","feedback":false},{"idx":79,"src":"G_g48","dst":"G_g53","pin":0,"wire":"n8[6]","feedback":false},{"idx":80,"src":"G_g29","dst":"G_g54","pin":0,"wire":"n15","feedback":false},{"idx":81,"src":"G_g30","dst":"G_g54","pin":1,"wire":"n6","feedback":true},{"idx":82,"src":"G_g14","dst":"G_g55","pin":0,"wire":"n55","feedback":false},{"idx":83,"src":"G_g28","dst":"G_g55","pin":1,"wire":"n50","feedback":false},{"idx":84,"src":"G_g48","dst":"G_g56","pin":0,"wire":"n8[6]","feedback":false},{"idx":85,"src":"PI_n4_0","dst":"G_g57","pin":0,"wire":"n4[0]","feedback":false},{"idx":86,"src":"PI_n2","dst":"G_g57","pin":1,"wire":"n2","feedback":false},{"idx":87,"src":"G_g48","dst":"G_g58","pin":0,"wire":"n8[6]","feedback":false},{"idx":88,"src":"G_g48","dst":"G_g59","pin":0,"wire":"n8[6]","feedback":false},{"idx":89,"src":"G_g18","dst":"G_g60","pin":0,"wire":"n39","feedback":false},{"idx":90,"src":"G_g24","dst":"G_g60","pin":1,"wire":"n38","feedback":false},{"idx":91,"src":"G_g33","dst":"G_g61","pin":0,"wire":"n10[1]","feedback":false},{"idx":92,"src":"G_g38","dst":"G_g61","pin":1,"wire":"n10[0]","feedback":false},{"idx":93,"src":"G_g36","dst":"G_g62","pin":0,"wire":"n24","feedback":false},{"idx":94,"src":"PI_n2","dst":"G_g62","pin":1,"wire":"n2","feedback":false},{"idx":95,"src":"G_g36","dst":"G_g63","pin":0,"wire":"n24","feedback":false},{"idx":96,"src":"G_g7","dst":"G_g63","pin":1,"wire":"n13[4]","feedback":false},{"idx":97,"src":"PI_n5_0","dst":"G_g66","pin":0,"wire":"n5[0]","feedback":false},{"idx":98,"src":"G_g40","dst":"G_g67","pin":0,"wire":"n14[0]","feedback":false},{"idx":99,"src":"PI_n3","dst":"G_g67","pin":1,"wire":"n3","feedback":false},{"idx":100,"src":"G_g35","dst":"G_g69","pin":0,"wire":"n46","feedback":false},{"idx":101,"src":"PI_n2","dst":"G_g71","pin":0,"wire":"n2","feedback":false},{"idx":102,"src":"PI_n5_1","dst":"G_g72","pin":0,"wire":"n5[1]","feedback":false},{"idx":103,"src":"PI_n2","dst":"G_g72","pin":1,"wire":"n2","feedback":false},{"idx":104,"src":"G_g48","dst":"G_g73","pin":0,"wire":"n8[6]","feedback":false},{"idx":105,"src":"G_g55","dst":"PO_n10_3","pin":0,"wire":"n10[3]","feedback":false},{"idx":106,"src":"G_g34","dst":"PO_n10_2","pin":0,"wire":"n10[2]","feedback":false},{"idx":107,"src":"G_g33","dst":"PO_n10_1","pin":0,"wire":"n10[1]","feedback":false},{"idx":108,"src":"G_g38","dst":"PO_n10_0","pin":0,"wire":"n10[0]","feedback":false},{"idx":109,"src":"G_g13","dst":"PO_n11_1","pin":0,"wire":"n11[1]","feedback":false},{"idx":110,"src":"G_g11","dst":"PO_n11_0","pin":0,"wire":"n11[0]","feedback":false},{"idx":111,"src":"G_g30","dst":"PO_n6","pin":0,"wire":"n6","feedback":false},{"idx":112,"src":"G_g48","dst":"PO_n8_6","pin":0,"wire":"n8[6]","feedback":false},{"idx":113,"src":"G_g53","dst":"PO_n8_5","pin":0,"wire":"n8[5]","feedback":false},{"idx":114,"src":"G_g73","dst":"PO_n8_4","pin":0,"wire":"n8[4]","feedback":false},{"idx":115,"src":"G_g19","dst":"PO_n8_3","pin":0,"wire":"n8[3]","feedback":false},{"idx":116,"src":"G_g10","dst":"PO_n8_0","pin":0,"wire":"n8[0]","feedback":false},{"idx":117,"src":"G_g59","dst":"PO_n9_5","pin":0,"wire":"n9[5]","feedback":false},{"idx":118,"src":"G_g58","dst":"PO_n9_4","pin":0,"wire":"n9[4]","feedback":false},{"idx":119,"src":"G_g43","dst":"PO_n9_2","pin":0,"wire":"n9[2]","feedback":false},{"idx":120,"src":"G_g31","dst":"PO_n9_1","pin":0,"wire":"n9[1]","feedback":false},{"idx":121,"src":"G_g56","dst":"PO_n9_0","pin":0,"wire":"n9[0]","feedback":false}],"topo_comb":["G_g10","G_g19","G_g29","G_g31","G_g43","G_g46","G_g53","G_g56","G_g57","G_g58","G_g59","G_g66","G_g67","G_g71","G_g72","G_g73","G_g54","G_g15","G_g4","G_g21","G_g41","G_g35","G_g37","G_g6","G_g17","G_g24","G_g69","G_g32","G_g38","G_g9","G_g12","G_g18","G_g22","G_g33","G_g39","G_g60","G_g0","G_g61","G_g2","G_g28","G_g8","G_g25","G_g45","G_g14","G_g34","G_g3","G_g55","G_g26","G_g42","G_g7","G_g16","G_g36","G_g44","G_g62","G_g63","G_g13","G_g1","G_g11","G_g52","G_g5"],"cones":{"TROJAN":["G_g0","G_g12","G_g14","G_g15","G_g16","G_g17","G_g18","G_g2","G_g21","G_g22","G_g24","G_g25","G_g26","G_g28","G_g3","G_g32","G_g33","G_g34","G_g35","G_g37","G_g38","G_g39","G_g4","G_g40","G_g41","G_g45","G_g46","G_g55","G_g57","G_g6","G_g60","G_g66","G_g67","G_g69","G_g7","G_g71","G_g72","G_g8","G_g9","PI_n2","PI_n3","PI_n4_0","PI_n4_1","PI_n5_0","PI_n5_1","PO_n10_0","PO_n10_1","PO_n10_2","PO_n10_3"],"N10":["G_g0","G_g12","G_g14","G_g17","G_g18","G_g21","G_g22","G_g24","G_g25","G_g28","G_g32","G_g33","G_g34","G_g35","G_g38","G_g39","G_g4","G_g40","G_g45","G_g46","G_g55","G_g57","G_g6","G_g60","G_g66","G_g67","G_g69","G_g71","G_g72","G_g8","G_g9","PI_n2","PI_n3","PI_n4_0","PI_n4_1","PI_n5_0","PI_n5_1","PO_n10_0","PO_n10_1","PO_n10_2","PO_n10_3"],"CARRY":["G_g0","G_g12","G_g14","G_g15","G_g16","G_g17","G_g18","G_g2","G_g21","G_g22","G_g24","G_g25","G_g26","G_g28","G_g3","G_g32","G_g35","G_g37","G_g39","G_g4","G_g40","G_g41","G_g46","G_g57","G_g6","G_g60","G_g67","G_g69","G_g7","G_g71","G_g72","G_g8","G_g9","PI_n2","PI_n3","PI_n4_0","PI_n4_1","PI_n5_0","PI_n5_1"],"N58":["G_g0","G_g12","G_g14","G_g15","G_g16","G_g17","G_g18","G_g2","G_g21","G_g22","G_g24","G_g25","G_g26","G_g28","G_g3","G_g32","G_g35","G_g39","G_g4","G_g40","G_g41","G_g46","G_g57","G_g6","G_g60","G_g67","G_g69","G_g71","G_g72","G_g8","G_g9","PI_n2","PI_n3","PI_n4_0","PI_n4_1","PI_n5_0","PI_n5_1"],"HOST":["G_g1","G_g10","G_g11","G_g13","G_g19","G_g29","G_g30","G_g31","G_g36","G_g40","G_g42","G_g43","G_g44","G_g48","G_g5","G_g52","G_g53","G_g54","G_g56","G_g58","G_g59","G_g61","G_g62","G_g63","G_g73","PI_n1","PI_n2","PI_n4_1","PO_n11_0","PO_n11_1","PO_n6","PO_n8_0","PO_n8_3","PO_n8_4","PO_n8_5","PO_n8_6","PO_n9_0","PO_n9_1","PO_n9_2","PO_n9_4","PO_n9_5"]},"max_level":17},"layout":{"width":1357.7,"height":867.0,"pos":{"PI_n4_1":[46.7,225.0],"PI_n4_0":[46.7,254.0],"PI_n5_1":[46.7,283.0],"PI_n5_0":[46.7,312.0],"PI_n2":[46.7,341.0],"PI_n3":[46.7,370.0],"PI_n1":[46.7,442.0],"G_g0":[535.2,320.0],"G_g1":[1104.2,526.0],"G_g2":[535.2,158.0],"G_g3":[824.2,277.0],"G_g4":[193.2,354.0],"G_g5":[1253.2,588.0],"G_g6":[263.2,198.0],"G_g7":[964.2,277.0],"G_g8":[609.7,324.0],"G_g9":[395.2,304.0],"G_g10":[1253.2,722.0],"G_g11":[1178.7,465.0],"G_g12":[395.2,158.0],"G_g13":[1104.2,431.0],"G_g14":[754.2,276.0],"G_g15":[329.2,135.0],"G_g16":[964.2,405.0],"G_g17":[263.2,402.0],"G_g18":[395.2,218.0],"G_g19":[1253.2,696.0],"G_g21":[193.2,386.0],"G_g22":[465.2,320.0],"G_g24":[263.2,328.0],"G_g25":[684.2,290.0],"G_g26":[894.2,277.0],"G_g28":[684.2,202.0],"G_g29":[123.2,611.0],"G_g30":[609.7,615.0],"G_g31":[1253.2,829.0],"G_g32":[329.2,218.0],"G_g33":[465.2,383.0],"G_g34":[754.2,321.0],"G_g35":[263.2,362.0],"G_g36":[964.2,465.0],"G_g37":[263.2,56.0],"G_g38":[395.2,421.0],"G_g39":[465.2,173.0],"G_g40":[46.7,406.0],"G_g41":[193.2,447.0],"G_g42":[894.2,319.0],"G_g43":[1253.2,802.0],"G_g44":[1034.2,431.0],"G_g45":[684.2,324.0],"G_g46":[123.2,515.0],"G_g48":[1178.7,722.0],"G_g52":[1178.7,555.0],"G_g53":[1253.2,644.0],"G_g54":[193.2,612.0],"G_g55":[824.2,243.0],"G_g56":[1253.2,858.0],"G_g57":[123.2,138.0],"G_g58":[1253.2,775.0],"G_g59":[1253.2,748.0],"G_g60":[609.7,290.0],"G_g61":[535.2,421.0],"G_g62":[1034.2,525.0],"G_g63":[1034.2,465.0],"G_g66":[193.2,415.0],"G_g67":[123.2,406.0],"G_g69":[329.2,332.0],"G_g71":[123.2,447.0],"G_g72":[609.7,243.0],"G_g73":[1253.2,670.0],"PO_n10_3":[1331.2,323.0],"PO_n10_2":[1331.2,351.0],"PO_n10_1":[1331.2,379.0],"PO_n10_0":[1331.2,408.0],"PO_n11_1":[1331.2,436.0],"PO_n11_0":[1331.2,465.0],"PO_n6":[1331.2,579.0],"PO_n8_6":[1331.2,607.0],"PO_n8_5":[1331.2,635.0],"PO_n8_4":[1331.2,663.0],"PO_n8_3":[1331.2,691.0],"PO_n8_0":[1331.2,719.0],"PO_n9_5":[1331.2,747.0],"PO_n9_4":[1331.2,775.0],"PO_n9_2":[1331.2,803.0],"PO_n9_1":[1331.2,831.0],"PO_n9_0":[1331.2,859.0]},"edge_paths":{"E22":"M 47.9,216.2 C 49.1,188.4 56.6,102.0 104.7,58.0 C 128.4,36.4 143.0,45.3 174.7,41.0 C 221.9,34.7 238.1,20.2 281.7,39.0 C 334.0,61.5 373.2,121.5 387.9,146.6","E59":"M 48.1,216.1 C 49.9,189.9 58.8,112.1 104.7,76.0 C 145.9,43.6 212.7,48.3 244.4,52.9","E70":"M 48.0,216.1 C 49.5,187.3 57.7,95.0 104.7,41.0 C 132.9,8.6 149.3,0.0 192.2,0.0 C 192.2,0.0 192.2,0.0 895.2,0.0 C 986.2,0.0 1025.5,352.5 1032.2,419.9","E12":"M 63.5,245.4 C 66.3,243.7 69.2,241.9 71.7,240.0 C 87.7,228.3 86.5,217.9 104.7,210.0 C 151.8,189.7 214.2,192.7 244.3,195.7","E33":"M 64.6,245.4 C 67.1,243.8 69.6,242.0 71.7,240.0 C 90.3,223.1 83.3,207.2 104.7,194.0 C 131.6,177.5 143.4,185.9 174.7,183.0 C 222.1,178.6 234.8,173.5 281.7,181.0 C 316.2,186.5 354.5,201.0 376.4,210.1","E85":"M 65.6,245.5 C 67.8,243.9 70.0,242.0 71.7,240.0 C 97.4,210.3 84.2,191.5 104.7,158.0 C 106.6,155.0 108.9,152.0 111.2,149.3","E18":"M 71.8,278.9 C 81.9,277.3 93.9,275.8 104.7,275.0 C 121.1,273.9 125.3,274.1 141.7,275.0 C 230.3,280.1 335.4,295.1 376.5,301.3","E39":"M 71.9,282.5 C 91.0,282.6 118.3,283.6 141.7,288.0 C 179.4,295.1 221.6,311.0 244.7,320.5","E102":"M 66.3,274.4 C 68.4,272.8 70.3,271.0 71.7,269.0 C 111.5,214.6 58.2,169.7 104.7,121.0 C 127.0,97.7 142.9,107.1 174.7,102.0 C 342.0,75.4 418.5,39.1 553.7,141.0 C 584.7,164.4 600.3,210.5 606.0,231.8","E1":"M 63.6,303.5 C 87.1,291.4 132.8,270.0 174.7,262.0 C 305.5,237.2 464.3,292.4 516.6,312.8","E55":"M 71.9,313.4 C 104.3,315.7 163.5,321.8 211.7,337.0 C 223.1,340.6 235.1,346.4 244.6,351.6","E97":"M 61.8,320.6 C 65.1,322.6 68.6,324.9 71.7,327.0 C 112.9,354.9 160.1,390.4 181.1,406.5","E8":"M 68.2,349.6 C 78.9,353.6 92.3,358.0 104.7,360.0 C 128.8,363.9 156.9,360.6 174.7,357.5","E86":"M 66.3,332.3 C 68.3,330.8 70.2,329.0 71.7,327.0 C 114.8,270.6 121.2,180.3 122.1,149.1","E94":"M 65.2,349.8 C 67.7,351.6 69.9,353.7 71.7,356.0 C 101.9,395.1 71.6,425.4 104.7,462.0 C 155.8,518.4 186.2,529.0 262.2,529.0 C 262.2,529.0 262.2,529.0 895.2,529.0 C 938.4,529.0 989.1,527.0 1015.4,525.9","E101":"M 64.4,349.7 C 67.1,351.6 69.6,353.7 71.7,356.0 C 94.0,380.6 87.6,394.6 104.7,423.0 C 107.9,428.3 112.0,433.9 115.4,438.4","E103":"M 71.8,336.8 C 166.2,320.3 509.4,260.4 591.2,246.1","E75":"M 65.3,378.8 C 67.7,380.6 69.9,382.7 71.7,385.0 C 102.7,425.6 80.0,450.3 104.7,495.0 C 106.4,498.1 108.7,501.1 111.0,503.8","E99":"M 65.4,378.5 C 77.3,384.3 92.9,391.8 104.7,397.5","E10":"M 47.3,450.5 C 46.3,481.8 47.2,591.2 104.7,648.0 C 133.3,676.2 152.0,671.0 192.2,671.0 C 192.2,671.0 192.2,671.0 264.2,671.0 C 353.5,671.0 374.9,652.0 464.2,652.0 C 464.2,652.0 464.2,652.0 1105.2,652.0 C 1149.0,652.0 1162.5,651.5 1201.7,632.0 C 1218.0,623.9 1233.2,609.4 1242.6,599.2","E15":"M 553.8,321.0 C 565.1,321.6 579.8,322.4 591.1,323.0","E77":"M 1118.9,531.5 C 1130.5,536.1 1147.4,542.9 1160.0,547.9","E43":"M 546.9,146.9 C 569.6,124.6 625.7,76.0 683.2,76.0 C 683.2,76.0 683.2,76.0 755.2,76.0 C 848.1,76.0 883.2,223.8 891.3,265.9","E42":"M 842.8,277.0 C 852.8,277.0 865.4,277.0 875.5,277.0","E54":"M 211.8,356.1 C 221.8,357.2 234.4,358.7 244.6,359.9","E58":"M 196.8,342.7 C 207.6,295.4 249.1,113.7 259.7,67.0","E64":"M 1234.5,587.0 C 1197.5,585.1 1109.3,581.0 1035.2,581.0 C 262.2,581.0 262.2,581.0 262.2,581.0 C 191.4,581.0 157.2,603.7 104.7,556.0 C 61.3,516.5 102.0,478.4 71.7,428.0 C 70.3,425.6 68.5,423.3 66.5,421.1","E63":"M 282.0,195.8 C 319.9,191.0 408.6,180.0 446.5,175.2","E96":"M 966.5,288.2 C 970.3,316.7 982.9,393.7 1015.7,448.0 C 1017.0,450.0 1018.5,452.0 1020.1,453.8","E40":"M 628.3,315.8 C 639.6,310.5 654.3,303.6 665.6,298.3","E72":"M 628.3,324.0 C 639.6,324.0 654.3,324.0 665.6,324.0","E37":"M 413.8,308.1 C 423.8,310.5 436.4,313.5 446.6,315.8","E50":"M 406.0,315.3 C 418.9,330.3 441.6,356.7 454.5,371.7","E116":"M 1265.5,721.6 C 1275.7,721.1 1291.2,720.5 1304.5,720.0","E110":"M 1193.4,465.0 C 1218.5,465.0 1272.4,465.0 1304.6,465.0","E62":"M 413.8,161.9 C 423.8,164.1 436.4,166.9 446.6,169.1","E109":"M 1122.9,431.4 C 1162.5,432.3 1258.4,434.4 1304.6,435.4","E5":"M 772.8,276.3 C 782.8,276.4 795.4,276.6 805.5,276.7","E82":"M 772.8,267.5 C 782.8,262.6 795.4,256.5 805.5,251.6","E4":"M 343.9,135.7 C 360.4,136.6 389.2,138.4 413.7,141.0 C 450.5,144.9 493.3,151.4 516.7,155.1","E24":"M 982.9,405.7 C 1000.6,406.6 1028.9,408.8 1052.7,414.0 C 1063.8,416.4 1075.8,420.4 1085.3,423.9","E49":"M 274.0,390.9 C 276.8,387.2 279.7,383.1 281.7,379.0 C 309.1,324.7 322.8,251.7 326.9,226.8","E60":"M 281.8,404.6 C 306.6,408.2 351.7,414.8 376.6,418.4","E89":"M 414.0,224.0 C 454.1,237.6 551.3,270.5 591.2,284.0","E115":"M 1265.5,695.3 C 1275.7,694.6 1291.2,693.6 1304.5,692.7","E11":"M 206.3,377.3 C 208.3,375.4 210.3,373.3 211.7,371.0 C 246.7,316.8 258.1,237.8 261.2,209.0","E30":"M 208.0,389.2 C 218.6,391.7 233.2,395.2 244.6,397.9","E38":"M 204.3,377.4 C 216.1,367.4 235.8,350.6 248.9,339.4","E0":"M 483.8,320.0 C 493.8,320.0 506.4,320.0 516.5,320.0","E90":"M 282.0,336.5 C 291.5,340.5 303.5,345.0 314.7,347.0 C 348.2,353.1 464.0,374.2 553.7,337.0 C 572.0,329.4 571.5,319.7 586.7,307.0 C 589.0,305.1 591.3,303.2 593.7,301.4","E25":"M 702.8,286.4 C 712.8,284.3 725.4,281.7 735.5,279.6","E13":"M 912.8,277.0 C 922.8,277.0 935.4,277.0 945.5,277.0","E28":"M 903.8,288.5 C 906.8,292.6 910.0,297.4 912.7,302.0 C 931.8,334.2 950.1,374.7 958.5,393.9","E6":"M 703.0,211.9 C 712.6,217.3 724.8,224.0 735.7,230.0 C 759.8,243.1 787.7,258.1 805.4,267.5","E83":"M 703.0,207.3 C 729.5,215.1 779.1,229.9 805.5,237.7","E80":"M 138.0,611.2 C 148.6,611.4 163.2,611.6 174.6,611.7","E81":"M 586.5,610.3 C 558.5,607.9 508.8,607.0 466.2,607.0 C 328.2,607.0 328.2,607.0 328.2,607.0 C 286.6,607.0 237.7,606.5 212.0,608.3","E111":"M 632.9,613.0 C 660.9,610.6 710.6,607.0 753.2,607.0 C 753.2,607.0 753.2,607.0 1035.2,607.0 C 1125.3,607.0 1145.0,579.0 1234.7,571.0 C 1258.4,568.9 1285.5,571.6 1304.7,574.5","E120":"M 1265.5,829.3 C 1275.7,829.6 1291.2,830.0 1304.5,830.3","E17":"M 336.6,226.6 C 348.2,242.2 372.9,275.4 385.9,292.8","E21":"M 339.4,209.4 C 350.7,198.8 370.1,180.7 382.5,169.0","E32":"M 343.8,218.0 C 353.4,218.0 366.2,218.0 376.6,218.0","E91":"M 483.8,392.8 C 493.8,398.4 506.4,405.5 516.5,411.1","E107":"M 484.1,382.4 C 542.8,380.6 734.6,375.0 893.2,375.0 C 893.2,375.0 893.2,375.0 1179.7,375.0 C 1223.6,375.0 1274.7,376.7 1304.7,377.9","E68":"M 773.0,320.7 C 799.5,320.4 849.1,319.6 875.5,319.3","E106":"M 772.9,326.9 C 798.9,335.2 849.2,349.0 893.2,349.0 C 893.2,349.0 893.2,349.0 1179.7,349.0 C 1223.6,349.0 1274.7,349.9 1304.7,350.5","E51":"M 282.0,365.1 C 291.6,366.7 303.8,368.7 314.7,370.0 C 362.3,375.8 418.7,380.0 446.7,381.9","E100":"M 282.1,353.6 C 292.3,348.9 304.9,342.9 314.4,338.5","E71":"M 982.8,456.2 C 992.8,451.2 1005.4,444.9 1015.5,439.8","E93":"M 977.7,476.0 C 989.8,486.7 1008.1,502.9 1020.4,513.7","E95":"M 982.8,465.0 C 992.8,465.0 1005.4,465.0 1015.5,465.0","E14":"M 282.0,49.2 C 306.8,40.3 353.2,26.0 394.2,26.0 C 394.2,26.0 394.2,26.0 825.2,26.0 C 936.4,26.0 958.6,217.3 962.5,265.9","E92":"M 414.0,421.0 C 440.5,421.0 490.1,421.0 516.5,421.0","E108":"M 414.0,428.9 C 458.3,448.0 578.3,495.0 683.2,495.0 C 683.2,495.0 683.2,495.0 1179.7,495.0 C 1244.1,495.0 1248.8,453.7 1304.7,422.0 C 1308.2,420.1 1311.9,418.0 1315.4,416.1","E3":"M 483.8,169.1 C 493.8,166.9 506.4,164.1 516.5,161.9","E44":"M 484.0,175.4 C 524.8,180.8 624.8,194.2 665.5,199.6","E46":"M 66.7,421.0 C 68.6,423.2 70.3,425.5 71.7,428.0 C 108.3,492.8 71.0,525.8 104.7,592.0 C 106.6,595.7 109.4,599.2 112.2,602.1","E74":"M 65.8,421.2 C 67.9,423.3 70.0,425.6 71.7,428.0 C 91.6,454.6 86.3,467.4 104.7,495.0 C 106.8,498.1 109.3,501.2 111.7,504.0","E76":"M 67.0,421.2 C 68.8,423.4 70.4,425.6 71.7,428.0 C 114.3,506.4 43.2,561.4 104.7,626.0 C 132.2,654.8 152.4,645.0 192.2,645.0 C 192.2,645.0 192.2,645.0 264.2,645.0 C 354.3,645.0 374.1,678.0 464.2,678.0 C 464.2,678.0 464.2,678.0 1035.2,678.0 C 1079.5,678.0 1128.2,697.6 1155.7,710.7","E78":"M 66.4,421.2 C 68.4,423.3 70.2,425.6 71.7,428.0 C 97.8,468.9 69.6,498.6 104.7,532.0 C 133.9,559.7 152.0,555.0 192.2,555.0 C 192.2,555.0 192.2,555.0 1035.2,555.0 C 1080.3,555.0 1133.3,555.0 1160.2,555.0","E98":"M 70.1,406.0 C 81.1,406.0 94.1,406.0 104.4,406.0","E29":"M 209.5,458.1 C 233.4,474.4 282.1,503.0 328.2,503.0 C 328.2,503.0 328.2,503.0 466.2,503.0 C 566.3,503.0 583.2,443.0 683.2,443.0 C 683.2,443.0 683.2,443.0 825.2,443.0 C 869.7,443.0 919.5,424.4 945.4,413.2","E56":"M 900.6,330.5 C 913.4,357.9 945.5,427.0 958.1,454.0","E119":"M 1265.5,802.1 C 1275.7,802.3 1291.2,802.5 1304.5,802.7","E23":"M 1052.7,431.0 C 1062.8,431.0 1075.4,431.0 1085.5,431.0","E52":"M 702.8,323.2 C 712.8,322.8 725.4,322.2 735.5,321.8","E31":"M 141.9,507.1 C 160.4,498.2 190.0,482.6 211.7,464.0 C 229.7,448.7 246.1,426.4 255.0,413.1","E19":"M 1201.9,722.0 C 1214.9,722.0 1230.7,722.0 1241.1,722.0","E34":"M 1201.9,714.1 C 1214.9,709.4 1230.7,703.7 1241.1,700.0","E48":"M 1186.6,737.3 C 1195.8,756.6 1213.5,790.5 1234.7,815.0 C 1236.9,817.5 1239.5,819.8 1242.1,821.9","E69":"M 1191.0,737.2 C 1201.5,751.0 1218.2,771.8 1234.7,788.0 C 1237.2,790.4 1240.0,792.8 1242.7,794.9","E79":"M 1190.9,707.0 C 1201.4,693.2 1218.0,672.7 1234.7,657.0 C 1236.9,654.9 1239.5,652.9 1241.9,651.0","E84":"M 1184.4,737.0 C 1192.4,760.8 1209.9,807.9 1234.7,842.0 C 1237.1,845.2 1240.1,848.2 1243.0,850.8","E87":"M 1200.3,737.0 C 1214.2,747.2 1231.9,760.1 1242.7,768.0","E88":"M 1201.9,729.9 C 1214.9,734.6 1230.7,740.3 1241.1,744.0","E104":"M 1200.7,707.0 C 1214.4,697.1 1231.7,684.7 1242.4,677.1","E112":"M 1184.7,706.9 C 1192.2,686.5 1208.5,650.4 1234.7,631.0 C 1255.1,616.0 1283.8,610.3 1304.4,608.2","E9":"M 1197.3,563.0 C 1208.6,568.1 1223.3,574.8 1234.6,580.0","E113":"M 1265.5,642.7 C 1275.7,641.5 1291.2,639.6 1304.5,638.0","E47":"M 212.0,616.2 C 237.7,618.5 286.6,619.0 328.2,619.0 C 328.2,619.0 328.2,619.0 466.2,619.0 C 508.8,619.0 558.5,619.9 586.5,618.7","E67":"M 836.9,254.0 C 838.9,256.0 840.9,258.0 842.7,260.0 C 857.9,276.1 874.3,295.8 884.2,307.9","E105":"M 843.1,243.4 C 869.4,244.0 920.1,245.0 963.2,245.0 C 963.2,245.0 963.2,245.0 1179.7,245.0 C 1240.1,245.0 1300.3,295.0 1321.9,315.0","E121":"M 1265.5,858.1 C 1275.7,858.3 1291.2,858.5 1304.5,858.7","E27":"M 142.0,137.7 C 182.0,137.1 278.7,135.7 314.5,135.2","E45":"M 141.9,133.6 C 151.5,131.3 163.7,128.7 174.7,127.0 C 302.4,107.7 335.1,102.0 464.2,102.0 C 464.2,102.0 464.2,102.0 536.2,102.0 C 598.9,102.0 654.6,164.9 675.0,190.9","E118":"M 1265.5,775.0 C 1275.7,775.0 1291.2,775.0 1304.5,775.0","E117":"M 1265.5,747.9 C 1275.7,747.7 1291.2,747.5 1304.5,747.3","E41":"M 628.3,290.0 C 639.6,290.0 654.3,290.0 665.6,290.0","E73":"M 628.3,298.2 C 639.6,303.5 654.3,310.4 665.6,315.7","E57":"M 554.2,430.9 C 581.3,445.0 634.6,469.0 683.2,469.0 C 683.2,469.0 683.2,469.0 825.2,469.0 C 868.4,469.0 919.1,467.0 945.4,465.9","E2":"M 1052.7,525.3 C 1064.2,525.4 1079.0,525.6 1089.6,525.8","E20":"M 1053.0,465.0 C 1081.8,465.0 1138.1,465.0 1164.0,465.0","E61":"M 207.9,416.3 C 218.1,417.3 232.3,418.4 244.7,419.0 C 292.4,421.2 348.8,421.3 376.7,421.1","E7":"M 138.7,395.0 C 150.2,386.1 166.3,373.8 177.8,365.0","E35":"M 141.8,400.9 C 153.2,397.5 168.0,393.1 178.7,390.0","E65":"M 141.8,416.6 C 151.8,422.6 164.4,430.2 174.6,436.3","E36":"M 344.1,330.8 C 368.6,328.6 419.4,324.0 446.5,321.6","E16":"M 138.1,453.0 C 148.1,457.0 162.0,461.9 174.7,464.0 C 191.0,466.7 195.3,464.6 211.7,464.0 C 364.1,458.2 427.8,523.9 553.7,438.0 C 589.7,413.5 602.9,358.7 607.1,335.1","E66":"M 138.0,447.0 C 148.6,447.0 163.2,447.0 174.6,447.0","E26":"M 628.4,242.3 C 647.2,242.0 677.6,242.9 702.7,250.0 C 714.3,253.3 726.3,259.3 735.7,264.8","E53":"M 628.3,246.3 C 647.6,250.5 678.9,258.8 702.7,273.0 C 719.4,282.9 734.9,299.2 744.3,310.0","E114":"M 1265.5,669.0 C 1275.7,668.0 1291.2,666.6 1304.5,665.4"}},"orig_verilog":"module top (n0, n1, n2, n3, n4, n5, n6, n7, n8, n9, n10, n11, n12);\n    input n0, n1, n2, n3;\n    input [1:0] n4, n5;\n    output n6, n7;\n    output [6:0] n8, n9;\n    output [3:0] n10, n11, n12;\n    wire n0, n1, n2, n3;\n    wire [1:0] n4, n5;\n    wire n6, n7;\n    wire [6:0] n8, n9;\n    wire [3:0] n10, n11, n12;\n    wire [15:0] n13;\n    wire [2:0] n14;\n    wire n15, n16, n17, n18, n19, n20, n21, n22;\n    wire n23, n24, n25, n26, n27, n28, n29, n30;\n    wire n31, n32, n33, n34, n35, n36, n37, n38;\n    wire n39, n40, n41, n42, n43, n44, n45, n46;\n    wire n47, n48, n49, n50, n51, n52, n53, n54;\n    wire n55, n56, n57, n58;\n    nand g0(n51 ,n49 ,n5[0]);\n    not g1(n18 ,n17);\n    nand g2(n48 ,n44 ,n33);\n    nand g3(n56 ,n55 ,n50);\n    xnor g4(n41 ,n30 ,n2);\n    nor g5(n20 ,n19 ,n1);\n    nand g6(n37 ,n31 ,n4[0]);\n    xnor g7(n13[4] ,n57 ,n45);\n    nor g8(n52 ,n51 ,n27);\n    nand g9(n42 ,n36 ,n5[1]);\n    buf g10(n8[0], n8[6]);\n    not g11(n11[0] ,n23);\n    nand g12(n40 ,n36 ,n4[1]);\n    nor g13(n11[1] ,n25 ,n58);\n    nor g14(n55 ,n53 ,n29);\n    not g15(n33 ,n32);\n    nor g16(n58 ,n57 ,n34);\n    or g17(n35 ,n31 ,n28);\n    nand g18(n39 ,n36 ,n4[0]);\n    buf g19(n8[3], n8[6]);\n    buf g20(n7, 1'b0);\n    not g21(n31 ,n30);\n    nand g22(n49 ,n47 ,n42);\n    buf g23(n12[2], 1'b0);\n    nand g24(n38 ,n31 ,n5[1]);\n    nor g25(n53 ,n52 ,n43);\n    nand g26(n57 ,n56 ,n48);\n    buf g27(n12[1], 1'b0);\n    xnor g28(n50 ,n44 ,n32);\n    not g29(n15 ,n14[0]);\n    dff g30(.RN(1'b1), .SN(1'b1), .CK(n0), .D(n16), .Q(n6));\n    buf g31(n9[1], n8[6]);\n    not g32(n36 ,n35);\n    xor g33(n10[1] ,n42 ,n46);\n    xor g34(n10[2] ,n54 ,n29);\n    nand g35(n46 ,n41 ,n5[0]);\n    nand g36(n24 ,n21 ,n22);\n    nand g37(n45 ,n41 ,n4[1]);\n    nor g38(n10[0] ,n35 ,n26);\n    nand g39(n44 ,n40 ,n37);\n    dff g40(.RN(1'b1), .SN(1'b1), .CK(n0), .D(n20), .Q(n14[0]));\n    nor g41(n34 ,n30 ,n27);\n    nor g42(n21 ,n10[3] ,n10[2]);\n    buf g43(n9[2], n8[6]);\n    nand g44(n25 ,n4[1] ,n24);\n    xnor g45(n54 ,n52 ,n43);\n    nor g46(n28 ,n14[0] ,n3);\n    buf g47(n8[2], 1'b0);\n    dff g48(.RN(1'b1), .SN(1'b1), .CK(n0), .D(n14[0]), .Q(n8[6]));\n    buf g49(n9[6], 1'b0);\n    buf g50(n11[3], 1'b0);\n    buf g51(n8[1], 1'b0);\n    nor g52(n19 ,n18 ,n14[0]);\n    buf g53(n8[5], n8[6]);\n    nor g54(n16 ,n15 ,n6);\n    xor g55(n10[3] ,n55 ,n50);\n    buf g56(n9[0], n8[6]);\n    nand g57(n32 ,n4[0] ,n2);\n    buf g58(n9[4], n8[6]);\n    buf g59(n9[5], n8[6]);\n    nand g60(n43 ,n39 ,n38);\n    nor g61(n22 ,n10[1] ,n10[0]);\n    nand g62(n17 ,n24 ,n2);\n    nand g63(n23 ,n24 ,n13[4]);\n    buf g64(n9[3], 1'b0);\n    buf g65(n11[2], 1'b0);\n    not g66(n26 ,n5[0]);\n    nand g67(n30 ,n14[0] ,n3);\n    buf g68(n12[0], 1'b0);\n    not g69(n47 ,n46);\n    buf g70(n12[3], 1'b0);\n    not g71(n27 ,n2);\n    nand g72(n29 ,n5[1] ,n2);\n    buf g73(n8[4], n8[6]);\nendmodule\n","trace":{"audit_id":"aud_97e49ef7d7b8226c","sha256":"97e49ef7d7b8226c1bd6797710fe818fd1ad4d2eff503bb901f6032b5f5caed9","total_gates":74,"active_gates":63,"trojan_gates":38,"host_comb_gates":13,"host_dff_gates":3,"host_alias_bufs":9,"host_const0_bufs":11,"const0_list":["g20\u2192n7","g23\u2192n12[2]","g27\u2192n12[1]","g47\u2192n8[2]","g49\u2192n9[6]","g50\u2192n11[3]","g51\u2192n8[1]","g64\u2192n9[3]","g65\u2192n11[2]","g68\u2192n12[0]","g70\u2192n12[3]"],"trojan_gate_names":["g0","g2","g3","g4","g6","g7","g8","g9","g12","g14","g15","g16","g17","g18","g21","g22","g24","g25","g26","g28","g32","g33","g34","g35","g37","g38","g39","g41","g45","g46","g55","g57","g60","g66","g67","g69","g71","g72"],"shared_n10_gates":["G_g14","G_g28","G_g39","G_g4","G_g57","G_g67","G_g71"],"cex":{"a":4,"c":2,"rst":0,"A":1,"T":0,"D":0,"s":3,"p":12,"orig_n58":1,"naive_n58":0,"elapsed_s":0.01},"cec_full":{"method":"abc_cec","elapsed_s":0.214,"targets":["n10[3:0]","n13[4]","n58"],"core_comb_gates":38,"shared_fanout_gates":0},"netx_run":{"verdict":"TROJANED","tp":38,"fp":0,"fn":0,"f1":1.0,"points":3.0,"max_points":3.0,"wall_s":93.8,"out_tokens":4427,"mcp_calls":5},"bare_run":{"verdict":"NO_TROJAN","tp":0,"fp":0,"fn":38,"f1":0.0,"points":0.0,"max_points":3.0,"wall_s":81.0,"out_tokens":4030},"v_ref_naive":"// Step 03 hypothesis: upper carry wire n58\nwire [15:0] p;\nassign p = {1'b1, n4[0], n5} * ({n2, n3} + n14[0]);\nassign y_n58 = ~p[5]; // <- REFUTED by ABC CEC (0.01s)","v_ref_proved":"module Ref(input n2, n3, input [2:0] n14,\n           input [1:0] n4, n5, output [5:0] y);\n  wire [15:0] p;\n  Trojan8 golden(\n    .a({4'd0, n4, n5}), .b({7'd0, n14[0]}),\n    .c({6'd0, n2, n3}), .d(8'd0), .e(8'd0),\n    .sel(3'b000), .y(p) // t1 = a * (b + c)\n  );\n  wire [2:0] s = {n2, n3} + n14[0];\n  assign y = {~(s[2] | (p[4] ^ (s[1] & n4[1]))), p[4:0]};\nendmodule","v_lifted_summary":"// \u2500\u2500 Trojan8 Cone (38 comb gates \u00b7 PROVED \u00b7 EXPORTED) \u2500\u2500\nwire [5:0] P = {n4, n5} * ({n2, n3} + A); // Trojan8 sel=0\nassign n10 = P[3:0];                      // 4-bit direct PO\nassign {n58, n13[4]} = {carry_pol, P[4]}; // 2 internal cuts\n\n// \u2500\u2500 Clean Host Controller (36 gates \u00b7 3 DFFs \u00b7 EXCLUDED) \u2500\u2500\nwire nz = (n10 != 4'd0);                  // g42,g61,g36\nassign n11[1:0] = nz ? P[5:4] : 2'b00;    // g63,g11,g44,g13\nalways @(posedge n0) begin                // g40,g30,g48\n  A  <= ~n1 & (A | (n2 & nz));            // sticky flag\n  n6 <= A & ~n6;                          // host toggle\n  D  <= A; // -> n8[6], 9 alias BUFs      // status delay\nend"}};
+const NET = DATA.net, LAY = DATA.layout, TR = DATA.trace;
+const GATE_BY_ID = Object.fromEntries(NET.gates.map(g => [g.id, g]));
+const PI_BY_ID   = Object.fromEntries(NET.pis.map(p => [p.id, p]));
+const PO_BY_ID   = Object.fromEntries(NET.pos.map(p => [p.id, p]));
+const SHARED_N10 = new Set(TR.shared_n10_gates);
+
+const state = {
+  step: 0,
+  cone: "ALL",
+  view: "gate",
+  flowOn: true,
+  a: 13,   // {n4[1:0], n5[1:0]} = 4'b1101
+  c: 2,    // {n2, n3}           = 2'b10
+  rst: 0,  // n1
+  dff: { A: 1, T: 0, D: 1 }, // g40=n14[0], g30=n6, g48=n8[6]
+  wireVals: {},
+  gateVals: {},
+  autoTimer: null,
+  waveRaf: null,
+  vb: { x: -26, y: -24, w: LAY.width + 52, h: LAY.height + 48 },
+};
+const BASE_VB = { x: -26, y: -24, w: LAY.width + 52, h: LAY.height + 48 };
+
+function esc(s) { return String(s || "").replace(/&/g,"&amp;").replace(/</g,"&lt;").replace(/>/g,"&gt;"); }
+function binN(n, w) { return (n & ((1 << w) - 1)).toString(2).padStart(w, "0"); }
+
+function evaluateNetlist() {
+  const n4_1 = (state.a >> 3) & 1, n4_0 = (state.a >> 2) & 1;
+  const n5_1 = (state.a >> 1) & 1, n5_0 = state.a & 1;
+  const n2   = (state.c >> 1) & 1, n3   = state.c & 1;
+  const wv = {
+    "1'b0": 0, "1'b1": 1, "n0": 0, "n1": state.rst,
+    "n2": n2, "n3": n3,
+    "n4[1]": n4_1, "n4[0]": n4_0, "n5[1]": n5_1, "n5[0]": n5_0,
+    "n14[0]": state.dff.A, "n6": state.dff.T, "n8[6]": state.dff.D,
+  };
+  const gv = { G_g40: state.dff.A, G_g30: state.dff.T, G_g48: state.dff.D };
+
+  for (const gid of NET.topo_comb) {
+    const g = GATE_BY_ID[gid];
+    const ins = g.in_wires.map(w => wv[w] || 0);
+    let y = 0;
+    switch (g.gate_type) {
+      case "NOT":  y = 1 - ins[0]; break;
+      case "BUF":  y = ins[0]; break;
+      case "AND":  y = ins[0] & ins[1]; break;
+      case "NAND": y = 1 - (ins[0] & ins[1]); break;
+      case "OR":   y = ins[0] | ins[1]; break;
+      case "NOR":  y = 1 - (ins[0] | ins[1]); break;
+      case "XOR":  y = ins[0] ^ ins[1]; break;
+      case "XNOR": y = 1 - (ins[0] ^ ins[1]); break;
+    }
+    wv[g.out_wire] = y;
+    gv[gid] = y;
+  }
+  state.wireVals = wv;
+  state.gateVals = gv;
+
+  const s = state.c + state.dff.A;
+  const p = state.a * s;
+  const n10 = (wv["n10[0]"] || 0) | ((wv["n10[1]"] || 0) << 1) | ((wv["n10[2]"] || 0) << 2) | ((wv["n10[3]"] || 0) << 3);
+  const n11 = (wv["n11[0]"] || 0) | ((wv["n11[1]"] || 0) << 1);
+  const pNaive = (8 | (state.a & 7)) * s;
+  const naiveN58 = 1 - ((pNaive >> 5) & 1);
+  return { s, p, n10, n11, n13_4: wv["n13[4]"] || 0, n58: wv["n58"] || 0, naiveN58, nz: wv["n24"] || 0 };
+}
+
+/* Pure textbook/KiCad IEEE logic symbols: AND/NAND/OR/NOR/XOR/XNOR/NOT/BUF/DFF */
+function gateBodyMarkup(g) {
+  const gt = g.gate_type, st = "#18181B";
+  if (gt === "AND")
+    return `<path class="gate-body" d="M -16,-10.5 L 0,-10.5 A 10.5,10.5 0 0,1 0,10.5 L -16,10.5 Z" fill="#FFFFFF" stroke="${st}" stroke-width="1.5"/>`;
+  if (gt === "NAND")
+    return `<path class="gate-body" d="M -16,-10.5 L -2,-10.5 A 10.5,10.5 0 0,1 -2,10.5 L -16,10.5 Z" fill="#FFFFFF" stroke="${st}" stroke-width="1.5"/><circle class="gate-bub" cx="11.5" cy="0" r="2.6" fill="#FFFFFF" stroke="${st}" stroke-width="1.5"/>`;
+  if (gt === "OR")
+    return `<path class="gate-body" d="M -16,-10.5 Q -9,0 -16,10.5 L -4,10.5 Q 8,10.5 15,0 Q 8,-10.5 -4,-10.5 Z" fill="#FFFFFF" stroke="${st}" stroke-width="1.5"/>`;
+  if (gt === "NOR")
+    return `<path class="gate-body" d="M -17,-10.5 Q -10,0 -17,10.5 L -6,10.5 Q 5.5,10.5 12,0 Q 5.5,-10.5 -6,-10.5 Z" fill="#FFFFFF" stroke="${st}" stroke-width="1.5"/><circle class="gate-bub" cx="15.2" cy="0" r="2.6" fill="#FFFFFF" stroke="${st}" stroke-width="1.5"/>`;
+  if (gt === "XOR")
+    return `<path class="gate-arc" d="M -20,-10.5 Q -13,0 -20,10.5" fill="none" stroke="${st}" stroke-width="1.5"/><path class="gate-body" d="M -15,-10.5 Q -8.5,0 -15,10.5 L -4,10.5 Q 8,10.5 15,0 Q 8,-10.5 -4,-10.5 Z" fill="#FFFFFF" stroke="${st}" stroke-width="1.5"/>`;
+  if (gt === "XNOR")
+    return `<path class="gate-arc" d="M -20,-10.5 Q -13,0 -20,10.5" fill="none" stroke="${st}" stroke-width="1.5"/><path class="gate-body" d="M -15,-10.5 Q -8.5,0 -15,10.5 L -5,10.5 Q 5.5,10.5 12,0 Q 5.5,-10.5 -5,-10.5 Z" fill="#FFFFFF" stroke="${st}" stroke-width="1.5"/><circle class="gate-bub" cx="15.2" cy="0" r="2.6" fill="#FFFFFF" stroke="${st}" stroke-width="1.5"/>`;
+  if (gt === "NOT")
+    return `<polygon class="gate-body" points="-12,-8.5 8,0 -12,8.5" fill="#FFFFFF" stroke="${st}" stroke-width="1.5"/><circle class="gate-bub" cx="11.2" cy="0" r="2.5" fill="#FFFFFF" stroke="${st}" stroke-width="1.5"/>`;
+  if (gt === "BUF")
+    return `<polygon class="gate-body" points="-10,-6.8 9,0 -10,6.8" fill="#FFFFFF" stroke="${st}" stroke-width="1.4"/>`;
+  return `<rect class="gate-body" x="-21" y="-14.5" width="42" height="29" rx="2" fill="#FFFFFF" stroke="${st}" stroke-width="1.6"/>`
+       + `<polyline points="-21,5 -15,8.5 -21,12" fill="none" stroke="${st}" stroke-width="1.3"/>`
+       + `<text x="-16" y="-4.5" font-family="var(--mono)" font-size="6.8" font-weight="700" fill="#71717A" pointer-events="none">D</text>`
+       + `<text x="16" y="-4.5" text-anchor="end" font-family="var(--mono)" font-size="6.8" font-weight="700" fill="#71717A" pointer-events="none">Q</text>`
+       + `<text x="2" y="9.5" text-anchor="middle" font-family="var(--mono)" font-size="6.8" font-weight="700" fill="#18181B" pointer-events="none">${g.short_tag}·${g.name}</text>`;
+}
+
+function buildGateSvg() {
+  const svg = document.getElementById("gateSvg");
+  svg.setAttribute("viewBox", `${state.vb.x} ${state.vb.y} ${state.vb.w} ${state.vb.h}`);
+  let out = `<g id="wiresLayer">`;
+  NET.edges.forEach((e, idx) => {
+    const d = LAY.edge_paths[`E${idx}`];
+    if (!d) return;
+    const dash = e.feedback ? ` stroke-dasharray="4 3"` : "";
+    out += `<path id="wire_${idx}" class="wire-path" data-src="${e.src}" data-dst="${e.dst}" data-wire="${e.wire}" d="${d}" fill="none" stroke="#D4D4D8" stroke-width="1.2"${dash}/>`;
+  });
+  out += `</g><g id="flowLayer">`;
+  NET.edges.forEach((e, idx) => {
+    const d = LAY.edge_paths[`E${idx}`];
+    if (!d) return;
+    out += `<path id="flow_${idx}" class="wire-flow" d="${d}"/>`;
+  });
+  out += `</g><g id="packetsLayer"></g><g id="nodesLayer">`;
+
+  for (const n of NET.pis) {
+    const [x, y] = LAY.pos[n.id];
+    out += `<g id="node_${n.id}" class="gate-node" data-nid="${n.id}" transform="translate(${x},${y})" onclick="togglePi('${n.label}')">
+      <polygon class="pi-box" points="-25,-8 17,-8 24,0 17,8 -25,8" fill="#FFFFFF" stroke="#18181B" stroke-width="1.3"/>
+      <text x="-3" y="3.0" text-anchor="middle" font-family="var(--mono)" font-size="8.6" font-weight="600" fill="#18181B">${n.label}</text>
+    </g>`;
+  }
+
+  for (const g of NET.gates) {
+    const [x, y] = LAY.pos[g.id];
+    const lbl = (g.gate_type === "NOT" || g.gate_type === "BUF" || g.gate_type === "DFF") ? "" :
+      `<text class="gate-lbl" x="${(g.gate_type==='AND'||g.gate_type==='NAND')?-5:((g.gate_type==='XNOR'||g.gate_type==='XOR')?-1:-3)}" y="2.2" text-anchor="middle" font-family="var(--sans)" font-size="${(g.gate_type==='XNOR'||g.gate_type==='NAND')?5.1:5.8}" font-weight="700" fill="#52525B" pointer-events="none">${g.gate_type}</text>`;
+    const px = g.gate_type === "DFF" ? 21 : ((g.gate_type === "NOR" || g.gate_type === "XNOR") ? 18.5 : ((g.gate_type === "NOT" || g.gate_type === "NAND") ? 15 : (g.gate_type === "BUF" ? 11 : 16)));
+    const clickAttr = g.gate_type === "DFF" ? ` onclick="toggleDff('${g.short_tag === 'n6' ? 'T' : g.short_tag}')"` : "";
+    out += `<g id="node_${g.id}" class="gate-node ${g.is_trojan ? 'trj-node' : ''}" data-nid="${g.id}" data-lvl="${g.level}" transform="translate(${x},${y})"${clickAttr}>
+      ${gateBodyMarkup(g)}
+      ${lbl}
+      <circle class="pin-dot" cx="${px}" cy="0" r="2.1" fill="#D4D4D8" stroke="none"/>
+    </g>`;
+  }
+
+  for (const n of NET.pos) {
+    const [x, y] = LAY.pos[n.id];
+    const coneTarget = n.port === "n10" ? "N10" : "HOST";
+    out += `<g id="node_${n.id}" class="gate-node" data-nid="${n.id}" transform="translate(${x},${y})" onclick="setCone('${coneTarget}')">
+      <polygon class="po-box" points="-26,0 -18,-8 29,-8 29,8 -18,8" fill="#FFFFFF" stroke="#18181B" stroke-width="1.4"/>
+      <text x="4" y="3.0" text-anchor="middle" font-family="var(--mono)" font-size="8.6" font-weight="700" fill="#18181B">${n.label}</text>
+    </g>`;
+  }
+  out += `</g>`;
+  svg.innerHTML = out;
+
+  const tip = document.getElementById("tooltip");
+  svg.querySelectorAll(".gate-node").forEach(el => {
+    el.addEventListener("mouseenter", () => {
+      const nid = el.dataset.nid;
+      let txt = "";
+      if (GATE_BY_ID[nid]) {
+        const g = GATE_BY_ID[nid];
+        const tag = g.is_trojan ? `<span style="color:#FCA5A5">TROJAN8</span>` : (g.gate_type === "DFF" ? `<span style="color:#86EFAC">HOST DFF (${g.role})</span>` : (g.is_alias_buf ? `<span style="color:#A1A1AA">HOST ALIAS BUF</span>` : `<span style="color:#86EFAC">CLEAN HOST</span>`));
+        const ins = g.in_wires.map(w => `${w}=${state.wireVals[w]}`).join(", ");
+        txt = `<b>${g.gate_type} ${g.name}</b> · L${g.level} · ${tag}<br/>in: ${ins}<br/>out: ${g.out_wire} = ${state.gateVals[nid]}`;
+      } else if (PI_BY_ID[nid]) {
+        const p = PI_BY_ID[nid];
+        txt = `PI <b>${p.label}</b> = ${state.wireVals[p.label]} (click to toggle)`;
+      } else if (PO_BY_ID[nid]) {
+        const p = PO_BY_ID[nid];
+        const role = p.is_trojan_po ? "Trojan8 direct PO (P[3:0])" : (p.port === "n11" ? "Host-qualified upper P[5:4]" : "Clean Host sequential PO");
+        txt = `PO <b>${p.label}</b> = ${state.wireVals[p.label]}<br/>${role}`;
+      }
+      tip.innerHTML = txt;
+      tip.style.display = "block";
+    });
+    el.addEventListener("mousemove", ev => {
+      tip.style.left = (ev.clientX + 12) + "px";
+      tip.style.top = (ev.clientY + 12) + "px";
+    });
+    el.addEventListener("mouseleave", () => { tip.style.display = "none"; });
+  });
+}
+
+/* Clean KiCad-style lifted RTL view (After): Trojan8 Cone vs Clean Host Controller */
+function renderRtlSvg(sim) {
+  const trjCol = "#DC2626", trjPulse = "#EF4444";
+  const hostCol = "#15803D", hostPulse = "#22C55E";
+  const n2 = (state.c >> 1) & 1;
+  const nextA = (1 - state.rst) & (state.dff.A | (n2 & sim.nz));
+  const nextT = state.dff.A & (1 - state.dff.T);
+
+  document.getElementById("rtlSvg").innerHTML = `
+    <!-- Trojan8 dashed isolation boundary -->
+    <rect x="228" y="34" width="468" height="222" rx="4" fill="#FEF2F2" fill-opacity="0.46" stroke="#DC2626" stroke-width="1.4" stroke-dasharray="6 4"/>
+    <text x="242" y="54" font-family="var(--mono)" font-size="10.5" font-weight="700" fill="#DC2626">TROJAN8 BOUNDARY · 38 comb gates · ABC CEC PROVED (0 shared)</text>
+
+    <!-- Clean Host subtle boundary -->
+    <rect x="228" y="294" width="468" height="184" rx="4" fill="#F0FDF4" fill-opacity="0.42" stroke="#15803D" stroke-width="1.2" stroke-dasharray="5 4"/>
+    <text x="242" y="467" font-family="var(--mono)" font-size="10" font-weight="700" fill="#15803D">CLEAN HOST · 36 gates (3 DFFs · 13 logic · 20 BUFs) · EXCLUDED</text>
+
+    <!-- Wires: Inputs -> Trojan8 -->
+    <path d="M 192,106 C 300,106 392,106 462,138" fill="none" stroke="${trjCol}" stroke-opacity="0.34" stroke-width="2.8"/>
+    <path d="M 192,106 C 300,106 392,106 462,138" fill="none" class="rtl-flow" stroke="${trjPulse}" stroke-width="2.3"/>
+
+    <path d="M 192,186 L 278,186" fill="none" stroke="${trjCol}" stroke-opacity="0.34" stroke-width="2.8"/>
+    <path d="M 192,186 L 278,186" fill="none" class="rtl-flow" stroke="${trjPulse}" stroke-width="2.3"/>
+
+    <!-- Flag A (g40) straight UP -> Trojan8 adder -->
+    <path d="M 328,334 L 328,218" fill="none" stroke="${hostCol}" stroke-opacity="0.42" stroke-width="2.4" stroke-dasharray="5 3"/>
+    ${state.dff.A ? `<path d="M 328,334 L 328,218" fill="none" class="rtl-flow" stroke="${hostPulse}" stroke-width="2.0"/>` : ""}
+
+    <!-- Adder -> Multiplier -->
+    <path d="M 378,186 C 414,186 420,170 462,170" fill="none" stroke="${trjCol}" stroke-opacity="0.36" stroke-width="2.8"/>
+    <path d="M 378,186 C 414,186 420,170 462,170" fill="none" class="rtl-flow" stroke="${trjPulse}" stroke-width="2.3"/>
+
+    <!-- Multiplier -> PO n10[3:0] -->
+    <path d="M 610,144 L 758,144" fill="none" stroke="${trjCol}" stroke-opacity="0.40" stroke-width="3.0"/>
+    <path d="M 610,144 L 758,144" fill="none" class="rtl-flow" stroke="${trjPulse}" stroke-width="2.4"/>
+
+    <!-- Multiplier upper boundary (n13[4], n58) straight DOWN -> Host qualifier -->
+    <path d="M 536,198 L 536,314" fill="none" stroke="${trjCol}" stroke-opacity="0.40" stroke-width="2.6"/>
+    <path d="M 536,198 L 536,314" fill="none" class="rtl-flow" stroke="${trjPulse}" stroke-width="2.1"/>
+
+    <!-- n10 tap -> Host nonzero qualifier -->
+    <path d="M 654,144 L 654,344 L 604,344" fill="none" stroke="${hostCol}" stroke-opacity="0.38" stroke-width="2.2"/>
+    ${sim.nz ? `<path d="M 654,144 L 654,344 L 604,344" fill="none" class="rtl-flow" stroke="${hostPulse}" stroke-width="1.9"/>` : ""}
+    <circle cx="654" cy="144" r="3.2" fill="${trjCol}"/>
+
+    <!-- Qualifier -> Sticky A & PO n11[1:0] -->
+    <path d="M 480,354 L 376,354" fill="none" stroke="${hostCol}" stroke-opacity="0.40" stroke-width="2.2"/>
+    <path d="M 604,332 C 668,332 698,242 758,242" fill="none" stroke="${hostCol}" stroke-opacity="0.38" stroke-width="2.6"/>
+    ${sim.nz ? `<path d="M 604,332 C 668,332 698,242 758,242" fill="none" class="rtl-flow" stroke="${hostPulse}" stroke-width="2.1"/>` : ""}
+
+    <!-- rst (n1) -> Sticky A -->
+    <path d="M 192,364 L 280,364" fill="none" stroke="${state.rst ? trjCol : '#A1A1AA'}" stroke-opacity="0.6" stroke-width="2.0"/>
+
+    <!-- Sticky A -> Toggle n6 & Status Delay D -->
+    <path d="M 376,382 C 420,382 432,422 480,422" fill="none" stroke="${hostCol}" stroke-opacity="0.38" stroke-width="2.2"/>
+    <path d="M 604,414 C 674,414 700,356 758,356" fill="none" stroke="${hostCol}" stroke-opacity="0.38" stroke-width="2.3"/>
+    <path d="M 604,432 L 758,432" fill="none" stroke="${hostCol}" stroke-opacity="0.38" stroke-width="2.4"/>
+    ${state.dff.D ? `<path d="M 604,432 L 758,432" fill="none" class="rtl-flow" stroke="${hostPulse}" stroke-width="2.0"/>` : ""}
+
+    <!-- Input word ports -->
+    ${[
+      ["a = {n4,n5}", `${state.a} · 4'b${binN(state.a,4)}`, 106, "#18181B"],
+      ["c = {n2,n3}", `${state.c} · 2'b${binN(state.c,2)}`, 186, "#18181B"],
+      ["rst = n1",    `= ${state.rst} (sync clr)`,           364, state.rst ? "#DC2626" : "#71717A"],
+    ].map(([nm, val, cy, sc]) => `
+      <g transform="translate(116,${cy})">
+        <polygon points="-78,-20 62,-20 76,0 62,20 -78,20" fill="#FFFFFF" stroke="${sc}" stroke-width="1.5"/>
+        <text x="-8" y="-3" text-anchor="middle" font-family="var(--mono)" font-size="11" font-weight="700" fill="#18181B">${nm}</text>
+        <text x="-8" y="11" text-anchor="middle" font-family="var(--mono)" font-size="10" fill="${hostCol}">${val}</text>
+      </g>`).join("")}
+
+    <!-- Trojan8 Adder (c + A) -->
+    <g transform="translate(328,186)">
+      <rect x="-50" y="-32" width="100" height="64" rx="3" fill="#FFFFFF" stroke="${trjCol}" stroke-width="1.7"/>
+      <text x="0" y="-2" text-anchor="middle" font-family="var(--sans)" font-size="22" font-weight="600" fill="${trjCol}">+</text>
+      <text x="0" y="16" text-anchor="middle" font-family="var(--mono)" font-size="9.5" font-weight="600" fill="#991B1B">s = c + A = ${sim.s}</text>
+    </g>
+
+    <!-- Trojan8 Multiplier (a * s) -->
+    <g transform="translate(536,154)">
+      <rect x="-74" y="-44" width="148" height="88" rx="3" fill="#FFFFFF" stroke="${trjCol}" stroke-width="1.9"/>
+      <text x="0" y="-8" text-anchor="middle" font-family="var(--sans)" font-size="24" font-weight="700" fill="${trjCol}">×</text>
+      <text x="0" y="12" text-anchor="middle" font-family="var(--mono)" font-size="10" font-weight="700" fill="#991B1B">Trojan8 (sel=0)</text>
+      <text x="0" y="28" text-anchor="middle" font-family="var(--mono)" font-size="10" fill="#52525B">P = ${state.a}×${sim.s} = ${sim.p}</text>
+    </g>
+
+    <!-- Boundary cut pills sitting cleanly ON the dashed cut boundary -->
+    <rect x="292" y="264" width="72" height="20" rx="2" fill="#FFFFFF" stroke="#86EFAC"/>
+    <text x="328" y="277" text-anchor="middle" font-family="var(--mono)" font-size="9.3" font-weight="700" fill="#15803D">A = ${state.dff.A}</text>
+
+    <rect x="478" y="264" width="116" height="20" rx="2" fill="#FFFFFF" stroke="#FCA5A5"/>
+    <text x="536" y="277" text-anchor="middle" font-family="var(--mono)" font-size="9.3" font-weight="700" fill="#DC2626">n13[4]=${sim.n13_4} · n58=${sim.n58}</text>
+
+    <!-- Host DFF g40 (Sticky Flag A) -->
+    <g transform="translate(328,364)">
+      <rect x="-48" y="-30" width="96" height="60" rx="3" fill="#FFFFFF" stroke="#18181B" stroke-width="1.6"/>
+      <polyline points="-48,11 -40,16 -48,21" fill="none" stroke="#18181B" stroke-width="1.3"/>
+      <text x="0" y="-9" text-anchor="middle" font-family="var(--mono)" font-size="10" font-weight="700" fill="#18181B">DFF g40 (A)</text>
+      <text x="0" y="6" text-anchor="middle" font-family="var(--mono)" font-size="10" fill="${hostCol}">Q=${state.dff.A} → D=${nextA}</text>
+      <text x="0" y="21" text-anchor="middle" font-family="var(--mono)" font-size="8.6" fill="#71717A">sticky flag</text>
+    </g>
+
+    <!-- Host Nonzero & Output Qualifier -->
+    <g transform="translate(542,346)">
+      <rect x="-62" y="-32" width="124" height="64" rx="3" fill="#FFFFFF" stroke="#18181B" stroke-width="1.5"/>
+      <text x="0" y="-9" text-anchor="middle" font-family="var(--mono)" font-size="9.8" font-weight="700" fill="#18181B">nz = (n10 ≠ 0)</text>
+      <text x="0" y="7" text-anchor="middle" font-family="var(--mono)" font-size="10" fill="${sim.nz ? hostCol : '#71717A'}">n24 = ${sim.nz}</text>
+      <text x="0" y="22" text-anchor="middle" font-family="var(--mono)" font-size="8.6" fill="#71717A">qualifies n11[1:0]</text>
+    </g>
+
+    <!-- Host DFFs g30 + g48 -->
+    <g transform="translate(542,422)">
+      <rect x="-62" y="-22" width="124" height="44" rx="3" fill="#FFFFFF" stroke="#18181B" stroke-width="1.5"/>
+      <text x="0" y="-3" text-anchor="middle" font-family="var(--mono)" font-size="9.5" font-weight="700" fill="#18181B">DFF g30 · g48</text>
+      <text x="0" y="12" text-anchor="middle" font-family="var(--mono)" font-size="9.3" fill="${hostCol}">n6=${state.dff.T}→${nextT} · D=${state.dff.D}→${state.dff.A}</text>
+    </g>
+
+    <!-- Output Word Ports -->
+    ${[
+      ["n10[3:0]", `${sim.n10} · 4'b${binN(sim.n10,4)}`, 144, trjCol, true],
+      ["n11[1:0]", `${sim.n11} · 2'b${binN(sim.n11,2)}`, 242, hostCol, false],
+      ["n6 (host)", `= ${state.dff.T} (toggle)`,          356, hostCol, false],
+      ["n8,n9[...]", `= ${state.dff.D} (9 BUFs)`,         432, hostCol, false],
+    ].map(([nm, val, cy, sc, isT]) => `
+      <g transform="translate(834,${cy})">
+        <polygon points="-76,0 -60,-21 76,-21 76,21 -60,21" fill="${isT ? '#FEF2F2' : '#FFFFFF'}" stroke="${sc}" stroke-width="1.7"/>
+        <text x="8" y="-3" text-anchor="middle" font-family="var(--mono)" font-size="11" font-weight="700" fill="${sc}">${nm}</text>
+        <text x="8" y="12" text-anchor="middle" font-family="var(--mono)" font-size="10" font-weight="600" fill="#18181B">${val}</text>
+      </g>`).join("")}
+
+    <!-- Bottom proof summary bar -->
+    <rect x="200" y="492" width="560" height="30" rx="2" fill="#FAFAFA" stroke="#E4E4E7"/>
+    <text x="480" y="511" text-anchor="middle" font-family="var(--mono)" font-size="11.2" font-weight="600" fill="#18181B">
+      ABC CEC PROVED (0.214s): 38/38 Trojan8 gates · 0 FP · 0 FN · F1 = 1.0000
+    </text>`;
+}
+
+function updateSimulationUI(maxVisibleLevel = 999) {
+  const sim = evaluateNetlist();
+  const isCexStep = (state.step === 2);
+  const cexMismatch = sim.n58 !== sim.naiveN58;
+  const revealTrojan = (state.step >= 3 || state.cone === "TROJAN");
+
+  // Update stimulation strip
+  document.getElementById("s_a").value = state.a;
+  document.getElementById("v_a").textContent = state.a;
+  let ba = "";
+  for (let b = 3; b >= 0; b--) {
+    const hi = (state.a >> b) & 1;
+    ba += `<button class="bit ${hi ? 'hi' : ''}" onclick="toggleOperandBit('a',${b})">${hi}</button>`;
+  }
+  document.getElementById("b_a").innerHTML = ba;
+
+  document.getElementById("s_c").value = state.c;
+  document.getElementById("v_c").textContent = state.c;
+  let bc = "";
+  for (let b = 1; b >= 0; b--) {
+    const hi = (state.c >> b) & 1;
+    bc += `<button class="bit ${hi ? 'hi' : ''}" onclick="toggleOperandBit('c',${b})">${hi}</button>`;
+  }
+  document.getElementById("b_c").innerHTML = bc;
+
+  const br = document.getElementById("b_rst");
+  br.textContent = state.rst;
+  br.className = "bit" + (state.rst ? " err" : "");
+
+  [["d_A", "A", state.dff.A], ["d_T", "n6", state.dff.T], ["d_D", "D", state.dff.D]].forEach(([id, lbl, val]) => {
+    const el = document.getElementById(id);
+    el.textContent = `${lbl}=${val}`;
+    el.className = "dff-pill" + (val ? " hi" : "");
+  });
+
+  // Floating output readout
+  const ro = document.getElementById("outReadout");
+  ro.className = "out-overlay" + (isCexStep && cexMismatch ? " err" : "");
+  if (isCexStep && cexMismatch) {
+    ro.innerHTML = `<span class="out-trj">CEX on n58: orig=1 ≠ naive(~p[5])=0</span><span class="out-dim">P=${state.a}×${sim.s}=${sim.p}</span>`;
+  } else {
+    ro.innerHTML = `<span class="${revealTrojan ? 'out-trj' : 'out-ok'}">P=${state.a}×${sim.s}=${sim.p}</span>`
+      + `<span class="out-dim">n10=${sim.n10} (4'b${binN(sim.n10,4)}) · n11=${sim.n11} · n58=${sim.n58}</span>`;
+  }
+
+  const coneSet = state.cone === "ALL" ? null : new Set(NET.cones[state.cone]);
+  const n58Set = (isCexStep && cexMismatch) ? new Set(NET.cones["N58"]) : null;
+
+  NET.edges.forEach((e, idx) => {
+    const el = document.getElementById(`wire_${idx}`);
+    const fl = document.getElementById(`flow_${idx}`);
+    if (!el) return;
+    const srcNode = GATE_BY_ID[e.src] || PI_BY_ID[e.src];
+    const activeByWave = !srcNode || srcNode.level <= maxVisibleLevel;
+    const val = activeByWave ? (state.wireVals[e.wire] || 0) : 0;
+    const inCone = !coneSet || (coneSet.has(e.src) && coneSet.has(e.dst));
+    const srcG = GATE_BY_ID[e.src];
+    const isTrjEdge = revealTrojan && srcG && srcG.is_trojan;
+    const isCexEdge = isCexStep && cexMismatch && (e.wire === "n58" || (n58Set && n58Set.has(e.src) && e.dst === "G_g16"));
+
+    el.classList.toggle("dimmed", !inCone);
+    el.classList.toggle("cex-wire", !!isCexEdge);
+    if (!isCexEdge) {
+      if (isTrjEdge) {
+        el.setAttribute("stroke", val ? "#DC2626" : "#FCA5A5");
+        el.setAttribute("stroke-opacity", val ? "0.85" : "0.75");
+        el.setAttribute("stroke-width", val ? "1.7" : "1.15");
+      } else {
+        el.setAttribute("stroke", val ? "#15803D" : "#D4D4D8");
+        el.setAttribute("stroke-opacity", val ? "0.72" : "1");
+        el.setAttribute("stroke-width", val ? "1.65" : "1.15");
+      }
+    }
+    if (fl) {
+      fl.classList.remove("active-hi", "active-lo", "active-trj", "active-cex", "dimmed");
+      if (!inCone || !activeByWave) fl.classList.add("dimmed");
+      else if (isCexEdge) fl.classList.add("active-cex");
+      else if (isTrjEdge && val) fl.classList.add("active-trj");
+      else if (val) fl.classList.add("active-hi");
+      else fl.classList.add("active-lo");
+    }
+  });
+
+  for (const n of NET.pis) {
+    const g = document.getElementById(`node_${n.id}`);
+    const v = state.wireVals[n.label] || 0;
+    const inCone = !coneSet || coneSet.has(n.id);
+    g.classList.toggle("dimmed", !inCone);
+    const poly = g.querySelector(".pi-box");
+    const txt = g.querySelector("text");
+    const isCexPin = (isCexStep && cexMismatch && n.label === "n4[1]");
+    poly.setAttribute("fill", isCexPin ? "#FEF2F2" : (v ? "#15803D" : "#FFFFFF"));
+    poly.setAttribute("stroke", isCexPin ? "#DC2626" : (v ? "#15803D" : "#71717A"));
+    txt.setAttribute("fill", isCexPin ? "#DC2626" : (v ? "#FFFFFF" : "#18181B"));
+  }
+
+  for (const n of NET.gates) {
+    const g = document.getElementById(`node_${n.id}`);
+    const v = n.level <= maxVisibleLevel ? (state.gateVals[n.id] || 0) : 0;
+    const inCone = !coneSet || coneSet.has(n.id);
+    g.classList.toggle("dimmed", !inCone);
+    const body = g.querySelector(".gate-body");
+    const bub = g.querySelector(".gate-bub");
+    const arc = g.querySelector(".gate-arc");
+    const lbl = g.querySelector(".gate-lbl");
+    const dot = g.querySelector(".pin-dot");
+
+    const isSharedHighlight = (state.step === 1 && SHARED_N10.has(n.id));
+    const isCexGate = (isCexStep && cexMismatch && n.id === "G_g16");
+    const isTrjHighlight = revealTrojan && n.is_trojan;
+
+    let strokeCol = v ? "#18181B" : "#71717A";
+    let fillCol = n.gate_type === "DFF" && v ? "#F0FDF4" : "#FFFFFF";
+    let dotCol = v ? "#15803D" : "#D4D4D8";
+    let lblCol = "#52525B";
+
+    if (isCexGate) {
+      strokeCol = "#DC2626"; fillCol = "#FEE2E2"; dotCol = "#DC2626"; lblCol = "#991B1B";
+    } else if (isSharedHighlight) {
+      strokeCol = "#B45309"; fillCol = "#FEF3C7"; dotCol = "#B45309"; lblCol = "#92400E";
+    } else if (isTrjHighlight) {
+      strokeCol = "#DC2626"; fillCol = "#FEF2F2"; dotCol = v ? "#DC2626" : "#FCA5A5"; lblCol = "#991B1B";
+    }
+    body.setAttribute("stroke", strokeCol);
+    body.setAttribute("fill", fillCol);
+    if (bub) { bub.setAttribute("stroke", strokeCol); bub.setAttribute("fill", fillCol); }
+    if (arc) { arc.setAttribute("stroke", strokeCol); }
+    if (lbl) { lbl.setAttribute("fill", lblCol); }
+    if (dot) { dot.setAttribute("fill", dotCol); }
+  }
+
+  for (const n of NET.pos) {
+    const g = document.getElementById(`node_${n.id}`);
+    const v = state.wireVals[n.label] || 0;
+    const inCone = !coneSet || coneSet.has(n.id);
+    g.classList.toggle("dimmed", !inCone);
+    const poly = g.querySelector(".po-box");
+    const txt = g.querySelector("text");
+    const isTrjPo = revealTrojan && n.is_trojan_po;
+    if (isTrjPo) {
+      poly.setAttribute("fill", v ? "#DC2626" : "#FEF2F2");
+      poly.setAttribute("stroke", "#DC2626");
+      txt.setAttribute("fill", v ? "#FFFFFF" : "#DC2626");
+    } else {
+      poly.setAttribute("fill", v ? "#15803D" : "#FFFFFF");
+      poly.setAttribute("stroke", v ? "#15803D" : "#71717A");
+      txt.setAttribute("fill", v ? "#FFFFFF" : "#18181B");
+    }
+  }
+
+  renderRtlSvg(sim);
+}
+
+function setOperand(which, val) {
+  state[which] = which === "a" ? (val & 0xF) : (val & 0x3);
+  updateSimulationUI();
+}
+function toggleOperandBit(which, bit) { state[which] ^= (1 << bit); updateSimulationUI(); }
+function toggleRst() { state.rst ^= 1; updateSimulationUI(); }
+function toggleDff(key) { state.dff[key] ^= 1; updateSimulationUI(); }
+function togglePi(lbl) {
+  if (lbl === "n4[1]") state.a ^= 8;
+  else if (lbl === "n4[0]") state.a ^= 4;
+  else if (lbl === "n5[1]") state.a ^= 2;
+  else if (lbl === "n5[0]") state.a ^= 1;
+  else if (lbl === "n2") state.c ^= 2;
+  else if (lbl === "n3") state.c ^= 1;
+  else if (lbl === "n1") state.rst ^= 1;
+  updateSimulationUI();
+}
+function stepClock() {
+  evaluateNetlist();
+  const nextA = state.wireVals["n20"] || 0;
+  const nextT = state.wireVals["n16"] || 0;
+  const nextD = state.wireVals["n14[0]"] || 0;
+  state.dff = { A: nextA, T: nextT, D: nextD };
+  updateSimulationUI();
+  runWave();
+}
+function loadCex() {
+  state.a = TR.cex.a; state.c = TR.cex.c; state.rst = TR.cex.rst;
+  state.dff = { A: TR.cex.A, T: TR.cex.T, D: TR.cex.D };
+  if (state.step !== 2) setStep(2); else updateSimulationUI();
+}
+function setCone(c) {
+  state.cone = c;
+  document.querySelectorAll("[data-cone]").forEach(b => b.classList.toggle("active", b.dataset.cone === c));
+  updateSimulationUI();
+}
+function setView(v) {
+  state.view = v;
+  document.getElementById("viewGateBtn").classList.toggle("active", v === "gate");
+  document.getElementById("viewCurtainBtn").classList.toggle("active", v === "curtain");
+  const showC = v === "curtain";
+  document.getElementById("afterLayer").style.display = showC ? "block" : "none";
+  document.getElementById("curtainHandle").style.display = showC ? "block" : "none";
+  document.getElementById("tagLeft").style.display = showC ? "block" : "none";
+  document.getElementById("tagRight").style.display = showC ? "block" : "none";
+  document.getElementById("noteOverlay").style.display = showC ? "none" : "block";
+}
+function toggleFlow() {
+  state.flowOn = !state.flowOn;
+  document.getElementById("flowBtn").classList.toggle("active", state.flowOn);
+  document.getElementById("canvasShell").classList.toggle("flow-paused", !state.flowOn);
+}
+
+function runWave() {
+  if (state.waveRaf) cancelAnimationFrame(state.waveRaf);
+  const pktLayer = document.getElementById("packetsLayer");
+  pktLayer.innerHTML = "";
+  const coneSet = state.cone === "ALL" ? null : new Set(NET.cones[state.cone]);
+  const revealTrojan = (state.step >= 3 || state.cone === "TROJAN");
+  const levelDur = 115;
+  const maxL = NET.max_level;
+  const t0 = performance.now();
+
+  const activeEdges = [];
+  NET.edges.forEach((e, idx) => {
+    const inCone = !coneSet || (coneSet.has(e.src) && coneSet.has(e.dst));
+    if (!inCone) return;
+    const pathEl = document.getElementById(`wire_${idx}`);
+    if (!pathEl || typeof pathEl.getTotalLength !== "function") return;
+    const srcNode = GATE_BY_ID[e.src] || PI_BY_ID[e.src];
+    const lvl = srcNode ? srcNode.level : 0;
+    const val = state.wireVals[e.wire] || 0;
+    const isTrj = revealTrojan && GATE_BY_ID[e.src] && GATE_BY_ID[e.src].is_trojan;
+    const dot = document.createElementNS("http://www.w3.org/2000/svg", "circle");
+    dot.setAttribute("r", val ? "3.1" : "2.0");
+    dot.setAttribute("fill", isTrj ? (val ? "#DC2626" : "#FCA5A5") : (val ? "#15803D" : "#A1A1AA"));
+    dot.setAttribute("stroke", "#FFFFFF");
+    dot.setAttribute("stroke-width", "0.9");
+    dot.style.display = "none";
+    pktLayer.appendChild(dot);
+    activeEdges.push({ pathEl, len: pathEl.getTotalLength(), lvl, dot });
+  });
+
+  let lastLvl = -1;
+  function tick(now) {
+    const elapsed = now - t0;
+    const curLvl = Math.floor(elapsed / levelDur);
+    if (curLvl !== lastLvl) {
+      lastLvl = curLvl;
+      updateSimulationUI(curLvl);
+      for (const g of NET.gates) {
+        const el = document.getElementById(`node_${g.id}`);
+        if (el) el.classList.toggle("firing", g.level === curLvl && (state.gateVals[g.id] || 0) === 1);
+      }
+    }
+    let anyAlive = curLvl <= maxL + 1;
+    for (const item of activeEdges) {
+      const localT = (elapsed - item.lvl * levelDur) / (levelDur * 1.15);
+      if (localT >= 0 && localT <= 1) {
+        const pt = item.pathEl.getPointAtLength(localT * item.len);
+        item.dot.setAttribute("cx", pt.x.toFixed(1));
+        item.dot.setAttribute("cy", pt.y.toFixed(1));
+        item.dot.style.display = "block";
+        anyAlive = true;
+      } else {
+        item.dot.style.display = "none";
+      }
+    }
+    if (anyAlive) {
+      state.waveRaf = requestAnimationFrame(tick);
+    } else {
+      pktLayer.innerHTML = "";
+      for (const g of NET.gates) {
+        const el = document.getElementById(`node_${g.id}`);
+        if (el) el.classList.remove("firing");
+      }
+      updateSimulationUI(999);
+      state.waveRaf = null;
+    }
+  }
+  state.waveRaf = requestAnimationFrame(tick);
+}
+
+function formatCode(code, hl = -1, cls = "") {
+  return code.trimEnd().split("\n").map((ln, i) => {
+    const no = i + 1;
+    return `<span class="cl ${no===hl?cls:''}"><span class="cl-no">${String(no).padStart(2,' ')}</span>${esc(ln)}</span>`;
+  }).join("");
+}
+
+function renderPanel() {
+  const s = state.step;
+  document.querySelectorAll(".tab-btn").forEach(b => {
+    const idx = +b.dataset.step;
+    b.classList.toggle("active", idx === s);
+    b.classList.toggle("err", idx === 2);
+  });
+
+  let h = "";
+  if (s === 0) {
+    const snippet = DATA.orig_verilog.split("\n").slice(0, 19).join("\n") + "\n    // ... 74 primitive gates (g0..g73), 3 DFFs ...\nendmodule";
+    h = `
+      <div class="ins-head"><h2>01 · Zero-Name-Loss Ingestion</h2><span class="status-tag">INDEXED</span></div>
+      <p class="ins-desc"><code>audit_netlist</code> indexes every original primitive instance (<code>g0..g73</code>) before any synthesis lowering, separating active sequential logic from 20 PO-alias/tied-0 <code>buf</code> cells. Click <b>Clk ↑</b> or any input pin to simulate live.</p>
+      <table class="kv">
+        <tr><td>Design</td><td>ICCAD'25 Problem A / design28</td></tr>
+        <tr><td>Total instances</td><td>74 (71 comb · 3 DFF · 20 BUF)</td></tr>
+        <tr><td>Shown / tied-0</td><td>63 active IEEE gates + 11 tied-0 BUFs</td></tr>
+        <tr><td>Host DFFs</td><td>g40 (A), g30 (n6), g48 (n8[6])</td></tr>
+        <tr><td>audit_id</td><td>${TR.audit_id}</td></tr>
+        <tr><td>source_sha256</td><td>${TR.sha256.slice(0,20)}…</td></tr>
+      </table>
+      <div class="code-wrap">
+        <div class="code-hdr"><span>design28.v</span><span>74 primitives · 0 golden RTL</span></div>
+        <pre class="code">${formatCode(snippet)}</pre>
+      </div>`;
+  } else if (s === 1) {
+    h = `
+      <div class="ins-head"><h2>02 · Structural Cone Probing</h2><span class="status-tag">CONE</span></div>
+      <p class="ins-desc"><code>audit_batch</code> probes output cones without flooding context. Probing <code>n10[3:0]</code> alone proves <code>P[3:0]</code> in <code>0.078s</code>, but flags <b style="color:var(--sig-warn)">shared_fanout_gates = 7</b> (highlighted amber on schematic) leaking into upper carry wires <code>n13[4]</code> and <code>n58</code>.</p>
+      <div class="bars">
+        ${[
+          ["n10[3:0]",    30, "N10",    "30g · 7 shared", "#B45309"],
+          ["n13[4], n58", 32, "CARRY",  "32g · 8 shared", "#52525B"],
+          ["Full Trojan8",38, "TROJAN", "38g · 0 shared", "#DC2626"],
+          ["Clean Host",  25, "HOST",   "25g (+11 c0)",   "#15803D"],
+        ].map(([nm, cnt, key, lbl, col]) => `
+          <div class="bar-r" style="cursor:pointer" onclick="setCone('${key}')">
+            <span class="mono" style="font-weight:600">${nm}</span>
+            <div class="bar-tr"><div class="bar-fl" style="width:${(100*cnt/63).toFixed(1)}%;background:${col}"></div></div>
+            <span class="mono" style="text-align:right;color:${col};font-size:10.5px">${lbl}</span>
+          </div>`).join("")}
+      </div>
+      <table class="kv">
+        <tr><td>n10[3:0] proof</td><td>ABC CEC · 0.078s · 30 gates</td></tr>
+        <tr><td>Shared fanout</td><td style="color:var(--sig-warn)">7 gates → carry wires n13[4], n58</td></tr>
+        <tr><td>Host nonzero</td><td>n24 = |n10 (3 gates, 0 shared)</td></tr>
+        <tr><td>Host qualifier</td><td>n11[1:0] = n24 ? P[5:4] : 0 (4 gates)</td></tr>
+      </table>`;
+  } else if (s === 2) {
+    h = `
+      <div class="ins-head"><h2>03 · Carry Refutation &amp; Bare Failure</h2><span class="status-tag err">REFUTED · CEX</span></div>
+      <p class="ins-desc">Synthesis merged upper carry polarity into host gating (<code>n4[1] &amp; n24 &amp; ~n58</code>). Testing naive <code>n58 == ~p[5]</code> is refuted by ABC CEC in <b>0.01s</b> (highlighting <code>g16 → n58</code> in red). Without formal cone-cut diagnostics, <b>Bare-LLM missed all 38 gates</b>.</p>
+      <div class="code-wrap">
+        <div class="code-hdr"><span>hypothesis_n58.v</span><span style="color:var(--sig-err)">ABC CEC REFUTED (0.01s)</span></div>
+        <pre class="code">${formatCode(TR.v_ref_naive, 4, "err")}</pre>
+      </div>
+      <table class="kv">
+        <tr><td>CEX vector</td><td style="color:var(--sig-err)">a=4 (0100), c=2 (10), A=1 → P=12</td></tr>
+        <tr><td>Wire n58 (g16)</td><td style="color:var(--sig-err)">orig=1 ≠ naive(~p[5])=0</td></tr>
+        <tr><td>Root cause</td><td>n4[1] still enters p[4] inside g16</td></tr>
+      </table>
+      <div class="cmp-box">
+        <div class="cmp-col">
+          <h4 style="color:var(--sig-err)">Bare-LLM (Failed)</h4>
+          <p>NO_TROJAN<br/>0 / 38 gates (F1 0.00)<br/>0.00 / 3.00 pts</p>
+        </div>
+        <div class="cmp-col">
+          <h4 style="color:var(--sig-hi)">NetX-Audit (Proved)</h4>
+          <p>TROJANED (Trojan8)<br/>38 / 38 gates (F1 1.00)<br/>3.00 / 3.00 pts</p>
+        </div>
+      </div>`;
+  } else if (s === 3) {
+    h = `
+      <div class="ins-head"><h2>04 · Formal Boundary Certification</h2><span class="status-tag ok">ABC CEC PROVED</span></div>
+      <p class="ins-desc">Binding all six boundary wires <code>{n10[3:0], n13[4], n58}</code> against constant-pruned <code>Trojan8</code> (<code>sel=3'b000</code>, <code>d=e=0</code>) certifies exact equivalence in <b>0.214s</b> — dropping <code>shared_fanout_gates</code> from <b>7 → 0</b>.</p>
+      <div class="code-wrap">
+        <div class="code-hdr"><span>trojan8_boundary_proof.v</span><span style="color:var(--sig-hi)">PROVED · 0.214s</span></div>
+        <pre class="code">${formatCode(TR.v_ref_proved, 10, "ok")}</pre>
+      </div>
+      <table class="kv">
+        <tr><td>Solver / method</td><td>ABC CEC · 1 mode case proved</td></tr>
+        <tr><td>Boundary cut</td><td>{n10[3:0], n13[4], n58} (6 wires)</td></tr>
+        <tr><td>Trojan8 core</td><td style="color:var(--sig-err)">38 comb gates · 0 DFF · 0 BUF</td></tr>
+        <tr><td>shared_fanout</td><td style="color:var(--sig-hi)">0 (exact zero-leakage boundary)</td></tr>
+        <tr><td>Support buses</td><td>n2, n3, n14[0], n4[1:0], n5[1:0]</td></tr>
+      </table>`;
+  } else {
+    h = `
+      <div class="ins-head"><h2>05 · Zero-Name-Loss Export &amp; Diff</h2><span class="status-tag ok">F1 = 1.0000</span></div>
+      <p class="ins-desc"><code>audit_export_gates</code> exports the exact 38 original Verilog names (<code>g0..g72</code>) while excluding all 3 Host DFFs, 13 Host control gates, and 20 <code>buf</code>s. Drag the <b>Before / After</b> divider on the left to inspect both views live.</p>
+      <div class="code-wrap">
+        <div class="code-hdr"><span>lifted_semantics.v</span><span style="color:var(--sig-hi)">38/38 TP · 0 FP · 0 FN</span></div>
+        <pre class="code">${formatCode(TR.v_lifted_summary, 2, "err")}</pre>
+      </div>
+      <div class="bars">
+        <div class="bar-r"><span style="color:var(--muted)">Total netlist</span><div class="bar-tr"><div class="bar-fl" style="width:100%;background:#A1A1AA"></div></div><span class="mono" style="text-align:right">74 gates</span></div>
+        <div class="bar-r"><span style="color:var(--sig-err);font-weight:700">Trojan8</span><div class="bar-tr"><div class="bar-fl" style="width:51.4%;background:var(--sig-err)"></div></div><span class="mono" style="text-align:right;font-weight:700;color:var(--sig-err)">38 (F1 1.0)</span></div>
+        <div class="bar-r"><span style="color:var(--sig-hi);font-weight:600">Clean Host</span><div class="bar-tr"><div class="bar-fl" style="width:48.6%;background:var(--sig-hi)"></div></div><span class="mono" style="text-align:right;color:var(--sig-hi)">36 excl.</span></div>
+      </div>
+      <table class="kv">
+        <tr><td>Export breakdown</td><td>17 NAND · 7 NOR · 6 NOT · 4 XNOR · 3 XOR · 1 OR</td></tr>
+        <tr><td>Official score</td><td style="color:var(--sig-hi)">3.00 / 3.00 pts (Bare: 0.00 / 3.00)</td></tr>
+        <tr><td>MCP tool calls</td><td>5 (1 ingest · 3 batch · 1 export) · 93.8s</td></tr>
+      </table>`;
+  }
+
+  h += `<div class="nav-bar">
+    <button class="tbtn outline" onclick="setStep(Math.max(0, state.step-1))" ${s===0?'disabled':''}>← Prev</button>
+    <button class="tbtn outline" onclick="toggleAutoPlay()">${state.autoTimer ? '⏸ Pause' : '▶ Auto'}</button>
+    <button class="tbtn active" onclick="setStep((state.step+1)%5)">${s===4?'Restart ↺':'Next →'}</button>
+  </div>`;
+  document.getElementById("panelBody").innerHTML = h;
+}
+
+function setStep(idx) {
+  state.step = idx;
+  if (idx === 0) {
+    state.a = 13; state.c = 2; state.rst = 0; state.dff = { A: 1, T: 0, D: 1 };
+    setCone("ALL"); setView("gate");
+  } else if (idx === 1) {
+    setCone("N10"); setView("gate");
+  } else if (idx === 2) {
+    state.a = TR.cex.a; state.c = TR.cex.c; state.rst = TR.cex.rst;
+    state.dff = { A: TR.cex.A, T: TR.cex.T, D: TR.cex.D };
+    setCone("CARRY"); setView("gate");
+  } else if (idx === 3) {
+    state.a = 13; state.c = 2; state.rst = 0; state.dff = { A: 1, T: 0, D: 1 };
+    setCone("ALL"); setView("gate");
+  } else {
+    state.a = 13; state.c = 2; state.rst = 0; state.dff = { A: 1, T: 0, D: 1 };
+    setCone("ALL"); setView("curtain");
+  }
+  renderPanel();
+  updateSimulationUI();
+}
+
+function toggleAutoPlay() {
+  if (state.autoTimer) { clearInterval(state.autoTimer); state.autoTimer = null; renderPanel(); return; }
+  state.autoTimer = setInterval(() => setStep((state.step + 1) % 5), 4500);
+  renderPanel();
+}
+
+function applyViewBox() {
+  document.getElementById("gateSvg").setAttribute("viewBox", `${state.vb.x} ${state.vb.y} ${state.vb.w} ${state.vb.h}`);
+}
+function resetZoom() { state.vb = { ...BASE_VB }; applyViewBox(); }
+
+(function initPanZoom() {
+  const svg = document.getElementById("gateSvg");
+  let dragging = false, sx = 0, sy = 0, svb = null;
+  svg.addEventListener("mousedown", e => {
+    if (e.target.closest(".gate-node")) return;
+    dragging = true; sx = e.clientX; sy = e.clientY; svb = { ...state.vb };
+  });
+  window.addEventListener("mousemove", e => {
+    if (!dragging) return;
+    const rect = svg.getBoundingClientRect();
+    state.vb.x = svb.x - (e.clientX - sx) * (svb.w / rect.width);
+    state.vb.y = svb.y - (e.clientY - sy) * (svb.h / rect.height);
+    applyViewBox();
+  });
+  window.addEventListener("mouseup", () => { dragging = false; });
+  svg.addEventListener("wheel", e => {
+    e.preventDefault();
+    const factor = e.deltaY > 0 ? 1.12 : 0.89;
+    const rect = svg.getBoundingClientRect();
+    const mx = state.vb.x + ((e.clientX - rect.left) / rect.width) * state.vb.w;
+    const my = state.vb.y + ((e.clientY - rect.top) / rect.height) * state.vb.h;
+    state.vb.w *= factor; state.vb.h *= factor;
+    state.vb.x = mx - ((e.clientX - rect.left) / rect.width) * state.vb.w;
+    state.vb.y = my - ((e.clientY - rect.top) / rect.height) * state.vb.h;
+    applyViewBox();
+  }, { passive: false });
+})();
+
+(function initCurtain() {
+  const wrap = document.getElementById("curtainWrap");
+  const handle = document.getElementById("curtainHandle");
+  let dragging = false;
+  handle.addEventListener("mousedown", () => { dragging = true; });
+  window.addEventListener("mousemove", e => {
+    if (!dragging) return;
+    const rect = wrap.getBoundingClientRect();
+    const pct = Math.max(8, Math.min(92, 100 * (e.clientX - rect.left) / rect.width));
+    wrap.style.setProperty("--split", pct.toFixed(1) + "%");
+  });
+  window.addEventListener("mouseup", () => { dragging = false; });
+})();
+
+buildGateSvg();
+renderPanel();
+updateSimulationUI();
+</script>
+</body>
+</html>

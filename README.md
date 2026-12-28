@@ -109,10 +109,12 @@ See [`docs/benchmarks/README.md`](https://github.com/FORMiND-Lab/NetX/blob/main/
 NetX's zero-name-loss structural indexing, 0-token cone/SCC triage, and closed-loop formal equivalence checking (`ABC CEC` / `SAT`) directly power **golden-free gate-level Hardware Trojan detection and localization**:
 
 <p align="center">
-  <a href="docs/applications/README.md">
-    <img src="docs/figures/applications/trojan-demo-showcase.png" alt="NetX Hardware Security Auditing showcase on ICCAD 2025 Problem A design0: 336-gate netlist localized to exact 71-gate Trojan0 boundary with ABC CEC proof" width="900" />
+  <a href="docs/demo/trojan.html">
+    <img src="docs/figures/applications/trojan-demo-showcase.png" alt="NetX Hardware Security Auditing showcase on ICCAD 2025 Problem A design28: 74-primitive netlist localized via Yosys+Graphviz IEEE schematic to exact 38-gate constant-pruned Trojan8 boundary with ABC CEC proof (F1=1.00 vs Bare 0.00)" width="900" />
   </a>
 </p>
+
+Open the [**interactive HTML walkthrough (`docs/demo/trojan.html`)**](docs/demo/trojan.html) to step through the complete 5-stage security audit on `ICCAD'25 design28` (where Bare-LLM missed all 38 Trojan gates as `NO_TROJAN`): live sequential signal-flow simulation (`Clk ↑` across all 3 Host DFFs) over Yosys/Graphviz IEEE logic-gate symbols, structural cone isolation (`n10`, `n13[4]/n58`, `7` shared-fanout gates), real `0.01s` ABC CEC carry-polarity CEX refutation, formal 6-wire boundary certification (`0.214s`, `shared_fanout: 7 → 0`, exact `38/38` `F1 = 1.0000`), and a draggable Before / After Host-vs-Trojan8 schematic curtain.
 
 On the complete **ICCAD 2025 CAD Contest Problem A `Hidden-60` suite** (40 Trojaned + 20 Clean designs, max `160.0` pts, zero golden RTL, zero training, `GPT-6.2-Astra` `reasoning=high`, 0 refusals / 0 timeouts):
 
