@@ -104,6 +104,24 @@ Across 57 sequential circuits on `GPT-6.2-Astra` (`reasoning=high`, **57/57 nati
 
 See [`docs/benchmarks/README.md`](https://github.com/FORMiND-Lab/NetX/blob/main/docs/benchmarks/README.md) for the complete combinational (300-run) and sequential (133-run) benchmark matrices, cactus curves, full 38-circuit provenance, LOCA reproduction details, evaluation protocols, and soundness audits.
 
+### Downstream application: Hardware Trojan detection & security auditing
+
+NetX's zero-name-loss structural indexing, 0-token open-set anomaly screening, word-level semantic lifting, and closed-loop formal proving (`ABC CEC/PDR`, `btormc`) directly power **golden-free gate-level hardware security auditing**:
+
+<p align="center">
+  <a href="docs/applications/README.md">
+    <img src="docs/figures/applications/trojan-demo-showcase.png" alt="NetX Hardware Security Auditing showcase on ICCAD 2025 Problem A design0: 336-gate netlist localized to exact 71-gate Trojan0 boundary with ABC CEC proof" width="900" />
+  </a>
+</p>
+
+Across **4 downstream security benchmarks (`111` paired non-refused cases / 222 controlled runs on `GPT-6.2-Astra`, `reasoning=high`, zero golden RTL, zero training)**, NetX achieves **`111/111` (100.0%) verdict accuracy with `0` Clean false positives** vs. **`108/111` (97.3%, 2 Clean FPs)** for Bare-LLM — while cutting **output tokens by −38.3%**, **total tokens by −16.5%**, **API cost by −19.5%**, and **wall-clock time by −23.5%**:
+
+- **`ICCAD'25 Problem A (Hidden-60, 40T + 20C)`**: **NetX-Audit** scores **`159.49 / 160` (99.68%, `60/60`, 0 FP, Avg Gate F1 `0.9872`)** vs. **`154.19 / 160` (`58/60`, F1 `0.9547`)** for Bare-LLM (**−36.5% output tokens, −15.1% cost, −32.8% median latency**) and **`129.39 / 160` (`88.3%`, F1 `0.588`)** for the supervised ICCAD'25 Champion (**DeTrojan**, trained on 267 circuits) — solving official GNN-killer clean designs such as `design43` (`0%` contest accuracy, Bare FP → NetX `2.0/2.0` in `57.1s`).
+- **Golden-free & template-free open-set (`TRIT-Hard-20` + `RealHT-GF-20`)**: **`20/20` (`F1 = 1.0000`, 446/446 exact Trojan gates, −50.0% output tokens, −30.8% wall)** on shuffled `TRIT-Hard-20`, and **`13/13` paired (`16/16` all non-refused up to 185k gates, −40.0% output tokens, −33.5% wall, `3` vs. `0` golden-replayed trigger witnesses)** on `RealHT-GF-20` (Trust-Hub).
+- **Golden-free RISC-V SoC semantic auditing (`HackDAC-Sem-20`)**: **`18/18` paired (100.0%, 0 FP, Invariant Micro-F1 `1.0000`, `22/22` Clean-vs-Buggy differential proofs, −41.0% total tokens, −27.7% cost)** vs. **`17/18` (94.4%, 2 FPs on `dma/clean`, Micro-F1 `0.9565`)** for Bare-LLM.
+
+See [`docs/applications/README.md`](docs/applications/README.md) for the full downstream application experiment report, cross-suite charts, per-family / per-IP matrices, and transparent audit of all model-level GPT safety-policy refusals excluded from `RealHT-GF-20` (7 keyed block-cipher cases) and `HackDAC-Sem-20` (`hmac_wrapper`).
+
 ---
 
 ## Roadmap
