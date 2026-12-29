@@ -5,8 +5,8 @@
 <p><strong>From netlists to semantics.</strong></p>
 
 <p>
-  Give your coding agent a gate-level netlist.<br />
-  Recover readable behavioral RTL and formally prove equivalence — with built-in downstream workflows such as golden-free Hardware Trojan auditing.
+  NetX is agent infrastructure for hardware netlist reverse engineering, helping LLMs understand circuits.<br />
+  Beyond RTL recovery, you can also use NetX for formal equivalence verification, RTL simplification, and hardware Trojan detection.
 </p>
 
 <p>
@@ -19,7 +19,6 @@
 
 <p>
   <a href="#quick-start">Quick Start</a> ·
-  <a href="#what-netx-can-do">Capabilities</a> ·
   <a href="#showcases">Showcases</a> ·
   <a href="#how-netx-works">How It Works</a> ·
   <a href="#documentation">Documentation</a>
@@ -55,27 +54,6 @@ Once connected, prompt your agent directly (or invoke `/netx`):
 - *"Verify combinational or sequential equivalence between `orig.v` and `candidate.v`."*
 - *"Simplify the verified RTL to reduce operator cost while preserving formal equivalence."*
 - *"Audit `/path/to/netlist.v` for Hardware Trojans, verify any anomalous trigger or payload logic, and localize the exact Trojan gates."*
-
----
-
-## What NetX Can Do
-
-NetX is a **core framework for gate-level netlist semantic recovery and formal verification**, together with **downstream security and EDA workflows** built on the same structural analysis and formal solver primitives.
-
-### Core Framework
-
-Auto-detects combinational and sequential targets (`.v`, `.sv`, `.aig`) along with optional sibling `cells.v` and `contract.json` files:
-
-| Capability | Input | Output | Formal Evidence |
-| :--- | :--- | :--- | :--- |
-| **RTL recovery** | Combinational or sequential `.v`, `.sv`, `.aig` | Readable behavioral Verilog (word-level ops, `always @(posedge clk)`) | Whole-circuit CEC / SMT / SCA (`witnesses.json`) or unbounded SEC (`seq_certificate.json`) |
-| **Formal equivalence verification** | Original netlist + candidate RTL | `proved`, `refuted`, or `unknown` verdict | Counterexample + UNSAT-core lines (comb.) or cycle-by-cycle `sim_diff` (seq.) |
-| **Verified RTL simplification** | Verified behavioral RTL | Lower-cost refactored RTL (`pyslang` audit) | Transitive equivalence rewrite (`check_rtl_rewrite`, `SEQ_TRANS`) |
-
-### Downstream Applications
-
-- **Hardware Trojan detection & gate-level localization**: Runs **golden-free** directly on flattened gate-level Verilog by **reusing NetX's structural analysis, agent-guided semantic reasoning, and local formal verification** — without requiring whole-circuit RTL recovery first. Zero-token structural triage flags anomalous cones, local formal checks (`ABC CEC` + bounded model checking) prove trigger and payload semantics, and backward boundary tracing (`shared_fanout = 0`) exports exact original Verilog Trojan gate instances.
-- **Extensible to future EDA tasks**: The same structural probing, semantic lifting, and formal verification kernel naturally extends to **Functional ECO**, **IP auditing**, and **verified circuit optimization**.
 
 ---
 
