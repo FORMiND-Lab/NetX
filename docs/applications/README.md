@@ -16,11 +16,11 @@ NetX extends its MCP server with a **zero-name-loss hardware security auditing w
 
 <p align="center">
   <a href="../demo/trojan.html">
-    <img src="../figures/applications/trojan-demo-showcase.png" alt="NetX Hardware Security Auditing showcase on ICCAD 2025 Problem A design28: 74-primitive netlist localized via Yosys+Graphviz IEEE schematic to exact 38-gate constant-pruned Trojan8 boundary with ABC CEC proof (F1=1.00 vs Bare 0.00)" width="920" />
+    <img src="../figures/applications/trojan-demo-showcase.png" alt="NetX Hardware Trojan Discovery and Backward Gate-Node Tracing on ICCAD 2025 Problem A design22: 0-token structural triage over 401 gates, ABC CEC formal proof of Trojan2 (0xAA->0x55 force_reset) and Host injection g10, and backward BFS gate-node tracing across a Yosys+Graphviz IEEE schematic to exact 33/33 gates with shared_fanout=0" width="920" />
   </a>
 </p>
 
-> **Interactive Walkthrough**: Open [`docs/demo/trojan.html`](../demo/trojan.html) to explore the full 5-step Yosys + Graphviz IEEE-gate schematic walkthrough on `ICCAD'25 design28` (`74` primitives, `3` DFFs → exact `38`-gate constant-pruned `Trojan8` boundary, `ABC CEC 0.214s`, `0` shared fanout, **`F1 = 1.0000`** vs. Bare-LLM `NO_TROJAN`, `0.00 / 3.00` pts), complete with live sequential `Clk ↑` simulation, cone isolation, real `0.01s` CEX refutation on `n58`, and a draggable Before / After schematic curtain.
+> **Interactive Walkthrough**: Open [`docs/demo/trojan.html`](../demo/trojan.html) to step through how NetX **discovers a Hardware Trojan inside a 401-gate flattened netlist (`ICCAD'25 design22`) and traces backward to exact gate nodes**: (1) 0-token `audit_netlist` triage across 4 register groups & 3 wide comparators (`n114`/`n200` ruled benign, `n361` flagged), (2) `ABC CEC` trigger & Host reset-hijack proof (`g10: n245 = n1 | n6`) with live `0xAA → Clk ↑ → 0x55` gate simulation over the Yosys + Graphviz `dot` IEEE schematic, (3) animated **backward BFS gate-node tracing (`◀ H1..H8`)** from payload cut `n6` to `stop_nets` (`n4[7:0]`, `n1`), and (4) verbatim `audit_export_gates` `shared_fanout` boundary certification (`1 → 0` on `g6`, exact `33/33` gates, **`F1 = 1.0000`**).
 
 ---
 

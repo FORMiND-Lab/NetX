@@ -110,11 +110,11 @@ NetX's zero-name-loss structural indexing, 0-token cone/SCC triage, and closed-l
 
 <p align="center">
   <a href="docs/demo/trojan.html">
-    <img src="docs/figures/applications/trojan-demo-showcase.png" alt="NetX Hardware Security Auditing showcase on ICCAD 2025 Problem A design28: 74-primitive netlist localized via Yosys+Graphviz IEEE schematic to exact 38-gate constant-pruned Trojan8 boundary with ABC CEC proof (F1=1.00 vs Bare 0.00)" width="900" />
+    <img src="docs/figures/applications/trojan-demo-showcase.png" alt="NetX Hardware Trojan Discovery and Backward Gate-Node Tracing on ICCAD 2025 Problem A design22: 0-token structural triage over 401 gates, ABC CEC formal proof of Trojan2 (0xAA->0x55 force_reset) and Host injection g10, and backward BFS gate-node tracing across a Yosys+Graphviz IEEE schematic to exact 33/33 gates with shared_fanout=0" width="900" />
   </a>
 </p>
 
-Open the [**interactive HTML walkthrough (`docs/demo/trojan.html`)**](docs/demo/trojan.html) to step through the complete 5-stage security audit on `ICCAD'25 design28` (where Bare-LLM missed all 38 Trojan gates as `NO_TROJAN`): live sequential signal-flow simulation (`Clk ↑` across all 3 Host DFFs) over Yosys/Graphviz IEEE logic-gate symbols, structural cone isolation (`n10`, `n13[4]/n58`, `7` shared-fanout gates), real `0.01s` ABC CEC carry-polarity CEX refutation, formal 6-wire boundary certification (`0.214s`, `shared_fanout: 7 → 0`, exact `38/38` `F1 = 1.0000`), and a draggable Before / After Host-vs-Trojan8 schematic curtain.
+Open the [**interactive HTML walkthrough (`docs/demo/trojan.html`)**](docs/demo/trojan.html) to step through how NetX **finds a stealthy Trojan inside a 401-gate flattened netlist (`ICCAD'25 design22`) and traces backward to every Trojan gate node**: (1) 0-token structural triage (`audit_netlist`) spotting the async-reset shadow register `n5[7:0]` and flagging 3 wide comparators (`n114`, `n200`, `n361`), (2) formal `ABC CEC` verification (`0.103s`) ruling out benign Host PWM logic while proving `n361 == (n5==8'hAA && n4[7:0]==8'h55)` and Host reset-hijack merge `g10: n245 = n1 | n6` (with live `0xAA → Clk ↑ → 0x55` gate simulation), (3) hop-by-hop **backward BFS node tracing (`◀ H1..H8`)** over the Yosys + Graphviz `dot` IEEE schematic from payload cut `n6` to `stop_nets` (`n4[7:0]`, `n1`), and (4) automated `shared_fanout` boundary certification (`1 → 0` on private reset inverter `g6`, exact `33/33` gates, `0 FP, 0 FN`).
 
 On the complete **ICCAD 2025 CAD Contest Problem A `Hidden-60` suite** (40 Trojaned + 20 Clean designs, max `160.0` pts, zero golden RTL, zero training, `GPT-6.2-Astra` `reasoning=high`, 0 refusals / 0 timeouts):
 
