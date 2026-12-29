@@ -10,7 +10,7 @@
 [![Platforms](https://img.shields.io/badge/platform-Linux%20%7C%20macOS-lightgrey.svg)](https://github.com/FORMiND-Lab/NetX/releases/latest)
 [![PRs Welcome](https://img.shields.io/badge/PRs-welcome-brightgreen.svg)](https://github.com/FORMiND-Lab/NetX#contributing--contact)
 
-> Inspired by the architecture of [REA (Reverse Engineer Anything)](https://github.com/morluto/rea), NetX brings a unified MCP + CLI + Skill investigation workflow with durable formal evidence to **both combinational and sequential gate-level netlist reverse engineering**: automatically detecting circuit type on `open_target` and lifting flattened, unreadable gate-level netlists back into compact, formally verified behavioral RTL, enabling downstream workflows such as **formal verification, hardware security auditing, and functional ECO**.
+> Inspired by the architecture of [REA (Reverse Engineer Anything)](https://github.com/morluto/rea), NetX brings a unified MCP + CLI + Skill workflow with durable formal evidence to **gate-level netlist reverse engineering, formal equivalence verification, and Hardware Trojan security auditing**: automatically adapting to combinational and sequential netlists to lift flattened gate-level circuits back into compact, formally verified behavioral RTL, and performing golden-free Hardware Trojan detection, formal verification, and exact gate-level localization.
 
 ---
 
@@ -27,6 +27,7 @@ Restart your agent, then ask directly or via `/netx` (NetX automatically adapts 
 - *"Recover compact high-level behavioral Verilog from `/path/to/netlist.v` and formally prove equivalence."*
 - *"Verify combinational or sequential equivalence between `orig.v` and `candidate.v`."*
 - *"Simplify the verified RTL to further reduce operator cost while preserving formal equivalence."*
+- *"Audit `/path/to/netlist.v` for Hardware Trojans, formally verify any anomalous trigger/payload logic, and localize the exact Trojan gates."*
 
 **Verify & upgrade**:
 
@@ -67,6 +68,14 @@ NetX enforces end-to-end soundness with an **LCF-style proof kernel**:
 - **Static, replayable certificates**: Accepted proofs compile into self-contained witness traces (`witnesses.json`) bound to source and artifact hashes in SQLite, enabling independent re-verification without executing any LLM-authored code.
 - **Unified certification boundary**: Word-level SMT checks, structural cut proofs, and certified RTL transformations (`refactor_control=True`) all verify through the same kernel, giving the agent full strategic flexibility without relaxing soundness.
 
+### Zero-name-loss Hardware Trojan auditing
+
+NetX includes a built-in golden-free security auditing workflow (`audit_netlist`, `audit_batch`, `audit_cone`, `audit_equiv`, `audit_trigger_witness`, and `audit_export_gates`; see [`skills/netx/references/trojan-audit-guide.md`](skills/netx/references/trojan-audit-guide.md)) that operates directly on flattened combinational and sequential gate-level netlists without golden RTL or model training:
+
+- **0-token structural & open-set triage (`audit_netlist`)**: Indexes every original Verilog gate instance name (`g*`) and bit-level wire without synthesis name-mangling, surfacing autonomous LFSRs, counters, wide constant comparators, isolated async-reset registers, combinational feedback rings, dead-sink side-channel leakage clusters, and rare trigger-gated payloads in one deterministic pass.
+- **Batched formal subcircuit verification (`audit_batch`, `audit_cone`, `audit_equiv`, `audit_trigger_witness`)**: Discharges candidate subcircuit equations via `ABC CEC`, SCA (`arisca`), `SAT`, and BMC trigger witnesses — both ruling out legitimate host datapaths (FIR, convolution, EMA, PWM, ALU) and formally confirming malicious triggers and payload injection points.
+- **Boundary-checked exact gate localization (`audit_export_gates`)**: Exports exact Trojan gate sets bounded by `stop_nets`, automatically filters synthesis output-alias buffers, and runs deterministic `shared_fanout` boundary checks to catch omitted Trojan control gates or accidental host leakage.
+
 ---
 
 ## Showcases
@@ -104,9 +113,9 @@ Across 57 sequential circuits on `GPT-6.2-Astra` (`reasoning=high`, **57/57 nati
 
 See [`docs/benchmarks/README.md`](https://github.com/FORMiND-Lab/NetX/blob/main/docs/benchmarks/README.md) for the complete combinational (300-run) and sequential (133-run) benchmark matrices, cactus curves, full 38-circuit provenance, LOCA reproduction details, evaluation protocols, and soundness audits.
 
-### Downstream application: Hardware Trojan detection & localization (`ICCAD'25 Problem A`)
+### Hardware Trojan detection & localization (`ICCAD'25 Problem A`)
 
-NetX's zero-name-loss structural indexing, 0-token cone/SCC triage, and closed-loop formal equivalence checking (`ABC CEC` / `SAT`) directly power **golden-free gate-level Hardware Trojan detection and localization**:
+NetX's built-in `audit_*` workflow combines zero-name-loss structural indexing, 0-token cone/SCC triage, and closed-loop formal equivalence checking (`ABC CEC` / `arisca` / `SAT`) for **golden-free gate-level Hardware Trojan detection and localization**:
 
 <p align="center">
   <a href="docs/demo/trojan.html">
@@ -127,7 +136,7 @@ See [`docs/applications/README.md`](docs/applications/README.md) for the full 60
 
 ## Roadmap
 
-NetX `v2.0.0` unifies **combinational and sequential gate-level netlist reverse engineering and formal equivalence verification** under a single auto-adapting MCP + CLI + Skill workflow. Upcoming directions include:
+NetX unifies **combinational and sequential gate-level netlist reverse engineering, formal equivalence verification, and golden-free Hardware Trojan auditing** under a single auto-adapting MCP + CLI + Skill workflow. Upcoming directions include:
 
 - **Functional ECO**: neuro-symbolic netlist repair and resource-aware patch synthesis built on top of NetX's formal verification primitives.
 - **Multi-clock & SRAM-macro sequential recovery**: black-box memory abstraction and CDC-aware equivalence checking.
@@ -147,6 +156,6 @@ Contributions, bug reports, and ideas are warmly welcome!
 ## Acknowledgments, references & license
 
 - Architecture inspired by [REA (Reverse Engineer Anything)](https://github.com/morluto/rea).
-- Evaluation circuits drawn from ICCAD 2022 Problem A (Gate-Level Netlist Reverse Engineering), the [EPFL Combinational Benchmark Suite](https://github.com/lsils/benchmarks), ITC'99, IWLS 2005, **DANA / HAL** (*Albartus et al., IACR TCHES 2020*, [github.com/emsec/hal-benchmarks](https://github.com/emsec/hal-benchmarks)), **Dr. RTL** (*Fang et al.*, [arXiv:2604.14989](https://arxiv.org/abs/2604.14989)), **MachSuite** (*Reagen et al., IISWC 2014*), **RealBench**, **RTLMeter**, and open-source hardware projects (OpenHW, lowRISC, NVDLA, Vortex, Hazard3, SERV, PicoRV32, Corundum, ZipCPU, Secworks); sequential LOCA comparison reproduced from *Ahmet Efe, Recep Bugra Uludag, and Ulya R. Karpuzcu, "Verified Netlist-to-RTL Recovery with LLM Agents"*, [arXiv:2611.25324](https://arxiv.org/abs/2611.25324) *(no public code released)*.
+- Evaluation circuits drawn from ICCAD 2022 Problem A (Gate-Level Netlist Reverse Engineering), ICCAD 2025 Problem A (Hardware Trojan Detection and Localization), the [EPFL Combinational Benchmark Suite](https://github.com/lsils/benchmarks), ITC'99, IWLS 2005, **DANA / HAL** (*Albartus et al., IACR TCHES 2020*, [github.com/emsec/hal-benchmarks](https://github.com/emsec/hal-benchmarks)), **Dr. RTL** (*Fang et al.*, [arXiv:2604.14989](https://arxiv.org/abs/2604.14989)), **MachSuite** (*Reagen et al., IISWC 2014*), **RealBench**, **RTLMeter**, and open-source hardware projects (OpenHW, lowRISC, NVDLA, Vortex, Hazard3, SERV, PicoRV32, Corundum, ZipCPU, Secworks); sequential LOCA comparison reproduced from *Ahmet Efe, Recep Bugra Uludag, and Ulya R. Karpuzcu, "Verified Netlist-to-RTL Recovery with LLM Agents"*, [arXiv:2611.25324](https://arxiv.org/abs/2611.25324) *(no public code released)*.
 - Built atop [Yosys](https://github.com/YosysHQ/yosys), [ABC](https://github.com/berkeley-abc/abc), [Arisca](https://github.com/LittleBlackCQ/arisca), [slang / pyslang](https://github.com/MikePopoloski/slang), and [PySAT](https://pysathq.github.io/).
 - Licensed under [Apache License 2.0](https://github.com/FORMiND-Lab/NetX/blob/main/LICENSE).
