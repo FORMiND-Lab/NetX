@@ -149,7 +149,6 @@ See [Formal Verification & Trust Model](docs/guides/verification.md) for full de
 ## Roadmap
 
 - **Functional ECO**: neuro-symbolic netlist repair and resource-aware patch synthesis atop NetX's structural and formal kernel.
-- **IP auditing & verified circuit optimization**: extending semantic lifting and equivalence-preserving rewrites to broader post-synthesis workflows.
 - **Multi-clock & SRAM-macro sequential recovery**: black-box memory abstraction and CDC-aware sequential equivalence checking.
 
 ---
