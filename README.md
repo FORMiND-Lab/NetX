@@ -110,11 +110,11 @@ NetX's zero-name-loss structural indexing, 0-token cone/SCC triage, and closed-l
 
 <p align="center">
   <a href="docs/demo/trojan.html">
-    <img src="docs/figures/applications/trojan-demo-showcase.png" alt="NetX Hardware Trojan Discovery and Backward Gate-Node Tracing on ICCAD 2025 Problem A design22: 0-token structural triage over 401 gates, ABC CEC formal proof of Trojan2 (0xAA->0x55 force_reset) and Host injection g10, and backward BFS gate-node tracing across a Yosys+Graphviz IEEE schematic to exact 33/33 gates with shared_fanout=0" width="900" />
+    <img src="docs/figures/applications/trojan-demo-showcase.png" alt="NetX Hardware Trojan Discovery and Localization on ICCAD 2025 Problem A design22: (1) Discover 3 structural suspects in the 401-gate netlist, (2) Verify via ABC CEC to rule out 2 benign Host circuits and isolate the 0xAA->0x55 anomaly, (3) Localize all 33/33 Trojan gates by backward tracing on the Yosys+Graphviz IEEE schematic" width="900" />
   </a>
 </p>
 
-Open the [**interactive HTML walkthrough (`docs/demo/trojan.html`)**](docs/demo/trojan.html) to step through how NetX **finds a stealthy Trojan inside a 401-gate flattened netlist (`ICCAD'25 design22`) and traces backward to every Trojan gate node**: (1) 0-token structural triage (`audit_netlist`) spotting the async-reset shadow register `n5[7:0]` and flagging 3 wide comparators (`n114`, `n200`, `n361`), (2) formal `ABC CEC` verification (`0.103s`) ruling out benign Host PWM logic while proving `n361 == (n5==8'hAA && n4[7:0]==8'h55)` and Host reset-hijack merge `g10: n245 = n1 | n6` (with live `0xAA → Clk ↑ → 0x55` gate simulation), (3) hop-by-hop **backward BFS node tracing (`◀ H1..H8`)** over the Yosys + Graphviz `dot` IEEE schematic from payload cut `n6` to `stop_nets` (`n4[7:0]`, `n1`), and (4) automated `shared_fanout` boundary certification (`1 → 0` on private reset inverter `g6`, exact `33/33` gates, `0 FP, 0 FN`).
+Open the [**interactive HTML walkthrough (`docs/demo/trojan.html`)**](docs/demo/trojan.html) to play or step through the full 6-stage audit on `ICCAD'25 design22` starting from an unaudited 401-gate netlist: structural triage (`401 gates → 3 candidates`), `ABC CEC` benign elimination, smooth optical zoom into the 42-gate Yosys + Graphviz IEEE schematic with live `0xAA → 0x55` stimulus, right-to-left backward cone tracing (`0 → 33` gates), and verbatim two-pass `shared_fanout` boundary certification (`32 → 33/33` gates, `0 FP · 0 FN`).
 
 On the complete **ICCAD 2025 CAD Contest Problem A `Hidden-60` suite** (40 Trojaned + 20 Clean designs, max `160.0` pts, zero golden RTL, zero training, `GPT-6.2-Astra` `reasoning=high`, 0 refusals / 0 timeouts):
 

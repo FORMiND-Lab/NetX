@@ -16,11 +16,11 @@ NetX extends its MCP server with a **zero-name-loss hardware security auditing w
 
 <p align="center">
   <a href="../demo/trojan.html">
-    <img src="../figures/applications/trojan-demo-showcase.png" alt="NetX Hardware Trojan Discovery and Backward Gate-Node Tracing on ICCAD 2025 Problem A design22: 0-token structural triage over 401 gates, ABC CEC formal proof of Trojan2 (0xAA->0x55 force_reset) and Host injection g10, and backward BFS gate-node tracing across a Yosys+Graphviz IEEE schematic to exact 33/33 gates with shared_fanout=0" width="920" />
+    <img src="../figures/applications/trojan-demo-showcase.png" alt="NetX Hardware Trojan Discovery and Localization on ICCAD 2025 Problem A design22: (1) Discover 3 structural suspects in the 401-gate netlist, (2) Verify via ABC CEC to rule out 2 benign Host circuits and isolate the 0xAA->0x55 anomaly, (3) Localize all 33/33 Trojan gates by backward tracing on the Yosys+Graphviz IEEE schematic" width="900" />
   </a>
 </p>
 
-> **Interactive Walkthrough**: Open [`docs/demo/trojan.html`](../demo/trojan.html) to step through how NetX **discovers a Hardware Trojan inside a 401-gate flattened netlist (`ICCAD'25 design22`) and traces backward to exact gate nodes**: (1) 0-token `audit_netlist` triage across 4 register groups & 3 wide comparators (`n114`/`n200` ruled benign, `n361` flagged), (2) `ABC CEC` trigger & Host reset-hijack proof (`g10: n245 = n1 | n6`) with live `0xAA → Clk ↑ → 0x55` gate simulation over the Yosys + Graphviz `dot` IEEE schematic, (3) animated **backward BFS gate-node tracing (`◀ H1..H8`)** from payload cut `n6` to `stop_nets` (`n4[7:0]`, `n1`), and (4) verbatim `audit_export_gates` `shared_fanout` boundary certification (`1 → 0` on `g6`, exact `33/33` gates, **`F1 = 1.0000`**).
+> **Interactive Walkthrough**: Open [`docs/demo/trojan.html`](../demo/trojan.html) for the 6-stage continuous-camera walkthrough on `ICCAD'25 design22` (starting from the unaudited 401-gate netlist, zooming smoothly into the 42-gate Yosys + Graphviz IEEE schematic, simulating controlled `0xAA → 0x55` stimulus, sweeping the `0 → 33` backward trace from `cut n6`, and replaying the verbatim two-pass `shared_fanout` boundary check to **`33/33` gates, `F1 = 1.0000`**).
 
 ---
 
