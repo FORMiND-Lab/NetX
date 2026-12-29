@@ -10,11 +10,9 @@
 </p>
 
 <p>
-  <a href="LICENSE"><img src="https://img.shields.io/badge/license-Apache--2.0-18181B?style=flat-square" alt="License: Apache-2.0" /></a>
   <a href="https://pypi.org/project/netx-eda/"><img src="https://img.shields.io/pypi/v/netx-eda?style=flat-square&color=15803D" alt="PyPI" /></a>
-  <a href="pyproject.toml"><img src="https://img.shields.io/badge/python-3.10%2B-3F3F46?style=flat-square" alt="Python 3.10+" /></a>
-  <a href="docs/guides/installation.md"><img src="https://img.shields.io/badge/platform-Linux%20%7C%20macOS-52525B?style=flat-square" alt="Platform: Linux | macOS" /></a>
-  <a href="skills/netx/SKILL.md"><img src="https://img.shields.io/badge/interface-MCP%20%C2%B7%20CLI%20%C2%B7%20Skill-18181B?style=flat-square" alt="Interface: MCP, CLI, Skill" /></a>
+  <a href="pyproject.toml"><img src="https://img.shields.io/badge/python-3.10%2B-1D4ED8?style=flat-square" alt="Python 3.10+" /></a>
+  <a href="LICENSE"><img src="https://img.shields.io/badge/license-Apache--2.0-52525B?style=flat-square" alt="License: Apache-2.0" /></a>
 </p>
 
 <p>
