@@ -62,4 +62,4 @@ uvx netx-eda uninstall
 
 - **Missing EDA tools**: Run `uvx netx-eda doctor` to see which binary failed to resolve, then re-run `uvx netx-eda install-tools` or set explicit paths via `NETX_YOSYS`, `NETX_ABC`, `NETX_ARISCA`, `NETX_BITWUZLA`, `NETX_IVERILOG`, `NETX_VVP`, or `NETX_SBY`.
 - **Custom workspace location**: Pass `--workspace /path/to/dir` or set `NETX_WORKSPACE` in the MCP server environment.
-- **Running interactive HTML demos locally**: Open [`docs/demo/index.html`](../demo/index.html) or [`docs/demo/trojan.html`](../demo/trojan.html) directly in a local browser from a cloned repository (`open docs/demo/trojan.html` on macOS or `xdg-open docs/demo/trojan.html` on Linux).
+- **Running HTML demos locally**: Open [`docs/demo/index.html`](../demo/index.html) or [`docs/demo/trojan.html`](../demo/trojan.html) directly in a local browser from a cloned repository (`open docs/demo/trojan.html` on macOS or `xdg-open docs/demo/trojan.html` on Linux).

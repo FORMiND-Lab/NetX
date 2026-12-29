@@ -20,7 +20,7 @@
 <p>
   <a href="#quick-start">Quick Start</a> ·
   <a href="#what-netx-can-do">Capabilities</a> ·
-  <a href="#interactive-showcases">Showcases</a> ·
+  <a href="#showcases">Showcases</a> ·
   <a href="#how-netx-works">How It Works</a> ·
   <a href="#documentation">Documentation</a>
 </p>
@@ -66,10 +66,9 @@ NetX is a **core framework for gate-level netlist semantic recovery and formal v
 
 Auto-detects combinational and sequential targets (`.v`, `.sv`, `.aig`) along with optional sibling `cells.v` and `contract.json` files:
 
-| Capability | Input | What You Get | Formal Evidence |
+| Capability | Input | Output | Formal Evidence |
 | :--- | :--- | :--- | :--- |
-| **Combinational reverse engineering** | Flattened `.v`, `.sv`, or `.aig` | Compact, readable behavioral Verilog | Whole-circuit CEC / SMT / SCA proof receipt (`witnesses.json`) |
-| **Sequential RTL recovery** | Gate-level sequential netlist (`DFF`s) | Word-level `always @(posedge clk)` RTL | Unbounded SEC + register bijection & Reset-NI certificate (`seq_certificate.json`) |
+| **RTL recovery** | Combinational or sequential `.v`, `.sv`, `.aig` | Readable behavioral Verilog (word-level ops, `always @(posedge clk)`) | Whole-circuit CEC / SMT / SCA (`witnesses.json`) or unbounded SEC (`seq_certificate.json`) |
 | **Formal equivalence verification** | Original netlist + candidate RTL | `proved`, `refuted`, or `unknown` verdict | Counterexample + UNSAT-core lines (comb.) or cycle-by-cycle `sim_diff` (seq.) |
 | **Verified RTL simplification** | Verified behavioral RTL | Lower-cost refactored RTL (`pyslang` audit) | Transitive equivalence rewrite (`check_rtl_rewrite`, `SEQ_TRANS`) |
 
@@ -80,7 +79,7 @@ Auto-detects combinational and sequential targets (`.v`, `.sv`, `.aig`) along wi
 
 ---
 
-## Interactive Showcases
+## Showcases
 
 ### Core RTL Recovery — `ICCAD'22 test02`
 
@@ -94,7 +93,7 @@ Auto-detects combinational and sequential targets (`.v`, `.sv`, `.aig`) along wi
 
 NetX lifts a **58-gate** flattened carry-save netlist into **`assign out1 = (in1 * in2) + in3;`** (**2 RTL operators**, **−96.6%** cost). In the walkthrough, NetX isolates per-bit fan-in cones (`out1[0..3]`), catches a sign bug via UNSAT-core counterexample localization, and certifies whole-circuit equivalence against the untouched gate netlist.
 
-[Explore live interactive demo](https://formind-lab.github.io/NetX/demo/) · [Local HTML](docs/demo/index.html) · [View benchmark results](docs/benchmarks/README.md)
+[Demo](https://formind-lab.github.io/NetX/demo/) · [Local HTML](docs/demo/index.html) · [Benchmarks](docs/benchmarks/README.md)
 
 ---
 
@@ -110,7 +109,7 @@ NetX lifts a **58-gate** flattened carry-save netlist into **`assign out1 = (in1
 
 Starting from an unaudited **401-gate** sequential netlist with zero golden RTL, NetX flags **3 structural candidates**, uses formal cone equivalence (`ABC CEC`) to rule out **2 benign Host circuits**, and isolates a 2-cycle **`0xAA → 0x55`** trigger feeding Host output `n245`. Backward tracing from cut `n6` and a `shared_fanout` boundary check catch an omitted private reset inverter (`g6`), localizing all **33 / 33 Trojan gates** (`0 FP · 0 FN`).
 
-[Explore live interactive demo](https://formind-lab.github.io/NetX/demo/trojan.html) · [Local HTML](docs/demo/trojan.html) · [View evaluation report](docs/applications/README.md)
+[Demo](https://formind-lab.github.io/NetX/demo/trojan.html) · [Local HTML](docs/demo/trojan.html) · [Evaluation report](docs/applications/README.md)
 
 ---
 
@@ -165,53 +164,11 @@ See [Formal Verification & Trust Model](docs/guides/verification.md) for full de
 | **Hardware Trojan auditing workflow** | [`skills/netx/references/trojan-audit-guide.md`](skills/netx/references/trojan-audit-guide.md) |
 | **Combinational & sequential benchmarks** | [`docs/benchmarks/README.md`](docs/benchmarks/README.md) |
 | **Hardware Trojan evaluation report (`ICCAD'25`)** | [`docs/applications/README.md`](docs/applications/README.md) |
-| **Interactive demos** | [RTL recovery (live)](https://formind-lab.github.io/NetX/demo/) · [RTL recovery (local)](docs/demo/index.html) · [Trojan audit (live)](https://formind-lab.github.io/NetX/demo/trojan.html) · [Trojan audit (local)](docs/demo/trojan.html) |
-
----
-
-## FAQ
-
-<details>
-<summary><strong>What netlist formats does NetX support?</strong></summary>
-
-`open_target` supports combinational and sequential `.v`, `.sv`, and `.aig` netlists (with optional sibling `cells.v` / `contract.json`). Hardware Trojan auditing (`audit_netlist`) parses flattened gate-level `.v` files directly without `cells.v`.
-</details>
-
-<details>
-<summary><strong>Do I need golden RTL?</strong></summary>
-
-No. Both RTL recovery and Hardware Trojan auditing run **golden-free** from the target netlist alone. Existing RTL can also be checked directly via formal equivalence verification.
-</details>
-
-<details>
-<summary><strong>Does Hardware Trojan auditing require full RTL recovery first?</strong></summary>
-
-No. Trojan auditing reuses NetX's 0-token structural analysis, semantic reasoning, and local formal verification directly on suspicious subcircuits and cone cuts without lifting the entire host netlist to RTL.
-</details>
-
-<details>
-<summary><strong>Which coding agents are supported?</strong></summary>
-
-`netx setup` auto-detects **Claude Code**, **Codex CLI**, and **DeepSeek DSH**; any other local MCP client connects via `netx setup --agent generic`.
-</details>
-
-<details>
-<summary><strong>What happens when a solver times out?</strong></summary>
-
-NetX returns `unknown` — never a false proof — with structured solver telemetry (proved outputs, cut frontier, bit cliff, or FF match status) so the agent can refine its proof strategy.
-</details>
-
-<details>
-<summary><strong>Does my netlist leave my machine?</strong></summary>
-
-All EDA parsing, AIG snapshots, formal solvers, and SQLite ledgers run strictly **locally**. Compact tool outputs returned over stdio MCP (dossiers, cone summaries, candidate RTL, diagnostics) are sent by your coding agent to its configured LLM API provider unless you use a local model.
-</details>
+| **Demos** | [RTL recovery (live)](https://formind-lab.github.io/NetX/demo/) · [RTL recovery (local)](docs/demo/index.html) · [Trojan audit (live)](https://formind-lab.github.io/NetX/demo/trojan.html) · [Trojan audit (local)](docs/demo/trojan.html) |
 
 ---
 
 ## Roadmap
-
-Core combinational & sequential RTL recovery, formal equivalence verification, verified RTL simplification, and downstream Hardware Trojan auditing are built in today. Upcoming directions:
 
 - **Functional ECO**: neuro-symbolic netlist repair and resource-aware patch synthesis atop NetX's structural and formal kernel.
 - **IP auditing & verified circuit optimization**: extending semantic lifting and equivalence-preserving rewrites to broader post-synthesis workflows.
