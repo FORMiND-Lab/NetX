@@ -4,14 +4,20 @@ NetX runs as a local MCP server, CLI, and agent Skill on **Linux** and **macOS**
 
 ---
 
-## Release Channel: Stable vs. Development Branch (`trojan`)
+## Release Channel: Core Framework vs. Development Branch (`trojan`)
 
 | Channel | Included Capabilities | How to Install |
 | :--- | :--- | :--- |
-| **Development branch (`trojan`)** | Combinational & sequential RTL recovery, formal equivalence verification, RTL simplification, **and Hardware Trojan auditing (`audit_*`)** | Source checkout (below) |
-| **Stable PyPI (`netx-eda v2.0.0`)** | Combinational & sequential RTL recovery, formal equivalence verification, and RTL simplification *(does not yet include `audit_*` Trojan tools)* | `uvx netx-eda setup` |
+| **Core Framework (`netx-eda v2.0.0`, PyPI)** | Combinational & sequential RTL recovery, formal equivalence verification, and verified RTL simplification | `uvx netx-eda setup` |
+| **Development branch (`trojan`, source)** | Core framework **plus downstream Hardware Trojan auditing (`audit_*`)** | Source checkout (below) |
 
-### Install from source (`trojan` branch — full feature set including Hardware Trojan auditing)
+### Install core framework (`v2.0.0` from PyPI)
+
+```sh
+uvx netx-eda setup
+```
+
+### Install from source (`trojan` branch — includes Hardware Trojan auditing)
 
 ```sh
 git clone -b trojan https://github.com/FORMiND-Lab/NetX.git
@@ -21,12 +27,6 @@ uv run netx setup
 ```
 
 Running `uv run netx setup` from a local checkout registers the checkout's Python environment (`-m netx.server.mcp` with `PYTHONPATH` set to your repo) and installs the updated `skills/netx/` skill files (including `trojan-audit-guide.md`).
-
-### Install stable release (`v2.0.0` from PyPI — RTL recovery & formal equivalence)
-
-```sh
-uvx netx-eda setup
-```
 
 ---
 

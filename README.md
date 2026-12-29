@@ -6,7 +6,7 @@
 
 <p>
   Give your coding agent a gate-level netlist.<br />
-  Recover readable RTL, prove equivalence, and detect hardware Trojans with formal evidence.
+  Recover readable behavioral RTL and formally prove equivalence — with built-in downstream workflows such as golden-free Hardware Trojan auditing.
 </p>
 
 <p>
@@ -30,7 +30,7 @@
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/figures/netx-hero-dark.png" />
   <source media="(prefers-color-scheme: light)" srcset="docs/figures/netx-hero.png" />
-  <img src="docs/figures/netx-hero.png" alt="NetX transforms flattened gate-level netlists into formally proved behavioral RTL and boundary-checked Hardware Trojan localizations" width="900" />
+  <img src="docs/figures/netx-hero.png" alt="NetX turns a 190-primitive flattened sequential gate-level netlist into a formally proved 12-bit up/down counter in readable behavioral Verilog" width="900" />
 </picture>
 
 </div>
@@ -41,19 +41,19 @@
 
 Requires **Linux or macOS**, **Python 3.10+**, and [`uv`](https://docs.astral.sh/uv/). Works with **Claude Code**, **Codex CLI**, **DeepSeek DSH**, and any local MCP-compatible coding agent.
 
-**Full feature set (`trojan` branch — includes Hardware Trojan auditing `audit_*`)**:
+**Core framework (`netx-eda v2.0.0` from PyPI — combinational & sequential RTL recovery, formal equivalence, verified simplification)**:
+
+```sh
+uvx netx-eda setup
+```
+
+**With Hardware Trojan auditing (`trojan` branch source checkout — adds golden-free `audit_*` tools)**:
 
 ```sh
 git clone -b trojan https://github.com/FORMiND-Lab/NetX.git
 cd NetX
 uv sync
 uv run netx setup
-```
-
-**Stable PyPI release (`netx-eda v2.0.0` — RTL recovery & formal equivalence only)**:
-
-```sh
-uvx netx-eda setup
 ```
 
 > `setup` installs local EDA solvers privately into `~/.netx/toolchain`, detects installed coding agents, previews configuration changes, and connects the NetX MCP server and Skill. Restart your coding agent when finished. See [Installation & Setup](docs/guides/installation.md) for toolchain details, `--agent generic`, upgrades, `doctor`, and troubleshooting.
@@ -71,22 +71,29 @@ Once connected, prompt your agent directly (or invoke `/netx`):
 
 ## What NetX Can Do
 
-NetX handles both **combinational** and **sequential** gate-level netlists (`.v`, `.sv`, `.aig`), auto-detecting target structure and optional sibling `cells.v` / `contract.json` files. Hardware Trojan auditing runs golden-free directly on flattened gate-level Verilog.
+NetX is a **core framework for gate-level netlist semantic recovery and formal verification**, together with **downstream security and EDA workflows** built on the same structural analysis and formal solver primitives.
 
-| Capability | Input | What You Get | Verification Evidence |
+### Core Framework
+
+Auto-detects combinational and sequential targets (`.v`, `.sv`, `.aig`) along with optional sibling `cells.v` and `contract.json` files:
+
+| Capability | Input | What You Get | Formal Evidence |
 | :--- | :--- | :--- | :--- |
 | **Combinational reverse engineering** | Flattened `.v`, `.sv`, or `.aig` | Compact, readable behavioral Verilog | Whole-circuit CEC / SMT / SCA proof receipt (`witnesses.json`) |
 | **Sequential RTL recovery** | Gate-level sequential netlist (`DFF`s) | Word-level `always @(posedge clk)` RTL | Unbounded SEC + register bijection & Reset-NI certificate (`seq_certificate.json`) |
 | **Formal equivalence verification** | Original netlist + candidate RTL | `proved`, `refuted`, or `unknown` verdict | Counterexample + UNSAT-core lines (comb.) or cycle-by-cycle `sim_diff` (seq.) |
 | **Verified RTL simplification** | Verified behavioral RTL | Lower-cost refactored RTL (`pyslang` audit) | Transitive equivalence rewrite (`check_rtl_rewrite`, `SEQ_TRANS`) |
-| **Hardware Trojan detection** | Flattened gate-level `.v` (no golden RTL) | Clean / Trojaned verdict + trigger & payload behavior | 0-token structural triage + formal cone equivalence & BMC trigger witness |
-| **Gate-level Trojan localization** | Suspected gate-level `.v` | Exact original Verilog gate instance list (`g*`) | Backward cone cut (`stop_nets`), alias filtering, `shared_fanout = 0` check |
+
+### Downstream Applications
+
+- **Hardware Trojan detection & gate-level localization** *(available on `trojan`)*: Runs **golden-free** directly on flattened gate-level Verilog by **reusing NetX's structural analysis, agent-guided semantic reasoning, and local formal verification** — without requiring whole-circuit RTL recovery first. Zero-token structural triage flags anomalous cones, local formal checks (`ABC CEC` + bounded model checking) prove trigger and payload semantics, and backward boundary tracing (`shared_fanout = 0`) exports exact original Verilog Trojan gate instances.
+- **Extensible to future EDA tasks**: The same structural probing, semantic lifting, and formal verification kernel naturally extends to **Functional ECO**, **IP auditing**, and **verified circuit optimization**.
 
 ---
 
 ## Interactive Showcases
 
-### What does this circuit compute? — `ICCAD'22 test02`
+### Core RTL Recovery — `ICCAD'22 test02`
 
 > *"Recover compact high-level behavioral Verilog from `test02/top_primitive.v` and formally prove equivalence."*
 
@@ -102,7 +109,7 @@ NetX lifts a **58-gate** flattened carry-save netlist into **`assign out1 = (in1
 
 ---
 
-### Is there a Trojan in this circuit? — `ICCAD'25 design22`
+### Downstream Application: Hardware Trojan Auditing — `ICCAD'25 design22`
 
 > *"Audit `design22.v` for Hardware Trojans without golden RTL, verify any suspicious subcircuits, and export the exact Trojan gates."*
 
@@ -121,20 +128,23 @@ Starting from an unaudited **401-gate** sequential netlist with zero golden RTL,
 
 ## How NetX Works
 
-RTL recovery and Hardware Trojan auditing share one closed-loop pipeline: **0-token local analysis** indexes the circuit, your **coding agent** steers hypotheses over MCP, and a **local formal kernel** checks every claim against the original netlist.
+NetX couples **deterministic structural analysis**, **agent-guided semantic lifting**, and **local formal verification** in one counterexample-guided loop:
 
 <p align="center">
   <picture>
     <source media="(prefers-color-scheme: dark)" srcset="docs/figures/netx-architecture-dark.png" />
     <source media="(prefers-color-scheme: light)" srcset="docs/figures/netx-architecture.png" />
-    <img src="docs/figures/netx-architecture.png" alt="NetX closed-loop visual architecture: 0-token structural analysis, agent-guided RTL recovery and Hardware Trojan auditing, shared LCF formal proof kernel, and verified outputs" width="900" />
+    <img src="docs/figures/netx-architecture.png" alt="NetX core architecture on ICCAD'22 test02: Gate-Level Netlist to Structural Analysis, Agent-Guided Semantic Recovery, Formal Verification miter with local counterexample feedback, and Verified Behavioral RTL" width="900" />
   </picture>
 </p>
 
-1. **0-token structural analysis**: Hashes the untouched netlist (`original_source_sha256`) and runs deterministic register grouping, cone folding, and zero-name-loss anomaly triage before spending LLM tokens.
-2. **Agent-guided workflows**: Your coding agent queries compact cones and dossiers over MCP to lift behavioral RTL (`cuts`, `split`, `state_map`, LCF tactics) or audit candidate Trojan subcircuits (`audit_batch`, `audit_equiv`, BMC witnesses).
-3. **Shared formal proof kernel**: Local solvers (`Yosys`, `ABC`, `Arisca`, `Bitwuzla`, `Z3`, `rIC3`, `SBY`, `Icarus Verilog`) verify every candidate against the original netlist.
-4. **Closed-loop refinement**: Counterexamples (`refuted`) and solver telemetry (`unknown`) loop back to the agent; accepted outputs export hash-bound certificates or boundary-checked gate lists (`shared_fanout = 0`).
+1. **Gate-level netlist ingestion**: Loads flattened `.v`, `.sv`, or `.aig` netlists and binds an immutable hash (`original_source_sha256`) to the untouched source.
+2. **Structural analysis**: Runs deterministic 0-token fan-in cone extraction, register grouping, and structural probing before spending LLM tokens.
+3. **Agent-guided semantic recovery**: Your coding agent queries compact cones over MCP, recognizes arithmetic and control structures, and synthesizes candidate behavioral RTL.
+4. **Formal verification & counterexample refinement**: Local solvers (`Yosys`, `ABC`, `Arisca`, `Bitwuzla`, `Z3`, `rIC3`, `SBY`, `Icarus Verilog`) check the candidate against the original netlist. Concrete counterexamples (`refuted`) and structured solver telemetry (`unknown`) loop straight back to the agent for targeted refinement.
+5. **Verified behavioral RTL**: Once formally discharged (`proved`), NetX emits compact behavioral Verilog backed by a replayable equivalence certificate — and optionally simplifies operator cost while preserving transitive equivalence.
+
+Downstream workflows such as **Hardware Trojan auditing** reuse these same structural probing, semantic reasoning, and local formal verification primitives directly on suspicious subcircuits without needing whole-circuit RTL recovery first.
 
 ---
 
@@ -186,15 +196,15 @@ No. Both RTL recovery and Hardware Trojan auditing run **golden-free** from the 
 </details>
 
 <details>
-<summary><strong>Which coding agents are supported?</strong></summary>
+<summary><strong>Does Hardware Trojan auditing require full RTL recovery first?</strong></summary>
 
-`netx setup` auto-detects **Claude Code**, **Codex CLI**, and **DeepSeek DSH**; any other local MCP client connects via `netx setup --agent generic`.
+No. Trojan auditing reuses NetX's 0-token structural analysis, semantic reasoning, and local formal verification directly on suspicious subcircuits and cone cuts without lifting the entire host netlist to RTL.
 </details>
 
 <details>
-<summary><strong>How are results verified?</strong></summary>
+<summary><strong>Which coding agents are supported?</strong></summary>
 
-RTL recovery requires whole-artifact formal equivalence (`status = "proved"`) with replayable certificates (`witnesses.json` / `seq_certificate.json`). Trojan audits combine proved subcircuit equations, bounded trigger witnesses, and deterministic `shared_fanout` boundary checks.
+`netx setup` auto-detects **Claude Code**, **Codex CLI**, and **DeepSeek DSH**; any other local MCP client connects via `netx setup --agent generic`.
 </details>
 
 <details>
@@ -213,9 +223,10 @@ All EDA parsing, AIG snapshots, formal solvers, and SQLite ledgers run strictly 
 
 ## Roadmap
 
-Combinational & sequential RTL recovery, formal equivalence verification, verified RTL simplification, and golden-free Hardware Trojan detection & localization are built in today. Upcoming directions:
+Core combinational & sequential RTL recovery, formal equivalence verification, verified RTL simplification, and downstream Hardware Trojan auditing are built in today. Upcoming directions:
 
-- **Functional ECO**: neuro-symbolic netlist repair and resource-aware patch synthesis built atop NetX's formal verification kernel.
+- **Functional ECO**: neuro-symbolic netlist repair and resource-aware patch synthesis atop NetX's structural and formal kernel.
+- **IP auditing & verified circuit optimization**: extending semantic lifting and equivalence-preserving rewrites to broader post-synthesis workflows.
 - **Multi-clock & SRAM-macro sequential recovery**: black-box memory abstraction and CDC-aware sequential equivalence checking.
 
 ---
