@@ -41,22 +41,11 @@
 
 Requires **Linux or macOS**, **Python 3.10+**, and [`uv`](https://docs.astral.sh/uv/). Works with **Claude Code**, **Codex CLI**, **DeepSeek DSH**, and any local MCP-compatible coding agent.
 
-**Core framework (`netx-eda v2.0.0` from PyPI — combinational & sequential RTL recovery, formal equivalence, verified simplification)**:
-
 ```sh
 uvx netx-eda setup
 ```
 
-**With Hardware Trojan auditing (`trojan` branch source checkout — adds golden-free `audit_*` tools)**:
-
-```sh
-git clone -b trojan https://github.com/FORMiND-Lab/NetX.git
-cd NetX
-uv sync
-uv run netx setup
-```
-
-> `setup` installs local EDA solvers privately into `~/.netx/toolchain`, detects installed coding agents, previews configuration changes, and connects the NetX MCP server and Skill. Restart your coding agent when finished. See [Installation & Setup](docs/guides/installation.md) for toolchain details, `--agent generic`, upgrades, `doctor`, and troubleshooting.
+> `setup` installs local EDA solvers privately into `~/.netx/toolchain`, detects installed coding agents, previews configuration changes, and connects the NetX MCP server and Skill. Restart your coding agent when finished. See [Installation & Setup](docs/guides/installation.md) for source installs, toolchain details, `--agent generic`, upgrades, `doctor`, and troubleshooting.
 
 ### Try asking your agent
 
@@ -86,7 +75,7 @@ Auto-detects combinational and sequential targets (`.v`, `.sv`, `.aig`) along wi
 
 ### Downstream Applications
 
-- **Hardware Trojan detection & gate-level localization** *(available on `trojan`)*: Runs **golden-free** directly on flattened gate-level Verilog by **reusing NetX's structural analysis, agent-guided semantic reasoning, and local formal verification** — without requiring whole-circuit RTL recovery first. Zero-token structural triage flags anomalous cones, local formal checks (`ABC CEC` + bounded model checking) prove trigger and payload semantics, and backward boundary tracing (`shared_fanout = 0`) exports exact original Verilog Trojan gate instances.
+- **Hardware Trojan detection & gate-level localization**: Runs **golden-free** directly on flattened gate-level Verilog by **reusing NetX's structural analysis, agent-guided semantic reasoning, and local formal verification** — without requiring whole-circuit RTL recovery first. Zero-token structural triage flags anomalous cones, local formal checks (`ABC CEC` + bounded model checking) prove trigger and payload semantics, and backward boundary tracing (`shared_fanout = 0`) exports exact original Verilog Trojan gate instances.
 - **Extensible to future EDA tasks**: The same structural probing, semantic lifting, and formal verification kernel naturally extends to **Functional ECO**, **IP auditing**, and **verified circuit optimization**.
 
 ---
@@ -114,15 +103,14 @@ NetX lifts a **58-gate** flattened carry-save netlist into **`assign out1 = (in1
 > *"Audit `design22.v` for Hardware Trojans without golden RTL, verify any suspicious subcircuits, and export the exact Trojan gates."*
 
 <p align="center">
-  <a href="docs/demo/trojan.html">
+  <a href="https://formind-lab.github.io/NetX/demo/trojan.html">
     <img src="docs/figures/applications/trojan-demo-showcase.png" alt="NetX Hardware Trojan discovery, verification, and localization on ICCAD 2025 Problem A design22: 401 gates to 3 structural candidates to 33/33 localized Trojan gates" width="900" />
   </a>
 </p>
 
 Starting from an unaudited **401-gate** sequential netlist with zero golden RTL, NetX flags **3 structural candidates**, uses formal cone equivalence (`ABC CEC`) to rule out **2 benign Host circuits**, and isolates a 2-cycle **`0xAA → 0x55`** trigger feeding Host output `n245`. Backward tracing from cut `n6` and a `shared_fanout` boundary check catch an omitted private reset inverter (`g6`), localizing all **33 / 33 Trojan gates** (`0 FP · 0 FN`).
 
-[Interactive HTML walkthrough (open locally from repo)](docs/demo/trojan.html) · [View evaluation report](docs/applications/README.md)  
-<sub>*Open `docs/demo/trojan.html` locally in a browser from a cloned checkout (hosted GitHub Pages link will go live after `trojan` merges to `main`).*</sub>
+[Explore live interactive demo](https://formind-lab.github.io/NetX/demo/trojan.html) · [Local HTML](docs/demo/trojan.html) · [View evaluation report](docs/applications/README.md)
 
 ---
 
@@ -169,7 +157,7 @@ See [Formal Verification & Trust Model](docs/guides/verification.md) for full de
 
 | Topic | Document |
 | :--- | :--- |
-| **Installation, channels & toolchain** | [`docs/guides/installation.md`](docs/guides/installation.md) |
+| **Installation & toolchain** | [`docs/guides/installation.md`](docs/guides/installation.md) |
 | **Formal verification & trust model** | [`docs/guides/verification.md`](docs/guides/verification.md) |
 | **Agent Skill & MCP routing overview** | [`skills/netx/SKILL.md`](skills/netx/SKILL.md) |
 | **Combinational proof strategies** | [`skills/netx/references/strategy-guide.md`](skills/netx/references/strategy-guide.md) |
@@ -177,7 +165,7 @@ See [Formal Verification & Trust Model](docs/guides/verification.md) for full de
 | **Hardware Trojan auditing workflow** | [`skills/netx/references/trojan-audit-guide.md`](skills/netx/references/trojan-audit-guide.md) |
 | **Combinational & sequential benchmarks** | [`docs/benchmarks/README.md`](docs/benchmarks/README.md) |
 | **Hardware Trojan evaluation report (`ICCAD'25`)** | [`docs/applications/README.md`](docs/applications/README.md) |
-| **Interactive demos** | [RTL recovery (live)](https://formind-lab.github.io/NetX/demo/) · [RTL recovery (local)](docs/demo/index.html) · [Trojan audit (local)](docs/demo/trojan.html) |
+| **Interactive demos** | [RTL recovery (live)](https://formind-lab.github.io/NetX/demo/) · [RTL recovery (local)](docs/demo/index.html) · [Trojan audit (live)](https://formind-lab.github.io/NetX/demo/trojan.html) · [Trojan audit (local)](docs/demo/trojan.html) |
 
 ---
 

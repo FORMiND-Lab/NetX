@@ -4,29 +4,22 @@ NetX runs as a local MCP server, CLI, and agent Skill on **Linux** and **macOS**
 
 ---
 
-## Release Channel: Core Framework vs. Development Branch (`trojan`)
-
-| Channel | Included Capabilities | How to Install |
-| :--- | :--- | :--- |
-| **Core Framework (`netx-eda v2.0.0`, PyPI)** | Combinational & sequential RTL recovery, formal equivalence verification, and verified RTL simplification | `uvx netx-eda setup` |
-| **Development branch (`trojan`, source)** | Core framework **plus downstream Hardware Trojan auditing (`audit_*`)** | Source checkout (below) |
-
-### Install core framework (`v2.0.0` from PyPI)
+## Install NetX
 
 ```sh
 uvx netx-eda setup
 ```
 
-### Install from source (`trojan` branch — includes Hardware Trojan auditing)
+### Install from source (development)
 
 ```sh
-git clone -b trojan https://github.com/FORMiND-Lab/NetX.git
+git clone https://github.com/FORMiND-Lab/NetX.git
 cd NetX
 uv sync
 uv run netx setup
 ```
 
-Running `uv run netx setup` from a local checkout registers the checkout's Python environment (`-m netx.server.mcp` with `PYTHONPATH` set to your repo) and installs the updated `skills/netx/` skill files (including `trojan-audit-guide.md`).
+Running `uv run netx setup` from a local checkout registers the checkout's Python environment (`-m netx.server.mcp` with `PYTHONPATH` set to your repo) and installs the local `skills/netx/` skill files.
 
 ---
 
@@ -40,7 +33,7 @@ Running `uv run netx setup` from a local checkout registers the checkout's Pytho
    - **Codex CLI** (`--agent codex`)
    - **DeepSeek DSH** (`--agent dsh`)
    - **Any other local MCP agent** (`--agent generic` prints a ready-to-paste stdio MCP config invoking `netx-mcp` / `python -m netx.server.mcp`)
-3. **Installs the NetX Skill** (`SKILL.md` + reference guides) so your agent routes recovery, equivalence, simplification, and Trojan-audit requests automatically.
+3. **Installs the NetX Skill** (`SKILL.md` + reference guides) so your agent routes RTL recovery, equivalence verification, simplification, and Hardware Trojan auditing requests automatically.
 
 Restart your coding agent after `setup` completes.
 
@@ -50,25 +43,23 @@ Restart your coding agent after `setup` completes.
 
 ```sh
 # Check local EDA binaries and Python dependencies
-uv run netx doctor           # from a source checkout
-uvx netx-eda doctor          # for the PyPI install
+uvx netx-eda doctor
 
 # Install missing EDA binaries only
-uv run netx install-tools
+uvx netx-eda install-tools
 
-# Upgrade PyPI install and refresh agent skills
+# Upgrade NetX and refresh agent skills
 uvx netx-eda@latest setup
 
 # Preview or remove NetX MCP + Skill entries from agents
-uv run netx uninstall --dry-run
-uv run netx uninstall
+uvx netx-eda uninstall --dry-run
+uvx netx-eda uninstall
 ```
 
 ---
 
 ## Troubleshooting
 
-- **Missing EDA tools**: Run `netx doctor` to see which binary failed to resolve, then re-run `netx install-tools` or set explicit paths via `NETX_YOSYS`, `NETX_ABC`, `NETX_ARISCA`, `NETX_BITWUZLA`, `NETX_IVERILOG`, `NETX_VVP`, or `NETX_SBY`.
-- **Agent does not see `audit_*` tools**: Verify you installed from the `trojan` source checkout (`uv run netx setup` inside the cloned repository) rather than PyPI `netx-eda v2.0.0`, then restart your coding agent.
+- **Missing EDA tools**: Run `uvx netx-eda doctor` to see which binary failed to resolve, then re-run `uvx netx-eda install-tools` or set explicit paths via `NETX_YOSYS`, `NETX_ABC`, `NETX_ARISCA`, `NETX_BITWUZLA`, `NETX_IVERILOG`, `NETX_VVP`, or `NETX_SBY`.
 - **Custom workspace location**: Pass `--workspace /path/to/dir` or set `NETX_WORKSPACE` in the MCP server environment.
-- **Running the interactive Trojan HTML demo locally**: Open [`docs/demo/trojan.html`](../demo/trojan.html) directly in a local browser from your cloned repository (`open docs/demo/trojan.html` on macOS or `xdg-open docs/demo/trojan.html` on Linux).
+- **Running interactive HTML demos locally**: Open [`docs/demo/index.html`](../demo/index.html) or [`docs/demo/trojan.html`](../demo/trojan.html) directly in a local browser from a cloned repository (`open docs/demo/trojan.html` on macOS or `xdg-open docs/demo/trojan.html` on Linux).
