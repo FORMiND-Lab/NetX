@@ -11,8 +11,8 @@
 
 <p>
   <a href="https://pypi.org/project/netx-eda/"><img src="https://img.shields.io/pypi/v/netx-eda?style=flat-square&color=15803D" alt="PyPI" /></a>
-  <a href="pyproject.toml"><img src="https://img.shields.io/badge/python-3.10%2B-1D4ED8?style=flat-square" alt="Python 3.10+" /></a>
-  <a href="LICENSE"><img src="https://img.shields.io/badge/license-Apache--2.0-52525B?style=flat-square" alt="License: Apache-2.0" /></a>
+  <a href="https://github.com/FORMiND-Lab/NetX/blob/main/pyproject.toml"><img src="https://img.shields.io/badge/python-3.10%2B-1D4ED8?style=flat-square" alt="Python 3.10+" /></a>
+  <a href="https://github.com/FORMiND-Lab/NetX/blob/main/LICENSE"><img src="https://img.shields.io/badge/license-Apache--2.0-52525B?style=flat-square" alt="License: Apache-2.0" /></a>
 </p>
 
 <p>
@@ -25,9 +25,9 @@
 <br />
 
 <picture>
-  <source media="(prefers-color-scheme: dark)" srcset="docs/figures/netx-hero-dark.png" />
-  <source media="(prefers-color-scheme: light)" srcset="docs/figures/netx-hero.png" />
-  <img src="docs/figures/netx-hero.png" alt="NetX turns a 190-primitive flattened sequential gate-level netlist into a formally proved 12-bit up/down counter in readable behavioral Verilog" width="900" />
+  <source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/FORMiND-Lab/NetX/main/docs/figures/netx-hero-dark.png" />
+  <source media="(prefers-color-scheme: light)" srcset="https://raw.githubusercontent.com/FORMiND-Lab/NetX/main/docs/figures/netx-hero.png" />
+  <img src="https://raw.githubusercontent.com/FORMiND-Lab/NetX/main/docs/figures/netx-hero.png" alt="NetX turns a 190-primitive flattened sequential gate-level netlist into a formally proved 12-bit up/down counter in readable behavioral Verilog" width="900" />
 </picture>
 
 </div>
@@ -42,7 +42,7 @@ Requires **Linux or macOS**, **Python 3.10+**, and [`uv`](https://docs.astral.sh
 uvx netx-eda setup
 ```
 
-> `setup` installs local EDA solvers privately into `~/.netx/toolchain`, detects installed coding agents, previews configuration changes, and connects the NetX MCP server and Skill. Restart your coding agent when finished. See [Installation & Setup](docs/guides/installation.md) for source installs, toolchain details, `--agent generic`, upgrades, `doctor`, and troubleshooting.
+> `setup` installs local EDA solvers privately into `~/.netx/toolchain`, detects installed coding agents, previews configuration changes, and connects the NetX MCP server and Skill. Restart your coding agent when finished. See [Installation & Setup](https://github.com/FORMiND-Lab/NetX/blob/main/docs/guides/installation.md) for source installs, toolchain details, `--agent generic`, upgrades, `doctor`, and troubleshooting.
 
 ### Try asking your agent
 
@@ -63,13 +63,13 @@ Once connected, prompt your agent directly (or invoke `/netx`):
 
 <p align="center">
   <a href="https://formind-lab.github.io/NetX/demo/">
-    <img src="docs/figures/demo/test02-before-after.png" alt="NetX RTL recovery showcase on ICCAD'22 test02: 58 primitive gates lifted to 2 verified RTL operators" width="900" />
+    <img src="https://raw.githubusercontent.com/FORMiND-Lab/NetX/main/docs/figures/demo/test02-before-after.png" alt="NetX RTL recovery showcase on ICCAD'22 test02: 58 primitive gates lifted to 2 verified RTL operators" width="900" />
   </a>
 </p>
 
 NetX lifts a **58-gate** flattened carry-save netlist into **`assign out1 = (in1 * in2) + in3;`** (**2 RTL operators**, **−96.6%** cost). In the walkthrough, NetX isolates per-bit fan-in cones (`out1[0..3]`), catches a sign bug via UNSAT-core counterexample localization, and certifies whole-circuit equivalence against the untouched gate netlist.
 
-[Demo](https://formind-lab.github.io/NetX/demo/) · [Local HTML](docs/demo/index.html) · [Benchmarks](docs/benchmarks/README.md)
+[Demo](https://formind-lab.github.io/NetX/demo/) · [Local HTML](https://github.com/FORMiND-Lab/NetX/blob/main/docs/demo/index.html) · [Benchmarks](https://github.com/FORMiND-Lab/NetX/blob/main/docs/benchmarks/README.md)
 
 ---
 
@@ -79,13 +79,13 @@ NetX lifts a **58-gate** flattened carry-save netlist into **`assign out1 = (in1
 
 <p align="center">
   <a href="https://formind-lab.github.io/NetX/demo/trojan.html">
-    <img src="docs/figures/applications/trojan-demo-showcase.png" alt="NetX Hardware Trojan discovery, verification, and localization on ICCAD 2025 Problem A design22: 401 gates to 3 structural candidates to 33/33 localized Trojan gates" width="900" />
+    <img src="https://raw.githubusercontent.com/FORMiND-Lab/NetX/main/docs/figures/applications/trojan-demo-showcase.png" alt="NetX Hardware Trojan discovery, verification, and localization on ICCAD 2025 Problem A design22: 401 gates to 3 structural candidates to 33/33 localized Trojan gates" width="900" />
   </a>
 </p>
 
 Starting from an unaudited **401-gate** sequential netlist with zero golden RTL, NetX flags **3 structural candidates**, uses formal cone equivalence (`ABC CEC`) to rule out **2 benign Host circuits**, and isolates a 2-cycle **`0xAA → 0x55`** trigger feeding Host output `n245`. Backward tracing from cut `n6` and a `shared_fanout` boundary check catch an omitted private reset inverter (`g6`), localizing all **33 / 33 Trojan gates** (`0 FP · 0 FN`).
 
-[Demo](https://formind-lab.github.io/NetX/demo/trojan.html) · [Local HTML](docs/demo/trojan.html) · [Evaluation report](docs/applications/README.md)
+[Demo](https://formind-lab.github.io/NetX/demo/trojan.html) · [Local HTML](https://github.com/FORMiND-Lab/NetX/blob/main/docs/demo/trojan.html) · [Evaluation report](https://github.com/FORMiND-Lab/NetX/blob/main/docs/applications/README.md)
 
 ---
 
@@ -95,9 +95,9 @@ NetX couples **deterministic structural analysis**, **agent-guided semantic lift
 
 <p align="center">
   <picture>
-    <source media="(prefers-color-scheme: dark)" srcset="docs/figures/netx-architecture-dark.png" />
-    <source media="(prefers-color-scheme: light)" srcset="docs/figures/netx-architecture.png" />
-    <img src="docs/figures/netx-architecture.png" alt="NetX core architecture on ICCAD'22 test02: Gate-Level Netlist to Structural Analysis, Agent-Guided Semantic Recovery, Formal Verification miter with local counterexample feedback, and Verified Behavioral RTL" width="900" />
+    <source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/FORMiND-Lab/NetX/main/docs/figures/netx-architecture-dark.png" />
+    <source media="(prefers-color-scheme: light)" srcset="https://raw.githubusercontent.com/FORMiND-Lab/NetX/main/docs/figures/netx-architecture.png" />
+    <img src="https://raw.githubusercontent.com/FORMiND-Lab/NetX/main/docs/figures/netx-architecture.png" alt="NetX core architecture on ICCAD'22 test02: Gate-Level Netlist to Structural Analysis, Agent-Guided Semantic Recovery, Formal Verification miter with local counterexample feedback, and Verified Behavioral RTL" width="900" />
   </picture>
 </p>
 
@@ -124,7 +124,7 @@ Downstream workflows such as **Hardware Trojan auditing** reuse these same struc
 - **LCF-style trusted kernel**: Agent exploration and custom Python proof scripts (`proof_script_path`) stay untrusted; every primitive obligation discharges through NetX's trusted kernel into static, replayable certificates.
 - **Explicit epistemic boundaries**: Structural triage (`audit_netlist`) and simulation (`sim_only`) are never treated as formal proofs; cone checks (`audit_equiv`) prove subcircuit behavior and bounded BMC checks finite-cycle reachability; only whole-artifact checks yield `status = "proved"`.
 
-See [Formal Verification & Trust Model](docs/guides/verification.md) for full details.
+See [Formal Verification & Trust Model](https://github.com/FORMiND-Lab/NetX/blob/main/docs/guides/verification.md) for full details.
 
 ---
 
@@ -132,15 +132,15 @@ See [Formal Verification & Trust Model](docs/guides/verification.md) for full de
 
 | Topic | Document |
 | :--- | :--- |
-| **Installation & toolchain** | [`docs/guides/installation.md`](docs/guides/installation.md) |
-| **Formal verification & trust model** | [`docs/guides/verification.md`](docs/guides/verification.md) |
-| **Agent Skill & MCP routing overview** | [`skills/netx/SKILL.md`](skills/netx/SKILL.md) |
-| **Combinational proof strategies** | [`skills/netx/references/strategy-guide.md`](skills/netx/references/strategy-guide.md) |
-| **Sequential recovery & SEC guide** | [`skills/netx/references/sequential-guide.md`](skills/netx/references/sequential-guide.md) |
-| **Hardware Trojan auditing workflow** | [`skills/netx/references/trojan-audit-guide.md`](skills/netx/references/trojan-audit-guide.md) |
-| **Combinational & sequential benchmarks** | [`docs/benchmarks/README.md`](docs/benchmarks/README.md) |
-| **Hardware Trojan evaluation report (`ICCAD'25`)** | [`docs/applications/README.md`](docs/applications/README.md) |
-| **Demos** | [RTL recovery (live)](https://formind-lab.github.io/NetX/demo/) · [RTL recovery (local)](docs/demo/index.html) · [Trojan audit (live)](https://formind-lab.github.io/NetX/demo/trojan.html) · [Trojan audit (local)](docs/demo/trojan.html) |
+| **Installation & toolchain** | [`docs/guides/installation.md`](https://github.com/FORMiND-Lab/NetX/blob/main/docs/guides/installation.md) |
+| **Formal verification & trust model** | [`docs/guides/verification.md`](https://github.com/FORMiND-Lab/NetX/blob/main/docs/guides/verification.md) |
+| **Agent Skill & MCP routing overview** | [`skills/netx/SKILL.md`](https://github.com/FORMiND-Lab/NetX/blob/main/skills/netx/SKILL.md) |
+| **Combinational proof strategies** | [`skills/netx/references/strategy-guide.md`](https://github.com/FORMiND-Lab/NetX/blob/main/skills/netx/references/strategy-guide.md) |
+| **Sequential recovery & SEC guide** | [`skills/netx/references/sequential-guide.md`](https://github.com/FORMiND-Lab/NetX/blob/main/skills/netx/references/sequential-guide.md) |
+| **Hardware Trojan auditing workflow** | [`skills/netx/references/trojan-audit-guide.md`](https://github.com/FORMiND-Lab/NetX/blob/main/skills/netx/references/trojan-audit-guide.md) |
+| **Combinational & sequential benchmarks** | [`docs/benchmarks/README.md`](https://github.com/FORMiND-Lab/NetX/blob/main/docs/benchmarks/README.md) |
+| **Hardware Trojan evaluation report (`ICCAD'25`)** | [`docs/applications/README.md`](https://github.com/FORMiND-Lab/NetX/blob/main/docs/applications/README.md) |
+| **Demos** | [RTL recovery (live)](https://formind-lab.github.io/NetX/demo/) · [RTL recovery (local)](https://github.com/FORMiND-Lab/NetX/blob/main/docs/demo/index.html) · [Trojan audit (live)](https://formind-lab.github.io/NetX/demo/trojan.html) · [Trojan audit (local)](https://github.com/FORMiND-Lab/NetX/blob/main/docs/demo/trojan.html) |
 
 ---
 
@@ -165,5 +165,5 @@ Contributions, bug reports, and ideas are welcome:
 
 - Workflow architecture inspired by [REA (Reverse Engineer Anything)](https://github.com/morluto/rea).
 - Built atop [Yosys](https://github.com/YosysHQ/yosys), [ABC](https://github.com/berkeley-abc/abc), [Arisca](https://github.com/LittleBlackCQ/arisca), [Bitwuzla](https://bitwuzla.github.io/), [Z3](https://github.com/Z3Prover/z3), [slang / pyslang](https://github.com/MikePopoloski/slang), [PySAT](https://pysathq.github.io/), and [Icarus Verilog](https://steveicarus.github.io/iverilog/).
-- Showcases and evaluation suites draw from ICCAD 2022 Problem A, ICCAD 2025 Problem A, the [EPFL Combinational Benchmark Suite](https://github.com/lsils/benchmarks), DANA / HAL, Dr. RTL, IWLS'05, ITC'99, MachSuite, RealBench, RTLMeter, and open-source RTL cores (see [`docs/benchmarks/README.md`](docs/benchmarks/README.md) and [`docs/applications/README.md`](docs/applications/README.md) for full provenance).
-- Licensed under the [Apache License 2.0](LICENSE).
+- Showcases and evaluation suites draw from ICCAD 2022 Problem A, ICCAD 2025 Problem A, the [EPFL Combinational Benchmark Suite](https://github.com/lsils/benchmarks), DANA / HAL, Dr. RTL, IWLS'05, ITC'99, MachSuite, RealBench, RTLMeter, and open-source RTL cores (see [`docs/benchmarks/README.md`](https://github.com/FORMiND-Lab/NetX/blob/main/docs/benchmarks/README.md) and [`docs/applications/README.md`](https://github.com/FORMiND-Lab/NetX/blob/main/docs/applications/README.md) for full provenance).
+- Licensed under the [Apache License 2.0](https://github.com/FORMiND-Lab/NetX/blob/main/LICENSE).
