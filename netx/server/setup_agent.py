@@ -73,6 +73,7 @@ def _mcp_launch_spec(workspace: str | None = None, *, allow_export_path: bool = 
         ('yosys-abc', 'NETX_ABC'),
         ('arisca', 'NETX_ARISCA'),
         ('bitwuzla', 'NETX_BITWUZLA'),
+        ('btormc', 'NETX_BTORMC'),
     ):
         p = diag['binaries'].get(bin_name, {}).get('path')
         if p:
@@ -743,13 +744,14 @@ def run_interactive_setup(
     bins = diag['binaries']
 
     print('1. Local EDA toolchain check:')
-    for name in ('yosys', 'yosys-abc', 'bitwuzla', 'arisca'):
+    setup_tools = ('yosys', 'yosys-abc', 'bitwuzla', 'btormc', 'arisca')
+    for name in setup_tools:
         info = bins.get(name, {})
         tag = 'OK' if info.get('available') else ('MISSING (required)' if info.get('required') else 'missing (optional)')
         loc = f" ({info['path']})" if info.get('path') else ''
         print(f'   - {name:10s}: {tag}{loc}')
 
-    missing_any = [t for t in ('yosys', 'yosys-abc', 'bitwuzla', 'arisca') if not bins.get(t, {}).get('available')]
+    missing_any = [t for t in setup_tools if not bins.get(t, {}).get('available')]
     if missing_any:
         default_yn = 'Y/n' if not diag['ready'] else 'y/N'
         ans = input(f'\nInstall missing EDA tools ({", ".join(missing_any)}) into {toolchain_dir()}? [{default_yn}]: ').strip().lower()

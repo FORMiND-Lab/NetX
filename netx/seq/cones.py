@@ -1580,21 +1580,56 @@ def extract_cones(
             g_entry["data_in_bits"] = [e[2] for e in en_infos if e is not None]
         groups_json.append(g_entry)
 
-    # Also resolve any inverted reset/clock bit used directly by FFs (rare, e.g., active-low reset inverted)
-    for g in groups:
-        for ctrl_b in (g.clk_bit, g.rst_bit):
-            if ctrl_b is not None and str(ctrl_b) not in bit_name_map:
-                cell = driver_of.get(ctrl_b)
-                if cell and cell["type"] == "$_NOT_":
-                    src_b = cell["connections"]["A"][0]
-                    if str(src_b) in bit_name_map:
-                        bit_name_map[str(ctrl_b)] = f"~{bit_name_map[str(src_b)]}"
-
     # Emit register-group cones (splitting > max_cone_gates into bit-slice sub-cones;
     # when `max_emitted_cones > 0` for NetX-Seq mega-circuits, cap redundant huge-cone emission!)
     cones: list[ConeSpec] = []
     cone_verilogs: dict[str, str] = {}
     cap_cones = max_emitted_cones > 0 and (len(groups) > max_emitted_cones or len(ffs) >= 400)
+
+    # Resolve any derived/inverted reset or clock bit used directly by FFs (e.g. active-low
+    # inverted reset or combinational async reset like `rst_ni && !jtag_unlock`)
+    emitted_ctrl_bits: set[int] = set()
+    for g in groups:
+        for ctrl_b in (g.clk_bit, g.rst_bit):
+            if ctrl_b is None or str(ctrl_b) in bit_name_map:
+                continue
+            cell = driver_of.get(ctrl_b)
+            if cell and cell["type"] == "$_NOT_":
+                src_b = cell["connections"]["A"][0]
+                if str(src_b) in bit_name_map:
+                    bit_name_map[str(ctrl_b)] = f"~{bit_name_map[str(src_b)]}"
+                    continue
+            if isinstance(ctrl_b, int) and ctrl_b not in emitted_ctrl_bits:
+                emitted_ctrl_bits.add(ctrl_b)
+                cid = f"cone_ctrl_{ctrl_b}"
+                cpath = cones_dir / f"{cid}.v"
+                in_ports, n_gates, n_bool = _emit_cone_module(
+                    cone_id=cid,
+                    target_bits=[ctrl_b],
+                    driver_of=driver_of,
+                    bit_to_source=bit_to_source,
+                    out_path=cpath,
+                )
+                if not cap_cones:
+                    cone_verilogs[cid] = cpath.read_text(encoding="utf-8")
+                cones.append(
+                    ConeSpec(
+                        cone_id=cid,
+                        kind="po_group",
+                        group_id=-(len(emitted_ctrl_bits)),
+                        slice_lo=0,
+                        slice_hi=0,
+                        out_width=1,
+                        n_gates=n_gates,
+                        n_bool=n_bool,
+                        input_ports=in_ports,
+                        target_bits=[ctrl_b],
+                        verilog_path=str(cpath),
+                        trivial=(n_gates <= 1 and n_bool <= 1),
+                    )
+                )
+                bit_name_map[str(ctrl_b)] = f"w_{cid}"
+
     emit_groups = groups[:max_emitted_cones] if cap_cones else groups
     for g in emit_groups:
         d_bits = [ffs[i].d_bit for i in g.ff_indices]
