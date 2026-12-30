@@ -488,6 +488,35 @@ def test_updater_check_only_and_auth_diagnostics() -> None:
     print("[PASS] updater_check_only_and_auth_diagnostics")
 
 
+def test_macos_bundle_verification() -> None:
+    from scripts import build_toolchain_bundle as bundle
+
+    env = {"PATH": "/usr/bin:/bin"}
+    with (
+        mock.patch.object(bundle, "sys", platform="darwin"),
+        mock.patch.object(bundle, "_limit_solver_memory", side_effect=ValueError("invalid RLIMIT_AS")),
+    ):
+        assert bundle._group_rss_bytes(os.getpgrp()) > 0
+        result = bundle._run_verify([sys.executable, "-c", "print('ready')"], env=env)
+        assert result.stdout.strip() == "ready"
+        sleeper = [sys.executable, "-c", "import time; time.sleep(10)"]
+        with mock.patch.object(bundle, "VERIFY_MEMORY_BYTES", 1):
+            try:
+                bundle._run_verify(sleeper, env=env)
+            except MemoryError as exc:
+                assert "RSS" in str(exc)
+            else:
+                raise AssertionError("expected the verification memory guard to fire")
+        with mock.patch.object(bundle, "VERIFY_TIMEOUT_SECONDS", 0.1):
+            try:
+                bundle._run_verify(sleeper, env=env)
+            except subprocess.TimeoutExpired as exc:
+                assert exc.timeout == 0.1
+            else:
+                raise AssertionError("expected the verification deadline to fire")
+    print("[PASS] macos_bundle_verification")
+
+
 def test_macos_review_unit_regressions() -> None:
     from netx.api.session import Session
     from netx.application import process as proc_mod
@@ -1738,6 +1767,7 @@ def main() -> int:
         test_no_removed_deps_at_import()
         test_darwin_export_root_prefix_normalization()
         test_updater_check_only_and_auth_diagnostics()
+        test_macos_bundle_verification()
         test_macos_review_unit_regressions()
         test_81da624_followup_unit_regressions()
         test_hyp_cut_frontend_budget_and_shortcircuit()
