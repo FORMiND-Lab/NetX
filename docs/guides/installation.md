@@ -27,6 +27,7 @@ Running `uv run netx setup` from a local checkout registers the checkout's Pytho
 
 1. **Checks and installs local EDA binaries** privately into `~/.netx/toolchain` without modifying system packages:
    - **Required**: `yosys` (RTL elaboration & AIG lowering), `yosys-abc` (CEC, `dprove`, PDR)
+   - Hardware Trojan trigger witnesses and sequential invariant checks require `btormc`. Both the prebuilt bundle and the OSS CAD Suite installer include it.
    - **Recommended / Optional**: `iverilog` & `vvp` (sequential co-simulation & `sim_diff`), `arisca` (algebraic SCA verification for wide multipliers/MACs), `bitwuzla` (word-level SMT & k-induction), `sby` (optional SymbiYosys frontend)
 2. **Auto-detects installed coding agents** and previews config changes before writing:
    - **Claude Code** (`--agent claude`)
@@ -60,6 +61,6 @@ uvx netx-eda uninstall
 
 ## Troubleshooting
 
-- **Missing EDA tools**: Run `uvx netx-eda doctor` to see which binary failed to resolve, then re-run `uvx netx-eda install-tools` or set explicit paths via `NETX_YOSYS`, `NETX_ABC`, `NETX_ARISCA`, `NETX_BITWUZLA`, `NETX_IVERILOG`, `NETX_VVP`, or `NETX_SBY`.
+- **Missing EDA tools**: Run `uvx netx-eda doctor` to see which binary failed to resolve, then re-run `uvx netx-eda install-tools` or set explicit paths via `NETX_YOSYS`, `NETX_ABC`, `NETX_ARISCA`, `NETX_BITWUZLA`, `NETX_BTORMC`, `NETX_IVERILOG`, `NETX_VVP`, or `NETX_SBY`.
 - **Custom workspace location**: Pass `--workspace /path/to/dir` or set `NETX_WORKSPACE` in the MCP server environment.
 - **Running HTML demos locally**: Open [`docs/demo/index.html`](../demo/index.html) or [`docs/demo/trojan.html`](../demo/trojan.html) directly in a local browser from a cloned repository (`open docs/demo/trojan.html` on macOS or `xdg-open docs/demo/trojan.html` on Linux).

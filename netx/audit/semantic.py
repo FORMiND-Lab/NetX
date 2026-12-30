@@ -1460,7 +1460,7 @@ def audit_verify_invariant(
 
         rem_to = max(5.0, timeout_s - (time.monotonic() - t0))
         rc2, out2, err2, to2 = _run_guarded_solver(
-            ["btormc", "-kmax", str(eff_k), str(btor_path)],
+            [os.environ.get("NETX_BTORMC", "btormc"), "--kmax", str(eff_k), str(btor_path)],
             timeout_s=rem_to,
             mem_limit_mb=mem_mb,
             cwd=td,

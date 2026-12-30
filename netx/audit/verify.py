@@ -1987,7 +1987,7 @@ def audit_trigger_witness(
             else:
                 rem_to = max(3.0, float(timeout_s) - (time.monotonic() - t0))
                 rc_b, out_b, err_b, to_b = _run_guarded(
-                    ["btormc", "--kmax", str(eff_k), str(btor_path)],
+                    [os.environ.get("NETX_BTORMC", "btormc"), "--kmax", str(eff_k), str(btor_path)],
                     timeout_s=rem_to,
                     cwd=td,
                 )

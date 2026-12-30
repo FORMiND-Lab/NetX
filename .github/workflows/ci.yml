@@ -28,7 +28,7 @@ jobs:
           uv sync --locked --extra dev
           test -z "$(git status --porcelain)"
 
-      - name: Run packaging & setup regression checks
+      - name: Run unit tests without EDA tools
         run: uv run --no-sync python scripts/ci_smoke.py --mode unit
 
   clean-room-e2e:
@@ -46,12 +46,14 @@ jobs:
         with:
           enable-cache: true
 
-      - name: Verify no pre-installed Yosys or ABC on runner
+      - name: Check for pre-installed solvers
         run: |
-          if command -v yosys >/dev/null 2>&1 || command -v yosys-abc >/dev/null 2>&1; then
-            echo "Expected clean-room runner without pre-installed yosys/yosys-abc" >&2
-            exit 1
-          fi
+          for tool in yosys yosys-abc btormc; do
+            if command -v "$tool" >/dev/null 2>&1; then
+              echo "Unexpected pre-installed solver on clean runner: $tool" >&2
+              exit 1
+            fi
+          done
 
       - name: Install NetX standalone via uv tool (outside repo)
         env:
@@ -70,11 +72,12 @@ jobs:
           mkdir -p "$HOME"
           cd "${{ runner.temp }}"
           "$UV_TOOL_BIN_DIR/netx" setup --agent codex --install --install-tools --skip-arisca
+          test -x "$HOME/.netx/toolchain/bin/btormc"
           test -f "$HOME/.codex/config.toml"
           test -f "$HOME/.agents/skills/netx/SKILL.md"
           test -f "$HOME/.agents/skills/netx/.netx-managed.json"
 
-      - name: Run standalone E2E smoke (doctor -> open -> refute -> prove -> export)
+      - name: Run standalone E2E tests for RTL recovery and hardware Trojan auditing
         env:
           HOME: ${{ runner.temp }}/clean-home
           UV_TOOL_BIN_DIR: ${{ runner.temp }}/netx-bin

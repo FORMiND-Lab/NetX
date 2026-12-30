@@ -8,6 +8,7 @@ Usage:
 from __future__ import annotations
 
 import argparse
+import asyncio
 import hashlib
 import io
 import json
@@ -18,9 +19,19 @@ import sys
 import tempfile
 from unittest import mock
 
-_REPO_ROOT = str(Path(__file__).resolve().parents[1])
-if _REPO_ROOT not in sys.path:
-    sys.path.insert(0, _REPO_ROOT)
+_EXPECTED_CORE_TOOLS = [
+    "audit_batch", "audit_cone", "audit_equiv", "audit_export_gates", "audit_netlist",
+    "audit_rtl_cost", "audit_semantic_lift", "audit_trigger_witness", "audit_verify_invariant",
+    "audit_verify_invariants", "cancel_job", "check_rtl", "check_rtl_rewrite",
+    "inspect_evidence", "open_target", "poll_job", "recover_rtl",
+]
+
+
+def _mcp_result(raw) -> dict:
+    if isinstance(raw, tuple) and len(raw) == 2 and isinstance(raw[1], dict):
+        return raw[1]
+    blocks = raw[0] if isinstance(raw, tuple) else raw
+    return json.loads(blocks[0].text)
 
 
 def _write_gate_level_adder4(path: Path) -> None:
@@ -880,7 +891,7 @@ def test_v11_uvx_private_toolchain_and_uninstall() -> None:
         # 2. Private `~/.netx/toolchain` bundle install + discovery (without touching ~/.local)
         src_tc = root / "bundle-src" / "netx-toolchain"
         (src_tc / "bin").mkdir(parents=True)
-        for nm in ("yosys", "yosys-abc", "bitwuzla", "iverilog", "vvp", "sby", "arisca"):
+        for nm in ("yosys", "yosys-abc", "bitwuzla", "btormc", "iverilog", "vvp", "sby", "arisca"):
             bp = src_tc / "bin" / nm
             bp.write_text("#!/bin/sh\necho ok\n", encoding="utf-8")
             bp.chmod(0o755)
@@ -896,6 +907,8 @@ def test_v11_uvx_private_toolchain_and_uninstall() -> None:
             assert not (home / ".local" / "bin").exists()
             diag = toolchain.diagnose_environment()
             assert diag["ready"] is True and diag["binaries"]["yosys"]["source"] == "bundled", diag
+            assert diag["binaries"]["btormc"]["source"] == "bundled", diag
+            assert setup_agent._mcp_launch_spec()["env"]["NETX_BTORMC"] == diag["binaries"]["btormc"]["path"]
 
             # 3. Ephemeral `uvx` env (including `--no-cache`) emits version-pinned `uvx --from netx-eda==<ver> netx-mcp`
             fake_uvx_py = "/tmp/custom-cache/archive-v0/abc123/bin/python"
@@ -954,6 +967,40 @@ def test_v11_uvx_private_toolchain_and_uninstall() -> None:
     print("[PASS] v11_uvx_private_toolchain_and_uninstall")
 
 
+def test_btormc_toolchain_upgrade() -> None:
+    """An older installation missing only btormc must still install the OSS CAD Suite wrapper."""
+    import tarfile
+    from netx.application import tool_installer, toolchain
+
+    with tempfile.TemporaryDirectory(prefix="netx-btormc-") as tmp:
+        tc = Path(tmp) / ".netx" / "toolchain"
+        bins = tc / "bin"
+        bins.mkdir(parents=True)
+        (tc / "manifest.json").write_text('{"managed_by":"netx"}', encoding="utf-8")
+        for name in ("yosys", "yosys-abc", "bitwuzla", "iverilog", "vvp", "sby", "arisca"):
+            (bins / name).touch(mode=0o755)
+
+        def download(_url: str, dst: Path) -> str:
+            with tarfile.open(dst, "w:gz") as archive:
+                archive.add(bins / "yosys", arcname="oss-cad-suite/bin/btormc")
+            return hashlib.sha256(dst.read_bytes()).hexdigest()
+
+        assets = [{"name": "oss-cad-suite-linux-x64-test.tgz", "browser_download_url": "https://example.invalid/suite"}]
+        with (
+            mock.patch.dict(os.environ, {"HOME": tmp, "PATH": "/usr/bin:/bin"}, clear=True),
+            mock.patch.object(toolchain, "_search_path", return_value=str(bins)),
+            mock.patch.object(tool_installer, "_detect_platform", return_value="linux-x64"),
+            mock.patch.object(tool_installer, "_fetch_json", return_value=[{"assets": assets}]),
+            mock.patch.object(tool_installer, "_download_file", side_effect=download),
+        ):
+            assert "btormc" in toolchain.diagnose_environment()["missing_optional"]
+            result = tool_installer.install_eda_tools(skip_arisca=True, quiet=True)
+            assert result["actions"]["oss_cad_suite"]["status"] == "installed", result
+            assert result["binaries"]["btormc"]["source"] == "bundled", result
+            assert "../oss-cad-suite/bin/btormc" in (bins / "btormc").read_text(encoding="utf-8")
+    print("[PASS] btormc_toolchain_upgrade")
+
+
 def run_e2e_smoke(netx_bin: str) -> None:
     """Run clean-room CLI + MCP smoke: doctor -> open -> refute -> prove -> export (SHA-256)."""
     with tempfile.TemporaryDirectory(prefix="netx-ci-e2e-") as tmp:
@@ -990,6 +1037,7 @@ def run_e2e_smoke(netx_bin: str) -> None:
 
         doc = run_cli("doctor")
         assert doc["ready"] is True, doc
+        assert doc["binaries"]["btormc"]["available"], doc["binaries"]["btormc"]
         print(f"[PASS] e2e doctor (yosys={doc['binaries']['yosys']['path']}, abc={doc['binaries']['yosys-abc']['path']})")
 
         opened = run_cli("open", str(orig_v))
@@ -1045,34 +1093,22 @@ def run_e2e_smoke(netx_bin: str) -> None:
         print(f"[PASS] e2e export-artifact (sha256={actual_sha[:16]}...)")
 
         # 4. Verify MCP server registers core toolset cleanly and runs open -> check_rtl -> export_artifact
-        import asyncio
         from netx.server.mcp import create_server
 
         mcp_ws = work / "mcp_ws"
         mcp_export = work / "mcp_out.v"
         srv = create_server(workspace=str(mcp_ws), toolset="core", allow_export_to_path=True)
-        tool_names = sorted(t.name for t in srv._tool_manager.list_tools())
-        expected_core = [
-            "audit_rtl_cost", "cancel_job", "check_rtl", "check_rtl_rewrite",
-            "export_artifact", "inspect_evidence", "open_target", "poll_job", "recover_rtl",
-        ]
-        assert tool_names == expected_core, f"unexpected core MCP tools: {tool_names}"
+        tool_names = sorted(t.name for t in asyncio.run(srv.list_tools()))
+        assert tool_names == sorted([*_EXPECTED_CORE_TOOLS, "export_artifact"]), tool_names
 
         async def _run_mcp_flow() -> None:
-            def _decode(raw):
-                # FastMCP call_tool returns (content_blocks, structured_dict) or list[TextContent]
-                if isinstance(raw, tuple) and len(raw) == 2 and isinstance(raw[1], dict):
-                    return raw[1]
-                blocks = raw[0] if isinstance(raw, tuple) else raw
-                return json.loads(blocks[0].text)
-
-            op = _decode(await srv.call_tool("open_target", {"path": str(orig_v)}))
+            op = _mcp_result(await srv.call_tool("open_target", {"path": str(orig_v)}))
             msid = op["session_id"]
-            ref = _decode(await srv.call_tool("check_rtl", {"session_id": msid, "verilog_path": str(bad_v)}))
+            ref = _mcp_result(await srv.call_tool("check_rtl", {"session_id": msid, "verilog_path": str(bad_v)}))
             assert ref["status"] == "refuted", (
                 f"expected MCP refuted, got status={ref.get('status')!r}, reason={ref.get('reason')!r}"
             )
-            prv = _decode(await srv.call_tool("check_rtl", {"session_id": msid, "verilog_path": str(good_v)}))
+            prv = _mcp_result(await srv.call_tool("check_rtl", {"session_id": msid, "verilog_path": str(good_v)}))
             assert prv["status"] == "proved", (
                 f"expected MCP proved, got status={prv.get('status')!r}, reason={prv.get('reason')!r}"
             )
@@ -1082,7 +1118,7 @@ def run_e2e_smoke(netx_bin: str) -> None:
                 or ((prv.get("result") or {}).get("rtl_cost_audit") or {}).get("candidate_sha256")
             )
             assert m_sha, prv
-            exp = _decode(await srv.call_tool("export_artifact", {
+            exp = _mcp_result(await srv.call_tool("export_artifact", {
                 "session_id": msid,
                 "evidence_id": prv["evidence_id"],
                 "artifact_sha256": m_sha,
@@ -1332,6 +1368,7 @@ def run_e2e_smoke(netx_bin: str) -> None:
         print(f"[PASS] e2e nested-genvar named-cut scale check ({len(res_hyp[0].gates)} gates)")
 
     run_e2e_sequential_smoke(netx_bin)
+    run_e2e_audit_smoke()
 
 
 def test_unified_sequential_unit_contracts() -> None:
@@ -1551,9 +1588,27 @@ def run_e2e_sequential_smoke(netx_bin: str) -> None:
         print("[PASS] e2e unified sequential auto-detect, probes, LCF SEC/SEQ_TRANS, and protected export")
 
 
+def _write_clean_xor_pipeline(path: Path) -> None:
+    path.write_text(
+        "module top(clk, rst_n, din, dout);\n"
+        "  input clk, rst_n; input [3:0] din; output [3:0] dout;\n"
+        "  wire clk, rst_n; wire [3:0] din, dout, stg; wire inv1, inv2;\n"
+        "  dff g0(.RN(rst_n), .SN(1'b1), .CK(clk), .D(din[0]), .Q(stg[0]));\n"
+        "  dff g1(.RN(rst_n), .SN(1'b1), .CK(clk), .D(din[1]), .Q(stg[1]));\n"
+        "  dff g2(.RN(rst_n), .SN(1'b1), .CK(clk), .D(din[2]), .Q(stg[2]));\n"
+        "  dff g3(.RN(rst_n), .SN(1'b1), .CK(clk), .D(din[3]), .Q(stg[3]));\n"
+        "  not g4(inv1, stg[1]); not g5(inv2, stg[2]);\n"
+        "  dff g6(.RN(rst_n), .SN(1'b1), .CK(clk), .D(stg[0]), .Q(dout[0]));\n"
+        "  dff g7(.RN(rst_n), .SN(1'b1), .CK(clk), .D(inv1),   .Q(dout[1]));\n"
+        "  dff g8(.RN(rst_n), .SN(1'b1), .CK(clk), .D(inv2),   .Q(dout[2]));\n"
+        "  dff g9(.RN(rst_n), .SN(1'b1), .CK(clk), .D(stg[3]), .Q(dout[3]));\n"
+        "endmodule\n",
+        encoding="utf-8",
+    )
+
+
 def test_audit_trojan_unit_contracts() -> None:
     """Positive (Trojan) + negative (clean/false-positive) + MCP wiring contracts for `netx.audit`."""
-    import asyncio
     from netx.audit import AuditManager, audit_batch_calls, audit_export_gates, build_audit_dossier, parse_gate_netlist
     from netx.server.mcp import create_server
 
@@ -1584,22 +1639,7 @@ def test_audit_trojan_unit_contracts() -> None:
 
         # 2. Negative (clean): unconditional const-XOR pipeline (no trigger) must NOT be flagged as triggered
         neg_p = root / "clean_const_xor.v"
-        neg_p.write_text(
-            "module top(clk, rst_n, din, dout);\n"
-            "  input clk, rst_n; input [3:0] din; output [3:0] dout;\n"
-            "  wire clk, rst_n; wire [3:0] din, dout, stg; wire inv1, inv2;\n"
-            "  dff g0(.RN(rst_n), .SN(1'b1), .CK(clk), .D(din[0]), .Q(stg[0]));\n"
-            "  dff g1(.RN(rst_n), .SN(1'b1), .CK(clk), .D(din[1]), .Q(stg[1]));\n"
-            "  dff g2(.RN(rst_n), .SN(1'b1), .CK(clk), .D(din[2]), .Q(stg[2]));\n"
-            "  dff g3(.RN(rst_n), .SN(1'b1), .CK(clk), .D(din[3]), .Q(stg[3]));\n"
-            "  not g4(inv1, stg[1]); not g5(inv2, stg[2]);\n"
-            "  dff g6(.RN(rst_n), .SN(1'b1), .CK(clk), .D(stg[0]), .Q(dout[0]));\n"
-            "  dff g7(.RN(rst_n), .SN(1'b1), .CK(clk), .D(inv1),   .Q(dout[1]));\n"
-            "  dff g8(.RN(rst_n), .SN(1'b1), .CK(clk), .D(inv2),   .Q(dout[2]));\n"
-            "  dff g9(.RN(rst_n), .SN(1'b1), .CK(clk), .D(stg[3]), .Q(dout[3]));\n"
-            "endmodule\n",
-            encoding="utf-8",
-        )
+        _write_clean_xor_pipeline(neg_p)
         sess_neg = AuditManager().open(str(neg_p))
         cats_neg = {h["category"] for h in sess_neg.dossier["highlights"]}
         assert "triggered_payload_reg" not in cats_neg and "wide_constant_comparator" not in cats_neg
@@ -1609,32 +1649,32 @@ def test_audit_trojan_unit_contracts() -> None:
         srv = create_server(workspace=str(root / "ws"), toolset="core")
         out_txt = root / "result.txt"
 
-        def _unwrap(res):
-            if isinstance(res, tuple):
-                res = res[0]
-            if isinstance(res, list) and res and hasattr(res[0], "text"):
-                return json.loads(res[0].text)
-            return res
-
         async def _check_mcp():
-            r1 = _unwrap(await srv.call_tool("audit_netlist", {"path": str(neg_p)}))
-            r2 = _unwrap(await srv.call_tool("audit_batch", {"audit_id": r1["audit_id"], "calls": [{"op": "cone", "targets": ["dout"]}]}))
-            r_wit = _unwrap(await srv.call_tool("audit_trigger_witness", {"audit_id": r1["audit_id"], "trigger_net": "dout[0]", "target_value": 1, "max_cycles": 6}))
-            r3 = _unwrap(await srv.call_tool("audit_export_gates", {"audit_id": r1["audit_id"], "verdict": "NO_TROJAN", "output_path": str(out_txt)}))
-            return r1, r2, r_wit, r3
+            r1 = _mcp_result(await srv.call_tool("audit_netlist", {"path": str(neg_p)}))
+            r2 = _mcp_result(await srv.call_tool("audit_batch", {"audit_id": r1["audit_id"], "calls": [{"op": "cone", "targets": ["dout"]}]}))
+            r3 = _mcp_result(await srv.call_tool("audit_export_gates", {"audit_id": r1["audit_id"], "verdict": "NO_TROJAN", "output_path": str(out_txt)}))
+            return r1, r2, r3
 
-        r1, r2, r_wit, r3 = asyncio.run(_check_mcp())
+        r1, r2, r3 = asyncio.run(_check_mcp())
         assert r1["circuit_kind"] == "sequential" and r2["n_calls"] == 1
-        assert r_wit["status"] == "sat" and r_wit["verified_on_graph"] is True
         assert r3["verdict"] == "NO_TROJAN" and out_txt.read_text(encoding="utf-8") == "NO_TROJAN\n"
         # Exercise audit_batch_calls directly as well
         assert audit_batch_calls(g_pos, [{"op": "cone", "targets": ["n2"]}])["n_calls"] == 1
     print("[PASS] audit_trojan_unit_contracts")
 
 
-def test_audit_semantic_unit_contracts() -> None:
-    """Smoke-test semantic security lifting & formal invariant proving (positive + negative + MCP)."""
-    import asyncio
+def test_core_mcp_tools() -> None:
+    from netx.server.mcp import create_server
+
+    with tempfile.TemporaryDirectory(prefix="netx-core-mcp-") as td:
+        srv = create_server(workspace=td, toolset="core")
+        names = sorted(t.name for t in asyncio.run(srv.list_tools()))
+        assert names == _EXPECTED_CORE_TOOLS, names
+    print(f"[PASS] core_mcp_tools ({len(names)} tools)")
+
+
+def run_e2e_audit_smoke() -> None:
+    """Require actual solver results for trigger reachability and invariant checking."""
     from netx.audit import SemanticAuditManager, audit_verify_invariant, audit_verify_invariants_batch
     from netx.server.mcp import create_server
 
@@ -1652,8 +1692,21 @@ def test_audit_semantic_unit_contracts() -> None:
         "  assign ack[1] = !halt_i && v0 && v1 && !amo;\n"
         "endmodule\n"
     )
-    with tempfile.TemporaryDirectory(prefix="netx-sem-unit-") as td:
+    with tempfile.TemporaryDirectory(prefix="netx-audit-e2e-") as td:
         root = Path(td)
+        netlist = root / "clean_const_xor.v"
+        _write_clean_xor_pipeline(netlist)
+        srv = create_server(workspace=str(root / "ws"), toolset="core")
+
+        async def check_witness() -> None:
+            audit = _mcp_result(await srv.call_tool("audit_netlist", {"path": str(netlist)}))
+            witness = _mcp_result(await srv.call_tool("audit_trigger_witness", {
+                "audit_id": audit["audit_id"], "trigger_net": "dout[0]", "target_value": 1, "max_cycles": 6,
+            }))
+            assert witness["status"] == "sat" and witness["verified_on_graph"] is True, witness
+
+        asyncio.run(check_witness())
+        print("[PASS] e2e audit trigger witness and gate-level replay")
         bp = root / "buggy.v"
         cp = root / "clean.v"
         bp.write_text(buggy_comb, encoding="utf-8")
@@ -1669,13 +1722,9 @@ def test_audit_semantic_unit_contracts() -> None:
         # Anti-vacuity: missing assert must return ERROR, never HOLDS
         r_err = audit_verify_invariant(path=str(cp), monitor_verilog="module prop_check(input halt_i); endmodule")
         assert r_err["status"] == "ERROR", r_err
-        # MCP registration check
-        srv = create_server(workspace=str(root / "ws"), toolset="core")
-        names = {t.name for t in asyncio.run(srv.list_tools())}
-        assert {"audit_semantic_lift", "audit_verify_invariant", "audit_verify_invariants"} <= names
         sess = SemanticAuditManager().open_or_lift(str(bp), run_wordlift=False)
         assert sess.semantic_id.startswith("sem_")
-    print("[PASS] audit_semantic_unit_contracts")
+    print("[PASS] e2e semantic audit of buggy and clean designs")
 
 
 def main() -> int:
@@ -1684,6 +1733,7 @@ def main() -> int:
     ap.add_argument("--netx-bin", default="netx", help="Path to netx executable for --mode e2e")
     ns = ap.parse_args()
     if ns.mode == "unit":
+        sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
         test_skill_sync()
         test_no_removed_deps_at_import()
         test_darwin_export_root_prefix_normalization()
@@ -1695,9 +1745,10 @@ def main() -> int:
         test_setup_conflict_preserves_custom_skill()
         test_setup_fails_nonzero_when_required_eda_install_fails()
         test_v11_uvx_private_toolchain_and_uninstall()
+        test_btormc_toolchain_upgrade()
         test_unified_sequential_unit_contracts()
         test_audit_trojan_unit_contracts()
-        test_audit_semantic_unit_contracts()
+        test_core_mcp_tools()
     else:
         run_e2e_smoke(ns.netx_bin)
     return 0
