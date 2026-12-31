@@ -2,7 +2,7 @@
 """Build a trimmed, self-relocating native EDA toolchain bundle for NetX.
 
 Packages ONLY the native & formal binaries NetX uses (`yosys`, `yosys-abc`,
-`bitwuzla`, `iverilog`, `vvp`, `sby`, `yosys-smtbmc`, and precompiled `arisca`
+`bitwuzla`, `btormc`, `iverilog`, `vvp`, `sby`, `yosys-smtbmc`, and precompiled `arisca`
 + `portfolio.toml`), along with their transitive shared libraries, `lib/ivl/`,
 `share/yosys/` (+ pure-Python `click` for `sby`), upstream license notices,
 and `manifest.json`.
@@ -18,19 +18,24 @@ import os
 from pathlib import Path
 import platform
 import re
+import resource
 import shutil
+import signal
 import subprocess
 import sys
 import tarfile
 import tempfile
+import time
 import urllib.request
 
 ARISCA_REPO = 'https://github.com/LittleBlackCQ/arisca.git'
 ARISCA_REV = 'ba259cd574a38e1770acd5edca18f4658183bb03'
 OSS_CAD_RELEASES_API = 'https://api.github.com/repos/YosysHQ/oss-cad-suite-build/releases?per_page=50'
-OSS_CAD_NATIVE_TOOLS = ('yosys', 'yosys-abc', 'bitwuzla', 'iverilog', 'vvp')
+OSS_CAD_NATIVE_TOOLS = ('yosys', 'yosys-abc', 'bitwuzla', 'btormc', 'iverilog', 'vvp')
 OSS_CAD_PYTHON_TOOLS = ('sby', 'yosys-smtbmc')
 OSS_CAD_TOOLS = OSS_CAD_NATIVE_TOOLS + OSS_CAD_PYTHON_TOOLS
+VERIFY_MEMORY_BYTES = 4 * 1024**3
+VERIFY_TIMEOUT_SECONDS = 90
 IVL_KEEP_PREFIXES = (
     'ivl', 'vvp', 'null', 'system.vpi', 'v2005_math.vpi',
     'v2009.vpi', 'va_math.vpi', 'vpi_debug.vpi', 'include',
@@ -374,14 +379,69 @@ def write_wrapper(path: Path, rel_target: str, comment: str) -> None:
     path.chmod(0o755)
 
 
+def _limit_solver_memory() -> None:
+    limit = VERIFY_MEMORY_BYTES
+    _, hard = resource.getrlimit(resource.RLIMIT_AS)
+    if hard != resource.RLIM_INFINITY:
+        limit = min(limit, hard)
+    resource.setrlimit(resource.RLIMIT_AS, (limit, hard))
+
+
+def _group_rss_bytes(pgid: int) -> int:
+    rows = subprocess.run(
+        ['/bin/ps', '-ax', '-o', 'pgid=', '-o', 'rss='],
+        check=True, capture_output=True, text=True, timeout=3, start_new_session=True,
+    ).stdout.splitlines()
+    total_kib = 0
+    for row in rows:
+        if row.strip():
+            group, rss = row.split()
+            if int(group) == pgid:
+                total_kib += int(rss)
+    return total_kib * 1024
+
+
+def _communicate_macos(proc: subprocess.Popen[str]) -> tuple[str, str]:
+    # Darwin can reserve more virtual address space than the limit before exec.
+    # Bound the resident memory of the solver and its children instead.
+    deadline = time.monotonic() + VERIFY_TIMEOUT_SECONDS
+    while True:
+        remaining = deadline - time.monotonic()
+        if remaining <= 0:
+            raise subprocess.TimeoutExpired(proc.args, VERIFY_TIMEOUT_SECONDS)
+        try:
+            return proc.communicate(timeout=min(remaining, 0.25))
+        except subprocess.TimeoutExpired:
+            if _group_rss_bytes(proc.pid) > VERIFY_MEMORY_BYTES:
+                raise MemoryError(f'Bundle verification exceeded {VERIFY_MEMORY_BYTES} bytes RSS: {proc.args}')
+
+
 def _run_verify(cmd: list[str], *, env: dict[str, str], cwd: Path | None = None) -> subprocess.CompletedProcess[str]:
-    r = subprocess.run(cmd, cwd=str(cwd) if cwd else None, env=env, capture_output=True, text=True)
-    if r.returncode != 0:
-        raise RuntimeError(
-            f'Bundle verification command failed (rc={r.returncode}): {cmd}\n'
-            f'--- stdout ---\n{r.stdout[-3000:]}\n--- stderr ---\n{r.stderr[-3000:]}'
-        )
-    return r
+    macos = sys.platform == 'darwin'
+    with subprocess.Popen(
+        cmd, cwd=cwd, env=env, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+        text=True, start_new_session=True, preexec_fn=None if macos else _limit_solver_memory,
+    ) as proc:
+        try:
+            if macos:
+                stdout, stderr = _communicate_macos(proc)
+            else:
+                stdout, stderr = proc.communicate(timeout=VERIFY_TIMEOUT_SECONDS)
+            if proc.returncode != 0:
+                raise RuntimeError(
+                    f'Bundle verification command failed (rc={proc.returncode}): {cmd}\n'
+                    f'--- stdout ---\n{stdout[-3000:]}\n--- stderr ---\n{stderr[-3000:]}'
+                )
+            return subprocess.CompletedProcess(cmd, proc.returncode, stdout, stderr)
+        except BaseException:
+            for sig in (signal.SIGTERM, signal.SIGKILL):
+                try:
+                    os.killpg(proc.pid, sig)
+                except ProcessLookupError:
+                    break
+                if sig == signal.SIGTERM:
+                    time.sleep(0.2)
+            raise
 
 
 def verify_bundle(archive_path: Path, *, include_arisca: bool) -> dict:
@@ -415,6 +475,17 @@ def verify_bundle(archive_path: Path, *, include_arisca: bool) -> dict:
 
         bw = str(bin_dir / 'bitwuzla')
         versions['bitwuzla'] = _run_verify([bw, '--version'], env=env).stdout.strip().splitlines()[0]
+
+        btormc = str(bin_dir / 'btormc')
+        versions['btormc'] = _run_verify([btormc, '--version'], env=env).stdout.strip().splitlines()[0]
+        # q starts at zero and toggles, so the first witness must be at step 1.
+        (work / 'toggle.btor2').write_text(
+            '1 sort bitvec 1\n2 zero 1\n3 state 1 q\n4 init 1 3 2\n'
+            '5 not 1 3\n6 next 1 3 5\n7 bad 3\n', encoding='ascii',
+        )
+        witness = _run_verify([btormc, '--kmax', '1', 'toggle.btor2'], cwd=work, env=env)
+        if witness.stdout.splitlines()[:4] != ['sat', 'b0', '@0', '@1']:
+            raise RuntimeError(f'Unexpected btormc witness: {witness.stdout!r}')
 
         # Verify Icarus Verilog (`iverilog` + `vvp` + `null.tgt`) in isolated PATH=/usr/bin:/bin
         iverilog = str(bin_dir / 'iverilog')
@@ -525,7 +596,7 @@ def main(argv: list[str] | None = None) -> int:
             osscad_src = osscad_raw / 'oss-cad-suite'
 
         trim_oss_cad_suite(osscad_src, bundle_root / 'oss-cad-suite', plat)
-        lic_keywords = ('yosys', 'abc', 'bitwuzla', 'iverilog', 'icarus', 'sby', 'symbiyosys', 'click')
+        lic_keywords = ('yosys', 'abc', 'bitwuzla', 'boolector', 'btor', 'lingeling', 'iverilog', 'icarus', 'sby', 'symbiyosys', 'click')
         for sdir in (
             osscad_src / 'license',
             osscad_src / 'share' / 'licenses',

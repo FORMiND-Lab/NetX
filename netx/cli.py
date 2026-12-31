@@ -5,7 +5,7 @@ from pathlib import Path
 import sys
 from netx import __version__
 from netx.application.service import Investigation
-from netx.application.tool_installer import install_eda_tools
+from netx.application.tool_installer import CORE_EDA_TOOLS, install_eda_tools
 from netx.application.toolchain import diagnose_environment, ensure_tool_path
 from netx.application.updater import update_netx
 from netx.contracts.strategy import MAX_RTL_SOURCE_BYTES
@@ -62,11 +62,12 @@ def main(argv=None):
     from netx.tcb.__main__ import arguments as tcb_arguments, execute as tcb_execute
     tcb_arguments(commands.add_parser("tcb", help="Generate or replay Lean combinational certificates"))
     commands.add_parser('doctor',help='Check local EDA binaries and Python dependencies')
-    it_cmd=commands.add_parser('install-tools',help='Install missing EDA binaries (yosys, yosys-abc, bitwuzla, iverilog, vvp, sby, arisca) privately into ~/.netx/toolchain')
+    eda_names = ', '.join((*CORE_EDA_TOOLS, 'arisca'))
+    it_cmd=commands.add_parser('install-tools',help=f'Install missing EDA binaries ({eda_names}) privately into ~/.netx/toolchain')
     it_cmd.add_argument('--toolchain-dir',default=None,help='Private toolchain directory (default: ~/.netx/toolchain)')
     it_cmd.add_argument('--prefix',default=None,help='Alias for --toolchain-dir')
     it_cmd.add_argument('--bundle',default=None,help='Optional local path or URL to netx-toolchain-<plat>.tar.gz')
-    it_cmd.add_argument('--skip-eda',action='store_true',help='Skip Yosys/ABC/Bitwuzla installation')
+    it_cmd.add_argument('--skip-eda',action='store_true',help='Skip OSS CAD Suite installation')
     it_cmd.add_argument('--skip-arisca',action='store_true',help='Skip Arisca arithmetic verifier installation')
     it_cmd.add_argument('--check-only',action='store_true',help='Probe local tools without installing anything')
     un_cmd=commands.add_parser('uninstall',help='Disconnect NetX MCP + Skill from agents and optionally purge ~/.netx')
@@ -91,7 +92,7 @@ def main(argv=None):
     sa.add_argument('--dsh-profile',default=None,help='DSH profile name (default: auto-detect desktop/web)')
     sa.add_argument('--install',action='store_true',help='Write MCP config and install NetX Skill (default prints dry-run plan when --agent is given)')
     sa.add_argument('--dry-run',action='store_true',help='Preview MCP + Skill changes without modifying files')
-    sa.add_argument('--install-tools',action='store_true',help='Also install missing EDA binaries (yosys, yosys-abc, bitwuzla, iverilog, vvp, sby, arisca) before configuring agents')
+    sa.add_argument('--install-tools',action='store_true',help=f'Also install missing EDA binaries ({eda_names}) before configuring agents')
     sa.add_argument('--skip-arisca',action='store_true',help='When used with --install-tools, skip optional Arisca Rust build')
     sa.add_argument('--force',action='store_true',help='Back up and replace existing custom Skill directories when installing')
     op=commands.add_parser('open');op.add_argument('path');op.add_argument('--task',choices=['reverse'],default='reverse')

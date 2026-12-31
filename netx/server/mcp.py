@@ -11,6 +11,17 @@ from mcp.server.fastmcp import Context, FastMCP
 from netx.application.service import Investigation
 from netx.application.presentation import present_evidence
 from netx.application.toolchain import diagnose_environment, ensure_tool_path
+from netx.audit import (
+    AuditManager,
+    SemanticAuditManager,
+    audit_batch_calls as _audit_batch_calls,
+    audit_cone_behavior as _audit_cone_behavior,
+    audit_equiv_subcircuit as _audit_equiv_subcircuit,
+    audit_export_gates as _audit_export_gates,
+    audit_trigger_witness as _audit_trigger_witness,
+    audit_verify_invariant as _audit_verify_invariant,
+    audit_verify_invariants_batch as _audit_verify_invariants_batch,
+)
 from netx.domain.identity import implementation_id
 from netx.domain.unknowns import RecordUnknown, UpdateUnknown, Status
 
@@ -520,7 +531,11 @@ _CORE_INSTRUCTIONS = (
     'After saving your first proved passing baseline (<=30% cost), explore locally using audit_rtl_cost and certify winning lower-cost '
     'candidates via check_rtl_rewrite (at most 3 optimization certification attempts; supports combinational word-level SMT/LCF proof_script '
     'or sequential LCF SEQ_TRANS with Reset-NI propagation, plus refactor_control=True for both). '
-    'Enforce a 2-strike circuit-breaker: if check_rtl or check_rtl_rewrite returns unknown twice on the same route, switch paradigm or deliver the best already-proved artifact.'
+    'Enforce a 2-strike circuit-breaker: if check_rtl or check_rtl_rewrite returns unknown twice on the same route, switch paradigm or deliver the best already-proved artifact.\n'
+    'Hardware Security / Trojan Audit workflow (zero-name-loss original-gate provenance, no whole-circuit prelift bloat, supports both reference-guided & golden-free open-set auditing): '
+    'audit_netlist(path=...) -> audit_batch(...) / audit_cone(...) / audit_equiv(...) / audit_trigger_witness(...) -> audit_export_gates(...).\n'
+    'Semantic Security & Invariant Audit workflow (for flattened/anonymized SoC/CPU netlists with zero topological Trojan anomalies): '
+    'audit_semantic_lift(path=...) -> audit_verify_invariants(semantic_id=..., checks=[...]) / audit_verify_invariant(...).'
 )
 
 _SERVER_INSTRUCTIONS = (
@@ -601,6 +616,8 @@ def create_server(workspace=None,response_view='compact',artifact_directory=None
     if response_view not in ('full','compact','focused'):raise ValueError('unknown response view')
     active_toolset=_parse_toolset(toolset)
     app=Investigation(workspace)
+    audits=AuditManager(max_sessions=8)
+    sem_audits=SemanticAuditManager(max_sessions=8)
     max_proofs=_parse_max_concurrent_proofs(max_concurrent_proofs)
     wait_cap=_parse_sync_wait_cap(sync_wait_cap_s)
     mcp_log,log_path=_build_mcp_logger(app.ledger.root)
@@ -866,6 +883,144 @@ def create_server(workspace=None,response_view='compact',artifact_directory=None
                 dest.mkdir(parents=True,exist_ok=True)
                 return app.export_artifact(session_id,evidence_id,artifact_sha256,dest,filename=eff_name,protect_proved=protect_proved,force=force)
             return await anyio.to_thread.run_sync(_do)
+
+    @server.tool()
+    async def audit_netlist(path:str)->dict:
+        """Zero-name-loss structural & security audit of a gate-level Verilog netlist (combinational or sequential; no cells.v required). Runs O(N) wide constant-comparator extraction, autonomous LFSR/counter/sequence-detector classification, trigger-gated vs. unconditional payload probing, datapath/shared-cone profiling, and returns a compact dossier + `audit_id`."""
+        def _do():
+            sess=audits.open(path)
+            d=sess.dossier
+            return {
+                'audit_id':sess.audit_id,
+                'path':sess.path,
+                'sha256':sess.sha256,
+                'circuit_kind':d['circuit_kind'],
+                'stats':d['stats'],
+                'clocks':d['clocks'],
+                'n_highlights':len(d['highlights']),
+                'highlights':d['highlights'][:25],
+                'activity':d['activity'],
+                'dossier_markdown':d['dossier_markdown'],
+            }
+        return await anyio.to_thread.run_sync(_do)
+
+    @server.tool()
+    async def audit_cone(audit_id:str,targets:list[str],stop_nets:list[str]|None=None,include_dffs:bool=False,trojan_regs:list[str]|None=None,mode_bits:list[str]|None=None)->dict:
+        """Inspect exact original-gate fanin/forward-sink provenance, exhaustive small-cone truth summary (<=10 inputs), and word-level/mode-switched arithmetic probing for any target bus, net, or register group."""
+        def _do():
+            sess=audits.get(audit_id)
+            return _audit_cone_behavior(
+                sess.graph,targets,stop_nets=stop_nets,include_dffs=include_dffs,
+                trojan_regs=trojan_regs,mode_bits=mode_bits,
+            )
+        return await anyio.to_thread.run_sync(_do)
+
+    @server.tool()
+    async def audit_equiv(audit_id:str,targets:list[str],stop_nets:list[str]|None=None,reference_verilog:str|None=None,reference_path:str|None=None,reference_top:str|None=None,port_bindings:dict[str,str]|None=None,output_binding:str|None=None,mode_split_bits:list[str]|None=None,timeout:float=30.0,ctx:Context|None=None)->dict:
+        """Formally prove combinational equivalence (ABC CEC / NetX SCA Arisca for multipliers & MACs / Yosys SAT) of an exact original-netlist subcircuit cone against inline behavioral Verilog (`reference_verilog`: assigning `y` OR a full `module ... endmodule`) or an external reference file (`reference_path` + `port_bindings`). Optional `mode_split_bits` splits wide MUXed datapaths per mode and reports per-mode results."""
+        eff_to=min(180.0,max(5.0,float(timeout)))
+        def _do(_ce):
+            sess=audits.get(audit_id)
+            return _audit_equiv_subcircuit(
+                sess.graph,targets,stop_nets=stop_nets,
+                reference_verilog=reference_verilog,reference_path=reference_path,
+                reference_top=reference_top,port_bindings=port_bindings,
+                output_binding=output_binding,mode_split_bits=mode_split_bits,
+                timeout_s=eff_to,
+            )
+        return await _dispatch(ctx,'audit_equiv',None,eff_to,_do,heavy=True,background=False,view_fn=lambda r: r)
+
+    @server.tool()
+    async def audit_batch(audit_id:str,calls:list[dict],timeout:float=60.0,ctx:Context|None=None)->dict:
+        """Execute 1–16 planned `cone` (`audit_cone`), `equiv` (`audit_equiv`), and/or `witness` (`audit_trigger_witness`) checks in ONE single tool call to minimize turns and token overhead. Each item needs `op` ('cone', 'equiv', or 'witness'), `targets` (or `trigger_net` for 'witness'), optional `label`, and the usual arguments for that op."""
+        eff_to=min(180.0,max(5.0,float(timeout)))
+        def _do(_ce):
+            sess=audits.get(audit_id)
+            return _audit_batch_calls(sess.graph,calls,timeout_s=eff_to)
+        return await _dispatch(ctx,'audit_batch',None,eff_to,_do,heavy=True,background=False,view_fn=lambda r: r)
+
+    @server.tool()
+    async def audit_trigger_witness(audit_id:str,trigger_net:str,target_value:int=1,max_cycles:int=16,reset_signal:str|None=None,reset_active:int|None=None,comb_only:bool=False,timeout:float=30.0,ctx:Context|None=None)->dict:
+        """Formally synthesize a cycle-accurate trigger activation witness (`yosys` + `btormc` BMC, independently self-verified on `GateGraph`), estimate trigger rareness, and compute exact forward differential payload impact (`affected_po_buses`, `xor_flip_when_active`, `forced_when_active`, `affected_seq_sinks`) for any candidate trigger net or gate instance."""
+        eff_to=min(180.0,max(5.0,float(timeout)))
+        def _do(_ce):
+            sess=audits.get(audit_id)
+            return _audit_trigger_witness(
+                sess.graph,trigger_net,target_value=target_value,max_cycles=max_cycles,
+                reset_signal=reset_signal,reset_active=reset_active,comb_only=comb_only,
+                timeout_s=eff_to,
+            )
+        return await _dispatch(ctx,'audit_trigger_witness',None,eff_to,_do,heavy=True,background=False,view_fn=lambda r: r)
+
+    @server.tool()
+    async def audit_export_gates(audit_id:str,verdict:str='TROJANED',targets:list[str]|None=None,stop_nets:list[str]|None=None,include_dffs:bool=False,trojan_regs:list[str]|None=None,include_async_ctrl:bool=True,exclude_alias_bufs:bool=True,exclude_shared_fanout:bool=False,exclude_gates:list[str]|None=None,extra_gates:list[str]|None=None,output_path:str|None=None)->dict:
+        """Extract exact original gate instance names (`g...`) for a verified subcircuit with boundary diagnostics (`shared_fanout_gates` including `likely_shared_host_ctrl`, `alias_bufs`) and optionally write a validated ICCAD-format `result.txt` to `output_path`."""
+        def _do():
+            sess=audits.get(audit_id)
+            return _audit_export_gates(
+                sess.graph,verdict=verdict,targets=targets,stop_nets=stop_nets,
+                include_dffs=include_dffs,trojan_regs=trojan_regs,
+                include_async_ctrl=include_async_ctrl,exclude_alias_bufs=exclude_alias_bufs,
+                exclude_shared_fanout=exclude_shared_fanout,exclude_gates=exclude_gates,
+                extra_gates=extra_gates,output_path=output_path,
+            )
+        return await anyio.to_thread.run_sync(_do)
+
+    @server.tool()
+    async def audit_semantic_lift(path:str,top:str|None=None,cells_path:str|None=None,run_wordlift:bool=True,out_dir:str|None=None,timeout:float=60.0,ctx:Context|None=None)->dict:
+        """0-token deterministic semantic lifting & security audit for flattened/anonymized Verilog netlists (both combinational and sequential, any Yosys-readable Verilog). Runs `netx.seq` register grouping, algebraic cone folding (`folded_cones.v`), optional word-level lifting (`prelift.v`), plus 4 security passes: (1) Reset/Soft-Reset/Auxiliary-Clear Audit, (2) Sibling Register-Bank Guard-Symmetry & Cross-Register Hold-Mux Audit, (3) Security-Port Cone Reachability & Constant-Output Map, and (4) Compact FSM Transition Audit. Returns `semantic_id`, `security_report_markdown`, structured `security_findings`, and `artifacts` paths."""
+        eff_to=min(180.0,max(10.0,float(timeout)))
+        def _do(_ce):
+            sess=sem_audits.open_or_lift(
+                path,top=top,cells_path=cells_path,run_wordlift=run_wordlift,
+                out_dir=out_dir,timeout_s=eff_to,
+            )
+            return {
+                'semantic_id':sess.semantic_id,
+                'path':sess.path,
+                'sha256':sess.sha256,
+                'top':sess.iface.top,
+                'circuit_kind':'sequential' if sess.iface.is_sequential else 'combinational',
+                'stats':{
+                    'n_cells':sess.iface.n_cells,
+                    'n_comb':sess.iface.n_comb,
+                    'n_ffs':sess.iface.n_ffs,
+                    'n_ports':len(sess.iface.ports),
+                },
+                'clock_port':sess.iface.clock_port,
+                'reset_port':sess.iface.reset_port,
+                'reset_active':sess.iface.reset_active,
+                'ports':[{'name':p.name,'direction':p.direction,'width':p.width} for p in sess.iface.ports],
+                'artifacts':sess.artifacts,
+                'security_findings':sess.security_findings,
+                'security_report_markdown':sess.report_markdown,
+            }
+        return await _dispatch(ctx,'audit_semantic_lift',None,eff_to,_do,heavy=True,background=False,view_fn=lambda r: r)
+
+    @server.tool()
+    async def audit_verify_invariant(semantic_id:str|None=None,path:str|None=None,check_verilog:str|None=None,monitor_verilog:str|None=None,bmc_k:int=10,auto_reset:bool=True,clock_port:str|None=None,reset_port:str|None=None,reset_active:int|None=None,top:str|None=None,cells_path:str|None=None,replay_witness:bool=True,timeout:float=45.0,ctx:Context|None=None)->dict:
+        """Formally verify a top-level port security invariant on a combinational (`yosys sat`) or sequential (`yosys + btormc` BMC) Verilog netlist. Pass `semantic_id` (from `audit_semantic_lift`) or `path`, plus EITHER concise `check_verilog` (inline `always @(posedge clk)` / `always @(*)` with `assume`/`assert` or bare boolean expression — NetX auto-instantiates `dut` with exact port widths, built-in `reg [7:0] cyc`, and optional `auto_reset=True`) OR full `monitor_verilog` (`module prop_check ... endmodule`). Returns `status` ('HOLDS'|'VIOLATED'|'UNKNOWN'|'ERROR'), `proof_kind`, and independently `iverilog`-replayed cycle-by-cycle `witness_trace` (`self_verified=True`) when `VIOLATED`."""
+        eff_to=min(180.0,max(5.0,float(timeout)))
+        def _do(_ce):
+            iface=sem_audits.get(semantic_id).iface if semantic_id else None
+            return _audit_verify_invariant(
+                path=path,iface=iface,check_verilog=check_verilog,monitor_verilog=monitor_verilog,
+                bmc_k=bmc_k,auto_reset=auto_reset,clock_port=clock_port,reset_port=reset_port,
+                reset_active=reset_active,top=top,cells_path=cells_path,
+                replay_witness=replay_witness,timeout_s=eff_to,
+            )
+        return await _dispatch(ctx,'audit_verify_invariant',None,eff_to,_do,heavy=True,background=False,view_fn=lambda r: r)
+
+    @server.tool()
+    async def audit_verify_invariants(checks:list[dict],semantic_id:str|None=None,path:str|None=None,top:str|None=None,cells_path:str|None=None,timeout:float=90.0,ctx:Context|None=None)->dict:
+        """Batch-verify 1–8 security invariants in ONE single tool call (`yosys sat` / `btormc` + independent `iverilog` witness replay). Each item in `checks` has `id` (e.g. 'INV_1'), `check_verilog` (or `monitor_verilog`), and optional `bmc_k` (default 10), `auto_reset` (default True), `clock_port`, `reset_port`, `reset_active`. Returns `violated_invariants`, `holding_invariants`, `unresolved_invariants`, and per-invariant self-verified witnesses."""
+        eff_to=min(300.0,max(10.0,float(timeout)))
+        def _do(_ce):
+            iface=sem_audits.get(semantic_id).iface if semantic_id else None
+            return _audit_verify_invariants_batch(
+                path=path,iface=iface,checks=checks,top=top,cells_path=cells_path,timeout_s=eff_to,
+            )
+        return await _dispatch(ctx,'audit_verify_invariants',None,eff_to,_do,heavy=True,background=False,view_fn=lambda r: r)
 
     return server
 
